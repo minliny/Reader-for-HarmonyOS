@@ -39,10 +39,9 @@ function finitePositive(value: number, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-/** The choices and manager cards only reserve the header and the notice or
- * message regions that actually have content. The list is capped by a body
- * budget and by the viewport, so the card height always fits the viewport and
- * short lists stay compact instead of forcing a fixed frame. */
+/** Choices, recovery and status share one scroll viewport below the header.
+ * The notice estimates raise the body budget when those rows are present.
+ * Their contents can grow inside the list without reducing its viewport to zero. */
 export function resolveReaderTtsConfigCardLayout(input: ReaderTtsConfigCardLayoutInput): ReaderTtsConfigCardLayout {
   const phase: ReaderTtsConfigCardPhase = input.phase ?? 'choices';
   const scale = readableScale(input.fontScale);
@@ -55,10 +54,11 @@ export function resolveReaderTtsConfigCardLayout(input: ReaderTtsConfigCardLayou
   const messageSlotHeight = input.messageVisible === true
     ? Math.ceil(READER_TTS_CONFIG_MESSAGE_SLOT_HEIGHT * scale) : 0;
   const noticeSections = (recoverySlotHeight > 0 ? 1 : 0) + (messageSlotHeight > 0 ? 1 : 0);
-  const chromeHeight = 2 * READER_TTS_CONFIG_CARD_PADDING + headerHeight + recoverySlotHeight +
-    messageSlotHeight + (1 + noticeSections) * READER_TTS_CONFIG_CARD_GAP;
+  const chromeHeight = 2 * READER_TTS_CONFIG_CARD_PADDING + headerHeight + READER_TTS_CONFIG_CARD_GAP;
+  const bodyBudget = READER_TTS_CONFIG_CARD_BODY_BUDGET + recoverySlotHeight + messageSlotHeight +
+    noticeSections * READER_TTS_CONFIG_CARD_GAP;
   const availableBodyHeight = Math.max(0, Math.floor(viewportHeight - chromeHeight));
-  const listMaxHeight = Math.min(READER_TTS_CONFIG_CARD_BODY_BUDGET, availableBodyHeight);
+  const listMaxHeight = Math.min(bodyBudget, availableBodyHeight);
   return {
     phase,
     width,

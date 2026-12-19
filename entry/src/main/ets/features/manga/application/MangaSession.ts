@@ -17,8 +17,8 @@ import {
 } from '../../../common/reading/ReadingFlowTypes';
 import type { MangaChapterWindow, MangaDisplayHints, MangaPreparedEntry, MangaChapterIdentity, MangaChapterResult, MangaLocation, MangaManifest, MangaManifestPage, MangaResourceRequest, MangaProgressState, MangaProgressToken, MangaProgressMapping, MangaAnchorMapping, MangaChapterAnchor } from '../../../common/MangaContracts';
 
-const MANGA_TILE_WINDOW_DEFAULT_BUDGET = 8;
-const MANGA_TILE_WINDOW_MAX_VIEWPORT_BUDGET = 24;
+import { mangaTileDecodeHeight, MANGA_FOREGROUND_VIEWPORT_BYTES, MANGA_MAX_TILE_BYTES,
+  MANGA_POST_SCALE_ROUNDING_PIXELS, type MangaTileDecodeTarget } from '../../../common/reading/MangaTileGeometry';
 
 export type { MangaChapterWindow, MangaPreparedEntry } from '../../../common/MangaContracts';
 
@@ -377,13 +377,13 @@ export class MangaResourceGateway {
 
   async loadPage(scope: MangaResourceScope, page: MangaResourcePage,
     allowNetwork: boolean, isCurrent: () => boolean, mangaPosition?: number, mangaPreview: boolean = false,
-    reusePrepared: boolean = true): Promise<ReadingGatewayImage> {
+    reusePrepared: boolean = true, decodeTarget?: MangaTileDecodeTarget): Promise<ReadingGatewayImage> {
     this.assertCurrent(isCurrent);
     this.assertPage(scope, page);
     const image = await this.resources.loadReadingImage(scope.sourceId, scope.bookId, scope.chapterIndex,
       scope.contentVersion, page.requestRule ?? page.url, scope.chapterUrl, allowNetwork, isCurrent, page.resourceRef, mangaPosition,
       scope.sourceRuleVersion, mangaPreview, scope.decodeRevision,
-      reusePrepared ? this.displaySessionId : undefined);
+      reusePrepared && decodeTarget === undefined ? this.displaySessionId : undefined, decodeTarget);
     if (!isCurrent() || image.fileUri.trim().length === 0 || !Number.isFinite(image.width) ||
       !Number.isFinite(image.height) || image.width <= 0 || image.height <= 0) {
       this.release(image);
@@ -659,7 +659,12 @@ export class MangaChapterPreparationCoordinator {
   }
 }
 
-export interface MangaTileRequest { ordinal: number; tileIndex: number; }
+export interface MangaTileRequest {
+  ordinal: number;
+  tileIndex: number;
+  decodeWidth?: number;
+  decodeHeightLimit?: number;
+}
 export interface MangaTile extends MangaTileRequest { image?: ReadingGatewayImage; error?: string; }
 export interface MangaVisiblePage { ordinal: number; pageId: string; status: 'pending' | 'ready' | 'failed'; error?: string; }
 export interface MangaPageGeometry { width: number; height: number; tileHeight: number; }
@@ -752,7 +757,9 @@ export class MangaSessionController {
   private readonly active: Map<string, MangaTileAttempt> = new Map<string, MangaTileAttempt>();
   private readonly geometries: Map<number, MangaPageGeometry> = new Map<number, MangaPageGeometry>();
   private native: Set<string> = new Set<string>();
-  private wanted: Set<string> = new Set<string>();
+  private wanted: Map<string, MangaTileRequest> = new Map<string, MangaTileRequest>();
+  private loadingWindow: Promise<void> | undefined;
+  private adjacentViewport: boolean = false;
   private generation: number = 0;
   private pageGeneration: number = 0;
   private network: boolean = true;
@@ -794,6 +801,8 @@ export class MangaSessionController {
   get replacementRecoveryRequired(): boolean { return this.pendingReplacement !== undefined; }
   displayHints(): MangaDisplayHints | undefined { return this.chapterData?.manifest.displayHints; }
   pageGeometry(ordinal: number): MangaPageGeometry | undefined { return this.geometries.get(ordinal); }
+  viewportTileBudget(): number { return this.adjacentViewport ? MANGA_MAX_TILE_BYTES : MANGA_FOREGROUND_VIEWPORT_BYTES; }
+  completeViewportHandoff(): void { this.adjacentViewport = false; }
 
   tile(ordinal: number, tileIndex: number): MangaTile | undefined {
     return this.active.get(this.key(ordinal, tileIndex));
@@ -837,6 +846,7 @@ export class MangaSessionController {
   async openCandidate(entry: MangaPreparedEntry, landing: 'first' | 'last', offline: boolean, current: () => boolean): Promise<void> {
     this.releaseView();
     this.candidateCurrent = current;
+    this.adjacentViewport = true;
     const ordinal = landing === 'first' ? 0 : entry.chapter.totalPages - 1;
     await this.install(entry.chapter, entry.chapter.totalPages, entry.progress, ordinal, null, false, offline);
     const geometry = this.pageGeometry(ordinal);
@@ -916,58 +926,87 @@ export class MangaSessionController {
     this.onChange?.();
   }
 
-  setNativeViewportTiles(items: MangaTileRequest[], maxBudget?: number): void {
-    const budget = this.tileWindowBudgetLimit(items, maxBudget);
-    this.native = new Set(items.slice(0, budget).map(item => this.key(item.ordinal, item.tileIndex)));
+  setNativeViewportTiles(items: MangaTileRequest[]): void {
+    this.native = new Set(items.map(item => this.key(item.ordinal, item.tileIndex)));
   }
 
-  private tileWindowBudgetLimit(items: MangaTileRequest[], maxBudget?: number): number {
-    if (maxBudget === undefined || !Number.isFinite(maxBudget) || maxBudget <= 0) {
-      return MANGA_TILE_WINDOW_DEFAULT_BUDGET;
-    }
-    let actualMaxPageRegions = 0;
-    for (const item of items) {
-      const geometry = this.geometries.get(item.ordinal);
-      if (geometry === undefined) continue;
-      const tileHeight = geometry.tileHeight > 0 ? geometry.tileHeight : 1;
-      const regions = Math.max(1, Math.ceil(geometry.height / tileHeight));
-      if (regions > actualMaxPageRegions) actualMaxPageRegions = regions;
-    }
-    return Math.min(
-      MANGA_TILE_WINDOW_MAX_VIEWPORT_BUDGET,
-      Math.max(MANGA_TILE_WINDOW_DEFAULT_BUDGET, Math.floor(maxBudget)),
-      Math.max(MANGA_TILE_WINDOW_DEFAULT_BUDGET, actualMaxPageRegions),
-    );
+  private tileBudgetBytes(item: MangaTileRequest): number {
+    const geometry = this.geometries.get(item.ordinal);
+    if (!Number.isSafeInteger(item.tileIndex) || item.tileIndex < 0 || !this.facts.has(item.ordinal) ||
+      (geometry === undefined && (item.tileIndex !== 0 || item.decodeWidth !== undefined || item.decodeHeightLimit !== undefined))) return Infinity;
+    if (geometry === undefined) return MANGA_MAX_TILE_BYTES;
+    const extent = Math.min(geometry.tileHeight, geometry.height - item.tileIndex * geometry.tileHeight);
+    const width = item.decodeWidth ?? geometry.width;
+    if (extent <= 0 || !Number.isSafeInteger(width) || width <= 0 || width > geometry.width) return Infinity;
+    if (item.decodeHeightLimit !== undefined && (!Number.isSafeInteger(item.decodeHeightLimit) || item.decodeHeightLimit <= 0)) return Infinity;
+    const height = mangaTileDecodeHeight(geometry.width, extent, width, item.decodeHeightLimit);
+    if (item.decodeWidth === undefined && item.decodeHeightLimit === undefined) return width * height * 4;
+    const rounding = MANGA_POST_SCALE_ROUNDING_PIXELS;
+    return Math.min(MANGA_MAX_TILE_BYTES, (width + rounding) * (height + rounding) * 4);
   }
 
-  async setTileWindow(items: MangaTileRequest[], maxBudget?: number): Promise<void> {
-    if (items.length > this.tileWindowBudgetLimit(items, maxBudget)) throw new Error('MANGA_TILE_WINDOW_BUDGET');
-    this.wanted = new Set(items.map(item => this.key(item.ordinal, item.tileIndex)));
+  private retainedKey(item: MangaTileRequest): string {
+    return `${this.key(item.ordinal, item.tileIndex)}:${item.decodeWidth ?? 'native'}:${item.decodeHeightLimit ?? 'native'}`;
+  }
+
+  private sameDecodeTarget(item: MangaTileRequest, previous: MangaTileRequest | undefined): boolean {
+    return previous !== undefined && item.decodeWidth === previous.decodeWidth && item.decodeHeightLimit === previous.decodeHeightLimit;
+  }
+
+  async setTileWindow(items: MangaTileRequest[]): Promise<void> {
+    const requested = new Map<string, MangaTileRequest>();
+    for (const item of items) requested.set(this.key(item.ordinal, item.tileIndex), item);
+    let bytes = 0;
     for (const [key, tile] of this.active) {
-      if (this.wanted.has(key) || this.native.has(key)) continue;
+      if (!requested.has(key) && this.native.has(key)) bytes += this.tileBudgetBytes(tile);
+    }
+    for (const item of requested.values()) bytes += this.tileBudgetBytes(item);
+    if (bytes > this.viewportTileBudget()) throw new Error('MANGA_TILE_WINDOW_BUDGET');
+    if (requested.size !== this.wanted.size || Array.from(requested.entries()).some(([key, item]): boolean =>
+      !this.sameDecodeTarget(item, this.wanted.get(key)))) this.wanted = requested;
+    for (const [key, tile] of this.active) {
+      const next = requested.get(key);
+      if (next === undefined ? this.native.has(key) : this.sameDecodeTarget(tile, next)) continue;
       this.active.delete(key);
-      this.retained.keep(key, tile);
+      this.retained.keep(this.retainedKey(tile), tile);
     }
-    const loadItem = async (item: MangaTileRequest): Promise<void> => {
-      const key = this.key(item.ordinal, item.tileIndex);
-      if (!(this.wanted.has(key) || this.native.has(key))) return;
-      const existing = this.active.get(key);
-      if (existing !== undefined) { await existing.pending; return; }
-      const retained = this.retained.take(key);
-      if (retained !== undefined) this.active.set(key, retained);
-      else await this.load(item, true);
-    };
-    const seedGeometryItems = items.filter(item => item.tileIndex === 0 && this.geometries.get(item.ordinal) === undefined);
-    if (seedGeometryItems.length > 0) {
-      await Promise.all(seedGeometryItems.map(item => loadItem(item)));
+    if (requested.size === 0) {
+      this.onChange?.();
+      return;
     }
-    const remaining = seedGeometryItems.length > 0
-      ? items.filter(item => !seedGeometryItems.includes(item))
-      : items;
-    if (remaining.length > 0) {
-      await Promise.all(remaining.map(item => loadItem(item)));
+    if (this.loadingWindow === undefined) {
+      this.loadingWindow = Promise.resolve().then((): Promise<void> => this.drainTileWindow());
     }
-    this.onChange?.();
+    await this.loadingWindow;
+  }
+
+  /** Reuse the Runtime's decode lane. Keep only one pair submitted per
+   * viewport, and replace the unfinished tail with the latest native window. */
+  private async drainTileWindow(): Promise<void> {
+    try {
+      for (;;) {
+        const window = this.wanted;
+        const items = Array.from(window.values()).filter(item => !this.active.has(this.key(item.ordinal, item.tileIndex)));
+        for (let offset = 0; offset < items.length && window === this.wanted; offset += 2) {
+          await Promise.all(items.slice(offset, offset + 2).map(item => this.loadWindowTile(item)));
+        }
+        if (window !== this.wanted) continue;
+        await Promise.all(Array.from(window.keys()).map(key => this.active.get(key)?.pending));
+        if (window === this.wanted) return;
+      }
+    } finally {
+      this.loadingWindow = undefined;
+      this.onChange?.();
+    }
+  }
+
+  private async loadWindowTile(item: MangaTileRequest): Promise<void> {
+    const key = this.key(item.ordinal, item.tileIndex);
+    const existing = this.active.get(key);
+    if (existing !== undefined) { await existing.pending; return; }
+    const retained = this.retained.take(this.retainedKey(item));
+    if (retained !== undefined) this.active.set(key, retained);
+    else await this.load(item, true);
   }
 
   private load(item: MangaTileRequest, reuse: boolean): Promise<void> {
@@ -975,7 +1014,11 @@ export class MangaSessionController {
     if (chapter === undefined || fact === undefined || item.tileIndex < 0 ||
       (item.tileIndex > 0 && (geometry === undefined || item.tileIndex * geometry.tileHeight >= geometry.height))) return Promise.resolve();
     const key = this.key(item.ordinal, item.tileIndex);
-    const attempt: MangaTileAttempt = { ordinal: item.ordinal, tileIndex: item.tileIndex };
+    const attempt: MangaTileAttempt = { ordinal: item.ordinal, tileIndex: item.tileIndex,
+      decodeWidth: item.decodeWidth, decodeHeightLimit: item.decodeHeightLimit };
+    const target: MangaTileDecodeTarget | undefined = item.decodeWidth === undefined && item.decodeHeightLimit === undefined
+      ? undefined : { width: item.decodeWidth, heightLimit: item.decodeHeightLimit };
+    const reservedBytes = this.tileBudgetBytes(item);
     this.active.set(key, attempt);
     const generation = this.generation;
     const current = (): boolean => this.generation === generation && this.active.get(key) === attempt &&
@@ -986,13 +1029,13 @@ export class MangaSessionController {
     const scope = mangaScope(chapter);
     const pending = (async (): Promise<void> => {
       try {
-        const cached = reuse ? this.resources.tryAcquirePage(scope, page, current, position) : undefined;
+        const cached = reuse && target === undefined ? this.resources.tryAcquirePage(scope, page, current, position) : undefined;
         let image: ReadingGatewayImage;
         if (cached !== undefined) {
           image = cached;
         } else {
           try {
-            image = await this.resources.loadPage(scope, page, this.network && descriptor !== undefined, current, position, false, reuse);
+            image = await this.resources.loadPage(scope, page, this.network && descriptor !== undefined, current, position, false, reuse, target);
           } catch (error) {
             if (!current() || !this.network || descriptor !== undefined || !chapter.cached) {
               throw error;
@@ -1034,12 +1077,18 @@ export class MangaSessionController {
             }
             const refreshedDescriptor = this.requests.get(fact.resourceRef);
             const refreshedPage = mangaDescriptor(fact, refreshedDescriptor);
-            image = await this.resources.loadPage(scope, refreshedPage, refreshedDescriptor !== undefined, current, position, false, reuse);
+            image = await this.resources.loadPage(scope, refreshedPage, refreshedDescriptor !== undefined, current, position, false, reuse, target);
           }
         }
         if (!current()) { this.resources.release(image); return; }
+        if (image.width * image.height * 4 > reservedBytes || image.width * image.height * 4 > MANGA_MAX_TILE_BYTES ||
+          // The image host already enforces exact native crop dimensions and only permits WebP scale rounding.
+          (item.decodeWidth !== undefined && Math.abs(image.width - item.decodeWidth) > MANGA_POST_SCALE_ROUNDING_PIXELS)) {
+          this.resources.release(image);
+          throw new Error('MANGA_TILE_WINDOW_BUDGET');
+        }
         attempt.image = image;
-        if (item.tileIndex === 0) this.geometries.set(item.ordinal,
+        if (geometry === undefined && item.tileIndex === 0) this.geometries.set(item.ordinal,
           { width: image.intrinsicWidth ?? image.width, height: image.intrinsicHeight ?? image.height, tileHeight: image.height });
       } catch (error) {
         if (current()) attempt.error = mangaErrorCodeOf(error);
@@ -1055,7 +1104,7 @@ export class MangaSessionController {
     if (tile === undefined || (!force && tile.error === undefined)) return;
     this.active.delete(key);
     if (tile.image !== undefined) this.resources.release(tile.image);
-    await this.load({ ordinal, tileIndex }, false);
+    await this.load({ ordinal, tileIndex, decodeWidth: tile.decodeWidth, decodeHeightLimit: tile.decodeHeightLimit }, false);
   }
 
   private mapProgress(chapter: MangaChapterResult, progress: MangaProgressState, mapping?: MangaProgressMapping): MangaLocation | null {
@@ -1167,9 +1216,9 @@ export class MangaSessionController {
     this.generation++; this.pageGeneration++;
     for (const tile of this.active.values()) if (tile.image !== undefined) this.resources.release(tile.image);
     this.active.clear(); this.retained.clear(); this.facts.clear(); this.requests.clear(); this.geometries.clear();
-    this.wanted.clear(); this.native.clear(); this.resources.endDisplaySession();
+    this.wanted = new Map<string, MangaTileRequest>(); this.native.clear(); this.resources.endDisplaySession();
     this.chapterData = undefined; this.progress = undefined; this.restored = null; this.pendingReplacement = undefined;
-    this.candidateCurrent = undefined; this.confirmedChapter = undefined; this.requiresRecovery = false; this.total = 0; this.ordinal = 0;
+    this.candidateCurrent = undefined; this.adjacentViewport = false; this.confirmedChapter = undefined; this.requiresRecovery = false; this.total = 0; this.ordinal = 0;
     this.descriptorRenewalGeneration = -1; this.descriptorRenewalPromise = undefined;
   }
 }

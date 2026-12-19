@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mangaTileDecodeHeight, MANGA_ACTIVE_TILE_BYTES } from '../../entry/src/main/ets/common/reading/MangaTileGeometry.ts';
 import type { MangaPreparedEntry } from '../../entry/src/main/ets/common/MangaContracts.ts';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
 import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts';
@@ -160,11 +161,12 @@ function makeLaunchPort(overrides: Partial<NativeLaunchDispatchPort>): NativeLau
     canDispatch: () => true,
     shelfReady: () => true,
     shelfBooks: () => [],
+    loadShelfBook: async () => undefined,
     continueReadingBook: () => undefined,
-    openSearch: () => {},
-    openImport: () => {},
-    openShelfBook: () => {},
-    openRemoteContinuation: () => {},
+    openSearch: () => true,
+    openImport: () => true,
+    openShelfBook: () => true,
+    openRemoteContinuation: () => true,
     ...overrides,
   };
 }
@@ -207,156 +209,99 @@ test('MangaSessionController.displayHints exposes active chapter manifest displa
   }
 });
 
-test('resolveMangaVisibleTileWindow guarantees 100% visible viewport coverage for long images within hard upper cap', () => {
-  const resolveWindow = (mangaControlPolicy as Record<string, unknown>).resolveMangaVisibleTileWindow as
-    | ((input: {
-        geometryWidth: number;
-        geometryHeight: number;
-        tileHeight: number;
-        viewportWidth: number;
-        viewportHeight: number;
-        fit: boolean;
-        zoom: number;
-        firstVisibleRegion: number;
-        lastVisibleRegion: number;
-      }) => { totalRegions: number; tileIndexes: number[]; windowBudget: number })
-    | undefined;
-  assert.equal(typeof resolveWindow, 'function', 'resolveMangaVisibleTileWindow must be exported');
-
-  // 360x800vp, 1024x10240 (10 regions @ tileHeight 1024), fit=true -> all 10 regions visible in viewport
-  const tallFit = resolveWindow!({
-    geometryWidth: 1024,
-    geometryHeight: 10240,
-    tileHeight: 1024,
-    viewportWidth: 360,
-    viewportHeight: 800,
-    fit: true,
-    zoom: 1,
-    firstVisibleRegion: 0,
-    lastVisibleRegion: 9,
-  });
-  assert.equal(tallFit.totalRegions, 10);
-  assert.deepEqual(tallFit.tileIndexes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.equal(tallFit.windowBudget, 10);
-
-  // 320x800vp, 2048x4608 (9 regions @ tileHeight 512), fit=false -> all 9 regions visible
-  const tallWidth = resolveWindow!({
-    geometryWidth: 2048,
-    geometryHeight: 4608,
-    tileHeight: 512,
-    viewportWidth: 320,
-    viewportHeight: 800,
-    fit: false,
-    zoom: 1,
-    firstVisibleRegion: 0,
-    lastVisibleRegion: 8,
-  });
-  assert.equal(tallWidth.totalRegions, 9);
-  assert.deepEqual(tallWidth.tileIndexes, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
-  assert.equal(tallWidth.windowBudget, 9);
-
-  // Normal 8-tile image stays on baseline budget 8
-  const eightTiles = resolveWindow!({
-    geometryWidth: 1024,
-    geometryHeight: 8192,
-    tileHeight: 1024,
-    viewportWidth: 360,
-    viewportHeight: 800,
-    fit: true,
-    zoom: 1,
-    firstVisibleRegion: 0,
-    lastVisibleRegion: 7,
-  });
-  assert.equal(eightTiles.windowBudget, 8);
-  assert.equal(eightTiles.tileIndexes.length, 8);
-
-  // Extreme 40-region image respects hard 24-tile upper cap (MANGA_MAX_VIEWPORT_TILE_WINDOW_BUDGET)
-  const extremeTall = resolveWindow!({
-    geometryWidth: 1024,
-    geometryHeight: 40960,
-    tileHeight: 1024,
-    viewportWidth: 360,
-    viewportHeight: 800,
-    fit: true,
-    zoom: 1,
-    firstVisibleRegion: 0,
-    lastVisibleRegion: 39,
-  });
-  assert.equal(extremeTall.windowBudget, 24);
-  assert.equal(extremeTall.tileIndexes.length, 24);
+test('the same visible regions adapt to viewport, fit and zoom without dropping a region', () => {
+  const input = {
+    geometryWidth: 1024, geometryHeight: 40960, tileHeight: 1024,
+    viewportWidth: 360, viewportHeight: 800, fit: true, zoom: 1,
+    firstVisibleRegion: 0, lastVisibleRegion: 39,
+  };
+  const fit = mangaControlPolicy.resolveMangaVisibleTileWindow(input);
+  const width = mangaControlPolicy.resolveMangaVisibleTileWindow({ ...input, fit: false });
+  const zoomed = mangaControlPolicy.resolveMangaVisibleTileWindow({ ...input, fit: false, zoom: 3 });
+  const resized = mangaControlPolicy.resolveMangaVisibleTileWindow({ ...input, viewportHeight: 2000 });
+  for (const result of [fit, width, zoomed, resized]) {
+    assert.equal(result.totalRegions, 40);
+    assert.deepEqual(result.tileIndexes, Array.from({ length: 40 }, (_, index) => index));
+    assert.ok(result.decodeWidth! ** 2 * 4 * result.tileIndexes.length <= MANGA_ACTIVE_TILE_BYTES);
+  }
+  assert.ok(fit.decodeWidth! < resized.decodeWidth!);
+  assert.ok(fit.decodeWidth! < width.decodeWidth!);
+  const five = { ...input, fit: false, lastVisibleRegion: 4 };
+  assert.ok(mangaControlPolicy.resolveMangaVisibleTileWindow({ ...five, zoom: 3 }).decodeWidth! >
+    mangaControlPolicy.resolveMangaVisibleTileWindow(five).decodeWidth!);
 });
 
-test('MangaSessionController.setTileWindow accepts viewport budget matching tall page regions while preserving default 8 and hard 24 cap', async () => {
+test('the active controller loads above 24 strips below its byte limit and rejects an oversized native-resolution window', async () => {
+  const loads: Array<{ tile: number; decodeWidth: number }> = [];
   const controller = new MangaSessionController({
     request: async () => assert.fail('prepared fixture does not issue Core RPC'),
     imageResources: createReadingImageResourcesFixture({
-      loadReadingImage: async (_s, _b, _c, _v, _i, _u, _n, _cur, _ref, position) => ({
-        pixelMap: undefined,
-        fileUri: `file:///tall-tile-${Math.round((position ?? 0) * 10)}.png`,
-        width: 1024,
-        height: 1024,
-        intrinsicWidth: 1024,
-        intrinsicHeight: 10240,
-        revision: '1',
-      }),
+      loadReadingImage: async (_s, _b, _c, _v, _i, _u, _n, _cur, _ref, position,
+        _version, _preview, _decode, _display, decodeTarget) => {
+        const tile = Math.round((position ?? 0) * 40), width = decodeTarget?.width ?? 1024;
+        loads.push({ tile, decodeWidth: width });
+        return { pixelMap: undefined, fileUri: `file:///tile-${tile}-${width}.png`, width, height: width,
+          intrinsicWidth: 1024, intrinsicHeight: 40960, revision: '1' };
+      },
     }),
   });
   try {
     await controller.openPrepared(makeMangaPreparedEntry());
-    const tenItems = Array.from({ length: 10 }, (_v, tileIndex) => ({ ordinal: 0, tileIndex }));
-    // Default unbudgeted call must still enforce the 8-tile budget
-    await assert.rejects(() => controller.setTileWindow(tenItems), /MANGA_TILE_WINDOW_BUDGET/);
-
-    // Adaptive viewport budget matching 10 regions succeeds and loads all 10 tiles
-    await (controller as unknown as {
-      setTileWindow: (items: Array<{ ordinal: number; tileIndex: number }>, maxBudget?: number) => Promise<void>;
-    }).setTileWindow(tenItems, 10);
-    for (let idx = 0; idx < 10; idx += 1) {
-      assert.ok(controller.tile(0, idx)?.image?.fileUri, `tile ${idx} must have loaded fileUri`);
-    }
-
-    // Hard 24-tile cap still rejects > 24 items even if a larger maxBudget is passed
-    const twentyFiveItems = Array.from({ length: 25 }, (_v, tileIndex) => ({ ordinal: 0, tileIndex }));
-    await assert.rejects(
-      () => (controller as unknown as {
-        setTileWindow: (items: Array<{ ordinal: number; tileIndex: number }>, maxBudget?: number) => Promise<void>;
-      }).setTileWindow(twentyFiveItems, 30),
-      /MANGA_TILE_WINDOW_BUDGET/,
-    );
+    const input = {
+      geometryWidth: 1024, geometryHeight: 40960, tileHeight: 1024, viewportWidth: 360,
+      viewportHeight: 800, fit: true, zoom: 1, firstVisibleRegion: 0, lastVisibleRegion: 39,
+    };
+    const window = mangaControlPolicy.resolveMangaVisibleTileWindow(input);
+    const oversized = window.tileIndexes.map(tileIndex => ({ ordinal: 0, tileIndex }));
+    await assert.rejects(() => controller.setTileWindow(oversized), /MANGA_TILE_WINDOW_BUDGET/);
+    assert.equal(loads.length, 1);
+    const requests = oversized.map(item => ({ ...item, decodeWidth: window.decodeWidth }));
+    controller.setNativeViewportTiles(requests);
+    await controller.setTileWindow(requests);
+    const loaded = requests.map(({ tileIndex }) => controller.tile(0, tileIndex)?.image);
+    assert.ok(loaded.every(tile => tile?.width === window.decodeWidth));
+    assert.equal(loads.length, 41);
+    assert.ok(loaded.reduce((sum, tile) => sum + tile!.width * tile!.height * 4, 0) <= MANGA_ACTIVE_TILE_BYTES);
+    assert.equal(controller.pageGeometry(0)?.tileHeight, 1024, 'a low resolution result must not change the source crop grid');
+    await assert.rejects(() => controller.setTileWindow([{ ordinal: 0, tileIndex: 40 }]), /MANGA_TILE_WINDOW_BUDGET/);
+    assert.equal(mangaTileDecodeHeight(1024, 512, 32), 16);
   } finally {
     await controller.close();
   }
-
-  // Also ensure a short 1-region page does NOT permit inflating budget above 8
-  const smallController = new MangaSessionController({
-    request: async () => assert.fail('prepared fixture does not issue Core RPC'),
-    imageResources: createReadingImageResourcesFixture({
-      loadReadingImage: async () => ({
-        pixelMap: undefined,
-        fileUri: 'file:///small.png',
-        width: 800,
-        height: 1200,
-        intrinsicWidth: 800,
-        intrinsicHeight: 1200,
-        revision: '1',
-      }),
-    }),
-  });
-  try {
-    await smallController.openPrepared(makeMangaPreparedEntry());
-    const nineItems = Array.from({ length: 9 }, (_v, tileIndex) => ({ ordinal: 0, tileIndex }));
-    await assert.rejects(
-      () => (smallController as unknown as {
-        setTileWindow: (items: Array<{ ordinal: number; tileIndex: number }>, maxBudget?: number) => Promise<void>;
-      }).setTileWindow(nineItems, 12),
-      /MANGA_TILE_WINDOW_BUDGET/,
-    );
-  } finally {
-    await smallController.close();
-  }
 });
 
-test('N05: ReaderNativeLaunchBridge forwards continuation.chapterIndex on shelf match and notifies when local book is missing', () => {
+test('N05 includes the latest committed text or manga chapter in the outgoing continuation', (t) => {
+  const bridge = new ReaderNativeLaunchBridge();
+  t.after(() => { bridge.dispose(); ReaderContinuationState.clear(); });
+  const entry = new ReadingEntryPresentation((book: { sourceId: string; bookId: string; title: string; author: string },
+    chapterIndex: number) => bridge.syncActiveReading('reading', book, chapterIndex));
+  const book = { sourceId: 'local', sourceName: '本地', bookId: 'b1', title: '接续测试', author: '作者' };
+  const owner = { downloads: { setDownloadReadingProtection() {} } } as never;
+  entry.book = book;
+  entry.startReading(owner);
+  bridge.syncActiveReading('reading', book, -1);
+  const outgoingChapter = (): number | undefined => {
+    const want: Record<string, Object> = {};
+    assert.equal(ReaderContinuationState.writeToWantParam(want), true);
+    assert.equal(ReaderContinuationState.stageFromWant(want), true);
+    return ReaderContinuationState.consumeIncoming()?.chapterIndex;
+  };
+  entry.presentPreparedPage(1, false, () => ({ runtime: () => undefined, current: () => true, afterOpening: () => {} }));
+  assert.equal(outgoingChapter(), 1, 'the first admitted page can precede directory projection');
+  entry.toc = [2, 8].map(index => ({ index, title: `第${index}章` })) as never;
+  entry.commitDirectoryChapter(owner, 2, '第2章', () => {});
+  assert.equal(outgoingChapter(), 2);
+  entry.commitDirectoryChapter(owner, 7, '不存在', () => {});
+  assert.equal(outgoingChapter(), 2);
+  entry.contentKind = 'manga';
+  entry.commitMangaAdjacentChapter(owner, 8, '第8章', () => {});
+  assert.equal(outgoingChapter(), 8);
+  entry.endReading(owner);
+  bridge.syncActiveReading('bookshelf', undefined, -1);
+  assert.equal(ReaderContinuationState.writeToWantParam({}), false);
+});
+
+test('N05: ReaderNativeLaunchBridge forwards continuation.chapterIndex on shelf match and notifies when local book is missing', async () => {
   ReaderContinuationState.clear();
   try {
     const matchedBook: ShelfBook = {
@@ -382,9 +327,10 @@ test('N05: ReaderNativeLaunchBridge forwards continuation.chapterIndex on shelf 
     }), true);
     bridge.dispatchPending(makeLaunchPort({
       shelfBooks: () => [matchedBook],
-      openShelfBook: ((book: ShelfBook, chapterIndex?: number): void => {
+      openShelfBook: (book: ShelfBook, chapterIndex?: number): boolean => {
         shelfOpened.push({ book, chapterIndex });
-      }) as NativeLaunchDispatchPort['openShelfBook'],
+        return true;
+      },
     }));
     assert.equal(shelfOpened.length, 1);
     assert.equal(shelfOpened[0].book.bookId, 'b1');
@@ -407,6 +353,7 @@ test('N05: ReaderNativeLaunchBridge forwards continuation.chapterIndex on shelf 
         unavailableCalls.push({ payload, reason });
       },
     } as NativeLaunchDispatchPort);
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(unavailableCalls.length, 1);
     assert.equal(unavailableCalls[0].reason, 'localBookMissing');
     assert.equal(unavailableCalls[0].payload.bookId, 'local:missing');
@@ -425,10 +372,12 @@ test('N05: ReaderNativeLaunchBridge forwards continuation.chapterIndex on shelf 
     }), true);
     bridge.dispatchPending(makeLaunchPort({
       shelfBooks: () => [],
-      openRemoteContinuation: (payload: ReaderContinuationPayload): void => {
+      openRemoteContinuation: (payload: ReaderContinuationPayload): boolean => {
         remoteOpened.push(payload);
+        return true;
       },
     }));
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(remoteOpened.length, 1);
     assert.equal(remoteOpened[0].chapterIndex, 7);
   } finally {
@@ -511,5 +460,25 @@ test('N05: ReaderReadingEntryActions.resumeShelf forwards continuation chapterIn
   };
   (actions as unknown as { resumeShelf: (b: ShelfBook, chapterIndex?: number) => void }).resumeShelf(onlineBook, 9);
 
+  entry.finishReading(owner);
+  navigation.show('bookshelf');
+  const bridge = new ReaderNativeLaunchBridge();
+  ReaderContinuationState.clear();
+  let projected: ShelfBook = { ...localBook, contentKind: 'audio' };
+  const port = makeLaunchPort({
+    shelfBooks: () => [projected],
+    openShelfBook: (book, chapterIndex) => actions.resumeShelf(book, chapterIndex),
+  });
+  assert.equal(ReaderContinuationState.stageFromWant({ readerContinuationPayload: JSON.stringify({
+    version: 1, sourceId: localBook.sourceId, bookId: localBook.bookId, bookTitle: localBook.title, chapterIndex: 23,
+  }) }), true);
+  bridge.dispatchPending(port);
+  assert.equal(navigation.snapshot().route, 'bookshelf');
+  assert.equal(ReaderContinuationState.peekIncoming()?.chapterIndex, 23);
   assert.deepEqual(recordedChapters, [12, 9]);
+
+  projected = localBook;
+  bridge.dispatchPending(port);
+  assert.equal(ReaderContinuationState.peekIncoming(), undefined);
+  assert.deepEqual(recordedChapters, [12, 9, 23]);
 });

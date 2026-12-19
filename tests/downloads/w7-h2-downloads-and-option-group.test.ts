@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
+  COMPACT_OPTION_CHIP_GAP,
+  COMPACT_OPTION_CHIP_PADDING,
+  COMPACT_OPTION_CHIP_ROW_GAP,
   OPTION_CHIP_STACKED_BASE_HEIGHT,
   OPTION_ITEM_MAX_WIDTH_1X,
   OPTION_ITEM_MIN_WIDTH_1X,
@@ -67,14 +70,17 @@ test('W7-H2 #13: ReaderOptionGroup compact chips stay content-sized while stacke
   assert.equal(group.includes('stackedTrackWidth'), false);
   assert.match(group, /\.width\(this\.controlWidth > 0 \? this\.controlWidth : '100%'\)/);
   assert.match(group, /Flex\(\{ wrap: FlexWrap\.Wrap, alignItems: ItemAlign\.Center,/);
-  assert.match(group, /space: \{ main: LengthMetrics\.vp\(8\), cross: LengthMetrics\.vp\(6\) \}/);
+  assert.deepEqual([COMPACT_OPTION_CHIP_GAP, COMPACT_OPTION_CHIP_ROW_GAP], [8, 6]);
+  assert.match(group, /space: \{ main: LengthMetrics\.vp\(COMPACT_OPTION_CHIP_GAP\), cross: LengthMetrics\.vp\(COMPACT_OPTION_CHIP_ROW_GAP\) \}/);
 
   const compactStart = group.indexOf('private compactChipButton(');
   const chipsRowStart = group.indexOf('private chipsRow()');
   assert.ok(compactStart > 0 && chipsRowStart > compactStart);
   const compact = group.slice(compactStart, chipsRowStart);
   assert.equal(compact.includes('.layoutWeight('), false);
-  assert.match(compact, /\.padding\(\{ left: 10, right: 10, top: 4, bottom: 4 \}\)/);
+  assert.doesNotMatch(compact, /\.width\(/, 'The EPUB and 999 labels must use native intrinsic width');
+  assert.equal(COMPACT_OPTION_CHIP_PADDING, 10);
+  assert.match(compact, /\.padding\(\{ left: COMPACT_OPTION_CHIP_PADDING, right: COMPACT_OPTION_CHIP_PADDING, top: 4, bottom: 4 \}\)/);
   assert.match(compact, /\.constraintSize\(\{ minWidth: 44, minHeight: this\.chipHeight\(false\) \}\)/);
   assert.match(compact, /\.responseRegion\(readerUnionTouchRegion\('100%', this\.chipHeight\(false\)\)\)/);
 
@@ -103,38 +109,37 @@ test('W7-H2 #12: native list spacing separates download cards without duplicate 
   assert.match(row, /\.border\(\{ width: TOK_BORDER_W,[\s\S]*?\)\s*\n\s*\.borderRadius\(14\)/);
 });
 
-test('W7-H2 #11: editing chrome uses a text select-all action and a direct pause/download/delete dock', () => {
+test('W7-H2 #11: editing chrome uses icon actions and a direct pause/resume/download/delete dock', () => {
   const scene = readEts('entry/src/main/ets/features/downloads/ui/SharedDownloadScene.ets');
   assert.match(scene, /private sheetWidth\(\): number \{[\s\S]*?resolveSheetSpec\('download-sheet'\)\.maxWidth/);
   assert.equal(scene.includes('readerDynamicSurfaceWidth(460'), false);
 
   assert.match(scene, /private listSelecting\(\): boolean \{[\s\S]*?this\.selecting/);
   assert.match(scene, /private pageTitle\(\): string \{[\s\S]*?已选择 \$\{this\.visibleSelectedBookCount\(\)\} 项/);
-  assert.match(scene, /leadingActionLabel: this\.listSelecting\(\) \? '取消' : ''/);
   assert.match(scene, /backFocusId: this\.listSelecting\(\) \? 'reader-download:manage-cancel' : 'reader-download:page-back'/);
-  assert.match(scene, /private selectAllTextButton\(\) \{[\s\S]*?backgroundColor\(Color\.Transparent\)/);
-  assert.match(scene, /private selectAllTextButton\(\) \{[\s\S]*?id\('reader-download:select-all'\)[\s\S]*?minWidth: 44, minHeight: 44/);
+  assert.match(scene, /backSymbol: this\.listSelecting\(\) \? 'close' : 'back'/);
+  assert.match(scene, /backLabel: this\.listSelecting\(\) \? '关闭' : '返回'/);
+  assert.match(scene, /showBack: this\.listSelecting\(\) \|\| !this\.embeddedWide/);
+  assert.match(scene, /onBack:\s*\(\): void => \{ if \(this\.current\(\) && !this\.consumeBack\(\)\) this\.onBack\(\); \}/);
+  assert.match(scene, /if \(this\.selecting\) \{ this\.resetSelectionState\(\); return true; \}/);
+  assert.match(scene, /id:\s*'reader-download:select-all',[\s\S]*?symbol:\s*readerUiSymbol\(this\.\w+\(\) \? 'minus' : 'check'\),\s*enabled:[^\n]+\n\s*onAction:\s*\(\): void => \{ if \(this\.current\(\) && this\.selecting\) this\.\w+\(\); \}/);
+  assert.match(scene, /ReaderSecondaryActionGroup\(\{ actions: this\.\w+\(\), widthLimit: 44/);
+  const secondary = readEts('entry/src/main/ets/ui/chrome/ReaderSecondaryChrome.ets');
+  const iconOptions = secondary.match(/ReaderFloatingGlassButton\(\{([^{}]*\bidentity: this\.action\.id,[^{}]*)\}\)/)?.[1];
+  assert.ok(iconOptions, 'the title action must use the shared icon button');
+  assert.match(iconOptions, /\binNativeTitleBar: this\.nativeTitle\s*,/,
+    'the select-all icon must inherit the host material');
+  const floating = readEts('entry/src/main/ets/ui/controls/ReaderFloatingGlassButton.ets');
+  assert.match(floating, /\.responseRegion\(\{[^{}]*\bwidth: READER_CIRCULAR_ACTION_TARGET_VP, height: READER_CIRCULAR_ACTION_TARGET_VP \}\)/);
+  assert.match(readEts('entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts'),
+    /export const READER_CIRCULAR_ACTION_TARGET_VP = 44;/);
+  const pageBack = readEts('entry/src/main/ets/ui/chrome/PageBackBar.ets');
+  assert.match(pageBack, /symbol: readerUiSymbol\(this\.backSymbol\),[\s\S]*?this\.backLabel[\s\S]*?\.onClick\(\(\): void => this\.triggerBack\(\)\)/);
+  assert.match(pageBack, /readerSecondaryBackAction\(this\.backLabel,[\s\S]*?\(\): void => this\.triggerBack\(\),\s*\{ symbol: this\.backSymbol, enabled: this\.backEnabled \}\)/);
 
-  const headerTrailingStart = scene.indexOf('private headerTrailing()');
-  const startSelectionStart = scene.indexOf('private startSelection(): void');
-  assert.ok(headerTrailingStart > 0 && startSelectionStart > headerTrailingStart);
-  const headerTrailing = scene.slice(headerTrailingStart, startSelectionStart);
-  assert.match(headerTrailing, /this\.selectAllTextButton\(\)/);
-  assert.equal(headerTrailing.includes('取消'), false);
-
-  const actionsStart = scene.indexOf('private headerActions(): ReaderSecondaryAction[]');
-  const dockResumeStart = scene.indexOf('private dockResumeLabel(): string');
-  assert.ok(actionsStart > 0 && dockResumeStart > actionsStart);
-  const headerActions = scene.slice(actionsStart, dockResumeStart);
-  assert.match(headerActions, /borderless: true/);
-  assert.match(headerActions, /id: 'reader-download:select-all'/);
-  assert.equal(headerActions.includes('check'), false);
-  assert.equal(headerActions.includes('manage-cancel'), false);
-
-  assert.match(scene, /private dockResumeLabel\(\): string \{[\s\S]*?resolveSharedDownloadSelectionDockPrimaryAction\(this\.actionCapabilities\(\)\)\.label/);
-  assert.match(scene, /private dockResumeEnabled\(\): boolean \{[\s\S]*?resolveSharedDownloadSelectionDockPrimaryAction\(this\.actionCapabilities\(\)\)\.enabled/);
+  assert.match(scene, /return resolveSharedDownloadSelectionDockPrimaryActions\(\s*resolveSharedDownloadSelectionDockCapabilities\(this\.visibleSelectedBooks\(\), this\.paint\.jobs\)\)/);
   assert.match(scene, /private dockDeleteEnabled\(\): boolean \{[\s\S]*?this\.visibleSelectedBookCount\(\) > 0 && this\.actionCapabilities\(\)\.canDelete/);
-  assert.match(scene, /private performDockResume\(\): void \{[\s\S]*?resolveSharedDownloadSelectionDockPrimaryAction\(this\.actionCapabilities\(\)\)[\s\S]*?this\.performActions\(primary\.actions\)/);
+  assert.match(scene, /await this\.dispatchAction\(action, true\)/);
 
   const deleteStart = scene.indexOf('private requestSelectedBooksDelete(): void');
   const dockContentStart = scene.indexOf('private selectionDockContent()');
@@ -152,8 +157,8 @@ test('W7-H2 #11: editing chrome uses a text select-all action and a direct pause
   const dockContent = scene.slice(dockContentStart, scene.indexOf('private pageFooter()'));
   assert.match(dockContent, /label: '暂停'/);
   assert.match(dockContent, /focusId: 'reader-download:dock-pause'[\s\S]*?actionEnabled: this\.actionCapabilities\(\)\.canPause/);
-  assert.match(dockContent, /label: this\.dockResumeLabel\(\)/);
-  assert.match(dockContent, /focusId: 'reader-download:dock-resume'[\s\S]*?actionEnabled: this\.dockResumeEnabled\(\)/);
+  assert.match(dockContent, /label: row\.label/);
+  assert.match(dockContent, /focusId: `reader-download:dock-\$\{row\.action\}`[\s\S]*?actionEnabled: this\.\w+\(row\.action\)/);
   assert.match(dockContent, /label: '删除'/);
   assert.match(dockContent, /focusId: 'reader-download:dock-delete'[\s\S]*?variant: 'danger'[\s\S]*?actionEnabled: this\.dockDeleteEnabled\(\)/);
   assert.match(dockContent, /\.width\('100%'\)\s*\n\s*\.constraintSize\(\{ maxWidth: 420 \}\)\s*\n\s*\.padding\(\{ left: 16, right: 16 \}\)/);

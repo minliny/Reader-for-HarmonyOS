@@ -139,11 +139,11 @@ function padDigits(value: number, width: number = 2): string {
   return value.toString().padStart(width, '0');
 }
 
-function formatBackupFileName(createdAt: number, suffixMs?: number): string {
+function formatBackupFileName(createdAt: number, includeMilliseconds: boolean): string {
   const d = new Date(createdAt);
   const base = `reader-backup-${d.getUTCFullYear()}-${padDigits(d.getUTCMonth() + 1)}-${padDigits(d.getUTCDate())}_` +
     `${padDigits(d.getUTCHours())}-${padDigits(d.getUTCMinutes())}-${padDigits(d.getUTCSeconds())}`;
-  return suffixMs === undefined ? `${base}Z.zip` : `${base}_${padDigits(suffixMs, 3)}Z.zip`;
+  return includeMilliseconds ? `${base}_${padDigits(d.getUTCMilliseconds(), 3)}Z.zip` : `${base}Z.zip`;
 }
 
 function parseLastModified(value: unknown): number {
@@ -236,16 +236,15 @@ export class WebDavLibraryBackup {
     await this.assertCurrent();
     const payload = await this.readBoundedFile(zipPath, zipBytes, zipSha256);
     await this.ensureDirectory(BACKUPS_DIR);
-    const baseMs = new Date(metadata.createdAt).getMilliseconds();
     for (let offset = -1; offset < 10; offset += 1) {
-      const name = formatBackupFileName(metadata.createdAt, offset < 0 ? undefined : (baseMs + offset) % 1000);
+      const name = formatBackupFileName(metadata.createdAt + Math.max(0, offset), offset >= 0);
       const path = `${BACKUPS_DIR}/${name}`;
-      const existing = await this.getBinary(path, WEBDAV_META_ARCHIVE_MAX_BYTES);
-      if (existing === undefined) {
+      try {
         await this.publishBinaryImmutable(path, payload, zipSha256, WEBDAV_META_ARCHIVE_MAX_BYTES);
         return name;
+      } catch (error) {
+        if (!(error instanceof WebDavLibraryBackupError) || error.reason !== 'conflict') throw error;
       }
-      if (sameBytes(existing.bytes, payload) && await recoveryDigest(existing.bytes) === zipSha256) return name;
     }
     throw new WebDavLibraryBackupError('conflict');
   }
@@ -630,7 +629,7 @@ export class WebDavLibraryBackup {
     maxReadbackBytes: number): Promise<void> {
     const existing = await this.getBinary(relativePath, maxReadbackBytes);
     if (existing !== undefined) {
-      if (existing.bytes.length === payload.length && await recoveryDigest(existing.bytes) === expectedSha256) {
+      if (sameBytes(existing.bytes, payload) && await recoveryDigest(existing.bytes) === expectedSha256) {
         return;
       }
       throw new WebDavLibraryBackupError('conflict');
@@ -648,16 +647,17 @@ export class WebDavLibraryBackup {
       if (!(error instanceof WebDavLibraryBackupError) || error.reason !== 'failed') throw error;
     }
     if (status === 405 || status === 501) throw new WebDavLibraryBackupError('readOnly');
+    const readbackFailure = status === 409 || status === 412 ? 'conflict' : 'unconfirmed';
     let readback: RemoteObject | undefined;
     try {
       readback = await this.getBinary(relativePath, maxReadbackBytes);
     } catch (error) {
       if (error instanceof WebDavLibraryBackupError && error.reason === 'failed') {
-        throw new WebDavLibraryBackupError('unconfirmed');
+        throw new WebDavLibraryBackupError(readbackFailure);
       }
       throw error;
     }
-    if (readback === undefined) throw new WebDavLibraryBackupError('unconfirmed');
+    if (readback === undefined) throw new WebDavLibraryBackupError(readbackFailure);
     if (readback.bytes.length !== payload.length || !sameBytes(readback.bytes, payload) ||
       await recoveryDigest(readback.bytes) !== expectedSha256) {
       throw new WebDavLibraryBackupError('conflict');

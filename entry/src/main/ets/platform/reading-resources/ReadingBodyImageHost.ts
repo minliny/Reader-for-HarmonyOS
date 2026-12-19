@@ -1,3 +1,4 @@
+import { mangaTileDecodeHeight, MANGA_MAX_TILE_BYTES, MANGA_POST_SCALE_ROUNDING_PIXELS, type MangaTileDecodeTarget } from '../../common/reading/MangaTileGeometry';
 import { image } from '@kit.ImageKit';
 import fs from '@ohos.file.fs';
 import util from '@ohos.util';
@@ -35,7 +36,6 @@ const MAX_READING_IMAGE_DIMENSION = 4096;
 const MAX_NOVEL_IMAGE_SOURCE_DIMENSION = 16 * 1024;
 const MAX_NOVEL_IMAGE_WORKING_BYTES = 64 * 1024 * 1024;
 const MAX_MANGA_DECODE_WORKING_BYTES = 32 * 1024 * 1024;
-const MAX_MANGA_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_READING_DISPLAY_FILE_BYTES = 32 * 1024 * 1024;
 type MangaDisplayPriority = 'foreground' | 'chapter' | 'background' | 'download';
 interface MangaDisplayRecord {
@@ -274,7 +274,7 @@ export class ReadingBodyImageHost {
   }
 
   async loadMangaBytes(bytes: Uint8Array, owner: MangaStorageChapter, admitted?: () => boolean, position: number = 0,
-    preview: boolean = false, priority: MangaDisplayPriority = 'foreground', digest?: string): Promise<ReadingBodyImagePayload> {
+    preview: boolean = false, priority: MangaDisplayPriority = 'foreground', digest?: string, decodeTarget?: MangaTileDecodeTarget): Promise<ReadingBodyImagePayload> {
     const generation = this.generation, directory = this.mangaDirectory, storage = this.mangaStorage;
     const current = (): boolean => generation === this.generation && directory === this.mangaDirectory &&
       storage === this.mangaStorage && admitted?.() !== false;
@@ -284,7 +284,7 @@ export class ReadingBodyImageHost {
     const hash = digest ?? await sha256Bytes(bytes);
     const regionY = preview ? 0 : await this.resolveMangaRegionY(bytes, hash, position, current);
     const key = await sha256Text(JSON.stringify(['manga-display-v1', owner.sourceId, owner.bookId, owner.chapterId,
-      owner.contentVersion, hash, regionY, preview]));
+      owner.contentVersion, hash, regionY, preview, ...(decodeTarget === undefined ? [] : [decodeTarget.width ?? 0, decodeTarget.heightLimit ?? 0])]));
     const readCached = async (): Promise<ReadingBodyImagePayload | undefined> => {
       let record: MangaDisplayRecord | undefined;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -318,11 +318,11 @@ export class ReadingBodyImageHost {
     };
     const cached = await readCached();
     if (cached !== undefined) return cached;
-    const reservation = await storage?.reserveExternalWrite(owner, Math.max(bytes.length, MAX_MANGA_OUTPUT_BYTES) + 65536,
+    const reservation = await storage?.reserveExternalWrite(owner, Math.max(bytes.length, MANGA_MAX_TILE_BYTES) + 65536,
       priority === 'foreground' ? 'foreground' : 'background', 'derived');
     let payload: ReadingBodyImagePayload | undefined;
     try {
-      payload = await this.decodeBytes(bytes, current, position, preview, key, hash, owner, priority !== 'foreground');
+      payload = await this.decodeBytes(bytes, current, position, preview, key, hash, owner, priority !== 'foreground', decodeTarget);
       storage?.recordMangaDisplayPublication();
       assertOperationCurrent(current);
       return payload;
@@ -446,7 +446,7 @@ export class ReadingBodyImageHost {
     else await work();
   }
   private async decodeBytes(bytes: Uint8Array, admitted?: () => boolean, position?: number, preview: boolean = false,
-    mangaKey?: string, digest?: string, owner?: MangaStorageChapter, background: boolean = false): Promise<ReadingBodyImagePayload> {
+    mangaKey?: string, digest?: string, owner?: MangaStorageChapter, background: boolean = false, decodeTarget?: MangaTileDecodeTarget): Promise<ReadingBodyImagePayload> {
     const generation = this.generation;
     const current = (): boolean => generation === this.generation && admitted?.() !== false;
     this.admitBytes(bytes, current);
@@ -469,7 +469,7 @@ export class ReadingBodyImageHost {
         await this.writeDisplay(path, mangaKey ?? hash, bytes, pixel, changed, current,
           persistManga ? { key: mangaKey, owner, payload, hash } : undefined, background);
         return payload;
-      }, position, hash, preview);
+      }, position, hash, preview, decodeTarget);
     return position === undefined ? this.novelLanes[++this.serial % 2].enqueue(work) : work();
   }
   private withDisplayFile<T>(path: string, work: () => Promise<T>): Promise<T> {
@@ -596,7 +596,7 @@ export class ReadingBodyImageHost {
 
   private async withDecodedPixelMap<T>(bytes: Uint8Array, current: (() => boolean) | undefined, consume: (
     map: image.PixelMap, width: number, height: number, changed: boolean, intrinsicWidth: number, intrinsicHeight: number,
-    regionY?: number) => Promise<T>, position?: number, hash?: string, preview: boolean = false): Promise<T> {
+    regionY?: number) => Promise<T>, position?: number, hash?: string, preview: boolean = false, decodeTarget?: MangaTileDecodeTarget): Promise<T> {
     if (preview && position === undefined) throw new Error('MANGA_REGION_OUT_OF_RANGE');
     assertOperationCurrent(current);
     const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer;
@@ -616,6 +616,7 @@ export class ReadingBodyImageHost {
       const naturalWidth = flippedAxes ? height : width, naturalHeight = flippedAxes ? width : height;
       const options: image.DecodingOptions = { editable: orientation !== 1 };
       let wanted: image.Size | undefined, regionY: number | undefined;
+      let postScale: image.Size | undefined;
       if (position === undefined) {
         const target = this.boundedDecodeSize(width, height);
         if (width > MAX_NOVEL_IMAGE_SOURCE_DIMENSION || height > MAX_NOVEL_IMAGE_SOURCE_DIMENSION ||
@@ -643,6 +644,20 @@ export class ReadingBodyImageHost {
           const reverse = orientation === 3 || orientation === 4 || orientation >= 7;
           const edge = reverse ? naturalHeight - regionY - extent : regionY;
           options.desiredRegion = { x: flippedAxes ? edge : 0, y: flippedAxes ? 0 : edge, size: wanted };
+          if (decodeTarget !== undefined) {
+            const decodeWidth = decodeTarget.width ?? naturalWidth, heightLimit = decodeTarget.heightLimit;
+            if (!Number.isSafeInteger(decodeWidth) || decodeWidth < 1 || decodeWidth > naturalWidth ||
+              (heightLimit !== undefined && (!Number.isSafeInteger(heightLimit) || heightLimit < 1)))
+              throw new Error('MANGA_REGION_OUT_OF_RANGE');
+            const decodeHeight = mangaTileDecodeHeight(naturalWidth, extent, decodeWidth, heightLimit);
+            const target: image.Size = flippedAxes
+              ? { width: decodeHeight, height: decodeWidth } : { width: decodeWidth, height: decodeHeight };
+            if (cropped) wanted = target;
+            else {
+              postScale = target;
+              options.editable = true;
+            }
+          }
           if (cropped) options.desiredSize = wanted;
         }
         if (cropped) options.cropAndScaleStrategy = image.CropAndScaleStrategy.CROP_FIRST;
@@ -659,6 +674,12 @@ export class ReadingBodyImageHost {
       if (manga) this.assertMangaPixelBudget(map, raw);
       if (wanted !== undefined && (raw.size.width !== wanted.width || raw.size.height !== wanted.height))
         throw new Error('MANGA_REGION_DECODE_MISMATCH');
+      let roundedByWebpScale = false;
+      if (postScale !== undefined && (postScale.width !== raw.size.width || postScale.height !== raw.size.height)) {
+        await map.scale(postScale.width / raw.size.width, postScale.height / raw.size.height);
+        assertOperationCurrent(current);
+        roundedByWebpScale = info.mimeType === 'image/webp';
+      }
       if (orientation === 2 || orientation === 4) await map.flip(orientation === 2, orientation === 4);
       else if (orientation === 3) await map.rotate(180);
       else if (flippedAxes) {
@@ -667,13 +688,17 @@ export class ReadingBodyImageHost {
         if (orientation === 5 || orientation === 7) await map.flip(orientation === 5, orientation === 7);
       }
       assertOperationCurrent(current);
-      const actual = orientation === 1 ? raw : await map.getImageInfo();
+      const actual = orientation === 1 && postScale === undefined ? raw : await map.getImageInfo();
       const outputWidth = actual.size.width, outputHeight = actual.size.height;
       if (manga && actual !== raw) this.assertMangaPixelBudget(map, actual);
       if (![outputWidth, outputHeight].every(value => Number.isSafeInteger(value) && value > 0 && value <= MAX_READING_IMAGE_DIMENSION) ||
         outputWidth * outputHeight > MAX_READING_IMAGE_PIXELS) throw new Error('READING_IMAGE_PIXEL_BUDGET');
-      if (wanted !== undefined && (outputWidth !== (flippedAxes ? wanted.height : wanted.width) ||
-        outputHeight !== (flippedAxes ? wanted.width : wanted.height))) throw new Error('MANGA_REGION_TRANSFORM_MISMATCH');
+      const output = postScale ?? wanted;
+      const rounding = roundedByWebpScale ? MANGA_POST_SCALE_ROUNDING_PIXELS : 0;
+      if (output !== undefined && (Math.abs(outputWidth - (flippedAxes ? output.height : output.width)) > rounding ||
+        Math.abs(outputHeight - (flippedAxes ? output.width : output.height)) > rounding)) {
+        throw new Error('MANGA_REGION_TRANSFORM_MISMATCH');
+      }
       const changed = orientation !== 1 || outputWidth !== width || outputHeight !== height;
       return await consume(map, outputWidth, outputHeight, changed, naturalWidth, naturalHeight, regionY);
     } finally {
@@ -727,7 +752,7 @@ export class ReadingBodyImageHost {
     if (info.pixelFormat !== image.PixelMapFormat.RGBA_8888 ||
       !Number.isSafeInteger(rowBytes) || rowBytes < minimumRow ||
       !Number.isSafeInteger(bytes) || bytes < minimumRow * info.size.height ||
-      !Number.isSafeInteger(rowBytes * info.size.height) || rowBytes * info.size.height > MAX_MANGA_OUTPUT_BYTES || bytes > MAX_MANGA_OUTPUT_BYTES) {
+      !Number.isSafeInteger(rowBytes * info.size.height) || rowBytes * info.size.height > MANGA_MAX_TILE_BYTES || bytes > MANGA_MAX_TILE_BYTES) {
       throw new Error('MANGA_REGION_MEMORY_BUDGET');
     }
   }

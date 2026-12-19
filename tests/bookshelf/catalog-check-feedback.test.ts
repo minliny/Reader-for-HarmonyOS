@@ -22,6 +22,7 @@ const hooks = registerStrictHarmonyHooks({
   suffixes: {
     '/ReaderHeaderMetrics': 'export const APP_FLOATING_HEADER_BAR_HEIGHT = 56; export const APP_FLOATING_HEADER_TOP_GAP = 8;',
     '/ReaderNavigation': 'export interface BookshelfDetailReturnFocus {}',
+    '/ReaderKnockShareHost': 'export class ReaderKnockShareHost { static setPayload() {} }',
     '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return owner?.__current === true; } }',
     '/SourceGateway': 'export class SourceGateway {}',
     '/BookshelfViewModePreferences': 'export class BookshelfViewModePreferences { static instance = {}; }',
@@ -53,6 +54,10 @@ const { BookshelfReadPresentation } =
   await import('../../entry/src/main/ets/features/bookshelf/presentation/BookshelfPresentations.ets');
 const { buildShelfReadPorts } =
   await import('../../entry/src/main/ets/app/composition/AppRouteLibraryPortBuilders.ets');
+const { ReaderAppShortcutHost } =
+  await import('../../entry/src/main/ets/app/composition/ReaderAppShortcutHost.ts');
+const { ReaderNativeLaunchBridge } =
+  await import('../../entry/src/main/ets/app/composition/ReaderNativeLaunchBridge.ts');
 const {
   READER_TRANSIENT_TOAST_STORAGE_KEY,
   ReaderTransientFeedback,
@@ -62,6 +67,49 @@ const { readerForegroundWork } =
 const { flushRegisteredLibraryCaches, clearLibraryActivationCacheResets } =
   await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
+
+test('N04 delivers a staged desktop continue-reading shortcut after the first shelf projection', async (t) => {
+  const harness = createCatalogHarness();
+  const shelf = new ReaderNativeLaunchBridge();
+  t.after(() => { shelf.dispose(); ReaderAppShortcutHost.clear(); harness.cleanup(); });
+  const scene = { owner: { __current: true } as never, instance: 1, mounting: 1, navigation: 1, route: 'bookshelf' };
+  const opened: string[] = [];
+  const authoritativeBook = makeBook('local', 'continue-book');
+  const read = new BookshelfReadPresentation(buildShelfReadPorts({
+    bookshelfProjectionScene: () => scene,
+    librarySearch: { host: { sources: () => [], updateShelf: () => {} } } as never,
+    sourceJourney: { snapshot: () => ({ sources: [], tools: { sources: [] } }) } as never,
+    libraryJourney: () => ({ acceptShelfState() {} }) as never,
+    dispatchNativeLaunch: () => shelf.dispatchPending(launchPort),
+    traceStartupStage: () => {},
+    beginStartupStage: () => 0,
+    endStartupStage: () => {},
+  }));
+  const launchPort = {
+    canDispatch: () => true,
+    shelfReady: () => read.snapshot.value !== undefined,
+    shelfBooks: () => read.snapshot.books,
+    continueReadingBook: () => read.snapshot.continueReading,
+    loadShelfBook: async () => undefined,
+    openSearch: () => true,
+    openImport: () => true,
+    openShelfBook: (book: { bookId: string }) => { opened.push(book.bookId); return true; },
+    openRemoteContinuation: () => true,
+  };
+  ReaderAppShortcutHost.receive({ parameters: { readerShortcutAction: 'continueReading' } } as never);
+  shelf.mount(launchPort);
+  assert.equal(ReaderAppShortcutHost.peek(), 'continueReading');
+  assert.deepEqual(opened, []);
+
+  const state = { kind: 'populated' as const,
+    shelf: makeShelf([makeBook('local', 'first-page-book')], 'all/1') as never,
+    continueReading: authoritativeBook as never };
+  read.accept(state);
+  read.accept(state);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(opened, ['continue-book']);
+  assert.equal(ReaderAppShortcutHost.peek(), undefined);
+});
 
 type CatalogSnapshot = ReturnType<InstanceType<typeof BookshelfCatalogOwner>['snapshot']>;
 type CatalogBinding = Parameters<InstanceType<typeof BookshelfCatalogOwner>['attach']>[0];
@@ -812,6 +860,7 @@ test('6. noteShelfRefreshed & automatic readback silently clear refreshFailed, a
       },
     }) as never,
     shelfRefreshed: () => { calls.push('shelfRefreshed'); },
+    dispatchNativeLaunch: () => {},
     traceStartupStage: () => {},
     beginStartupStage: () => 0,
     endStartupStage: () => {},
@@ -964,6 +1013,7 @@ test('8. Finding 1: readback retries mid-flight filter changes up to 3 times, dr
     librarySearch: { host: { sources: () => [], updateShelf: () => {} } } as never,
     sourceJourney: { snapshot: () => ({ sources: [], tools: { sources: [] } }) } as never,
     libraryJourney: () => ({ acceptShelfState: () => { acceptedCalls += 1; } }) as never,
+    dispatchNativeLaunch: () => {},
     traceStartupStage: () => {},
     beginStartupStage: () => 0,
     endStartupStage: () => {},
@@ -1023,6 +1073,7 @@ test('9. Finding 2: readbackCutoff blocks pre-check and mid-check stale refreshe
     shelfRefreshed: (readGeneration?: number) => {
       h.catalogOwner.noteShelfRefreshed(getBinding(), readGeneration);
     },
+    dispatchNativeLaunch: () => {},
     traceStartupStage: () => {},
     beginStartupStage: () => 0,
     endStartupStage: () => {},

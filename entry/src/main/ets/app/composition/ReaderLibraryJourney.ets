@@ -212,8 +212,7 @@ export class ReaderLibraryJourney {
   }
 
   backFromSelection(): void {
-    const mutations = this.ports.mutations();
-    if (!mutations.snapshot.batchRemovalBusy && !mutations.selectionVerifying) this.returnToBookshelf();
+    if (!this.ports.mutations().selectionBusy()) this.returnToBookshelf();
   }
 
   finishSelection(): void {
@@ -306,9 +305,9 @@ export class ReaderLibraryJourney {
       failure: this.ports.failure,
       sourceName: this.ports.sourceName,
       local: (saved: ShelfBook): boolean => this.admitSearchDetail(search,
-        (): void => this.ports.readingActions().openLocalDetail(saved)),
+        (): void => { this.ports.readingActions().openLocalDetail(saved); }),
       remote: (input: RemoteReadingEntryInput): boolean => this.admitSearchDetail(search,
-        (): void => this.ports.readingActions().openRemoteDetail(input)),
+        (): void => { this.ports.readingActions().openRemoteDetail(input); }),
     }, cover, focusKey);
   }
 

@@ -581,8 +581,17 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         completed = new Set(status.chapters.filter(row => row.state === 'completed' &&
           (row.cachedBytes ?? 0) > 0 && selectedSet.has(row.index)).map(row => row.index));
       }
-      const retained = this.merge(item?.job.retainedIndexes ?? [], selected);
+      const readableUrls = new Map(session.entries.filter(row => row.navigable !== false && row.url.trim().length > 0)
+        .map(row => [row.index, row.url]));
+      const paused = status.chapters.filter(chapter => chapter.state === 'paused' &&
+        !selectedSet.has(chapter.index) && readableUrls.get(chapter.index) === chapter.url).map(chapter => chapter.index);
+      const requested = this.merge(selected, paused);
+      const retained = this.merge(item?.job.retainedIndexes ?? [], requested);
       item = this.createWork(book, session, selected, completed, retained);
+      // Keep chapters paused by another action out of this run, with their original order and protection.
+      item.job.pausedIndexes = paused;
+      item.job.requestedIndexes = requested;
+      item.job.totalChapters = requested.length;
       for (const chapter of status.chapters) {
         if (selectedSet.has(chapter.index) && chapter.state === 'paused') {
           this.assertDispatchAdmitted(admitBeforeDispatch);

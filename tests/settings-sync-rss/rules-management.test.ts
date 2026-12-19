@@ -292,7 +292,7 @@ test('RulesManagementGateway.importReplaceRuleDocument rejects JSON injection an
       /无效 JSON/,
     );
 
-    const summary = await gateway.importReplaceRuleDocument('{"name":"Clean","pattern":"foo","replacement":"bar"}');
+    const summary = await gateway.importReplaceRuleDocument('\uFEFF  {"name":"Clean","pattern":"foo","replacement":"bar"}');
     assert.match(summary, /1/);
     const apply = captured.find((item) => item.method === 'rules.mutation.apply');
     assert.ok(apply);

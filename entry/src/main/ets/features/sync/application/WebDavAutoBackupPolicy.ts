@@ -5,7 +5,7 @@ export const WEBDAV_AUTO_BACKUP_DEBOUNCE_MS = 10 * 60 * 1000;
 export const WEBDAV_AUTO_BACKUP_DAILY_MS = 24 * 60 * 60 * 1000;
 
 const WEBDAV_BACKUP_NAME_TIME_PATTERN =
-  /^reader-backup-([0-9]{4})-([0-9]{2})-([0-9]{2})_([0-9]{2})-([0-9]{2})-([0-9]{2})(?:_([0-9]{1,3}))?(?:Z)?\.zip$/;
+  /^reader-backup-([0-9]{4})-([0-9]{2})-([0-9]{2})_([0-9]{2})-([0-9]{2})-([0-9]{2})(?:_([0-9]{1,3}))?(Z)?\.zip$/;
 
 export interface WebDavAutoBackupState {
   frequency: WebDavAutoBackupFrequency;
@@ -33,9 +33,17 @@ export function webDavAutoBackupLabel(frequency: WebDavAutoBackupFrequency): str
 export function formatWebDavBackupDisplayTime(fileName: string): string {
   const match = WEBDAV_BACKUP_NAME_TIME_PATTERN.exec(fileName);
   if (match === null) return fileName;
-  const base = `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}:${match[6]}`;
-  if (match[7] === undefined) return base;
-  return `${base}.${match[7].padStart(3, '0')}`;
+  const date = `${match[1]}-${match[2]}-${match[3]}`;
+  const time = `${match[4]}:${match[5]}:${match[6]}`;
+  const suffix = match[7] === undefined ? '' : `.${match[7].padStart(3, '0')}`;
+  if (match[8] !== 'Z') return `${date} ${time}${suffix}`;
+  const local = new Date(`${date}T${time}${suffix}Z`);
+  if (!Number.isFinite(local.getTime())) return fileName;
+  const localDate = [local.getFullYear().toString().padStart(4, '0'),
+    (local.getMonth() + 1).toString().padStart(2, '0'), local.getDate().toString().padStart(2, '0')].join('-');
+  const localTime = [local.getHours(), local.getMinutes(), local.getSeconds()]
+    .map((part: number): string => part.toString().padStart(2, '0')).join(':');
+  return `${localDate} ${localTime}${suffix}`;
 }
 
 export function shouldRunWebDavAutoBackup(

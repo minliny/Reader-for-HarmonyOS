@@ -1,6 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
-import type { ReaderSecondaryAction, ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
+import { ReaderSecondaryActionGroup, type ReaderSecondaryAction, type ReaderSecondaryChrome }
+  from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
@@ -26,10 +27,10 @@ import { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import {
   canSelectDownloadBook, downloadChapterRowKey, filterDownloadBookViews, resolveDownloadChapterRow,
-  resolveSharedDownloadSelectionDockPrimaryAction,
+  isSharedDownloadActionAllowed, resolveSharedDownloadSelectionDockCapabilities, resolveSharedDownloadSelectionDockPrimaryActions,
   resolveVisibleSelectableBookKeys, resolveVisibleSelectedBookKeys, resolveVisibleSelectedDownloadBooks,
   sortDownloadBookViews, toggleVisibleSelectAllBookKeys,
-  type SharedDownloadActionCapabilities,
+  type SharedDownloadActionCapabilities, type SharedDownloadSelectionDockPrimaryAction,
 } from '../presentation/SharedDownloadActionPolicy';
 import {
   clearFrozenChapterMenu, confirmFrozenChapterDelete, dispatchFrozenChapterAction,
@@ -109,6 +110,7 @@ export struct SharedDownloadScene {
   // Selection only updates the mounted row's Props. Reloading or re-keying it would cancel its release feedback.
   @State private selecting: boolean = false;
   @State private selectedBooks: string[] = [];
+  @State private primaryActionBusy: boolean = false;
   @State private bookCount: number = 0;
   @State private chapterCount: number = 0;
   @State private scrollCancelSeq: number = 0;
@@ -144,6 +146,7 @@ export struct SharedDownloadScene {
     this.transientFeedback.reset();
     this.publishedRefreshFeedbackKey = '';
     this.mounted = false;
+    this.primaryActionBusy = false;
     this.contentWidth = 0;
     this.scrollRestoreRequest += 1;
   }
@@ -174,6 +177,7 @@ export struct SharedDownloadScene {
     next: DownloadChapterMenuState,
     clearBookSelection: boolean = false,
     actedBookKeys?: ReadonlySet<string>,
+    keepEditing: boolean = false,
   ): void {
     this.sheet = next.sheet;
     this.targetBook = next.targetBook;
@@ -184,10 +188,10 @@ export struct SharedDownloadScene {
     this.deleteIdentity = next.deleteIdentity;
     this.deleteBookCount = next.deleteBookCount ?? 0;
     if (clearBookSelection) {
-      this.selecting = false;
       this.selectedBooks = actedBookKeys === undefined
         ? []
         : this.selectedBooks.filter((key: string): boolean => !actedBookKeys.has(key));
+      this.selecting = keepEditing && this.visibleSelectedBookCount() > 0;
     }
   }
 
@@ -214,6 +218,7 @@ export struct SharedDownloadScene {
       this.transientFeedback.reset();
       this.publishedRefreshFeedbackKey = '';
       this.identity = identity;
+      this.primaryActionBusy = false;
       this.view = this.presentation.initialView();
       this.resetSelectionState();
       this.focus = this.presentation.takeReadingFocus(identity);
@@ -572,49 +577,35 @@ export struct SharedDownloadScene {
   }
 
   private perform(action: SharedDownloadAction): void {
-    this.performActions([action]);
+    void this.dispatchAction(action);
   }
 
-  private performActions(actions: readonly SharedDownloadAction[]): void {
+  private async dispatchAction(action: SharedDownloadAction, dockPrimary: boolean = false): Promise<void> {
     if (!this.current()) return;
     const initiatedDetailKey = this.view.detailKey;
-    const initialState = this.menuState();
-    const initialTargets = this.targetBooks();
-    const filter = this.activeMenuFilter();
-    let nextState: DownloadChapterMenuState | undefined = undefined;
-    let stale = false;
+    const selected = this.targetBooks();
+    const result = dispatchFrozenChapterAction(this.menuState(), this.identity, this.paint.rows, this.paint.jobs,
+      action, selected, this.activeMenuFilter(), dockPrimary);
+    if (result.stale) {
+      this.applyMenuState(result.nextState);
+      this.onFeedback('目录已更新，请重新选择');
+      return;
+    }
+    if (!result.accepted) return;
+    const opposite = action === 'resume' ? 'download' : 'resume';
+    const keepEditing = dockPrimary && isSharedDownloadActionAllowed(opposite,
+      resolveSharedDownloadSelectionDockCapabilities(selected, this.paint.jobs));
     const actedBookKeys = new Set<string>();
-    for (const action of actions) {
-      const result = dispatchFrozenChapterAction(
-        initialState,
-        this.identity,
-        this.paint.rows,
-        this.paint.jobs,
-        action,
-        initialTargets,
-        filter,
-      );
-      if (result.stale) {
-        nextState = result.nextState;
-        stale = true;
-        break;
-      }
-      if (!result.accepted) continue;
-      nextState = result.nextState;
-      for (const book of result.books) actedBookKeys.add(book.key);
-      if (result.books.length > 0) {
-        void this.presentation.operate(this.identity, action, result.books, result.chapters, this.onFeedback, {
-          targets: result.targets,
-          recheckBook: (target: FrozenDownloadDispatchTarget, currentAction: SharedDownloadAction): boolean =>
-            this.isDispatchTargetStillLive(target, currentAction, initiatedDetailKey),
-        });
-      }
+    for (const book of result.books) {
+      if (!keepEditing || !isSharedDownloadActionAllowed(opposite,
+        resolveSharedDownloadSelectionDockCapabilities([book], this.paint.jobs))) actedBookKeys.add(book.key);
     }
-    if (nextState !== undefined) {
-      if (actedBookKeys.size > 0) this.applyMenuState(nextState, true, actedBookKeys);
-      else this.applyMenuState(nextState);
-    }
-    if (stale) this.onFeedback('目录已更新，请重新选择');
+    this.applyMenuState(result.nextState, true, actedBookKeys, keepEditing);
+    await this.presentation.operate(this.identity, action, result.books, result.chapters, this.onFeedback, {
+      targets: result.targets,
+      recheckBook: (target: FrozenDownloadDispatchTarget, currentAction: SharedDownloadAction): boolean =>
+        this.isDispatchTargetStillLive(target, currentAction, initiatedDetailKey),
+    });
   }
 
   private setRange(): void {
@@ -1007,32 +998,11 @@ export struct SharedDownloadScene {
   }
 
   @Builder
-  private selectAllTextButton() {
-    Button({ type: ButtonType.Capsule, stateEffect: false }) {
-      Text(this.selectAllLabel())
-        .fontSize(13)
-        .lineHeight('17fp')
-        .fontWeight(FontWeight.Medium)
-        .fontColor(readerAppColor(this.allVisibleSelected() ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.scheme))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .accessibilityLevel('no');
-    }
-    .id('reader-download:select-all')
-    .constraintSize({ minWidth: 44, minHeight: 44 })
-    .padding({ left: 8, right: 8 })
-    .backgroundColor(Color.Transparent)
-    .enabled(this.selectAllActionEnabled())
-    .opacity(this.selectAllActionEnabled() ? 1 : 0.4)
-    .accessibilityText(this.selectAllLabel())
-    .onClick((): void => { if (this.current() && this.selecting) this.toggleSelectAllBooks(); });
-  }
-
-  @Builder
   private headerTrailing() {
     if (this.view.detailKey.length === 0) {
       if (this.selecting) {
-        this.selectAllTextButton();
+        ReaderSecondaryActionGroup({ actions: this.headerActions(), widthLimit: 44,
+          nativeTitle: false, active: !this.covered && this.sheet.length === 0 });
       } else {
         ReaderButton({
           label: '管理',
@@ -1061,30 +1031,34 @@ export struct SharedDownloadScene {
     }
     return [{
       label: this.selectAllLabel(), id: 'reader-download:select-all',
-      emphasized: this.allVisibleSelected(),
-      borderless: true,
+      symbol: readerUiSymbol(this.allVisibleSelected() ? 'minus' : 'check'),
       enabled: this.selectAllActionEnabled(),
       onAction: (): void => { if (this.current() && this.selecting) this.toggleSelectAllBooks(); },
     }];
   }
 
-  private dockResumeLabel(): string {
-    return resolveSharedDownloadSelectionDockPrimaryAction(this.actionCapabilities()).label;
+  private dockPrimaryActions(): SharedDownloadSelectionDockPrimaryAction[] {
+    return resolveSharedDownloadSelectionDockPrimaryActions(
+      resolveSharedDownloadSelectionDockCapabilities(this.visibleSelectedBooks(), this.paint.jobs));
   }
 
-  private dockResumeEnabled(): boolean {
-    return resolveSharedDownloadSelectionDockPrimaryAction(this.actionCapabilities()).enabled;
+  private dockPrimaryEnabled(action: 'download' | 'resume'): boolean {
+    return !this.primaryActionBusy && this.dockPrimaryActions().some(row => row.action === action && row.enabled);
   }
 
   private dockDeleteEnabled(): boolean {
     return this.visibleSelectedBookCount() > 0 && this.actionCapabilities().canDelete;
   }
 
-  private performDockResume(): void {
-    if (!this.current()) return;
-    const primary = resolveSharedDownloadSelectionDockPrimaryAction(this.actionCapabilities());
-    if (!primary.enabled || primary.actions.length === 0) return;
-    this.performActions(primary.actions);
+  private async performDockPrimary(action: 'download' | 'resume'): Promise<void> {
+    if (!this.current() || !this.listSelecting() || !this.dockPrimaryEnabled(action)) return;
+    const identity = this.identity;
+    this.primaryActionBusy = true;
+    try {
+      await this.dispatchAction(action, true);
+    } finally {
+      if (this.mounted && this.identity === identity) this.primaryActionBusy = false;
+    }
   }
 
   private requestSelectedBooksDelete(): void {
@@ -1108,7 +1082,7 @@ export struct SharedDownloadScene {
   @Builder
   private selectionDockContent() {
     Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
-      space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(6) } }) {
+      space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(14) } }) {
       Text(`已选 ${this.visibleSelectedBookCount()} 项`).fontSize(13.5).lineHeight('18fp').fontWeight(FontWeight.Medium)
         .fontFeature('"tnum" 1').fontColor(readerAppColor('app.text.heading', this.scheme)).flexGrow(1);
       ReaderButton({
@@ -1120,15 +1094,17 @@ export struct SharedDownloadScene {
         actionEnabled: this.actionCapabilities().canPause,
         onAction: (): void => { if (this.current()) this.perform('pause'); },
       });
-      ReaderButton({
-        label: this.dockResumeLabel(),
-        focusId: 'reader-download:dock-resume',
-        variant: 'primary',
-        visualSize: 'small',
-        scheme: this.scheme,
-        actionEnabled: this.dockResumeEnabled(),
-        onAction: (): void => { this.performDockResume(); },
-      });
+      ForEach(this.dockPrimaryActions(), (row: SharedDownloadSelectionDockPrimaryAction): void => {
+        ReaderButton({
+          label: row.label,
+          focusId: `reader-download:dock-${row.action}`,
+          variant: row.action === 'download' ? 'primary' : 'tonal',
+          visualSize: 'small',
+          scheme: this.scheme,
+          actionEnabled: this.dockPrimaryEnabled(row.action),
+          onAction: (): void => { void this.performDockPrimary(row.action); },
+        });
+      }, (row: SharedDownloadSelectionDockPrimaryAction): string => row.action);
       ReaderButton({
         label: '删除',
         focusId: 'reader-download:dock-delete',
@@ -1300,10 +1276,10 @@ export struct SharedDownloadScene {
       secondaryChrome: this.secondaryChrome, secondaryActions: this.headerActions(),
       secondaryHeaderCovered: this.covered || this.sheet.length > 0,
       backFocusId: this.listSelecting() ? 'reader-download:manage-cancel' : 'reader-download:page-back',
-      showBack: !this.embeddedWide || this.view.detailKey.length > 0,
-      leadingActionLabel: this.listSelecting() ? '取消' : '',
-      onLeadingAction: (): void => { if (this.current() && this.selecting) this.resetSelectionState(); },
-      floating: true, centered: true, trailingWidthVp: this.listSelecting() ? 88 : 64,
+      showBack: this.listSelecting() || !this.embeddedWide || this.view.detailKey.length > 0,
+      backSymbol: this.listSelecting() ? 'close' : 'back',
+      backLabel: this.listSelecting() ? '关闭' : '返回',
+      floating: true, centered: true, trailingWidthVp: this.listSelecting() ? 44 : 64,
       onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
       trailing: (): void => { this.headerTrailing(); },
     });

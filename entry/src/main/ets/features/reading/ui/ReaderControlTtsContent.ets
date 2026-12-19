@@ -69,6 +69,7 @@ import {
 } from '../presentation/ReaderControlState';
 import {
   READER_ISLAND_C1_STRIP_HEIGHT,
+  READER_ISLAND_REFINED_ROW_GAP,
   ReaderIslandC1PlaybackStrip,
   ReaderIslandTealSliderRow,
   ReaderIslandTimerMoreRow,
@@ -97,8 +98,9 @@ interface ReaderTtsCardHeader {
   readonly height: number;
 }
 
-interface ReaderTtsCardSlot {
-  readonly height: number;
+interface ReaderTtsCardStatusSlots {
+  readonly recoveryHeight: number;
+  readonly messageHeight: number;
 }
 
 interface ReaderTtsPresetChipProps {
@@ -1564,40 +1566,37 @@ export struct ReaderControlTtsContent {
   }
 
   @Builder
-  private configurationNoticeSlot($$: ReaderTtsCardSlot) {
-    Column() {
-      ReaderRecoveryNotice({ view: this.speech.configurationRecovery, tag: '朗读配置', actionLabel: '' });
-    }.width('100%').justifyContent(FlexAlign.Center)
-      .constraintSize({ minHeight: $$.height, maxHeight: $$.height });
-  }
-
-  @Builder
-  private configurationMessageSlot($$: ReaderTtsCardSlot) {
-    Column() {
-      ReaderPageState({
-        variant: 'inline',
-        padded: false,
-        loading: this.speech.configurationLoading,
-        message: this.message || (!this.speech.configurationRecovery.visible && this.speech.configurationLoadFailed
-          ? '无法读取在线 TTS 配置' : ''),
-      });
-    }.width('100%').justifyContent(FlexAlign.Center)
-      .constraintSize({ minHeight: $$.height, maxHeight: $$.height });
+  private configurationStatusRows($$: ReaderTtsCardStatusSlots) {
+    if ($$.recoveryHeight > 0) {
+      ListItem() {
+        Column() {
+          ReaderRecoveryNotice({ view: this.speech.configurationRecovery, tag: '朗读配置', actionLabel: '' });
+        }.width('100%').justifyContent(FlexAlign.Center).constraintSize({ minHeight: $$.recoveryHeight });
+      }
+    }
+    if ($$.messageHeight > 0) {
+      ListItem() {
+        Column() {
+          ReaderPageState({
+            variant: 'inline',
+            padded: false,
+            loading: this.speech.configurationLoading,
+            message: this.message || (!this.speech.configurationRecovery.visible && this.speech.configurationLoadFailed
+              ? '无法读取在线 TTS 配置' : ''),
+          });
+        }.width('100%').justifyContent(FlexAlign.Center).constraintSize({ minHeight: $$.messageHeight });
+      }
+    }
   }
 
   @Builder
   private configurationCard($$: ReaderTtsConfigurationCardSize) {
     Column({ space: this.configLayout($$.width, $$.height).gap }) {
       this.configurationHeader({ title: this.title(), height: this.configLayout($$.width, $$.height).headerHeight });
-      if (this.speech.configurationRecovery.visible) {
-        this.configurationNoticeSlot({ height: this.configLayout($$.width, $$.height).recoverySlotHeight });
-      }
-      if (this.message.length > 0 || this.speech.configurationLoading ||
-        (!this.speech.configurationRecovery.visible && this.speech.configurationLoadFailed)) {
-        this.configurationMessageSlot({ height: this.configLayout($$.width, $$.height).messageSlotHeight });
-      }
       if (this.field === 'manage') {
         List({ space: 8, scroller: this.managerScroller }) {
+          this.configurationStatusRows({ recoveryHeight: this.configLayout($$.width, $$.height).recoverySlotHeight,
+            messageHeight: this.configLayout($$.width, $$.height).messageSlotHeight });
           this.manager();
         }.width('100%')
           .constraintSize({ maxHeight: this.configLayout($$.width, $$.height).listMaxHeight })
@@ -1613,6 +1612,8 @@ export struct ReaderControlTtsContent {
           .id('reader-tts-manager-content');
       } else {
         List({ space: 8 }) {
+          this.configurationStatusRows({ recoveryHeight: this.configLayout($$.width, $$.height).recoverySlotHeight,
+            messageHeight: this.configLayout($$.width, $$.height).messageSlotHeight });
           this.choices();
         }.width('100%')
           .constraintSize({ maxHeight: this.configLayout($$.width, $$.height).listMaxHeight })
@@ -1785,7 +1786,7 @@ export struct ReaderControlTtsContent {
             .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
         } else {
           Scroll(this.quickScroller) {
-            Column({ space: 6 }) {
+            Column({ space: READER_ISLAND_REFINED_ROW_GAP }) {
               this.morphActorPlayback();
               if (this.speech.state.errorMessage !== undefined && this.speech.state.errorMessage.length > 0) {
                 Text(this.speech.state.errorMessage).fontSize(12).lineHeight('16fp')
@@ -1813,8 +1814,7 @@ export struct ReaderControlTtsContent {
                 scheme: this.appScheme,
                 frosted: this.isFrosted(),
                 timerText: readerControlTtsTimerCaption(this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds),
-                moreText: '更多设置',
-                nativeChrome: isReaderNativeChromeStyle(this.navigationPreferences),
+                moreText: '音色与更多',
                 enabledInput: this.canControl(),
                 timerEnabledInput: this.canControl(),
                 timerDomainEnabled: true,
@@ -1828,7 +1828,7 @@ export struct ReaderControlTtsContent {
                 onCycleTimer: (): void => this.cycleQuickTimer(),
                 onOpenMore: (): void => { if (this.canControl()) this.onOpenMore(); },
               });
-            }.width('100%').constraintSize({ minHeight: '100%' }).justifyContent(FlexAlign.SpaceBetween)
+            }.width('100%')
               .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
           }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
             .onScrollStart((): void => {

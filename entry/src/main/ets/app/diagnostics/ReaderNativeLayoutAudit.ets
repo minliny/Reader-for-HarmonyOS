@@ -583,12 +583,14 @@ export class ReaderNativeLayoutAudit {
         item.opacity >= .1 && hasArea(item.bounds)) {
         const rowBounds = item.bounds as LayoutInvariantRect;
         if (viewport !== undefined && rowBounds.y + rowBounds.height >= viewport.height - 2) continue;
-        const coverStack = this.nodes.find((child: LayoutInvariantNativeNode): boolean =>
-          child.parentKey === item.key && child.type === 'Stack' && hasArea(child.bounds));
-        if (coverStack !== undefined) {
-          this.pushBoxDensity(result, 'download-book-cover', coverStack, viewport);
-          downloadCoverCount += 1;
-        }
+        const coverId = 'reader-download:book-cover:' + item.id.substring('reader-download:book-title:'.length);
+        const covers = this.nodes.filter((child: LayoutInvariantNativeNode): boolean =>
+          child.parentKey === item.key && child.id === coverId && child.type === 'Stack' &&
+          child.opacity >= .1);
+        const before = result.length;
+        this.pushBoxDensity(result, 'download-book-cover', covers.length === 1 ? covers[0] : undefined, viewport);
+        if (result.length === before) result.push({ specId: 'download-book-cover', id: coverId });
+        downloadCoverCount += 1;
       }
     }
     return result;

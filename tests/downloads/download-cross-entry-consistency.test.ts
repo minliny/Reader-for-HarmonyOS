@@ -808,15 +808,18 @@ test('pausing a management-page download persists paused state and a directory r
     assert.equal(fixture.wire.filter(call => call.method === 'cache.download.pause').length, pauseCount,
       'reopening must not dispatch duplicate pause controls');
 
-    const resumed = Promise.withResolvers<void>();
+    const resumed = Promise.withResolvers<number[]>();
     const unsubscribe = fixture.coordinator.subscribe(snapshot => {
       const job = snapshot.jobs.find(candidate => candidate.bookId === fixture.book.bookId);
-      if (job?.status === 'completed') resumed.resolve();
+      if (job?.status === 'paused' && job.completedChapters === 1 && !job.pausedIndexes.includes(0)) {
+        resumed.resolve(job.pausedIndexes);
+      }
     });
     const directory = makeDirectory(fixture, textSession(fixture.book, 3, fixture.sourceVersion));
     try {
       directory.operations.downloadChapter(0);
-      await waitForSignal(resumed.promise, 'directory retry job must complete after resume');
+      const stillPaused = await waitForSignal(resumed.promise, 'the selected chapter must complete, leaving the other chapters paused');
+      assert.deepEqual(stillPaused, unselectedPausedBefore.map(row => row.chapterIndex));
     } finally {
       unsubscribe();
     }

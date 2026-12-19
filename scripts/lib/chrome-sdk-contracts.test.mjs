@@ -484,7 +484,7 @@ test('the secondary native title bar keeps equally sized sides and puts icon con
   ]);
   const actions = method(file, 'build', 'ReaderSecondaryTitleAction');
   const icon = component(actions, 'ReaderFloatingGlassButton').arguments[0];
-  assert.equal(property(icon, 'inNativeTitleBar').kind, ts.SyntaxKind.TrueKeyword);
+  assert.equal(property(icon, 'inNativeTitleBar').getText(), 'this.nativeTitle');
   const textAction = one(descendants(actions, node => ts.isIfStatement(node) &&
     node.expression.getText() === 'this.nativeTitle'), 'native text action choice');
   expectCall(one(textAction.thenStatement.statements, 'native text action').expression, 'nativeLabelAction', 'this');
@@ -1700,6 +1700,27 @@ test('manga buttons use the shared clock and keep source and selected more surfa
   assert.equal(feedback.arguments[6].kind, ts.SyntaxKind.FalseKeyword);
 });
 
+test('manga fit changes and back-to-reset-zoom refresh the existing visible tile window', () => {
+  const file = 'features/manga/ui/MangaReadingSurface.ets';
+  const call = (scope, name) => one(descendants(scope, node => ts.isCallExpression(node) &&
+    node.expression.getText() === `this.${name}`), name);
+  const fit = method(file, 'applyMangaPreferencesView');
+  const fitChanged = one(descendants(fit, node => ts.isIfStatement(node) && node.expression.getText() === 'fitChanged'),
+    'effective fit changed');
+  call(fitChanged.thenStatement, 'clampPan');
+  call(fitChanged.thenStatement, 'refreshTileResolution');
+
+  const back = one(descendants(parse('entry/src/main/ets/' + file),
+    node => ts.isIfStatement(node) && node.expression.getText() === "action === 'resetZoom'"), 'return/back resets zoom');
+  const reset = call(back.thenStatement, 'resetZoom');
+  const refresh = call(back.thenStatement, 'refreshTileResolution');
+  assert.ok(reset.getStart() < refresh.getStart(), 'replan after zoom is reset');
+  const plan = component(method(file, 'observeRegion'), 'resolveMangaVisibleTileWindow');
+  assert.equal(property(plan.arguments[0], 'fit').getText(), 'this.effectiveFit()');
+  assert.equal(property(plan.arguments[0], 'zoom').getText(), 'this.zoom');
+  call(method(file, 'refreshTileResolution'), 'observeRegion');
+});
+
 test('reader more sheet keeps the backing mode until the matching close and revokes input first', () => {
   const file = 'features/reading/ui/ReaderControlPanelHost.ets';
   const body = name => method(file, name, 'ReaderControlPanel');
@@ -2871,22 +2892,38 @@ test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height a
   const selectObj = actionObjects.find(o =>
     o.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' && p.initializer.getText() === "'reader-download:select-all'"));
   assert.ok(selectObj !== undefined, "headerActions must define 'reader-download:select-all'");
-  assert.equal(
-    selectObj.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'borderless' && p.initializer.kind === ts.SyntaxKind.TrueKeyword),
-    true,
-    "Selecting-state action 'reader-download:select-all' must use borderless: true",
-  );
+  const selectSymbol = expectCall(property(selectObj, 'symbol'), 'readerUiSymbol')[0];
+  assert.ok(ts.isConditionalExpression(selectSymbol), 'select-all and deselect-all have different symbols');
+  assert.equal(selectSymbol.whenTrue.text, 'minus');
+  assert.equal(selectSymbol.whenFalse.text, 'check');
+  const selectLabel = property(selectObj, 'label');
+  assert.ok(ts.isCallExpression(selectLabel) && ts.isPropertyAccessExpression(selectLabel.expression));
+  const selectLabelBody = method(downloadFile, selectLabel.expression.name.text, 'SharedDownloadScene');
+  assert.match(selectLabelBody.getText(), /'取消全选' : '全选'/);
+  const selectClick = property(selectObj, 'onAction');
+  assert.ok(ts.isArrowFunction(selectClick));
+  const selectStatement = one(descendants(selectClick.body, ts.isExpressionStatement), 'guarded select-all click');
+  const selectHandler = selectStatement.expression;
+  assert.ok(ts.isCallExpression(selectHandler) && ts.isPropertyAccessExpression(selectHandler.expression) &&
+    selectHandler.expression.expression.kind === ts.SyntaxKind.ThisKeyword);
+  assert.match(selectClick.body.getText(), /this\.current\(\) && this\.selecting/);
+  const selectHandlerBody = method(downloadFile, selectHandler.expression.name.text, 'SharedDownloadScene');
+  assert.match(selectHandlerBody.getText(), /this\.selectedBooks\s*=\s*toggleVisibleSelectAllBookKeys\(/);
   assert.equal(
     actionObjects.some(o => o.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' && p.initializer.getText() === "'reader-download:manage-cancel'")),
     false,
-    "Selecting-state headerActions must move '取消' to PageBackBar leading action instead of trailing pill",
+    'The edit-mode close action belongs to the leading slot',
   );
   const pageHeaderBody = method(downloadFile, 'pageHeader', 'SharedDownloadScene');
   const pageHeaderBar = one(components(pageHeaderBody, 'PageBackBar'), 'PageBackBar in SharedDownloadScene.pageHeader');
   assert.match(property(pageHeaderBar.arguments[0], 'backFocusId').getText(), /'reader-download:manage-cancel'/);
-  assert.match(property(pageHeaderBar.arguments[0], 'leadingActionLabel').getText(), /'取消'/);
+  assert.match(property(pageHeaderBar.arguments[0], 'backSymbol').getText(), /\? 'close' : 'back'/);
+  assert.match(property(pageHeaderBar.arguments[0], 'backLabel').getText(), /\? '关闭' : '返回'/);
 
   const trailingBody = method(downloadFile, 'headerTrailing', 'SharedDownloadScene');
+  const selectGroup = one(components(trailingBody, 'ReaderSecondaryActionGroup'), 'wide/classic select-all icon');
+  expectCall(property(selectGroup.arguments[0], 'actions'), 'headerActions', 'this');
+  assert.equal(property(selectGroup.arguments[0], 'widthLimit').getText(), '44');
   const manageBtn = one(components(trailingBody, 'ReaderButton').filter(btn =>
     property(btn.arguments[0], 'focusId').text === 'reader-download:manage'), 'wide/classic manage ReaderButton');
   assert.equal(property(manageBtn.arguments[0], 'variant').text, 'tonal');

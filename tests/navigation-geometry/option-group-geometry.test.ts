@@ -1,13 +1,36 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  compactOptionChipWidth,
+  COMPACT_OPTION_CHIP_PADDING,
+  COMPACT_OPTION_CHIP_BORDER,
   estimateOptionLabelUnits,
   maxOptionLabelUnits,
   optionGroupMinRowWidth,
   optionItemMinWidth,
   shouldStackOptionGroup,
+  searchFilterAxisInline,
   type ReaderOptionChoice,
 } from '../../entry/src/main/ets/ui/controls/ReaderOptionGroupGeometry.ts';
+
+test('FB-10 compact filter axis budgets both chip borders and the native eight-vp gap', () => {
+  const options = [{ id: 'a', label: '书源类型' }, { id: 'b', label: '离线书籍' }];
+  assert.equal(searchFilterAxisInline(189, 1, options, options), false);
+  assert.equal(searchFilterAxisInline(190, 1, options, options), true);
+});
+
+test('compact chip width estimates keep narrow count labels inline while reserving space for wide glyphs', () => {
+  const insets = 2 * (COMPACT_OPTION_CHIP_PADDING + COMPACT_OPTION_CHIP_BORDER);
+  for (const scale of [1, 1.6, 2]) {
+    assert.ok(compactOptionChipWidth('EPUB', scale) - insets >= 32 * scale, `EPUB at ${scale}x`);
+    assert.ok(compactOptionChipWidth('999', scale) - insets >= 23 * scale, `999 at ${scale}x`);
+    assert.ok(compactOptionChipWidth('AZMW', scale) - insets >= 39 * scale, `AZMW at ${scale}x`);
+    assert.ok(compactOptionChipWidth('mwm', scale) - insets >= 33 * scale, `mwm at ${scale}x`);
+    assert.ok(compactOptionChipWidth('全部', scale) - insets >= 24 * scale, `全部 at ${scale}x`);
+    const countLabelWidth = compactOptionChipWidth('全部 99+', scale) - insets;
+    assert.ok(countLabelWidth >= 50 * scale && countLabelWidth <= 55 * scale, `全部 99+ at ${scale}x`);
+  }
+});
 
 const MIXED_CHOICES: readonly ReaderOptionChoice[] = [
   { id: 'all', label: '全部' },

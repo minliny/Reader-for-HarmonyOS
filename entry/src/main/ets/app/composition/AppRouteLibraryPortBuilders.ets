@@ -43,6 +43,7 @@ export interface ShelfReadPortHost {
   readonly discoverPresentation?: DiscoverScenePresentation;
   readonly libraryJourney: () => ReaderLibraryJourney;
   readonly shelfRefreshed?: (readGeneration?: number) => void;
+  readonly dispatchNativeLaunch: () => void;
   readonly traceStartupStage: (stage: string, status?: string) => void;
   readonly beginStartupStage: (stage: string) => number;
   readonly endStartupStage: (stage: string, startedAt: number, status: string) => void;
@@ -268,6 +269,7 @@ export function buildShelfReadPorts(host: ShelfReadPortHost): BookshelfReadPorts
     accepted: (state: BookshelfDataState, filterOnly?: boolean, readGeneration?: number): void => {
       host.shelfRefreshed?.(readGeneration);
       host.libraryJourney().acceptShelfState(state, filterOnly === true);
+      host.dispatchNativeLaunch();
     },
     ready: (): void => host.traceStartupStage('shelf.model-ready', 'ready'),
     beginRead: (): number => host.beginStartupStage('shelf.query'),

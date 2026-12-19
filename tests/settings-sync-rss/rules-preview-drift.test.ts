@@ -201,6 +201,8 @@ test('§3: applySubscriptionPreview blocks drifted subscription, expired preview
   await waitUntil(() => !presentation.snapshot.busy, 'expired preview blocked');
   assert.equal(harness.applyCalls, 0);
   assert.equal(presentation.snapshot.message, '订阅预览已过期，请重新核对');
+  assert.equal(presentation.snapshot.failed, false);
+  assert.equal(presentation.snapshot.preview?.planId, '10:plan-expired');
 
   // 5. Fresh valid preview succeeds once when fence matches.
   harness.preview = {

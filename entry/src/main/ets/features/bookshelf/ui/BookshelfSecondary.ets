@@ -264,6 +264,7 @@ struct BookshelfMultiSelectPage {
     PageBackBar({ floating: true, centered: true, chromeMode: this.chromeMode,
       secondaryChrome: this.secondaryChrome,
       title: '已选择 ' + this.selected.length.toString() + ' 本',
+      backEnabled: this.cancelAllowed(),
       secondaryActions: [
         {
           id: 'reader-bookshelf-multiselect-select-all', label: this.selectAllLabel(), borderless: true,

@@ -827,13 +827,20 @@ export class BookshelfOperationOwner {
   }
 
   async importFiles(filter: BookshelfFilter, admitted: () => boolean, dropped?: string[]): Promise<BookshelfImportOutcome | undefined> {
-    if (!this.canMutate() || !this.active(admitted) || this.state.importPresentation?.state !== 'fileSelection') return undefined;
     const opening = this.state.importIdentity;
     const current = (): boolean => this.state.importIdentity === opening && this.state.importPresentation !== undefined &&
       this.active((): boolean => this.importLease?.current() === true);
     const launch = (): boolean => current() && this.active(admitted);
+    const canStart = (): boolean => {
+      if (!launch() || this.state.importPresentation?.state !== 'fileSelection') return false;
+      if (this.canMutate()) return true;
+      this.showImport('fileSelection', this.state.busy || this.state.reconcileBusy ? '书架操作仍在处理，请稍候。' :
+        '上次书架操作结果待核对，请先刷新书架。');
+      return false;
+    };
+    if (!canStart()) return undefined;
     await this.recoverRemoval(filter, launch);
-    if (!this.canMutate() || !launch() || this.state.importPresentation?.state !== 'fileSelection') return undefined;
+    if (!canStart()) return undefined;
     this.begin('import', filter);
     this.showImport(dropped === undefined ? 'pickerOpening' : 'importing', '');
     const gateway = new BookshelfFlowGateway(this.owner, filter), evidence = new ReaderWriteEvidence();

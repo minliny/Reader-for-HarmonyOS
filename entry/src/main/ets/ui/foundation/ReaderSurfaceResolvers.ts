@@ -199,6 +199,22 @@ export function readerScaledControlHeight(
     finiteNonNegative(lineHeight) * Math.max(0, readableScale(fontScale) - 1));
 }
 
+export const READER_DIALOG_STACKED_ACTION_GAP = 16;
+export const READER_DIALOG_CLOSE_HEADER_MIN_HEIGHT = 44;
+
+export function readerDialogCloseHeaderMaxLines(fontScale: number): number {
+  return readableScale(fontScale) >= 1.6 ? 2 : 1;
+}
+
+export function readerDialogStacksActions(forceStack: boolean, fontScale: number, count: number, cardWidth: number): boolean {
+  return forceStack || fontScale >= 1.6 || (count >= 3 && (fontScale >= 1.15 || cardWidth < 360));
+}
+
+export function readerDialogActionHeight(baseHeight: number, lineHeight: number, fontScale: number, stacked: boolean): number {
+  const height = readerScaledControlHeight(baseHeight, lineHeight, fontScale);
+  return stacked ? Math.max(44, height) : height;
+}
+
 /** Fixed bar heights become minimums so enlarged text cannot be clipped. */
 export function readerScaledBarHeight(
   baseHeight: number,

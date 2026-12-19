@@ -1,3 +1,4 @@
+import { MANGA_ACTIVE_TILE_BYTES, MANGA_FOREGROUND_VIEWPORT_BYTES, MANGA_MAX_TILE_BYTES } from '../../entry/src/main/ets/common/reading/MangaTileGeometry.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MangaSessionController } from '../../entry/src/main/ets/features/manga/application/MangaSession.ts';
@@ -88,6 +89,9 @@ test('an unpainted adjacent chapter holds its own image and cannot overwrite the
   try {
     await first.openPrepared(prepared(0));
     await next.openCandidate(prepared(1), 'first', false, () => true);
+    assert.equal(first.viewportTileBudget(), MANGA_FOREGROUND_VIEWPORT_BYTES);
+    assert.equal(next.viewportTileBudget(), MANGA_MAX_TILE_BYTES);
+    assert.equal(first.viewportTileBudget() + next.viewportTileBudget(), MANGA_ACTIVE_TILE_BYTES);
     assert.equal(first.tile(0, 0)?.image?.fileUri, 'file:///chapter-0.png');
     assert.equal(next.tile(0, 0)?.image?.fileUri, 'file:///chapter-1.png');
     await assert.rejects(next.savePosition(0, 0, 0), /MANGA_POSITION_NOT_VISIBLE/);

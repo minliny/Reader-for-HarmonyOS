@@ -70,6 +70,8 @@ const shim = new Map([
         if (method === 'MKCOL') return { status: 201, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
         if (method === 'GET') {
           globalThis.__webdavDedup.getRequests.push(key);
+          const overrideStatus = globalThis.__webdavDedup.getStatus?.(key);
+          if (overrideStatus !== undefined) return { status: overrideStatus, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
           const bytes = globalThis.__webdavDedup.remoteFiles.get(key);
           return bytes === undefined
             ? { status: 404, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url }
@@ -78,6 +80,11 @@ const shim = new Map([
         if (method === 'PUT') {
           if (globalThis.__webdavCutAt && key.endsWith(globalThis.__webdavCutAt)) throw new Error('network interrupted');
           globalThis.__webdavDedup.putRequests.push(key);
+          const overrideStatus = await globalThis.__webdavDedup.beforePut?.(key);
+          if (overrideStatus !== undefined) return { status: overrideStatus, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+          if (descriptor.headers['If-None-Match'] === '*' && globalThis.__webdavDedup.remoteFiles.has(key)) {
+            return { status: 412, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+          }
           globalThis.__webdavDedup.remoteFiles.set(key, Uint8Array.from(binaryBody ?? []));
           return { status: 201, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
         }
@@ -102,6 +109,95 @@ hooks.deregister();
 function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
+
+test('N08 publishes after a concurrent conditional PUT conflict and preserves both archives', async (t) => {
+  const workDir = await mkdtemp(join(tmpdir(), 'reader-webdav-meta-publication-'));
+  t.after(async () => { await rm(workDir, { recursive: true, force: true }); });
+  const zipPath = join(workDir, 'backup.zip');
+  const backupBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1]);
+  const competingBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 2]);
+  const backupSha = sha256(backupBytes);
+  await writeFile(zipPath, backupBytes);
+  const runtime = {
+    request: async (cmd: string, args: Record<string, unknown>) =>
+      cmd === 'sync.webdav.directory.list.plan'
+        ? { data: { request: { method: 'PROPFIND', url: `${args.baseUrl}${args.directory}/` } } }
+        : { data: { resources: JSON.parse((args as { response: { body: string } }).response.body) } },
+  };
+  const client = new WebDavLibraryBackup(runtime as never, { url: 'https://dav.invalid', directory: '/ReaderBackup' },
+    undefined, async () => {});
+  const folder = '/ReaderBackup/backups/';
+  const originalName = 'reader-backup-2026-12-08_23-59-59Z.zip';
+  const firstMsName = 'reader-backup-2026-12-08_23-59-59_999Z.zip';
+  const nextMsName = 'reader-backup-2026-12-09_00-00-00_000Z.zip';
+  const createdAt = Date.parse('2026-12-08T23:59:59.999Z');
+  const fixture = (globalThis as Record<string, unknown>).__webdavDedup as {
+    beforePut?: (key: string) => void | number;
+    getStatus?: (key: string) => number | undefined;
+  };
+  t.after(() => { delete fixture.beforePut; delete fixture.getStatus; });
+
+  await t.test('the server wins the first slot between GET and conditional PUT', async () => {
+    remoteFiles.clear();
+    putRequests.length = 0;
+    fixture.beforePut = (key) => {
+      if (key === folder + originalName) remoteFiles.set(key, competingBytes);
+    };
+    assert.equal(await client.publishMetadataZip(zipPath, backupSha, backupBytes.length, { createdAt }), firstMsName);
+    assert.deepEqual(putRequests, [folder + originalName, folder + firstMsName]);
+    assert.deepEqual(remoteFiles.get(folder + originalName), competingBytes);
+    assert.deepEqual(remoteFiles.get(folder + firstMsName), backupBytes);
+    assert.equal(await client.publishMetadataZip(zipPath, backupSha, backupBytes.length, { createdAt }), firstMsName);
+    assert.equal(putRequests.length, 2, 'a retry with identical bytes reuses the uploaded archive');
+    delete fixture.beforePut;
+  });
+
+  await t.test('the millisecond search rolls forward across midnight', async () => {
+    remoteFiles.clear();
+    putRequests.length = 0;
+    remoteFiles.set(folder + originalName, competingBytes);
+    remoteFiles.set(folder + firstMsName, competingBytes);
+    assert.equal(await client.publishMetadataZip(zipPath, backupSha, backupBytes.length, { createdAt }), nextMsName);
+    assert.deepEqual(putRequests, [folder + nextMsName]);
+    assert.deepEqual(await client.listArchives(), [
+      { fileName: nextMsName, canDelete: false },
+      { fileName: firstMsName, canDelete: true },
+      { fileName: originalName, canDelete: true },
+    ]);
+  });
+
+  for (const [writeStatus, readStatus] of [[409, 404], [412, 503]]) {
+    await t.test(`an explicit PUT ${writeStatus} is a conflict even if readback returns ${readStatus}`, async (t) => {
+      remoteFiles.clear();
+      putRequests.length = 0;
+      fixture.beforePut = key => key === folder + originalName ? writeStatus : undefined;
+      fixture.getStatus = key => key === folder + originalName && putRequests.includes(key) ? readStatus : undefined;
+      t.after(() => { delete fixture.beforePut; delete fixture.getStatus; });
+      assert.equal(await client.publishMetadataZip(zipPath, backupSha, backupBytes.length, { createdAt }), firstMsName);
+      assert.deepEqual(putRequests, [folder + originalName, folder + firstMsName]);
+    });
+  }
+
+  await t.test('a concurrent conditional PUT with identical readback reuses that archive', async (t) => {
+    remoteFiles.clear();
+    putRequests.length = 0;
+    fixture.beforePut = key => { remoteFiles.set(key, backupBytes); };
+    t.after(() => { delete fixture.beforePut; });
+    assert.equal(await client.publishMetadataZip(zipPath, backupSha, backupBytes.length, { createdAt }), originalName);
+    assert.deepEqual(putRequests, [folder + originalName]);
+  });
+
+  await t.test('an unacknowledged PUT without readback stops without using a second slot', async (t) => {
+    remoteFiles.clear();
+    putRequests.length = 0;
+    fixture.beforePut = () => { throw new Error('connection lost after sending the body'); };
+    fixture.getStatus = key => putRequests.includes(key) ? 503 : undefined;
+    t.after(() => { delete fixture.beforePut; delete fixture.getStatus; });
+    await assert.rejects(client.publishMetadataZip(zipPath, backupSha, backupBytes.length, { createdAt }),
+      { reason: 'unconfirmed' });
+    assert.deepEqual(putRequests, [folder + originalName]);
+  });
+});
 
 test('WebDavLibraryBackup keeps immutable originals across interrupted upload and password changes, retaining v3 reads', async () => {
   remoteFiles.clear();

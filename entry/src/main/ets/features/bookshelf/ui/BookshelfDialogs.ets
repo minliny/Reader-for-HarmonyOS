@@ -784,6 +784,7 @@ struct BookshelfImportDialogCard {
       recoveryVisible: this.presentation.importRecovery().visible,
       frame: {
         padding: spec.padding,
+        headerLineHeight: spec.headerLineHeight,
         headerGap: spec.headerGap,
         bodyActionsGap: spec.bodyActionsGap,
         actionHeight: spec.actionHeight,
@@ -958,34 +959,25 @@ struct BookshelfImportDialogCard {
           }.width('100%').alignItems(HorizontalAlign.Start).transition(this.phaseTransition());
         }, (phase: LocalImportDialogState): string => phase);
       }.width('100%').alignItems(HorizontalAlign.Start)
-        .constraintSize({
-          minHeight: this.importLayout().phaseSlotHeight,
-          maxHeight: this.importLayout().phaseSlotHeight,
-        });
+        .constraintSize({ minHeight: this.importLayout().phaseSlotHeight });
         if (this.presentation.snapshot.importFailureMessage !== '' || this.presentation.importBlockMessage() !== '') {
           Column() {
             ReaderPageState({ variant: 'inline', padded: false,
               message: this.presentation.snapshot.importFailureMessage || this.presentation.importBlockMessage() });
           }.width('100%').justifyContent(FlexAlign.Center)
-            .constraintSize({
-              minHeight: this.importLayout().messageSlotHeight,
-              maxHeight: this.importLayout().messageSlotHeight,
-            });
+            .constraintSize({ minHeight: this.importLayout().messageSlotHeight });
         }
         if (this.presentation.importRecovery().visible) {
           Column() {
             ReaderRecoveryNotice({ view: this.presentation.importRecovery(), actionLabel: '核对导入',
               onReconcile: (generation: number): void => { void this.presentation.reconcile(generation, this.identity, this.navigation); } });
           }.width('100%').justifyContent(FlexAlign.Center)
-            .constraintSize({
-              minHeight: this.importLayout().recoverySlotHeight,
-              maxHeight: this.importLayout().recoverySlotHeight,
-            });
+            .constraintSize({ minHeight: this.importLayout().recoverySlotHeight });
         }
       }.width('100%').alignItems(HorizontalAlign.Start);
     }
     .width('100%')
-    .constraintSize({ maxHeight: this.importLayout().bodySlotHeight })
+    .height(this.importLayout().bodyViewportHeight)
     .scrollBar(BarState.Auto)
     .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
   }

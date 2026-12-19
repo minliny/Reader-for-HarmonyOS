@@ -29,6 +29,7 @@ import { ReaderUIVerificationProbe, type ReaderUIVerificationChannel } from '../
 import { ReaderEntryStartupTrace, ReaderStartupTrace, type ReaderShelfEntryPhase } from '../../common/ReaderStartupTrace';
 import { ReaderExitActions } from './ReaderExitActions';
 import { errorMessageOf } from '../../common/ErrorMessage';
+import { ReaderCoreGateway } from '../ReaderCoreGateway';
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import {
   sameBookshelfFilter,
@@ -79,7 +80,7 @@ import { SyncPresentation } from '../../features/sync/presentation/SyncPresentat
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { JsonImportPresentation } from './JsonImportPresentation';
 import { ReaderNativeLaunchBridge, type NativeLaunchDispatchPort } from './ReaderNativeLaunchBridge';
-import type { ReaderContinuationPayload } from '../ReaderContinuationState';
+import { ReaderContinuationState, type ReaderContinuationPayload } from '../ReaderContinuationState';
 import {
   ReaderNavigation,
   retainedReaderRoute,
@@ -243,7 +244,8 @@ export class AppRouteJourneyBindings {
     this.sourceSwitchPresentation = new SourceSwitchPresentation();
     this.mangaPositions = new MangaPositionHydrator();
     this.mangaSourceLogin = new MangaSourceLogin();
-    this.readingEntry = new ReadingEntryPresentation();
+    this.readingEntry = new ReadingEntryPresentation((book: ReadingBookDetail, chapterIndex: number): void =>
+      this.syncNativeReading(book, chapterIndex));
     this.settingsPresentation = new SettingsPresentation();
     this.libraryAcquisition = new ReaderLibraryAcquisitionBinding();
     this.librarySearch = new LibrarySearchPresentation(
@@ -291,6 +293,7 @@ export class AppRouteJourneyBindings {
       discoverPresentation: this.discoverPresentation,
       libraryJourney: (): ReaderLibraryJourney => this.libraryJourney,
       shelfRefreshed: (readGeneration?: number): void => this.noteBookshelfRefreshed(readGeneration),
+      dispatchNativeLaunch: (): void => this.nativeLaunchBridge.dispatchPending(this.nativeLaunchPort()),
       traceStartupStage: (stage: string, status: string = 'event'): void => {
         ReaderStartupTrace.current()?.mark(stage, status);
       },
@@ -511,7 +514,7 @@ export class AppRouteJourneyBindings {
         hydrateAppMangaPositions(this.mangaPositionHost(), this.mangaPositions, books),
       retireSourceSwitchPresentation: (): void => this.sourceSwitchJourney.retire(),
       dismissJsonImport: (): void => this.jsonImportPresentation.dismiss(),
-      openShelfBook: (selection: ShelfBook): void => this.readingEntryActions.resumeShelf(selection),
+      openShelfBook: (selection: ShelfBook): void => { this.readingEntryActions.resumeShelf(selection); },
       resolveReaderSourceSwitchTransaction: (sourceId: string, bookId: string): Promise<string | undefined> =>
         this.sourceSwitchPresentation.resolveReaderTransaction({ sourceId, bookId }, this.sourceSwitchJourney.workflow()),
     }));
@@ -682,11 +685,12 @@ export class AppRouteJourneyBindings {
     const enteringShelf = snapshot.route === 'bookshelf' && this.route !== 'bookshelf';
     this.ports.publish(snapshot);
     if (enteringShelf) this.shelfMutations.restore();
-    this.nativeLaunchBridge.syncActiveReading(
-      this.route,
-      this.readingEntry.book,
-      this.readingEntry.directoryCurrentChapterIndex,
-    );
+    this.syncNativeReading(this.readingEntry.book, this.readingEntry.directoryCurrentChapterIndex);
+  }
+
+  private syncNativeReading(book: ReadingBookDetail | undefined, chapterIndex: number): void {
+    const route = this.route === 'directory' && this.readingEntry.sessionActive ? 'reading' : this.route;
+    this.nativeLaunchBridge.syncActiveReading(route, book, chapterIndex);
   }
 
   runtime(): ReaderRuntimeOwner | undefined { return this.mountedRuntimeOwner; }
@@ -899,8 +903,8 @@ export class AppRouteJourneyBindings {
         this.registerTemporaryBackBridge(scope, generation, ownerArg, handler, identity, blocksSettingsSwitch),
       prepareVisibleReadingBooks: (books: ShelfBook[]): void => this.prepareVisibleReadingBooks(books),
       openDiscover: (returningFromDetail?: boolean, motion?: 'tab'): void => this.openDiscover(returningFromDetail, motion),
-      openShelfBook: (selection: ShelfBook): void => this.readingEntryActions.resumeShelf(selection),
-      openShelfBookInfo: (selection: ShelfBook): void => this.readingEntryActions.openShelfEntry(selection, 'info'),
+      openShelfBook: (selection: ShelfBook): void => { this.readingEntryActions.resumeShelf(selection); },
+      openShelfBookInfo: (selection: ShelfBook): void => { this.readingEntryActions.openShelfEntry(selection, 'info'); },
       checkBookshelfCatalog: (books: ShelfBook[], automatic: boolean): void => this.checkBookshelfCatalog(books, automatic),
       reconcileBookshelfCatalog: (generation: number): void => this.reconcileBookshelfCatalog(generation),
     }, owner, mounting);
@@ -1242,7 +1246,6 @@ export class AppRouteJourneyBindings {
 
   private applyBookshelfState(state: BookshelfDataState): void {
     this.shelfRead.accept(state);
-    this.nativeLaunchBridge.dispatchPending(this.nativeLaunchPort());
   }
 
   private nativeLaunchPort(): NativeLaunchDispatchPort {
@@ -1254,20 +1257,30 @@ export class AppRouteJourneyBindings {
         this.jsonImportPresentation.opening === undefined && !this.sourceSwitchPresentation.isSurfacePresented(),
       shelfReady: (): boolean => this.shelfRead.snapshot.value !== undefined,
       shelfBooks: (): ShelfBook[] => this.shelfRead.snapshot.books,
+      loadShelfBook: (sourceId: string, bookId: string, current: () => boolean): Promise<ShelfBook | undefined> => {
+        const owner = this.mountedRuntimeOwner;
+        const mounting = this.detailShelfAdmissionMount;
+        const navigation = this.navigationGeneration;
+        if (owner === undefined) return Promise.reject(new Error('BOOKSHELF_READ_RETIRED'));
+        return new ReaderCoreGateway(owner).loadShelfBook(sourceId, bookId, (): boolean =>
+          current() && this.isCurrentRuntime(owner) && mounting === this.detailShelfAdmissionMount &&
+          navigation === this.navigationGeneration);
+      },
       continueReadingBook: (): ShelfBook | undefined => this.shelfRead.snapshot.continueReading,
-      openSearch: (): void => {
+      openSearch: (): boolean => {
         if (this.route !== 'bookshelf') this.libraryJourney.returnToBookshelf();
         this.libraryJourney.openSearch('header');
+        return this.route === 'search';
       },
-      openImport: (): void => {
+      openImport: (): boolean => {
         if (this.shelfGroupPresentation.groupIdentity.length > 0) this.shelfGroupPresentation.retire();
         if (this.route !== 'bookshelf') this.libraryJourney.returnToBookshelf();
-        this.shelfMutations.openImport();
+        return this.shelfMutations.openImport() !== undefined;
       },
-      openShelfBook: (book: ShelfBook, chapterIndex?: number): void =>
+      openShelfBook: (book: ShelfBook, chapterIndex?: number): boolean =>
         this.readingEntryActions.resumeShelf(book, chapterIndex),
-      openRemoteContinuation: (payload: ReaderContinuationPayload): void => {
-        this.readingEntryActions.openRemoteDetail({
+      openRemoteContinuation: (payload: ReaderContinuationPayload): boolean => {
+        return this.readingEntryActions.openRemoteDetail({
           seed: {
             sourceId: payload.sourceId,
             bookId: payload.bookId,
@@ -1281,10 +1294,21 @@ export class AppRouteJourneyBindings {
           sourceName: this.sourceDisplayName(payload.sourceId),
         }, 'bookshelf', undefined, undefined, payload.chapterIndex);
       },
-      notifyContinuationUnavailable: (payload: ReaderContinuationPayload, _reason: 'localBookMissing'): void => {
+      notifyContinuationUnavailable: (payload: ReaderContinuationPayload,
+        reason: 'localBookMissing' | 'retryableFailure'): void => {
+        const retryable = reason === 'retryableFailure';
         this.transientFeedback.show((): Object => this.getUIContext(),
-          { message: `《${payload.bookTitle}》不在本机书架中，请先导入本地书籍后继续阅读`, tone: 'error', key: 'continuation-local-book-missing' },
-          (): boolean => this.searchAppForeground);
+          { message: retryable ? `暂时无法接续《${payload.bookTitle}》` :
+            `《${payload.bookTitle}》不在本机书架中，请先导入本地书籍后继续阅读`,
+            tone: 'error', key: `continuation-${reason}`, action: retryable ? {
+              label: '重试',
+              onAction: (): void => {
+                if (ReaderContinuationState.peekIncoming() === payload) {
+                  this.nativeLaunchBridge.dispatchPending(this.nativeLaunchPort());
+                }
+              },
+            } : undefined },
+          (): boolean => this.searchAppForeground && ReaderContinuationState.peekIncoming() === payload);
       },
     };
   }

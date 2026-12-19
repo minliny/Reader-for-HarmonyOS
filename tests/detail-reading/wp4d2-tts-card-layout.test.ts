@@ -63,8 +63,9 @@ test('notice and message regions only grow the card when they have content, acro
       assert.equal(recovery.recoverySlotHeight, Math.ceil(56 * scale), `${label} recovery slot`);
       assert.ok(message.height > base.height, `${label} message grows card`);
       assert.ok(recovery.height > base.height, `${label} recovery grows card`);
-      assert.equal(both.chromeHeight, base.chromeHeight + message.messageSlotHeight + recovery.recoverySlotHeight +
-        2 * base.gap, `${label} notice chrome`);
+      assert.equal(both.chromeHeight, base.chromeHeight, `${label} notice rows scroll below fixed chrome`);
+      assert.equal(both.listMaxHeight, base.listMaxHeight + message.messageSlotHeight + recovery.recoverySlotHeight +
+        2 * base.gap, `${label} visible notices raise the body budget`);
       assert.ok(both.height <= 800, `${label} both fits viewport`);
       const other = layoutFor(390, 800, scale, phase === 'choices' ? 'manage' : 'choices', true, true);
       assert.equal(other.width, both.width, `${label} width stable`);
@@ -85,17 +86,18 @@ test('every viewport and font scale keeps layout.height within the viewport', ()
             assert.ok(layout.height <= viewport.height, `${label} height ${layout.height} > ${viewport.height}`);
             assert.equal(layout.width, Math.min(364, viewport.width - 24), `${label} width`);
             assert.ok(layout.listMaxHeight >= 0, `${label} list max`);
-            assert.ok(layout.listMaxHeight <= READER_TTS_CONFIG_CARD_BODY_BUDGET, `${label} list cap`);
             const notices = (recoveryVisible ? 1 : 0) + (messageVisible ? 1 : 0);
+            const budget = READER_TTS_CONFIG_CARD_BODY_BUDGET + layout.recoverySlotHeight +
+              layout.messageSlotHeight + notices * layout.gap;
+            assert.ok(layout.listMaxHeight <= budget, `${label} list cap`);
             assert.equal(
               layout.chromeHeight,
-              2 * layout.padding + layout.headerHeight + layout.recoverySlotHeight + layout.messageSlotHeight +
-                (1 + notices) * layout.gap,
+              2 * layout.padding + layout.headerHeight + layout.gap,
               `${label} chrome budget`,
             );
             if (viewport.height >= layout.chromeHeight) {
               assert.equal(layout.listMaxHeight,
-                Math.min(READER_TTS_CONFIG_CARD_BODY_BUDGET, viewport.height - layout.chromeHeight), `${label} list budget`);
+                Math.min(budget, viewport.height - layout.chromeHeight), `${label} list budget`);
               assert.equal(layout.height, layout.chromeHeight + layout.listMaxHeight, `${label} height budget`);
             } else {
               assert.equal(layout.listMaxHeight, 0, `${label} no body when chrome exceeds viewport`);
@@ -121,5 +123,13 @@ test('landscape 590x400 at 2.0x keeps the list scrollable inside the viewport an
   const tiny = layoutFor(300, 200, 1, 'manage', true, true);
   assert.equal(tiny.width, 276);
   assert.equal(tiny.height, 200);
-  assert.equal(tiny.listMaxHeight, 0);
+  assert.equal(tiny.listMaxHeight, tiny.height - tiny.chromeHeight);
+});
+
+test('FB-10 gives tall recovery and status text the same scroll viewport as TTS choices', () => {
+  const narrow = layoutFor(320, 240, 2, 'manage', true, true);
+  const spaceBelowHeader = 240 - 2 * narrow.padding - narrow.headerHeight - narrow.gap;
+  assert.ok(narrow.recoverySlotHeight + narrow.messageSlotHeight > spaceBelowHeader,
+    'the minimum notice budgets alone are taller than the space below the header');
+  assert.equal(narrow.listMaxHeight, spaceBelowHeader, 'the list still scrolls from the first notice through the last choice');
 });

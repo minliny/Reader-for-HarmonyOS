@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
+import { MANGA_ACTIVE_TILE_BYTES, MANGA_MAX_TILE_BYTES } from '../../entry/src/main/ets/common/reading/MangaTileGeometry.ts';
+import type { MangaPreparedEntry } from '../../entry/src/main/ets/common/MangaContracts.ts';
+import { resolveMangaVisibleTileWindow } from '../../entry/src/main/ets/features/manga/presentation/MangaControlPolicy.ts';
 import type { ReaderCoreAssetBridge, ReaderCoreHostRequestEvent } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
@@ -16,11 +19,14 @@ import {
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
-type SourceFixture = { width: number; height: number; frames: number; sizeReady: Promise<void> };
+type SourceFixture = { width: number; height: number; frames: number; sizeReady: Promise<void>;
+  mimeType?: string; scaleDelta?: number; nativeSizeDelta?: number; rowPaddingAfterScale?: number };
 const platform = globalThis as typeof globalThis & {
   readerBodyFixture: SourceFixture;
   readerBodySources: number;
+  readerBodyOnSource?: () => void;
   readerBodyPixelMaps: number;
+  readerBodyDecodeRequests?: Array<{ desiredSize: { width: number; height: number }; desiredRegion: { y: number; size: { width: number; height: number } } }>;
   readerBodyDigestGate?: (digest: string) => Promise<void>;
   readerMangaBytes?: (params: { chapter: { chapterId: string } }) => Uint8Array | Promise<Uint8Array>;
   readerFreeImageBytes?: number;
@@ -33,17 +39,26 @@ const imageModule = `
     },
     createImageSource() {
       globalThis.readerBodySources++;
-      const { width, height, frames, sizeReady } = globalThis.readerBodyFixture;
-      const info = { size: { width, height }, mimeType: 'image/png' };
+      globalThis.readerBodyOnSource?.();
+      const { width, height, frames, sizeReady, mimeType = 'image/png', scaleDelta = 0, nativeSizeDelta = 0,
+        rowPaddingAfterScale = 0 } = globalThis.readerBodyFixture;
+      const info = { size: { width, height }, mimeType };
       return {
         async getImageInfo() { await sizeReady; return info; },
         async getFrameCount() { return frames; },
         async createPixelMap(options) {
           globalThis.readerBodyPixelMaps++;
-          const size = options?.desiredSize ?? info.size;
+          globalThis.readerBodyDecodeRequests?.push(options);
+          const target = options?.desiredSize ?? options?.desiredRegion?.size ?? info.size;
+          let size = { width: target.width + nativeSizeDelta, height: target.height };
+          let rowPadding = 0;
           return { async getImageInfo() { return { ...info, size, pixelFormat: 3 }; },
-            getBytesNumberPerRow() { return size.width * 4; },
-            getPixelBytesNumber() { return size.width * size.height * 4; }, async release() {} };
+            async scale(x, y) {
+              size = { width: Math.round(size.width * x) + scaleDelta, height: Math.round(size.height * y) + scaleDelta };
+              rowPadding = rowPaddingAfterScale;
+            },
+            getBytesNumberPerRow() { return size.width * 4 + rowPadding; },
+            getPixelBytesNumber() { return (size.width * 4 + rowPadding) * size.height; }, async release() {} };
         },
         async release() {},
       };
@@ -79,6 +94,7 @@ const { ReadingBodyImageHost, ReadingImagePresentationPolicyError } =
 const { ReadingImageDiskCache, bindMangaAtomicPayloadReader } =
   await import('../../entry/src/main/ets/platform/reading-resources/ReadingImageDiskCache.ts');
 const { ReaderRuntimeImageResources } = await import('../../entry/src/main/ets/app/ReaderRuntimeImageResources.ts');
+const { MangaSessionController } = await import('../../entry/src/main/ets/features/manga/application/MangaSession.ts');
 // The deferred-buffer tests use a fixture that preserves the exact input buffer.
 // Load the real transfer host for the admission test's Core asset round trip.
 portModules.delete('../platform/reading-resources/MangaImagePlatform');
@@ -133,6 +149,101 @@ test('a full-frame manga decode over the working-set limit is rejected before Pi
   platform.readerBodyFixture = { width: 4096, height: 16384, frames: 1, sizeReady: Promise.resolve() };
   await assert.rejects(host.validateBytes(Uint8Array.of(1, 2, 3), undefined, 0.67), /MANGA_REGION_MEMORY_BUDGET/);
   assert.equal(platform.readerBodyPixelMaps, 0);
+});
+
+test('foreground manga resolution changes preserve the exact source crop and use distinct cached display leases', async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), 'reader-adaptive-manga-'));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const host = new ReadingBodyImageHost();
+  host.configureDisplayCache(join(parent, 'cache'));
+  host.configureMangaDisplayCache(parent, { reserveExternalWrite: async () => ({ release() {} }),
+    recordMangaDisplayPublication: () => {} } as never);
+  host.setMangaMetadataInspector(async (bytes, sha256) => ({
+    bytes: bytes.length, sha256, status: 'absent', orientation: null,
+    decodeProfile: { format: 'png', encodedWidth: 1024, encodedHeight: 64000, allocationClass: 'scanline' },
+  }));
+  platform.readerBodyFixture = { width: 1024, height: 64000, frames: 1, sizeReady: Promise.resolve() };
+  const native = platform.readerBodyDecodeRequests = [];
+  t.after(() => { platform.readerBodyDecodeRequests = undefined; });
+  const bytes = Uint8Array.of(0x89, 0x50, 0x4e, 0x47);
+  const owner = { sourceId: 'sample', bookId: 'book', chapterId: 'chapter', contentVersion: 'v1' };
+  const low = await host.loadMangaBytes(bytes, owner, undefined, 0.9, false, 'foreground', undefined, { width: 48 });
+  const high = await host.loadMangaBytes(bytes, owner, undefined, 0.9, false, 'foreground', undefined, { width: 96 });
+  assert.deepEqual(native.map(request => request.desiredRegion), [
+    { x: 0, y: 57344, size: { width: 1024, height: 1024 } },
+    { x: 0, y: 57344, size: { width: 1024, height: 1024 } },
+  ]);
+  assert.deepEqual(native.map(request => request.desiredSize), [{ width: 48, height: 48 }, { width: 96, height: 96 }]);
+  assert.equal(low.regionY, high.regionY);
+  assert.notEqual(low.fileUri, high.fileUri);
+  assert.equal((await host.loadMangaBytes(bytes, owner, undefined, 0.9, false, 'foreground', undefined, { width: 48 })).fileUri, low.fileUri);
+  assert.equal(native.length, 2);
+  for (const image of [low, high, low]) host.release(image.fileUri);
+});
+
+test('WebP region scaling accepts one-pixel rounding and still enforces codec and byte limits', async t => {
+  const parent = await mkdtemp(join(tmpdir(), 'reader-webp-manga-'));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const host = new ReadingBodyImageHost();
+  host.configureDisplayCache(join(parent, 'cache'));
+  host.configureMangaDisplayCache(parent, { reserveExternalWrite: async () => ({ release() {} }),
+    recordMangaDisplayPublication: () => {} } as never);
+  const fixture: SourceFixture = { width: 1024, height: 2048, frames: 1, sizeReady: Promise.resolve(), mimeType: 'image/webp' };
+  platform.readerBodyFixture = fixture;
+  host.setMangaMetadataInspector(async (bytes, sha256) => ({
+    bytes: bytes.length, sha256, status: 'absent', orientation: null,
+    decodeProfile: { format: fixture.mimeType === 'image/webp' ? 'webp' : 'png',
+      encodedWidth: fixture.width, encodedHeight: fixture.height, allocationClass: 'fullFrame' },
+  }));
+  const owner = { sourceId: 'sample', bookId: 'webp', chapterId: 'chapter', contentVersion: 'v1' };
+  const load = (suffix: number, width: number) => host.loadMangaBytes(Uint8Array.of(0x52, suffix),
+    owner, undefined, 0, false, 'foreground', undefined, { width });
+  for (const delta of [-1, 1]) {
+    fixture.scaleDelta = delta;
+    const payload = await load(1 + delta, 603);
+    assert.deepEqual([payload.width, payload.height], [603 + delta, 603 + delta]);
+    host.release(payload.fileUri);
+  }
+  fixture.scaleDelta = 2;
+  await assert.rejects(load(3, 603), /MANGA_REGION_TRANSFORM_MISMATCH/);
+  fixture.scaleDelta = 1;
+  fixture.rowPaddingAfterScale = 8;
+  await assert.rejects(load(4, 1023), /MANGA_REGION_(?:MEMORY|PIXEL)_BUDGET/);
+  fixture.mimeType = 'image/png';
+  fixture.nativeSizeDelta = 1;
+  await assert.rejects(load(5, 603), /MANGA_REGION_DECODE_MISMATCH/);
+});
+
+test('height-limited narrow strips decode at both source edges with distinct display keys', async t => {
+  const { runtime, body } = await runtimeImages(t);
+  const identity = mangaIdentity('narrow-strip');
+  const bytes = Uint8Array.of(137, 80, 78, 71);
+  await runtime.storage.storeResource(identity, bytes);
+  const height = 1048577;
+  platform.readerBodyFixture = { width: 1, height, frames: 1, sizeReady: Promise.resolve() };
+  body.setMangaMetadataInspector(async (encoded, sha256) => ({
+    bytes: encoded.length, sha256, status: 'absent', orientation: null,
+    decodeProfile: { format: 'png', encodedWidth: 1, encodedHeight: height, allocationClass: 'scanline' },
+  }));
+  const requested = platform.readerBodyDecodeRequests = [];
+  t.after(() => { platform.readerBodyDecodeRequests = undefined; });
+  const load = (position: number, heightLimit: number) =>
+    runtime.loadReadingImage(identity.sourceId, identity.bookId, identity.chapterIndex, identity.contentVersion,
+      identity.imageUrl, identity.baseUrl, false, () => true, identity.resourceRef, position, 'source-v1', false,
+      identity.mangaDecodeRevision, undefined, { heightLimit });
+  const top = await load(0, 2044), smaller = await load(0, 1024), bottom = await load(1, 2044);
+  try {
+    assert.deepEqual([top.height, smaller.height, bottom.height], [2044, 1024, 1]);
+    assert.equal(top.intrinsicHeight, height);
+    assert.notEqual(top.fileUri, smaller.fileUri);
+    assert.deepEqual(requested.map(item => item.desiredRegion), [
+      { x: 0, y: 0, size: { width: 1, height: 2048 } },
+      { x: 0, y: 0, size: { width: 1, height: 2048 } },
+      { x: 0, y: 1048576, size: { width: 1, height: 1 } },
+    ]);
+  } finally {
+    for (const tile of [top, smaller, bottom]) body.release(tile.fileUri);
+  }
 });
 
 test('persistent manga tiles survive lease release, hit on normalized regionY, and evict via removeMangaDerived', async (t) => {
@@ -247,6 +358,129 @@ function visibleManga(runtime: InstanceType<typeof ReaderRuntimeImageResources>,
   return runtime.loadReadingImage(row.sourceId, row.bookId, row.chapterIndex, row.contentVersion, row.imageUrl, row.baseUrl,
     network, () => true, row.resourceRef, 0, 'source-v1', false, row.mangaDecodeRevision);
 }
+
+test('rounded WebP output passes the session window while native-resolution demand still hits the budget limit', async t => {
+  const { runtime, body } = await runtimeImages(t);
+  const page = mangaIdentity('webp-window');
+  await runtime.storage.storeResource(page, Uint8Array.of(0x52, 0x49, 0x46, 0x46));
+  platform.readerBodyFixture = { width: 1024, height: 4096, frames: 1, sizeReady: Promise.resolve(),
+    mimeType: 'image/webp', scaleDelta: 1 };
+  body.setMangaMetadataInspector(async (encoded, sha256) => ({
+    bytes: encoded.length, sha256, status: 'absent', orientation: null,
+    decodeProfile: { format: 'webp', encodedWidth: 1024, encodedHeight: 4096, allocationClass: 'fullFrame' },
+  }));
+  const entry: MangaPreparedEntry = {
+    chapter: {
+      chapterIndex: page.chapterIndex, chapterTitle: 'WebP viewport', cached: true, pageStart: 0, totalPages: 1,
+      manifest: { chapter: { sourceId: page.sourceId, bookId: page.bookId, chapterId: page.chapterId },
+        sourceRuleVersion: 'source-v1', manifestVersion: page.contentVersion, decodeRevision: 'identity-v1',
+        pages: [{ pageId: 'page', ordinal: 0, resourceRef: page.resourceRef }] },
+      resources: [{ resourceRef: page.resourceRef, request: { url: page.imageUrl } }],
+    },
+    progress: { token: { epoch: 1, revision: 0 }, location: null }, targetOrdinal: 0, recoveryRequired: false,
+  };
+  const controller = new MangaSessionController({
+    request: async () => assert.fail('fixture uses a prepared chapter and stored original bytes'),
+    imageResources: runtime,
+  });
+  try {
+    await controller.openPrepared(entry, true);
+    const window = resolveMangaVisibleTileWindow({
+      geometryWidth: 1024, geometryHeight: 4096, tileHeight: 1024, viewportWidth: 390, viewportHeight: 800,
+      fit: false, zoom: 3, firstVisibleRegion: 0, lastVisibleRegion: 3, budgetBytes: controller.viewportTileBudget(),
+    });
+    assert.ok(window.decodeWidth);
+    const native = window.tileIndexes.map(tileIndex => ({ ordinal: 0, tileIndex }));
+    await assert.rejects(() => controller.setTileWindow(native), /MANGA_TILE_WINDOW_BUDGET/);
+    const scaled = native.map(item => ({ ...item, decodeWidth: window.decodeWidth, decodeHeightLimit: window.decodeHeightLimit }));
+    controller.setNativeViewportTiles(scaled);
+    await controller.setTileWindow(scaled);
+    let decodedBytes = 0;
+    for (const { tileIndex } of scaled) {
+      const tile = controller.tile(0, tileIndex);
+      assert.ok(tile?.image, `tile ${tileIndex} not displayed: ${tile?.error}`);
+      assert.equal(tile.image.width, window.decodeWidth + 1);
+      assert.equal(tile.image.regionY, tileIndex * 1024);
+      const bytes = tile.image.width * tile.image.height * 4;
+      assert.ok(bytes <= MANGA_MAX_TILE_BYTES);
+      decodedBytes += bytes;
+    }
+    assert.ok(decodedBytes <= controller.viewportTileBudget());
+    assert.ok(decodedBytes + MANGA_MAX_TILE_BYTES <= MANGA_ACTIVE_TILE_BYTES);
+  } finally {
+    await controller.close();
+  }
+});
+
+test('all 40 visible strips reach the decoder through the real bounded Runtime lane', async t => {
+  const { runtime, body } = await runtimeImages(t);
+  const page = mangaIdentity('forty-tile-view');
+  const bytes = Uint8Array.of(137, 80, 78, 71);
+  await runtime.storage.storeResource(page, bytes);
+  platform.readerBodyFixture = { width: 1024, height: 40960, frames: 1, sizeReady: Promise.resolve() };
+  body.setMangaMetadataInspector(async (encoded, sha256) => ({
+    bytes: encoded.length, sha256, status: 'absent', orientation: null,
+    decodeProfile: { format: 'png', encodedWidth: 1024, encodedHeight: 40960, allocationClass: 'scanline' },
+  }));
+  const entry: MangaPreparedEntry = {
+    chapter: {
+      chapterIndex: page.chapterIndex, chapterTitle: '测试长图', cached: true, pageStart: 0, totalPages: 1,
+      manifest: { chapter: { sourceId: page.sourceId, bookId: page.bookId, chapterId: page.chapterId },
+        sourceRuleVersion: 'source-v1', manifestVersion: page.contentVersion, decodeRevision: 'identity-v1',
+        pages: [{ pageId: 'page', ordinal: 0, resourceRef: page.resourceRef }] },
+      resources: [{ resourceRef: page.resourceRef, request: { url: page.imageUrl } }],
+    },
+    progress: { token: { epoch: 1, revision: 0 }, location: null }, targetOrdinal: 0, recoveryRequired: false,
+  };
+  const controller = new MangaSessionController({
+    request: async () => assert.fail('fixture uses a prepared chapter and stored original bytes'),
+    imageResources: runtime,
+  });
+  try {
+    await controller.openPrepared(entry, true);
+    assert.deepEqual(controller.pageGeometry(0), { width: 1024, height: 40960, tileHeight: 1024 });
+    const window = resolveMangaVisibleTileWindow({
+      geometryWidth: 1024, geometryHeight: 40960, tileHeight: 1024, viewportWidth: 390, viewportHeight: 800,
+      fit: true, zoom: 1, firstVisibleRegion: 0, lastVisibleRegion: 39, budgetBytes: controller.viewportTileBudget(),
+    });
+    const wanted = window.tileIndexes.map(tileIndex => ({ ordinal: 0, tileIndex, decodeWidth: window.decodeWidth }));
+    controller.setNativeViewportTiles(wanted);
+    await controller.setTileWindow(wanted);
+    assert.equal(wanted.length, 40);
+    let bytesDisplayed = 0;
+    for (const { tileIndex } of wanted) {
+      const tile = controller.tile(0, tileIndex);
+      assert.ok(tile?.image, `tile ${tileIndex} not displayed: ${tile?.error}`);
+      assert.equal(tile.image.regionY, tileIndex * 1024);
+      assert.equal(tile.image.width, window.decodeWidth);
+      bytesDisplayed += tile.image.width * tile.image.height * 4;
+    }
+    assert.ok(bytesDisplayed <= controller.viewportTileBudget());
+
+    const decodeGate = Promise.withResolvers<void>();
+    platform.readerBodyFixture.sizeReady = decodeGate.promise;
+    const resized = wanted.map(item => ({ ...item, decodeWidth: 64 }));
+    const oldDecodeStarted = Promise.withResolvers<void>();
+    platform.readerBodyOnSource = oldDecodeStarted.resolve;
+    controller.setNativeViewportTiles(resized);
+    const oldWindow = controller.setTileWindow(resized);
+    let latestWindow: Promise<void> | undefined;
+    try {
+      const entered = await Promise.race([oldDecodeStarted.promise.then(() => true), oldWindow.then(() => false)]);
+      assert.ok(entered, 'the old viewport must have entered decode');
+      const latest = resized.slice(-2).map(item => ({ ...item, decodeWidth: 96 }));
+      controller.setNativeViewportTiles(latest);
+      latestWindow = controller.setTileWindow(latest);
+    } finally {
+      platform.readerBodyOnSource = undefined;
+      decodeGate.resolve();
+      await Promise.all([oldWindow, latestWindow]);
+    }
+    for (const { tileIndex } of resized.slice(0, -2)) assert.equal(controller.tile(0, tileIndex), undefined);
+    for (const { tileIndex } of resized.slice(-2)) assert.equal(controller.tile(0, tileIndex)?.image?.width, 96);
+
+  } finally { await controller.close(); }
+});
 
 test('a deferred visible manga write preserves the original committed and sealed by a concurrent download', async t => {
   const deferred = Promise.withResolvers<void>();

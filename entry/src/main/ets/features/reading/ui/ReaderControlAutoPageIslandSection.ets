@@ -6,6 +6,7 @@ import {
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import {
   READER_ISLAND_C1_STRIP_HEIGHT,
+  READER_ISLAND_REFINED_ROW_GAP,
   ReaderIslandC1PlaybackStrip,
   ReaderIslandTealSliderRow,
   ReaderIslandTimerMoreRow,
@@ -109,7 +110,7 @@ export struct ReaderControlAutoPageIslandSection {
 
   @Builder
   private islandRows() {
-    Column({ space: 6 }) {
+    Column({ space: READER_ISLAND_REFINED_ROW_GAP }) {
       if (!this.sourceDetached) {
         this.islandPlayback();
       } else {
@@ -118,7 +119,7 @@ export struct ReaderControlAutoPageIslandSection {
       ReaderIslandTealSliderRow({
         scheme: this.appScheme,
         frosted: this.isFrostedInner(),
-        label: '翻页间隔',
+        label: '间隔',
         readout: `${this.effectiveSpeed} 秒`,
         readoutWidth: 44,
         value: this.effectiveSpeed,
@@ -142,7 +143,6 @@ export struct ReaderControlAutoPageIslandSection {
           this.timerSummaryText,
         ),
         moreText: '更多配置',
-        nativeChrome: isReaderNativeChromeStyle(this.navigationPreferences),
         enabledInput: this.inputReady,
         timerEnabledInput: this.timerEditReady,
         timerDomainEnabled: this.status === 'stopped',
@@ -152,7 +152,7 @@ export struct ReaderControlAutoPageIslandSection {
         onCycleTimer: (): void => this.cycleIslandTimerPreset(),
         onOpenMore: (): void => { if (this.inputReady) this.onOpenMore(); },
       });
-    }.width('100%').constraintSize({ minHeight: '100%' }).justifyContent(FlexAlign.SpaceBetween);
+    }.width('100%');
   }
 
   @Builder

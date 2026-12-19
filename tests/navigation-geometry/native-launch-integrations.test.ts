@@ -4,6 +4,7 @@ import { extractSystemFileOpenUris } from '../../entry/src/main/ets/app/composit
 import {
   ReaderAppShortcutHost,
   parseReaderShortcutAction,
+  type ReaderShortcutAction,
 } from '../../entry/src/main/ets/app/composition/ReaderAppShortcutHost.ts';
 import {
   ReaderContinuationState,
@@ -39,8 +40,12 @@ function shelfBook(bookId: string, title: string): ShelfBook {
 }
 
 function receiveContinueReadingShortcut(): void {
+  receiveShortcut('continueReading');
+}
+
+function receiveShortcut(action: ReaderShortcutAction): void {
   ReaderAppShortcutHost.receive({
-    parameters: { readerShortcutAction: 'continueReading' },
+    parameters: { readerShortcutAction: action },
   } as unknown as Parameters<typeof ReaderAppShortcutHost.receive>[0]);
 }
 
@@ -51,11 +56,12 @@ function launchPort(
     canDispatch: () => true,
     shelfReady: () => true,
     shelfBooks: () => [],
+    loadShelfBook: async () => undefined,
     continueReadingBook: () => undefined,
-    openSearch: () => {},
-    openImport: () => {},
-    openShelfBook: () => {},
-    openRemoteContinuation: () => {},
+    openSearch: () => true,
+    openImport: () => true,
+    openShelfBook: () => true,
+    openRemoteContinuation: () => true,
     ...overrides,
   };
 }
@@ -133,7 +139,7 @@ test('desktop continueReading shortcut opens authoritative continueReading book 
   const port = launchPort({
     shelfBooks: () => [firstWindowBook],
     continueReadingBook: () => authoritativeContinue,
-    openShelfBook: (book: ShelfBook): void => { opened.push(book); },
+    openShelfBook: (book: ShelfBook): boolean => { opened.push(book); return true; },
   });
   receiveContinueReadingShortcut();
   new ReaderNativeLaunchBridge().dispatchPending(port);
@@ -152,7 +158,7 @@ test('desktop continueReading shortcut stays pending while shelf is not ready an
     shelfReady: () => ready,
     shelfBooks: () => [firstWindowBook],
     continueReadingBook: () => authoritativeContinue,
-    openShelfBook: (book: ShelfBook): void => { opened.push(book); },
+    openShelfBook: (book: ShelfBook): boolean => { opened.push(book); return true; },
   });
   const bridge = new ReaderNativeLaunchBridge();
   receiveContinueReadingShortcut();
@@ -173,11 +179,205 @@ test('desktop continueReading shortcut consumes intent without opening unrelated
   const port = launchPort({
     shelfBooks: () => [unreadBook],
     continueReadingBook: () => undefined,
-    openShelfBook: (book: ShelfBook): void => { opened.push(book); },
+    openShelfBook: (book: ShelfBook): boolean => { opened.push(book); return true; },
   });
   receiveContinueReadingShortcut();
   new ReaderNativeLaunchBridge().dispatchPending(port);
   assert.equal(ReaderAppShortcutHost.peek(), undefined);
   assert.deepEqual(opened, []);
   resetNativeLaunchState();
+});
+
+test('N05 resolves the continuation from a book outside the first shelf page before consuming it', { timeout: 1500 }, async (t) => {
+  resetNativeLaunchState();
+  const bridge = new ReaderNativeLaunchBridge();
+  t.after(() => { bridge.dispose(); resetNativeLaunchState(); });
+  const target = shelfBook('page-2-book', '深页书籍');
+  const load = Promise.withResolvers<ShelfBook>();
+  const opened = Promise.withResolvers<{ book: ShelfBook; chapterIndex?: number }>();
+  const misses: string[] = [];
+  const readKeys: string[][] = [];
+  const port = launchPort({
+    shelfBooks: () => [shelfBook('first-page-book', '首页书籍')],
+    loadShelfBook: (sourceId: string, bookId: string) => {
+      readKeys.push([sourceId, bookId]);
+      return load.promise;
+    },
+    openShelfBook: (book, chapterIndex) => { opened.resolve({ book, chapterIndex }); return true; },
+    notifyContinuationUnavailable: (payload) => { misses.push(payload.bookId); },
+  });
+  assert.equal(ReaderContinuationState.stageFromWant({ readerContinuationPayload: serializeReaderContinuationPayload({
+    version: 1, sourceId: target.sourceId, bookId: target.bookId, bookTitle: target.title, chapterIndex: 12,
+  }) }), true);
+  bridge.mount(port);
+  bridge.dispatchPending(port);
+  assert.deepEqual(readKeys, [['local', 'page-2-book']]);
+  assert.equal(ReaderContinuationState.peekIncoming()?.bookId, 'page-2-book');
+  assert.deepEqual(misses, []);
+
+  load.resolve(target);
+  assert.deepEqual(await opened.promise, { book: target, chapterIndex: 12 });
+  assert.equal(ReaderContinuationState.peekIncoming(), undefined);
+});
+
+test('N05 retains continuation across a retired lookup and ignores its late result after remount', async (t) => {
+  resetNativeLaunchState();
+  const bridge = new ReaderNativeLaunchBridge();
+  t.after(() => { bridge.dispose(); resetNativeLaunchState(); });
+  const target = shelfBook('page-2-book', '深页书籍');
+  const old = Promise.withResolvers<ShelfBook>();
+  const active = Promise.withResolvers<ShelfBook>();
+  const opened: number[] = [];
+  const checks: Array<() => boolean> = [];
+  const port = launchPort({
+    loadShelfBook: (_sourceId, _bookId, current) => {
+      checks.push(current);
+      return checks.length === 1 ? old.promise : active.promise;
+    },
+    openShelfBook: (_book, chapterIndex) => { opened.push(chapterIndex ?? -1); return true; },
+  });
+  assert.equal(ReaderContinuationState.stageFromWant({ readerContinuationPayload: serializeReaderContinuationPayload({
+    version: 1, sourceId: target.sourceId, bookId: target.bookId, bookTitle: target.title, chapterIndex: 9,
+  }) }), true);
+  bridge.mount(port);
+  bridge.dispose();
+  assert.equal(checks[0](), false);
+  bridge.mount(port);
+  assert.equal(checks[0](), false);
+  assert.equal(checks[1](), true);
+
+  old.resolve(target);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(opened, []);
+  assert.equal(ReaderContinuationState.peekIncoming()?.bookId, target.bookId);
+
+  active.resolve(target);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(opened, [9]);
+  assert.equal(ReaderContinuationState.peekIncoming(), undefined);
+});
+
+test('N05 a new search or import shortcut supersedes an unresolved continuation', async (t) => {
+  resetNativeLaunchState();
+  const bridge = new ReaderNativeLaunchBridge();
+  t.after(() => { bridge.dispose(); resetNativeLaunchState(); });
+  const target = shelfBook('page-2-book', '深页书籍');
+  const lookup = Promise.withResolvers<ShelfBook>();
+  const opened: string[] = [];
+  const port = launchPort({
+    loadShelfBook: () => lookup.promise,
+    openShelfBook: () => { opened.push('book'); return true; },
+    openSearch: () => { opened.push('search'); return true; },
+    openImport: () => { opened.push('import'); return true; },
+  });
+  bridge.mount(port);
+  ReaderContinuationState.stageFromWant({ readerContinuationPayload: serializeReaderContinuationPayload({
+    version: 1, sourceId: target.sourceId, bookId: target.bookId, bookTitle: target.title,
+  }) });
+
+  receiveShortcut('search');
+  receiveShortcut('importLocal');
+  lookup.resolve(target);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(opened, ['search', 'import']);
+  assert.equal(ReaderContinuationState.peekIncoming(), undefined);
+});
+
+test('N05 reports read and opening failures, retains the intent, and retries the same chapter', async (t) => {
+  resetNativeLaunchState();
+  const bridge = new ReaderNativeLaunchBridge();
+  t.after(() => { bridge.dispose(); resetNativeLaunchState(); });
+  const target = shelfBook('page-2-book', '深页书籍');
+  const opened: number[] = [];
+  const failures: string[] = [];
+  let reads = 0;
+  let opens = 0;
+  const port = launchPort({
+    loadShelfBook: async () => {
+      if (++reads === 1) throw new Error('read failed');
+      return target;
+    },
+    openShelfBook: (_book, chapterIndex) => {
+      if (++opens === 1) throw new Error('open failed');
+      opened.push(chapterIndex ?? -1);
+      return true;
+    },
+    notifyContinuationUnavailable: (_payload, reason) => {
+      failures.push(reason);
+    },
+  });
+  bridge.mount(port);
+  ReaderContinuationState.stageFromWant({ readerContinuationPayload: serializeReaderContinuationPayload({
+    version: 1, sourceId: target.sourceId, bookId: target.bookId, bookTitle: target.title, chapterIndex: 15,
+  }) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(failures, ['retryableFailure']);
+  assert.equal(ReaderContinuationState.peekIncoming()?.chapterIndex, 15);
+  bridge.dispatchPending(port);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(failures, ['retryableFailure', 'retryableFailure']);
+  assert.equal(ReaderContinuationState.peekIncoming()?.chapterIndex, 15);
+
+  bridge.dispatchPending(port);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(opened, [15]);
+  assert.equal(ReaderContinuationState.peekIncoming(), undefined);
+});
+
+test('N05 an empty or rejected desktop continue-reading shortcut does not discard a separate handoff', async (t) => {
+  for (const currentBook of [undefined, shelfBook('this-device', '本机当前书')]) {
+    await t.test(currentBook?.bookId ?? 'no current book', async (t) => {
+      resetNativeLaunchState();
+      const bridge = new ReaderNativeLaunchBridge();
+      t.after(() => { bridge.dispose(); resetNativeLaunchState(); });
+      const target = shelfBook('incoming', '接续书');
+      const lookup = Promise.withResolvers<ShelfBook>();
+      const opened: number[] = [];
+      const port = launchPort({
+        loadShelfBook: () => lookup.promise,
+        continueReadingBook: () => currentBook,
+        openShelfBook: (book, chapterIndex) => {
+          if (book.bookId !== target.bookId) return false;
+          opened.push(chapterIndex ?? -1);
+          return true;
+        },
+      });
+      bridge.mount(port);
+      ReaderContinuationState.stageFromWant({ readerContinuationPayload: serializeReaderContinuationPayload({
+        version: 1, sourceId: target.sourceId, bookId: target.bookId, bookTitle: target.title, chapterIndex: 21,
+      }) });
+      receiveContinueReadingShortcut();
+      assert.equal(ReaderAppShortcutHost.peek(), undefined);
+      assert.equal(ReaderContinuationState.peekIncoming()?.bookId, target.bookId);
+      lookup.resolve(target);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(opened, [21]);
+      assert.equal(ReaderContinuationState.peekIncoming(), undefined);
+    });
+  }
+});
+
+test('N05 the latest handoff supersedes a pending lookup for the same source and book', async (t) => {
+  resetNativeLaunchState();
+  const bridge = new ReaderNativeLaunchBridge();
+  t.after(() => { bridge.dispose(); resetNativeLaunchState(); });
+  const target = shelfBook('same-book', '接续书');
+  const older = Promise.withResolvers<ShelfBook>();
+  const newer = Promise.withResolvers<ShelfBook>();
+  const opened: number[] = [];
+  let reads = 0;
+  bridge.mount(launchPort({
+    loadShelfBook: () => ++reads === 1 ? older.promise : newer.promise,
+    openShelfBook: (_book, chapterIndex) => { opened.push(chapterIndex ?? -1); return true; },
+  }));
+  for (const chapterIndex of [3, 7]) {
+    ReaderContinuationState.stageFromWant({ readerContinuationPayload: serializeReaderContinuationPayload({
+      version: 1, sourceId: target.sourceId, bookId: target.bookId, bookTitle: target.title, chapterIndex,
+    }) });
+  }
+  newer.resolve(target);
+  older.resolve(target);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(opened, [7]);
+  assert.equal(ReaderContinuationState.peekIncoming(), undefined);
 });

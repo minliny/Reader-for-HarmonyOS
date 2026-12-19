@@ -227,7 +227,7 @@ struct ReaderSecondaryTitleAction {
         symbol: this.action.symbol, presentation: this.action.presentation ?? 'system',
         identity: this.action.id, label: this.action.label, actionEnabled: this.active && this.action.enabled !== false,
         scheme: this.scheme, systemScheme: this.systemScheme, navigationPreferences: this.navigationPreferences,
-        inNativeTitleBar: true, overDarkBackdrop: this.overDarkBackdrop, onAction: this.onAction,
+        inNativeTitleBar: this.nativeTitle, overDarkBackdrop: this.overDarkBackdrop, onAction: this.onAction,
       });
     } else if (this.action.borderless) {
       this.borderlessLabelAction();
@@ -424,6 +424,12 @@ export struct ReaderSecondaryTitleBar {
   }
 }
 
-export function readerSecondaryBackAction(label: string, id: string, onAction: () => void): ReaderSecondaryAction {
-  return { label, id, onAction, symbol: readerUiSymbol('back') };
+interface ReaderSecondaryBackActionOptions {
+  symbol?: 'back' | 'close';
+  enabled?: boolean;
+}
+
+export function readerSecondaryBackAction(label: string, id: string, onAction: () => void,
+  options: ReaderSecondaryBackActionOptions = {}): ReaderSecondaryAction {
+  return { label, id, onAction, enabled: options.enabled ?? true, symbol: readerUiSymbol(options.symbol ?? 'back') };
 }

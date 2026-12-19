@@ -165,7 +165,8 @@ function liveJobActionCapabilities(
   navigable?: readonly DownloadChapter[],
 ): SharedDownloadActionCapabilities {
   if (job === undefined) return EMPTY_ACTION_CAPABILITIES;
-  const canResume = navigable === undefined
+  const hasActivePausedChapters = (job.status === 'queued' || job.status === 'downloading') && job.pausedIndexes.length > 0;
+  const canResume = hasActivePausedChapters || (navigable === undefined
     ? (job.status === 'paused' && job.pausedIndexes.length > 0) ||
       (job.status === 'failed' && (job.pausedIndexes.length > 0 || job.requestedIndexes.length > 0))
     : (job.status === 'paused' || job.status === 'failed') &&
@@ -173,7 +174,7 @@ function liveJobActionCapabilities(
         (job.status === 'failed' && job.requestedIndexes.some((index: number): boolean =>
           !navigable.some((chapter: DownloadChapter): boolean => chapter.index === index && chapter.saved))) ||
         navigable.some((chapter: DownloadChapter): boolean =>
-          chapter.state === 'paused' || (job.status === 'failed' && chapter.state === 'failed')));
+          chapter.state === 'paused' || (job.status === 'failed' && chapter.state === 'failed'))));
   const canPause = job.status === 'queued' || job.status === 'downloading';
   const canCancel = job.status === 'queued' || job.status === 'downloading' ||
     job.status === 'paused' || job.status === 'failed';
@@ -288,19 +289,46 @@ export function resolveSharedDownloadActionCapabilities(books: readonly Download
 export interface SharedDownloadSelectionDockPrimaryAction {
   readonly label: '继续' | '下载';
   readonly enabled: boolean;
-  readonly actions: SharedDownloadAction[];
+  readonly action: 'resume' | 'download';
 }
 
-export function resolveSharedDownloadSelectionDockPrimaryAction(
-  capabilities: SharedDownloadActionCapabilities,
-): SharedDownloadSelectionDockPrimaryAction {
-  const actions: SharedDownloadAction[] = [];
-  if (capabilities.canResume) actions.push('resume');
-  if (capabilities.canDownload) actions.push('download');
-  if (actions.length === 0) {
-    return { label: '继续', enabled: false, actions };
+/** Empty means no new download; undefined preserves whole-book admission before its chapters hydrate. */
+export function resolveSelectionNewDownloadChapters(
+  book: DownloadBookView, candidate: SharedDownloadJob | undefined,
+): DownloadChapter[] | undefined {
+  const job = downloadJobForBook(book, candidate);
+  const capabilities = resolveEligibleBookCapabilities(book, job);
+  if (!capabilities.canDownload) return [];
+  const active = job?.status === 'queued' || job?.status === 'downloading';
+  if (!book.ready) return capabilities.canResume || active ? [] : undefined;
+  const existingRequests = new Set(job?.pausedIndexes ?? []);
+  if (job !== undefined && (active || job.status === 'failed')) {
+    for (const index of job.requestedIndexes) existingRequests.add(index);
   }
-  return { label: capabilities.canResume ? '继续' : '下载', enabled: true, actions };
+  return book.chapters.filter((chapter: DownloadChapter): boolean =>
+    chapter.navigable && !chapter.saved && !existingRequests.has(chapter.index) &&
+    chapter.state !== 'paused' && chapter.state !== 'queued' && chapter.state !== 'inProgress');
+}
+
+export function resolveSharedDownloadSelectionDockCapabilities(
+  books: readonly DownloadBookView[], jobs: readonly SharedDownloadJob[],
+): SharedDownloadActionCapabilities {
+  const capabilities = resolveSharedDownloadActionCapabilities(books, jobs, undefined, true);
+  const jobMap = new Map<string, SharedDownloadJob>(jobs.map((job: SharedDownloadJob): [string, SharedDownloadJob] => [job.key, job]));
+  const canDownload = books.some((book: DownloadBookView): boolean => {
+    const chapters = resolveSelectionNewDownloadChapters(book, jobMap.get(book.key));
+    return chapters === undefined || chapters.length > 0;
+  });
+  return { ...capabilities, canDownload };
+}
+
+export function resolveSharedDownloadSelectionDockPrimaryActions(
+  capabilities: SharedDownloadActionCapabilities,
+): SharedDownloadSelectionDockPrimaryAction[] {
+  return [
+    { label: '继续', enabled: capabilities.canResume, action: 'resume' },
+    { label: '下载', enabled: capabilities.canDownload, action: 'download' },
+  ];
 }
 
 export function isSharedDownloadActionAllowed(action: SharedDownloadAction, capabilities: SharedDownloadActionCapabilities): boolean {

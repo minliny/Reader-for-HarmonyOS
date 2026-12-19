@@ -237,12 +237,13 @@ function selectRuleNodes(rule, nodes, windowWidthVp, viewportBottomVp) {
     return rows;
   }
   if (m.ruleKind === 'downloadBookCover') {
-    const covers = [];
-    for (const row of nodes.filter(n => n.id.startsWith('reader-download:book-title:') && n.vp && n.vp.y2 < viewportBottomVp - 2 && n.vp.height >= 50)) {
-      const firstStack = row.children.find(c => c.type === 'Stack' && c.vp);
-      if (firstStack) covers.push(firstStack);
-    }
-    return covers;
+    const titlePrefix = 'reader-download:book-title:';
+    return nodes.filter(n => n.id.startsWith(titlePrefix) && n.vp && n.vp.y2 < viewportBottomVp - 2 && n.vp.height >= 50)
+      .map(row => {
+        const coverId = 'reader-download:book-cover:' + row.id.slice(titlePrefix.length);
+        const covers = row.children.filter(child => child.type === 'Stack' && child.id === coverId && nodes.includes(child));
+        return covers.length === 1 ? covers[0] : undefined;
+      });
   }
   return [];
 }
@@ -810,7 +811,12 @@ export function auditDumpLayout(tree, options = {}) {
     const actualSamples = [];
 
     for (const target of targets) {
-      const v = target.vp;
+      const v = target?.vp;
+      if (v === undefined) {
+        failingSamples.push('missing cover frame');
+        actualSamples.push('missing cover frame');
+        continue;
+      }
       const height = FIXED_SHELF_CONTROLS.has(target.id) ? fixedShelfControlHeight(target) : v.height;
       const insetLeft = round1(v.x1);
       const insetRight = round1(windowWidthVp - v.x2);
