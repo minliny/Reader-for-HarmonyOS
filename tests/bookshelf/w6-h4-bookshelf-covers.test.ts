@@ -67,9 +67,12 @@ test('W6-H4 group dialog exposes inline create and manage actions through Booksh
   assert.match(bookshelfDialogs, /ReaderFormField\(\{/);
   assert.match(bookshelfDialogs, /specId: 'shelf-native'/);
   assert.match(bookshelfDialogs, /specId: 'shelf-order'/);
-  assert.match(bookshelfDialogs, /new DialogActionView\('create'/);
-  assert.match(bookshelfDialogs, /new DialogActionView\('manage'/);
-  assert.match(bookshelfDialogs, /new DialogActionView\('cancel'/);
+  const groupSheet = bookshelfDialogs.slice(bookshelfDialogs.indexOf('struct BookshelfGroupDialogCard'),
+    bookshelfDialogs.indexOf('export struct BookshelfGroupDialog'));
+  assert.match(groupSheet, /ReaderButton\(\{ label: '新建分组'[^}]*this\.onDialogAction\('create'\)/);
+  assert.match(groupSheet, /ReaderButton\(\{ label: '管理分组'[^}]*this\.onDialogAction\('manage'\)/);
+  assert.match(groupSheet, /ReaderBoundedSurfaceHeader\(\{[\s\S]*?onClose: [^}]*this\.closeDialog\(\)/);
+  assert.match(groupSheet, /ReaderBottomSheet\(\{[\s\S]*?onRequestClose: [^}]*this\.closeDialog\(\)/);
   assert.match(bookshelfDialogs, /assignGroup\(this\.identity, name\)/);
 });
 

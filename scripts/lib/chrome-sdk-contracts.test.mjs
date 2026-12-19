@@ -126,6 +126,68 @@ function expectPlacement(options, edgeName, topInset) {
   return edgeArguments;
 }
 
+test('dialog viewport passes scrim taps through while the card shields its interior', () => {
+  const host = component(method('ui/surfaces/ReaderDialogHost.ets', 'build'), 'ReaderDialogViewport');
+  assert.equal(modifier(host, 'hitTestBehavior')[0].getText(), 'HitTestMode.Transparent');
+  const viewport = method('ui/surfaces/ReaderDialogViewport.ets', 'build');
+  const card = component(viewport, 'Stack');
+  assert.equal(modifier(card, 'hitTestBehavior')[0].getText(), 'HitTestMode.BLOCK_HIERARCHY');
+});
+
+test('source and shelf batch icons dispatch exit and all-selection through their live callbacks', () => {
+  const classicActions = (owner, page) => {
+    const render = property(page, 'trailing');
+    const call = one(render.body.statements, 'classic trailing slot').expression;
+    const builder = one(owner.members.filter(node => ts.isMethodDeclaration(node) &&
+      `this.${node.name.getText()}` === call.expression.getText()), 'classic trailing builder');
+    const group = component(builder, 'ReaderSecondaryActionGroup').arguments[0];
+    assert.equal(property(group, 'nativeTitle').kind, ts.SyntaxKind.FalseKeyword);
+    return property(group, 'actions').getText();
+  };
+  const sourceFile = 'features/source/ui/SourceJourneyPageChrome.ets';
+  const sourcePage = component(method(sourceFile, 'page'), 'PageBackBar').arguments[0];
+  const sourceExit = property(sourcePage, 'onBack');
+  assert.match(property(sourcePage, 'backSymbol').getText(), /'close'/);
+  assert.equal(descendants(sourceExit, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onBatchCancel').length, 1);
+  const sourceOwner = ownerDeclaration(parse(`entry/src/main/ets/${sourceFile}`), 'SourceJourneyPageChrome');
+  const sourceActionsCall = property(sourcePage, 'secondaryActions');
+  const sourceActions = sourceOwner.members.find(node =>
+    ts.isMethodDeclaration(node) && `this.${node.name.getText()}` === sourceActionsCall.expression.getText());
+  assert.ok(sourceActions);
+  assert.equal(classicActions(sourceOwner, sourcePage), sourceActionsCall.getText());
+  const sourceAll = one(descendants(sourceActions, node => ts.isObjectLiteralExpression(node) &&
+    node.properties.some(item => ts.isPropertyAssignment(item) && item.initializer.getText() === "'reader-source-batch-all'")),
+  'source select-all action');
+  assert.match(property(sourceAll, 'symbol').getText(), /'minus' : 'check'/);
+  assert.equal(descendants(property(sourceAll, 'onAction'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onBatchToggleAll').length, 1);
+
+  const shelfFile = 'features/bookshelf/ui/BookshelfSecondary.ets';
+  const selection = ownerDeclaration(parse(`entry/src/main/ets/${shelfFile}`), 'BookshelfMultiSelectPage');
+  const shelfPage = component(selection, 'PageBackBar').arguments[0];
+  assert.equal(property(shelfPage, 'backSymbol').getText(), "'close'");
+  const localMethod = call => {
+    assert.ok(ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression));
+    assert.equal(call.expression.expression.getText(), 'this');
+    return one(selection.members.filter(node =>
+      ts.isMethodDeclaration(node) && node.name.getText() === call.expression.name.getText()), call.expression.getText());
+  };
+  const shelfExit = localMethod(property(shelfPage, 'onBack').body);
+  assert.equal(descendants(shelfExit, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.onCancel').length, 1);
+  const shelfActions = localMethod(property(shelfPage, 'secondaryActions'));
+  assert.equal(classicActions(selection, shelfPage), property(shelfPage, 'secondaryActions').getText());
+  const shelfAll = one(descendants(shelfActions, ts.isObjectLiteralExpression), 'shelf select-all action');
+  assert.match(property(shelfAll, 'symbol').getText(), /'minus' : 'check'/);
+  const toggle = localMethod(property(shelfAll, 'onAction').body);
+  const methods = descendants(toggle, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) && node.expression.expression.getText() === 'this');
+  assert.ok(methods.some(call => descendants(localMethod(call), node => ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken && node.left.getText() === 'this.selected').length > 0),
+  'shelf select-all must call the shared selection state writer');
+});
+
 test('Discover binds the immersive veil to its scroll host and keeps refresh separately interactive', () => {
   const file = 'features/discover/ui/DiscoverPage.ets';
   const shell = component(method(file, 'build'), 'MainTabShell').arguments[0];
@@ -484,7 +546,7 @@ test('the secondary native title bar keeps equally sized sides and puts icon con
   ]);
   const actions = method(file, 'build', 'ReaderSecondaryTitleAction');
   const icon = component(actions, 'ReaderFloatingGlassButton').arguments[0];
-  assert.equal(property(icon, 'inNativeTitleBar').kind, ts.SyntaxKind.TrueKeyword);
+  assert.equal(property(icon, 'inNativeTitleBar').getText(), 'this.nativeTitle');
   const textAction = one(descendants(actions, node => ts.isIfStatement(node) &&
     node.expression.getText() === 'this.nativeTitle'), 'native text action choice');
   expectCall(one(textAction.thenStatement.statements, 'native text action').expression, 'nativeLabelAction', 'this');

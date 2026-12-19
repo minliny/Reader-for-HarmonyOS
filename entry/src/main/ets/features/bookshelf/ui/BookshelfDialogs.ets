@@ -25,9 +25,11 @@ import {
   TYPE_FILE_IMPORT_PROGRESS,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
+import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
+import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/ReaderDialogSurface';
-import { resolveDialogSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { resolveDialogSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import type { BookGroup } from '../application/BookshelfManagementGateway';
 import { BookRemovalDialogPresentation, type BookRemovalOpening, BookshelfManagementPresentation,
@@ -42,7 +44,6 @@ import {
 import type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
 export type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
 
-const DIALOG_LIST_MAX_HEIGHT_VP = 280;
 
 interface BookshelfDialogWidth {
   width: number;
@@ -116,7 +117,6 @@ struct BookshelfGroupDialogCard {
   @ObjectLink @Watch('syncGroups') presentation: BookshelfManagementPresentation;
   private readonly groups = new ReaderArrayDataSource<BookGroup>();
   private readonly alertOwner = new ReaderNativeAlertOwner();
-  @Prop containerWidthVp: number = 0;
   @Prop identity: string = '';
   @Prop scheme: string = 'day';
   @Prop @Watch('clearPress') foreground: boolean = true;
@@ -258,22 +258,7 @@ struct BookshelfGroupDialogCard {
     }
   }
 
-  private dialogActions(): DialogActionView[] {
-    if (this.mode === 'manage') {
-      return [
-        new DialogActionView('back', '返回选择', 'default', this.canManage()),
-        new DialogActionView('close', '关闭', 'default', this.canClose()),
-      ];
-    }
-    return [
-      new DialogActionView('create', '新建分组', 'default', this.canManage()),
-      new DialogActionView('manage', '管理分组', 'default', this.canManage()),
-      new DialogActionView('cancel', '取消', 'default', this.canClose()),
-    ];
-  }
-
   private onDialogAction(action: string): void {
-    if (action === 'cancel' || action === 'close') { this.closeDialog(); return; }
     if (!this.canManage()) return;
     if (action === 'create') {
       this.creating = true;
@@ -461,16 +446,6 @@ struct BookshelfGroupDialogCard {
       if (this.creating) {
         this.createForm();
       }
-      this.choice('');
-      if (this.presentation.snapshot.data.groups.length > 0) {
-        List({ space: TOK_SPACE_SM }) {
-          LazyForEach(this.groups, (group: BookGroup): void => {
-            ListItem() { this.choice(group.groupName); }
-          }, (group: BookGroup): string => this.groups.renderKey(group));
-        }.width('100%').constraintSize({ maxHeight: DIALOG_LIST_MAX_HEIGHT_VP })
-          .onScrollStart((): void => this.clearPress())
-          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
-      }
     }.width('100%');
   }
 
@@ -606,77 +581,77 @@ struct BookshelfGroupDialogCard {
           .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-      } else {
-        List({ space: TOK_SPACE_SM }) {
-          LazyForEach(this.groups, (group: BookGroup): void => {
-            ListItem() { this.manageRow(group); }
-          }, (group: BookGroup): string => this.groups.renderKey(group));
-        }.width('100%').constraintSize({ maxHeight: DIALOG_LIST_MAX_HEIGHT_VP })
-          .onScrollStart((): void => this.clearPress())
-          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
       }
     }.width('100%');
   }
 
   @Builder
   private dialogBody() {
-    if (this.mode === 'manage') {
-      this.manageGroups();
-    } else {
-      this.choices();
-    }
-  }
-
-  build() {
-    ReaderDialogSurface({
-      specId: 'shelf-group',
-      containerWidthVp: this.containerWidthVp,
-      title: this.mode === 'manage' ? '管理分组' : '编辑分组',
-      showCloseButton: true,
-      closeEnabled: this.canClose(),
-      nativeId: `reader-shelf-group:${this.identity}:card`,
-      closeNativeId: `reader-shelf-group:${this.identity}:close`,
-      actions: this.dialogActions(),
-      onAction: (action: string): void => { this.onDialogAction(action); },
-      onClose: (): void => { this.closeDialog(); },
-      body: (): void => { this.dialogBody(); },
-    });
-  }
-}
-
-@Component
-struct BookshelfGroupDialogItem {
-  @ObjectLink presentation: BookshelfManagementPresentation;
-  @Prop identity: string = '';
-  @Prop scheme: string = 'day';
-  @Prop foreground: boolean = true;
-  isInputAllowed?: () => boolean = undefined;
-
-  private current(): boolean {
-    return this.foreground && this.presentation.groupIdentity === this.identity && (this.isInputAllowed?.() ?? true);
+    List({ space: TOK_SPACE_SM }) {
+      if (this.mode === 'manage') {
+        ListItem() { this.manageGroups(); }
+        LazyForEach(this.groups, (group: BookGroup): void => {
+          ListItem() { this.manageRow(group); }
+        }, (group: BookGroup): string => this.groups.renderKey(group));
+      } else {
+        ListItem() { this.choices(); }
+        ListItem() { this.choice(''); }
+        LazyForEach(this.groups, (group: BookGroup): void => {
+          ListItem() { this.choice(group.groupName); }
+        }, (group: BookGroup): string => this.groups.renderKey(group));
+      }
+    }.width('100%')
+      .padding({ left: resolveSheetSpec('bookshelf-book-action').horizontalInset,
+        right: resolveSheetSpec('bookshelf-book-action').horizontalInset })
+      .scrollBar(BarState.Auto)
+      .onScrollStart((): void => this.clearPress());
   }
 
   @Builder
-  private dialogSurface($$: BookshelfDialogWidth) {
-    BookshelfGroupDialogCard({
-      presentation: this.presentation,
-      containerWidthVp: $$.width,
-      identity: this.identity,
-      scheme: this.scheme,
-      foreground: this.foreground,
-      isInputAllowed: this.isInputAllowed,
+  private sheetHeader() {
+    ReaderBoundedSurfaceHeader({
+      specId: 'bookshelf-book-action',
+      title: this.mode === 'manage' ? '管理分组' : '编辑分组',
+      showCloseButton: true,
+      actionEnabled: this.canClose(),
+      closeFocusId: `reader-shelf-group:${this.identity}:close`,
+      onClose: (): void => { this.closeDialog(); },
     });
   }
 
+  @Builder
+  private sheetFooter() {
+    Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End, alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(TOK_SPACE_SM), cross: LengthMetrics.vp(14) },
+    }) {
+      if (this.mode === 'manage') {
+        ReaderButton({ label: '返回选择', scheme: this.scheme, variant: 'subtle',
+          actionEnabled: this.canManage(), onAction: (): void => { this.onDialogAction('back'); } });
+      } else {
+        ReaderButton({ label: '新建分组', scheme: this.scheme, variant: 'subtle',
+          actionEnabled: this.canManage(), onAction: (): void => { this.onDialogAction('create'); } });
+        ReaderButton({ label: '管理分组', scheme: this.scheme, variant: 'subtle',
+          actionEnabled: this.canManage(), onAction: (): void => { this.onDialogAction('manage'); } });
+      }
+    }.width('100%')
+      .padding({ left: resolveSheetSpec('bookshelf-book-action').horizontalInset,
+        right: resolveSheetSpec('bookshelf-book-action').horizontalInset, top: TOK_SPACE_SM });
+  }
+
   build() {
-    ReaderDialogHost({
+    ReaderBottomSheet({
+      visible: this.presentation.groupIdentity === this.identity,
+      specId: 'bookshelf-book-action',
       scheme: this.scheme,
-      overlayChromeToken: `bookshelf-group:${this.identity}`,
-      overlayChromeOwner: 'bookshelf-group',
-      overlayChromeMountId: this.identity,
-      overlayChromeAccepts: (): boolean => this.presentation.groupIdentity === this.identity,
-      onDismiss: (): void => { if (this.current()) this.presentation.dismiss(this.identity); },
-      content: (width: number, _height: number): void => { this.dialogSurface({ width }); },
+      reduceMotion: this.reduceMotion,
+      scrollable: false,
+      hasHeader: true,
+      hasFooter: true,
+      nativeId: `reader-shelf-group:${this.identity}:card`,
+      onRequestClose: (): void => { this.closeDialog(); },
+      header: (): void => { this.sheetHeader(); },
+      content: (): void => { this.dialogBody(); },
+      footer: (): void => { this.sheetFooter(); },
     });
   }
 }
@@ -692,7 +667,7 @@ export struct BookshelfGroupDialog {
   build() {
     if (this.presentation.groupIdentity.length > 0) {
       ForEach([this.presentation.groupIdentity], (identity: string): void => {
-        BookshelfGroupDialogItem({
+        BookshelfGroupDialogCard({
           presentation: this.presentation,
           identity,
           scheme: this.scheme,

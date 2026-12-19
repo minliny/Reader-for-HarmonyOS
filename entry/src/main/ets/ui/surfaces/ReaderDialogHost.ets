@@ -126,7 +126,7 @@ export struct ReaderDialogHost {
         onScrollDisappeared: (): void => this.onScrollDisappeared(),
         onScrollChanged: (): void => this.onScrollChanged(),
         content: (widthVp: number, heightVp: number): void => { this.content(widthVp, heightVp); },
-      }).transition(this.cardTransition ?? TransitionEffect.IDENTITY);
+      }).transition(this.cardTransition ?? TransitionEffect.IDENTITY).hitTestBehavior(HitTestMode.Transparent);
       this.extraOverlay();
     }.width('100%').height('100%').hitTestBehavior(this.hitTest)
       .id(this.layoutOverlay?.id() ?? '')

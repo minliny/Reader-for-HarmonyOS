@@ -1,8 +1,8 @@
 import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
-import type { ReaderSecondaryAction, ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
-import { readerMoreSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSecondaryActionGroup, type ReaderSecondaryAction, type ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
+import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressScale, ReaderPressTarget, readerPressTarget }
   from '../../../ui/foundation/ReaderPressMotion';
@@ -86,9 +86,12 @@ export struct SourceJourneyPageChrome {
         id: 'reader-source-batch-all',
         label: this.batchAllSelected ? '取消全选' : '全选',
         enabled: this.batchSelectAllEnabled,
-        emphasized: true,
-        borderless: true,
-        onAction: (): void => this.onBatchToggleAll(),
+        symbol: readerUiSymbol(this.batchAllSelected ? 'minus' : 'check'),
+        onAction: (): void => {
+          if (this.inputEnabled && !this.contentCovered && this.batchMode && this.batchSelectAllEnabled) {
+            this.onBatchToggleAll();
+          }
+        },
       }];
     }
     if (!this.menuAvailable()) return [];
@@ -106,26 +109,8 @@ export struct SourceJourneyPageChrome {
   @Builder
   private legacyMore() {
     if (this.batchMode) {
-      Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Text(this.batchAllSelected ? '取消全选' : '全选')
-          .fontSize(13).lineHeight('17fp').fontWeight(FontWeight.Medium)
-          .minFontScale(1).maxFontScale(1.4)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
-      }
-      .id('reader-source-batch-all').constraintSize({ minWidth: 44 }).height(44).borderRadius(22).padding({ left: 8, right: 8 })
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22,
-        this.inputEnabled && !this.contentCovered && this.batchSelectAllEnabled, this.press?.key === 'batchAll', false))
-      .scale(readerPressScale(this.press?.key === 'batchAll', this.reduceMotion))
-      .opacity(readerPressOpacity(this.press?.key === 'batchAll', this.reduceMotion, this.batchSelectAllEnabled ? 1 : 0.45))
-      .animation(readerPressAnimation(this.reduceMotion))
-      .accessibilityText(this.batchAllSelected ? '取消全选' : '全选').enabled(this.batchSelectAllEnabled)
-      .onTouch((event: TouchEvent): void => {
-        this.press = readerPressTarget(event, this.press, 'batchAll',
-          this.inputEnabled && !this.contentCovered && this.batchSelectAllEnabled);
-      })
-      .onClick((): void => {
-        if (this.inputEnabled && !this.contentCovered && this.batchSelectAllEnabled) this.onBatchToggleAll();
+      ReaderSecondaryActionGroup({
+        actions: this.actions(), active: this.inputEnabled && !this.contentCovered, nativeTitle: false,
       });
     } else if (this.menuId.length > 0) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -155,14 +140,18 @@ export struct SourceJourneyPageChrome {
       PageBackBar({
         title: this.title,
         showBack: this.batchMode || this.showBack,
-        leadingActionLabel: this.batchMode ? '取消' : '',
+        backSymbol: this.batchMode ? 'close' : 'back',
+        backLabel: this.batchMode ? '退出批量处理' : '返回',
+        backEnabled: this.inputEnabled && !this.contentCovered,
         backFocusId: this.batchMode ? 'reader-source-batch-cancel' : 'reader-source-back',
         balancedCenteredSlots: true, floating: true, centered: true,
         secondaryChrome: this.secondaryChrome, secondaryActions: this.actions(),
         secondaryHeaderCovered: this.contentCovered || this.menuVisible || !this.inputEnabled,
-        trailingWidthVp: this.batchMode ? 76 : 44,
-        onBack: (): void => this.onBack(),
-        onLeadingAction: (): void => this.onBatchCancel(),
+        trailingWidthVp: 44,
+        onBack: (): void => {
+          if (this.batchMode) this.onBatchCancel();
+          else this.onBack();
+        },
         trailing: (): void => { this.legacyMore(); },
       }).opacity(this.headerAppearanceOpacity);
       this.content();
