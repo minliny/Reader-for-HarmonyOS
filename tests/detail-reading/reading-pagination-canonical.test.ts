@@ -311,6 +311,7 @@ const hooks = registerStrictHarmonyHooks({
   stripEtsDecorators: true,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
+    '../foundation/MotionSpec': 'export function motionAnimateParamDelayed() { return {}; }',
     '@kit.ArkUI': `${STRICT_ARKUI_FRAME_CALLBACK_STUB}\n${STRICT_ARKUI_WINDOW_METRICS_STUB}\nexport const GestureHandlingResolution = {}; export const NoneActionProposal = {};`,
     '@kit.BasicServicesKit': `${STRICT_BASIC_SERVICES_DEVICE_STUB}\nexport const settings = {}; export const pasteboard = {};`,
     '@kit.IMEKit': 'export const inputMethod = {};',

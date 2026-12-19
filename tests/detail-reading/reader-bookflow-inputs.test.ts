@@ -57,6 +57,8 @@ const hooks = registerStrictHarmonyHooks({
       'export function readerMotionReducedFadeParam(onFinish) { return { duration: 150, onFinish }; } export function readerMotionAnimateParam() { return {}; }',
     '../../../ui/foundation/MotionSpec':
       'export function motionAnimateParam() { return {}; } export function readerMotionStandardCurve() { return {}; }',
+    '../foundation/MotionSpec':
+      'export function motionAnimateParamDelayed() { return {}; }',
     '../../../ui/foundation/ReaderTransitionSignals':
       'export function readerTransitionFrameSamplingEnabled() { return false; }',
     '../../../ui/foundation/ReaderThemeRegistry':
@@ -70,8 +72,6 @@ const hooks = registerStrictHarmonyHooks({
       'export function stopBookTurnMotion() {} export function updateBookTurnMotionInPlace() {}',
     './ReaderPageGeometryHost':
       'export function firstReaderParagraphStart() { return 0; }',
-    './ReaderUIFrameCallback':
-      'export class ReaderUIFrameCallback { constructor(cb) { this.cb = cb; } run() { this.cb(); } }',
     '../application/ReadingPrefetchHost':
       'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } retire() {} }',
     '../application/ReaderTtsConfigurationHost': 'export class ReaderTtsConfigurationHost {}',
@@ -504,6 +504,7 @@ test('ReaderChapterSessionController consumes only its narrow session capabiliti
 });
 
 test('ReaderPlaybackAndControlController consumes only its narrow session capabilities across control, media, prefetch and stale frames', async () => {
+  type FrameCallback = { onFrame(time: number): void; onIdle(remaining: number): void };
   const calls: unknown[][] = [];
   const state = {
     sourceId: 'src-remote',
@@ -529,7 +530,7 @@ test('ReaderPlaybackAndControlController consumes only its narrow session capabi
     lifecycleGeneration: 2,
     mounted: true,
     exiting: false,
-    frameCallbacks: [] as { run(): void }[],
+    frameCallbacks: [] as FrameCallback[],
     prefetched: [] as unknown[],
   };
   const bookmarkRecovery = {
@@ -542,7 +543,7 @@ test('ReaderPlaybackAndControlController consumes only its narrow session capabi
     paneWidthHint: () => 390,
     paneHeightHint: () => 844,
     uiContext: () => ({
-      postFrameCallback: (callback: { run(): void }): void => { state.frameCallbacks.push(callback); },
+      postFrameCallback: (callback: FrameCallback): void => { state.frameCallbacks.push(callback); },
       animateTo: (_param: unknown, callback: () => void): void => { calls.push(['animateTo']); callback(); },
     }),
     sourceId: () => state.sourceId,
@@ -778,21 +779,31 @@ test('ReaderPlaybackAndControlController consumes only its narrow session capabi
   assert.ok(calls.some((call) => call[0] === 'rollback' && call[1] === 'tx-1' && call[2] === 9));
   state.sourceId = 'src-remote';
 
-  // Stale post-frame hide callback from an old lifecycle must not close a reopened control.
+  // A durable chapter commit lets the visible page lay out before dismissing its controls.
   renderState.chrome.controlSession = createReaderControlSessionState();
   controller.openControl('home');
-  const dismissRequests = calls.filter((call) => call[0] === 'controlRequest').length;
+  const controlRequests = (): number => calls.filter((call) => call[0] === 'controlRequest').length;
+  const dismissRequests = controlRequests();
   state.frameCallbacks.length = 0;
   controller.hideControlAfterChapterCommit();
   assert.equal(state.frameCallbacks.length, 1);
   state.lifecycleGeneration = 3;
   renderState.published.lifecycleGeneration = 3;
-  state.frameCallbacks.shift()!.run();
-  assert.equal(calls.filter((call) => call[0] === 'controlRequest').length, dismissRequests);
-  state.frameCallbacks.length = 0;
+  const stale = state.frameCallbacks.shift()!;
+  stale.onFrame(0);
+  stale.onIdle(0);
+  state.frameCallbacks.shift()?.onFrame(0);
+  assert.equal(controlRequests(), dismissRequests, 'old lifecycle must not close a reopened control');
+
   controller.hideControlAfterChapterCommit();
-  state.frameCallbacks.shift()!.run();
-  assert.ok(calls.filter((call) => call[0] === 'controlRequest').length > dismissRequests);
+  assert.equal(state.frameCallbacks.length, 1);
+  const committed = state.frameCallbacks.shift()!;
+  committed.onFrame(0);
+  assert.equal(controlRequests(), dismissRequests, 'dismiss must not flush before the committed page lays out');
+  committed.onIdle(0);
+  assert.equal(controlRequests(), dismissRequests + 1);
+  state.frameCallbacks.shift()?.onFrame(0);
+  assert.equal(controlRequests(), dismissRequests + 1, 'idle and fallback cannot both dismiss');
 
   // Prefetch reporting follows live route identity and publish callback.
   state.prefetched.length = 0;
@@ -841,7 +852,7 @@ test('ReaderPlaybackAndControlController consumes only its narrow session capabi
   assert.equal(state.frameCallbacks.length, 1);
   state.lifecycleGeneration = 5;
   renderState.published.lifecycleGeneration = 5;
-  state.frameCallbacks.shift()!.run();
+  state.frameCallbacks.shift()!.onFrame(0);
   assert.equal(calls.filter((call) => call[0] === 'feedbackShow').length, feedbackCount);
 });
 

@@ -82,6 +82,7 @@ import {
   type ReaderAutoPageState,
 } from './ReaderAutoPageState';
 import type { ReaderTtsFollowTarget } from './ReaderTtsPageFollow';
+import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderPlaybackLaunchMotion } from './ReaderAuxiliarySessionHost';
 import type { ReaderPlaybackAndControlInputs } from './ReadingSessionContext';
@@ -203,7 +204,10 @@ export class ReaderPlaybackAndControlController {
     const selection = this.ctx.route.chapterSelectionToken();
     const openRevision = this.ctx.renderState.chrome.controlOpenRevision;
     try {
-      this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
+      const context = this.ctx.route.uiContext();
+      // The dock animation synchronously flushes dirty nodes. Let the newly
+      // committed chapter finish native layout before dismissing the dock.
+      context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
         if (this.ctx.renderState.published.mounted &&
           lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
           selection === this.ctx.route.chapterSelectionToken() &&

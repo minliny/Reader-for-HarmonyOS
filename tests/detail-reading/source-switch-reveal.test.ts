@@ -11,6 +11,7 @@ const playbackHooks = registerStrictHarmonyHooks({
   loadEts: true,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
+    '../foundation/MotionSpec': 'export function motionAnimateParamDelayed() { return {}; }',
     '../../../app/ReaderTtsPrivacyPreferences': 'export class ReaderTtsPrivacyPreferences { static async read() { return {}; } }',
     '../../../app/ReaderWindowCoordinator': 'export class ReaderWindowCoordinator {}',
     '../../../ui/foundation/ReaderMotionPolicy': 'export function readerMotionReducedFadeParam() { return {}; }',

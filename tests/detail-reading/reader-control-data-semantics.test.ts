@@ -89,6 +89,7 @@ const hooks = registerStrictHarmonyHooks({
   stripEtsDecorators: true,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
+    '../foundation/MotionSpec': 'export function motionAnimateParamDelayed() { return {}; }',
     '@ohos.url': STRICT_OHOS_URL_STUB,
     '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'sequence' }),
     '@ohos.file.fs': createStrictHarmonyFsStub(),
