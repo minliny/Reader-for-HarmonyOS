@@ -273,6 +273,17 @@ export const SOURCE_FORM_INPUT_LINE_HEIGHT = 20;
 export const SOURCE_FORM_INPUT_RADIUS = 12;
 export const SOURCE_SEGMENT_CHIP_HEIGHT = 28;
 export const SOURCE_SEGMENT_CHIP_LINE_HEIGHT = 15;
+export const SOURCE_CATALOG_TITLE_LINE_HEIGHT = 19;
+export const SOURCE_CATALOG_DOMAIN_LINE_HEIGHT = 15;
+export const SOURCE_CATALOG_LINE_GAP = 2;
+export const SOURCE_CATALOG_LARGE_TYPE_SCALE = 1.6;
+
+export function resolveSourceCatalogRowHeight(fontScale: number, border: number): number {
+  const singleLinePair = SOURCE_CATALOG_TITLE_LINE_HEIGHT + SOURCE_CATALOG_DOMAIN_LINE_HEIGHT;
+  if (fontScale < SOURCE_CATALOG_LARGE_TYPE_SCALE) return readerScaledControlHeight(56, singleLinePair, fontScale);
+  return readerScaledBarHeight(readerScaledControlHeight(84, 52, fontScale),
+    2 * singleLinePair, fontScale, SOURCE_CATALOG_LINE_GAP / 2 + border);
+}
 
 export type SourceControlGeometryKind = 'filterChip' | 'selectedTag' | 'searchField' | 'formInput' | 'segmentChip';
 

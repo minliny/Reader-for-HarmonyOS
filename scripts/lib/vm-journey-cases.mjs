@@ -333,16 +333,17 @@ async function openSettings(ui) {
 }
 
 async function openLicenses(ui) {
-  const about = { ...action('关于 Reader'), within: id('reader-settings-home-group:other') };
+  const about = action('关于 Reader');
   const licenses = action('查看开源许可与声明');
   const notices = action('第三方组件声明');
   const clearOfBottomTabs = target => {
     const bounds = ui.visibleFrame(target);
     const original = nativeBounds(ui.value(target, 'origBounds'));
     if (!bounds || !original || bounds.some((edge, index) => edge !== original[index])) return false;
-    const tabs = ui.visibleFrame({ type: 'Tabs', id: 'hdsTabs' });
+    const tabs = ui.visibleFrame({ type: 'Tabs' });
+    const centerX = Math.round((bounds[0] + bounds[2]) / 2);
     const centerY = Math.round((bounds[1] + bounds[3]) / 2);
-    return !tabs || centerY < tabs[1];
+    return !tabs || centerX < tabs[0] || centerX > tabs[2] || centerY < tabs[1] || centerY > tabs[3];
   };
   const reachable = await reveal(ui, about, settingsScroll, '设置首页', 'up', { isRevealed: clearOfBottomTabs });
   if (!reachable) throw Error('无法在底栏外定位关于 Reader 的可点击行');
@@ -551,10 +552,16 @@ export const journeys = {
       route: 'detail', all: [removeBook, switchSource, currentSourceName('ReaderNovelA')],
       none: [switchClose, unavailableSourceName], modalOpen: false, screenCapture: true,
     });
+    const drawer = { id: /^reader-transition-bounded:\d+$/u, nearestContaining: switchClose };
+    const candidateList = { type: 'List', within: drawer };
     const alternative = { type: 'Row', label: /^(ReaderNovelB|https:\/\/novel-b\.reader-journeys\.invalid)(?:[,，]|$)/,
-      enabled: 'true', clickable: 'true' };
-    await ui.tap('重新打开换源并等待可用备选', switchSource, {
-      route: 'detail', all: [switchClose, alternative], modalOpen: true, screenCapture: true,
+      enabled: 'true', clickable: 'true', within: [drawer, { type: 'List' }] };
+    const readyCandidates = { route: 'detail', all: [switchClose, candidateList,
+      { ...text(/^已找到 [1-9]\d* 个可用书源$/u), within: drawer }], modalOpen: true };
+    await ui.tap('重新打开换源并等待可用备选', switchSource, readyCandidates);
+    await reveal(ui, alternative, candidateList, '换源候选列表');
+    await ui.wait('核对换源抽屉中的可用备选', {
+      ...readyCandidates, all: [switchClose, candidateList, alternative], screenCapture: true,
     });
     // The target's first committed reading position settles the switch and re-enables removal.
     await ui.tap('切换到 ReaderNovelB 并验证停留在详情页', alternative, {
@@ -1099,10 +1106,12 @@ export const journeys = {
     });
     const moreAppearanceButton = enabled('reader-control-appearance-more');
     const appearanceDetails = id('reader-control-module-appearance-details');
+    const typographyHeading = { ...text('排版'), within: appearanceDetails };
+    const moreAppearance = { route: 'reading', all: [appearanceDetails, text('阅读样式')], modalOpen: true };
     await reveal(ui, moreAppearanceButton, appearance, '外观面板', 'down');
-    await ui.tap('打开阅读样式更多排版', moreAppearanceButton, {
-      route: 'reading', all: [appearanceDetails, text('排版')], modalOpen: true,
-    });
+    await ui.tap('打开阅读样式更多排版', moreAppearanceButton, moreAppearance);
+    await reveal(ui, typographyHeading, appearanceDetails, '更多排版');
+    await ui.wait('核对更多阅读样式中的排版区', { ...moreAppearance, all: [...moreAppearance.all, typographyHeading] });
     await ui.key('关闭阅读样式更多排版并回到外观控制', 'Back', {
       route: 'reading', all: [appearance], none: [appearanceDetails],
     });

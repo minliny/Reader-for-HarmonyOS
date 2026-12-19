@@ -31,10 +31,13 @@ function expectJ2ShelfAction(outcome, action, phase) {
   assert.equal(matchingNodes(native, selectors[0]).length, 1, `Unexpected native shelf action ${phase}`);
 }
 
-async function runJ2Switch(pendingAction, finalizedAction) {
+async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = false) {
   const routes = [];
   let switchedToB = false;
   let clearedSearch = false;
+  let candidateVisible = !candidateBelowFold;
+  let candidateSwipes = 0;
+  const isCandidate = selector => selector.label instanceof RegExp && selector.label.source.includes('ReaderNovelB');
   const ui = {
     profile: {},
     scheme: () => 'day',
@@ -42,16 +45,31 @@ async function runJ2Switch(pendingAction, finalizedAction) {
     observedReadingMode() {},
     environment: () => ({ nativeChrome: false, widthVp: 390, fontScale: 1 }),
     has: selector => {
+      if (isCandidate(selector)) return candidateVisible;
       if (selector.text === 'ReaderNovelA') return !switchedToB;
-      if (selector.type === 'List' || selector.id?.toString?.().includes('reader-control-entry')) return false;
+      if (selector.type === 'List') return selector.within?.nearestContaining !== undefined;
+      if (selector.id?.toString?.().includes('reader-control-entry')) return false;
       return true;
     },
     async wait() {},
     async input() {},
-    async tap(_description, selector, outcome) {
+    scrollPosition: () => String(candidateVisible),
+    async swipe(_description, viewport, direction) {
+      assert.equal(viewport.type, 'List');
+      assert.match('reader-transition-bounded:8', viewport.within.id);
+      assert.match('reader-source-close:2:3:0', viewport.within.nearestContaining.id);
+      assert.equal(direction, 'up');
+      candidateVisible = true;
+      candidateSwipes++;
+    },
+    async tap(description, selector, outcome) {
       const key = String(selector.id ?? selector.label ?? selector.text ?? 'unknown');
       routes.push({ action: key, route: outcome.route });
-      if (selector.label instanceof RegExp && selector.label.source.includes('ReaderNovelB')) {
+      if (description.startsWith('重新打开换源')) {
+        assert.ok(outcome.all.every(ui.has), 'the candidate is not yet within the drawer viewport');
+      }
+      if (isCandidate(selector)) {
+        assert.ok(candidateVisible);
         switchedToB = true;
         assert.equal(outcome.route, 'detail');
         expectJ2ShelfAction(outcome, pendingAction, 'before reading');
@@ -75,6 +93,7 @@ async function runJ2Switch(pendingAction, finalizedAction) {
   assert.equal(routes[altIndex + 1].action, 'reader-detail-primary-action');
   assert.equal(routes[altIndex + 1].route, 'reading');
   assert.equal(clearedSearch, true);
+  assert.equal(candidateSwipes, Number(candidateBelowFold));
 }
 
 test('J2 verifies pending shelf membership in detail, then restored removal after explicit reading', async () => {
@@ -88,6 +107,10 @@ test('J2 rejects missing or incorrect pending membership and a still-disabled fi
   }
   const pending = shelfActionNode('移除书架', false);
   await assert.rejects(runJ2Switch(pending, pending), /Unexpected native shelf action after reading/);
+});
+
+test('J2 reveals the real alternative in the reopened native source list when large text puts it below the fold', async () => {
+  await runJ2Switch(shelfActionNode('移除书架', false), shelfActionNode('移除书架', true), true);
 });
 
 test('J2 and J5 keep scrolling for the offscreen shelf title at large font sizes', async () => {
@@ -182,12 +205,14 @@ test('J10 swipes the native chapter list and reverses direction to recover chapt
 });
 
 test('J11 returns from reordered font cards to the native font-size row above them', async () => {
-  const verified = new Error('original font size restored');
+  const verified = new Error('original font size restored and native typography section revealed');
   const sizeId = 'reader-control-appearance-metric-value-fontSize';
   const steps = [];
   let drags = 0;
   let headerVisible = true;
   let size = '18';
+  let detailsOpened = false;
+  let layoutVisible = false;
   const isTypography = selector => selector.id === sizeId ||
     /^reader-control-appearance-metric-step-fontSize-/u.test(String(selector.id)) || selector.text === '字号';
   const ui = {
@@ -195,8 +220,8 @@ test('J11 returns from reordered font cards to the native font-size row above th
     scheme: () => 'night',
     environment: () => ({ fontScale: 1.75 }),
     has: selector => selector.id !== 'reader-reading-interaction-host-continuous' &&
-      (!isTypography(selector) || headerVisible),
-    scrollPosition: () => String(headerVisible),
+      (!isTypography(selector) || headerVisible) && (selector.text !== '排版' || layoutVisible),
+    scrollPosition: viewport => String(viewport.id === 'reader-control-module-appearance-details' ? layoutVisible : headerVisible),
     value(selector, attribute) {
       if (selector.id === sizeId) return headerVisible ? size : undefined;
       if (selector.id === 'reader-control-module-appearance') return '[104,1518][1176,2326]';
@@ -214,14 +239,27 @@ test('J11 returns from reordered font cards to the native font-size row above th
       if (drags === 2) headerVisible = false;
     },
     async swipe(_description, viewport, direction) {
-      assert.equal(viewport.id, 'reader-control-module-appearance');
       steps.push(direction);
-      if (direction === 'down') headerVisible = true;
+      if (viewport.id === 'reader-control-module-appearance-details') {
+        assert.equal(detailsOpened, true);
+        assert.equal(direction, 'up');
+        layoutVisible = true;
+      } else {
+        assert.equal(viewport.id, 'reader-control-module-appearance');
+        if (direction === 'down') headerVisible = true;
+      }
     },
     async wait(_description, outcome) {
       assert.ok(outcome.all.every(ui.has));
       if (outcome.all.some(selector => selector.id === sizeId)) {
         assert.equal(outcome.all.filter(isTypography).length, 4);
+      }
+      const layout = outcome.all.find(selector => selector.text === '排版');
+      if (layout) {
+        assert.equal(size, '18');
+        assert.equal(layout.within.id, 'reader-control-module-appearance-details');
+        assert.equal(outcome.modalOpen, true);
+        throw verified;
       }
     },
     async tap(_description, selector, outcome) {
@@ -233,18 +271,22 @@ test('J11 returns from reordered font cards to the native font-size row above th
         assert.equal(size, '19');
         size = '18';
         assert.equal(outcome.all.find(target => target.id === sizeId).text, size);
-        throw verified;
+      } else if (selector.id === 'reader-control-appearance-more') {
+        detailsOpened = true;
+        assert.ok(outcome.all.every(ui.has), 'the typography title is still below the native viewport');
       }
     },
     block(message) { throw Error(message); },
   };
   await assert.rejects(journeys.J11(ui), failure => failure === verified);
-  assert.deepEqual(steps, ['down']);
+  assert.deepEqual(steps, ['down', 'up']);
 });
 
 test('the licenses journey scrolls a native About row clear of the bottom tabs before tapping it', async () => {
-  for (const scrollMoves of [true, false]) {
+  for (const scenario of ['scrolls', 'stalled', 'leading rail']) {
     const opened = new Error('about opened with the original licenses action');
+    const scrollMoves = scenario === 'scrolls';
+    const leadingRail = scenario === 'leading rail';
     let shifted = 0;
     let swipes = 0;
     const ui = {
@@ -252,8 +294,9 @@ test('the licenses journey scrolls a native About row clear of the bottom tabs b
       environment: () => ({ nativeChrome: true, fontScale: 1.75, widthVp: 320 }),
       scrollPosition: () => String(shifted),
       visibleFrame(selector) {
-        if (selector.id === 'hdsTabs') return [159, 2398, 1119, 2832];
+        if (selector.type === 'Tabs') return leadingRail ? [0, 137, 160, 2832] : [159, 2398, 1119, 2832];
         if (selector.label === '关于 Reader') {
+          if (leadingRail) return [220, 2410, 1212, 2618];
           return [[68, 2683, 1212, 2832], [68, 2294, 1212, 2501], [68, 2220, 1212, 2428]][shifted];
         }
         return undefined;
@@ -261,6 +304,7 @@ test('the licenses journey scrolls a native About row clear of the bottom tabs b
       value(selector, attribute) {
         assert.equal(selector.label, '关于 Reader');
         assert.equal(attribute, 'origBounds');
+        if (leadingRail) return '[220,2410][1212,2618]';
         return ['[68,2683][1212,2891]', '[68,2294][1212,2501]', '[68,2220][1212,2428]'][shifted];
       },
       async wait() {},
@@ -272,14 +316,14 @@ test('the licenses journey scrolls a native About row clear of the bottom tabs b
       },
       async tap(_description, selector, outcome) {
         if (selector.label !== '关于 Reader') return;
-        assert.equal(shifted, 2, 'the native tap center is still covered by bottom tabs');
+        assert.equal(shifted, leadingRail ? 0 : 2, 'the native tap center is still covered by tabs');
         assert.equal(outcome.route, 'settings');
         assert.equal(outcome.all[0].label, '查看开源许可与声明');
         throw opened;
       },
     };
-    await assert.rejects(journeys.J7(ui), scrollMoves ? failure => failure === opened : /无法在底栏外定位/u);
-    assert.equal(swipes, scrollMoves ? 2 : 1);
+    await assert.rejects(journeys.J7(ui), scrollMoves || leadingRail ? failure => failure === opened : /无法在底栏外定位/u);
+    assert.equal(swipes, leadingRail ? 0 : scrollMoves ? 2 : 1);
   }
 });
 

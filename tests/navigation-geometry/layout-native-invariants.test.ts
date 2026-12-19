@@ -10,6 +10,7 @@ import { evaluateLayoutAndNativeInvariants, measureMountedTextEvidence, measured
   type LayoutInvariantSurfaceAudit }
   from '../../entry/src/main/ets/app/diagnostics/LayoutInvariantNativeAudit.ts';
 import { inspectReaderNativeMaterialPaint } from '../../entry/src/main/ets/ui/layout/ReaderNativeMaterialPaint.ts';
+import { resolveSourceCatalogRowHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
 import { ReaderNativeTextSliceAudit, readerNativeTextSliceAudit } from '../../entry/src/main/ets/ui/layout/ReaderNativeTextSliceAudit.ts';
 import { STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
@@ -279,6 +280,18 @@ test('native whole paragraphs with ink beyond the Text frame audit the real owne
   } finally {
     window.close();
   }
+});
+
+test('2.0x source rows contain the measured two-line label and two-line domain within the row border', () => {
+  const check = (height: number) => gate({ nodes: [
+    leaf('Text', 'source-display-domain', rect(71, 294, 121, 60), { scrollClip: true,
+      parentBounds: rect(71, 216, 130, height - 2), clip: rect(16, 86, 288, 597.5) }),
+  ] }, 2).violations.map(issue => issue.rule);
+  assert.deepEqual(check(136), ['R13']);
+  assert.deepEqual(check(resolveSourceCatalogRowHeight(2, 1)), []);
+  assert.equal(resolveSourceCatalogRowHeight(2, 1), 140);
+  assert.equal(resolveSourceCatalogRowHeight(1.75, 1), 123);
+  assert.equal(resolveSourceCatalogRowHeight(1, 1), 56);
 });
 
 test('complete mounted text evidence supersedes independent reflow while R13 still rejects clipped ink and missing text', () => {

@@ -1,6 +1,8 @@
 import type { BookSource } from '../../../common/SourceContracts';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
-import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import { readerScaledControlHeight, resolveSourceCatalogRowHeight, SOURCE_CATALOG_DOMAIN_LINE_HEIGHT,
+  SOURCE_CATALOG_LARGE_TYPE_SCALE, SOURCE_CATALOG_LINE_GAP, SOURCE_CATALOG_TITLE_LINE_HEIGHT }
+  from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerColorWithAlpha } from '../../../ui/foundation/ReaderColorArgb';
@@ -155,12 +157,6 @@ export struct SourceCatalogRow {
     return 'TOK_MUTED';
   }
 
-  private rowHeight(): number {
-    return this.fontScale >= 1.6
-      ? readerScaledControlHeight(84, 52, this.fontScale)
-      : readerScaledControlHeight(56, 34, this.fontScale);
-  }
-
   @Builder
   private rowContent() {
     Row({ space: 10 }) {
@@ -176,12 +172,12 @@ export struct SourceCatalogRow {
           .backgroundColor(readerAppColor(this.source.category === 'comic' ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme))
           .accessibilityLevel('no');
       }
-      Column({ space: 2 }) {
-        Text(this.source.name).fontSize(14.5).lineHeight('19fp').fontWeight(FontWeight.Medium)
-          .maxLines(this.fontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Column({ space: SOURCE_CATALOG_LINE_GAP }) {
+        Text(this.source.name).fontSize(14.5).lineHeight(`${SOURCE_CATALOG_TITLE_LINE_HEIGHT}fp`).fontWeight(FontWeight.Medium)
+          .maxLines(this.fontScale >= SOURCE_CATALOG_LARGE_TYPE_SCALE ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('TOK_INK', this.scheme));
-        Text(this.subtitleText()).fontSize(11.5).lineHeight('15fp')
-          .maxLines(this.fontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.subtitleText()).fontSize(11.5).lineHeight(`${SOURCE_CATALOG_DOMAIN_LINE_HEIGHT}fp`)
+          .maxLines(this.fontScale >= SOURCE_CATALOG_LARGE_TYPE_SCALE ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
       }
         .layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -309,6 +305,6 @@ export struct SourceCatalogRow {
         }.width(44).height(44).margin({ right: SOURCE_TOGGLE_INSET }).zIndex(1)
           .onTouch((event: TouchEvent): void => event.stopPropagation());
       }
-    }.width('100%').height(this.rowHeight());
+    }.width('100%').height(resolveSourceCatalogRowHeight(this.fontScale, TOK_BORDER_W));
   }
 }
