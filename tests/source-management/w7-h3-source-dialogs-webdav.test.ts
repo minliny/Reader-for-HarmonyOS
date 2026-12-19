@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readerDialogStacksActions } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   READING_COMMON_SPECIFIERS,
@@ -312,7 +313,13 @@ test('#10 sweep: SourceCheckSheet narrows status badges and ReaderDialogSurface 
 
   const dialog = readEts('ui/surfaces/ReaderDialogSurface.ets');
   assert.match(dialog,
-    /return this\.spec\(\)\.actionsLayout === 'stack' \|\| this\.fontScale\(\) >= 1\.6 \|\|\s*\(this\.actions\.length >= 3 && \(this\.fontScale\(\) >= 1\.15 \|\| this\.resolvedCardWidth\(\) < 360\)\);/);
+    /private stackActions\(\): boolean \{\s*return readerDialogStacksActions\(this\.spec\(\)\.actionsLayout === 'stack', this\.fontScale\(\), this\.actions\.length,\s*this\.actions\.length >= 3 \? this\.resolvedCardWidth\(\) : 0\);\s*\}/);
+  assert.equal(readerDialogStacksActions(true, 1, 2, 360), true, 'explicit stack layout');
+  assert.equal(readerDialogStacksActions(false, 1.6, 2, 360), true, 'two actions stack from 1.6×');
+  assert.equal(readerDialogStacksActions(false, 1.599, 2, 359), false, 'narrow width does not stack two actions');
+  assert.equal(readerDialogStacksActions(false, 1.15, 3, 360), true, 'three actions stack from 1.15×');
+  assert.equal(readerDialogStacksActions(false, 1.149, 3, 359), true, 'three actions stack below 360vp');
+  assert.equal(readerDialogStacksActions(false, 1.149, 3, 360), false, 'three actions fit at 360vp below 1.15×');
   assert.match(dialog,
     /private resolvedCardWidth\(\): number \{\s*if \(this\.readerWindowMetricsRevision < 0\) return 0;\s*return this\.resolvedFrame\(\)\.width;\s*\}/);
   assert.match(dialog,

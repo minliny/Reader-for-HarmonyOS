@@ -32,12 +32,14 @@ test('shared option axis layout keeps bookshelf filters inline at standard font 
   assert.equal(searchFilterAxisInline(phoneCardContentWidth, 1.5, CONTENT_FILTERS, SOURCE_FILTERS), true);
   assert.equal(searchFilterAxisInline(phoneCardContentWidth, 1.75, CONTENT_FILTERS, SOURCE_FILTERS), false);
 
-  // W7-H2 #13: compact per-item widths keep 320vp filters inline at 1.0x, wrapping only below the 208vp threshold.
+  // Each chip includes 2 × (10vp padding + 1vp border). The axis and two chip gaps add 3 × 8vp.
+  // 1.0x: 34 + 3 × 8 + (48 + 22) + 2 × (24 + 22) = 220vp.
   assert.equal(searchFilterAxisInline(262, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), true);
-  assert.equal(searchFilterAxisInline(208, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), true);
-  assert.equal(searchFilterAxisInline(207, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), false);
-  assert.equal(searchFilterAxisInline(269, 1.5, CONTENT_FILTERS, SOURCE_FILTERS), true);
-  assert.equal(searchFilterAxisInline(268, 1.5, CONTENT_FILTERS, SOURCE_FILTERS), false);
+  assert.equal(searchFilterAxisInline(220, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), true);
+  assert.equal(searchFilterAxisInline(219, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), false);
+  // 1.5x: 51 + 3 × 8 + (72 + 22) + 2 × (36 + 22) = 285vp.
+  assert.equal(searchFilterAxisInline(285, 1.5, CONTENT_FILTERS, SOURCE_FILTERS), true);
+  assert.equal(searchFilterAxisInline(284, 1.5, CONTENT_FILTERS, SOURCE_FILTERS), false);
 
   // Invalid / non-positive width always wraps safely
   assert.equal(searchFilterAxisInline(0, 1.0, CONTENT_FILTERS, SOURCE_FILTERS), false);

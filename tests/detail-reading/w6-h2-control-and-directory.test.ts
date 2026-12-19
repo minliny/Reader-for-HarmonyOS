@@ -5,6 +5,7 @@ import {
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH,
   READER_CONTROL_HOME_SECTION_GAP,
   READER_CONTROL_REGULAR_DOCK_HEIGHT,
+  READER_ISLAND_PLAYBACK_HORIZONTAL_INSET,
   ReaderControlMotionFrameCache,
   sampleReaderControlMotionComposition,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
@@ -56,11 +57,29 @@ test('control motion frame cache keeps home rail on the content slot and hides i
   assert.equal(moduleFrame.header.opacity, 0);
 });
 
-test('auto page and tts quick tabs stretch their three cards to the slot height', () => {
+test('auto page and tts quick tabs keep their three cards 8vp apart with matching 12vp insets', () => {
   const autoPage = readSource('ReaderControlAutoPageIslandSection.ets');
-  assert.match(autoPage, /\}\.width\('100%'\)\.constraintSize\(\{ minHeight: '100%' \}\)\.justifyContent\(FlexAlign\.SpaceBetween\);/);
+  const autoPageCards = block(autoPage, /private islandRows\(\) \{/, /\n  \}\n/);
+  assert.match(autoPageCards, /Column\(\{ space: READER_ISLAND_REFINED_ROW_GAP \}\) \{[\s\S]*this\.islandPlayback\(\)[\s\S]*ReaderIslandTealSliderRow\(\{[\s\S]*ReaderIslandTimerMoreRow\(\{/);
+  assert.match(autoPageCards, /\n    \}\.width\('100%'\);$/);
+
   const tts = readSource('ReaderControlTtsContent.ets');
-  assert.match(tts, /\}\.width\('100%'\)\.constraintSize\(\{ minHeight: '100%' \}\)\.justifyContent\(FlexAlign\.SpaceBetween\)\s*\n\s*\.accessibilityLevel\(/);
+  const ttsCards = block(tts, /Scroll\(this\.quickScroller\) \{/, /\n          \}\.width\('100%'\)\.height\('100%'\)/);
+  assert.match(ttsCards, /Column\(\{ space: READER_ISLAND_REFINED_ROW_GAP \}\) \{[\s\S]*this\.morphActorPlayback\(\)[\s\S]*ReaderIslandTealSliderRow\(\{[\s\S]*ReaderIslandTimerMoreRow\(\{/);
+  assert.match(ttsCards, /\n            \}\.width\('100%'\)\s*\.accessibilityLevel\(/);
+
+  for (const cards of [autoPageCards, ttsCards]) {
+    assert.doesNotMatch(cards, /minHeight:\s*'100%'|FlexAlign\.SpaceBetween/);
+  }
+
+  const refined = readSource('ReaderIslandRefinedControls.ets');
+  assert.match(refined, /export const READER_ISLAND_REFINED_ROW_GAP = 8;/);
+  assert.equal(READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, 12);
+  const playback = block(refined, /export struct ReaderIslandC1PlaybackStrip \{/, /export struct ReaderIslandTealSliderRow \{/);
+  assert.match(playback, /\.padding\(\{ left: READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, right: READER_ISLAND_PLAYBACK_HORIZONTAL_INSET \}\)/);
+  const slider = block(refined, /export struct ReaderIslandTealSliderRow \{/, /export struct ReaderIslandTimerMoreRow \{/);
+  assert.match(slider, /\.padding\(\{ left: 12, right: 12,/);
+  assert.match(refined.slice(refined.indexOf('export struct ReaderIslandTimerMoreRow {')), /\.padding\(\{ left: 12, right: 12,/);
 });
 
 test('catalog content drops extra horizontal padding and passes listPaddingX 0', () => {

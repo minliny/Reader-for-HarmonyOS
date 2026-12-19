@@ -76,7 +76,9 @@ export function compactOptionChipWidth(label: string, fontScale: number): number
   // Reserve a full em for uppercase and wide glyphs. ArkUI measures the actual chip.
   let units = 0;
   for (const character of label) {
-    if (/^[0-9]$/.test(character)) units += 0.7;
+    if (character === ' ') units += 0.33;
+    else if (/^[.,:;!'|]$/.test(character)) units += 0.5;
+    else if (/^[+0-9]$/.test(character)) units += 0.7;
     else if (/^[a-ln-vx-z]$/.test(character)) units += 0.65;
     else units += 1;
   }
