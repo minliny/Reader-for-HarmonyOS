@@ -17,6 +17,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderNativeLineExtents, type ReaderNativeLineBounds } from '../application/ReadingMeasuredLineTraversal';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { readerNativeTextSliceAudit } from '../../../ui/layout/ReaderNativeTextSliceAudit';
+import type { LayoutInvariantRect } from '../../../ui/layout/LayoutInvariantEvaluator';
 
 let paragraphSerial: number = 0;
 const paragraphResources: Map<string, ReaderNativeParagraphResource> = new Map();
@@ -338,35 +339,21 @@ export class ReaderNativeTextWindow {
     // final baseline separation. topHeight alone would shift or clip the text.
     this.topPx = first.baseline - (originalFirst.baseline - originalFirst.topHeight);
     let bottom = last.baseline + originalLast.topHeight + originalLast.height - originalLast.baseline;
-    let inkLeft = Infinity, inkTop = Infinity, inkRight = -Infinity, inkBottom = -Infinity;
     const skipRects = this.originalText !== undefined && !hasPotentialFallbackGlyphRun(this.originalText);
     if (skipRects) {
       this.topPx = Math.min(this.topPx, first.topHeight);
       bottom = Math.max(bottom, last.topHeight + last.height);
-    }
-    // A complete paragraph can also paint into the taller native owner when the Text frame excludes leading.
-    const auditSlice = READER_LAYOUT_DEBUG_BUILD && (firstLine !== 0 || lastLine !== this.baseLineCount - 1 ||
-      this.gapVp > 0 || bottom - this.topPx > this.node.getMeasuredSize().height);
-    if (!skipRects || auditSlice) {
+    } else {
       // Fallback glyph runs (notably Emoji) can extend beyond the line's
       // primary-font baseline box. The same layout manager owns those bounds;
       // retaining old descent alone is insufficient after line-spacing changes.
       const boxes = manager.getRectsForRange({ start: first.startIndex, end: last.endIndex },
         graphicsText.RectWidthStyle.TIGHT, graphicsText.RectHeightStyle.TIGHT);
       for (const box of boxes) {
-        if (!skipRects) {
-          if (!Number.isFinite(box.rect.top) || !Number.isFinite(box.rect.bottom) || box.rect.bottom < box.rect.top)
-            throw new Error('NATIVE_TEXT_WINDOW_GLYPH_GEOMETRY_INVALID');
-          this.topPx = Math.min(this.topPx, box.rect.top);
-          bottom = Math.max(bottom, box.rect.bottom);
-        }
-        if (auditSlice && Number.isFinite(box.rect.left) && Number.isFinite(box.rect.right) &&
-          box.rect.right > box.rect.left && box.rect.bottom > box.rect.top) {
-          inkLeft = Math.min(inkLeft, box.rect.left);
-          inkTop = Math.min(inkTop, box.rect.top);
-          inkRight = Math.max(inkRight, box.rect.right);
-          inkBottom = Math.max(inkBottom, box.rect.bottom);
-        }
+        if (!Number.isFinite(box.rect.top) || !Number.isFinite(box.rect.bottom) || box.rect.bottom < box.rect.top)
+          throw new Error('NATIVE_TEXT_WINDOW_GLYPH_GEOMETRY_INVALID');
+        this.topPx = Math.min(this.topPx, box.rect.top);
+        bottom = Math.max(bottom, box.rect.bottom);
       }
     }
     this.heightPx = bottom - this.topPx;
@@ -383,17 +370,34 @@ export class ReaderNativeTextWindow {
     }
     this.node.commonAttribute.translate({ y: `${-this.topPx}px` });
     this.retireSliceAudit();
-    if (auditSlice && inkRight > inkLeft && inkBottom > inkTop) {
+    if (READER_LAYOUT_DEBUG_BUILD) {
       const ownerId = this.root?.getUniqueId() ?? 0;
       const textId = this.node.getUniqueId();
       if (ownerId > 0 && textId > 0) {
-        const context = this.context;
-        readerNativeTextSliceAudit.publish(textId, ownerId, { x: context.px2vp(inkLeft), y: context.px2vp(inkTop),
-          width: context.px2vp(inkRight - inkLeft), height: context.px2vp(inkBottom - inkTop) },
-          context.px2vp(this.punctuationOverhangPx));
+        const start = this.startUtf16, end = this.endUtf16;
+        // Measure the mounted paragraph in the steady audit, outside the page commit.
+        readerNativeTextSliceAudit.publish(textId, ownerId, (): LayoutInvariantRect | undefined =>
+          this.glyphInk(start, end), this.context.px2vp(this.punctuationOverhangPx));
         this.auditedTextId = textId;
       }
     }
+  }
+
+  private glyphInk(start: number, end: number): LayoutInvariantRect | undefined {
+    const boxes = this.controller.getLayoutManager().getRectsForRange({ start, end },
+      graphicsText.RectWidthStyle.TIGHT, graphicsText.RectHeightStyle.TIGHT);
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const box of boxes) {
+      const rect = box.rect;
+      if (!Number.isFinite(rect.left) || !Number.isFinite(rect.top) || !Number.isFinite(rect.right) ||
+        !Number.isFinite(rect.bottom) || rect.right <= rect.left || rect.bottom <= rect.top) continue;
+      left = Math.min(left, rect.left); top = Math.min(top, rect.top);
+      right = Math.max(right, rect.right); bottom = Math.max(bottom, rect.bottom);
+    }
+    if (right <= left || bottom <= top) return undefined;
+    const context = this.context;
+    return { x: context.px2vp(left), y: context.px2vp(top),
+      width: context.px2vp(right - left), height: context.px2vp(bottom - top) };
   }
 
   private retireSliceAudit(): void {

@@ -94,7 +94,7 @@ test('J2 and J5 keep scrolling for the offscreen shelf title at large font sizes
   for (const journey of [journeys.J2, journeys.J5]) {
     for (const fontScale of [1, 1.75, 2]) {
       const sighting = new Error('verified native shelf title');
-      const requiredSwipes = fontScale === 1 ? 3 : 6;
+      const requiredSwipes = fontScale === 1 ? 3 : 11;
       let offset = 0;
       const ui = {
         environment: () => ({ fontScale }),
@@ -240,6 +240,47 @@ test('J11 returns from reordered font cards to the native font-size row above th
   };
   await assert.rejects(journeys.J11(ui), failure => failure === verified);
   assert.deepEqual(steps, ['down']);
+});
+
+test('the licenses journey scrolls a native About row clear of the bottom tabs before tapping it', async () => {
+  for (const scrollMoves of [true, false]) {
+    const opened = new Error('about opened with the original licenses action');
+    let shifted = 0;
+    let swipes = 0;
+    const ui = {
+      has: () => true,
+      environment: () => ({ nativeChrome: true, fontScale: 1.75, widthVp: 320 }),
+      scrollPosition: () => String(shifted),
+      visibleFrame(selector) {
+        if (selector.id === 'hdsTabs') return [159, 2398, 1119, 2832];
+        if (selector.label === '关于 Reader') {
+          return [[68, 2683, 1212, 2832], [68, 2294, 1212, 2501], [68, 2220, 1212, 2428]][shifted];
+        }
+        return undefined;
+      },
+      value(selector, attribute) {
+        assert.equal(selector.label, '关于 Reader');
+        assert.equal(attribute, 'origBounds');
+        return ['[68,2683][1212,2891]', '[68,2294][1212,2501]', '[68,2220][1212,2428]'][shifted];
+      },
+      async wait() {},
+      async swipe(_description, viewport, direction) {
+        assert.equal(viewport.type, 'Scroll');
+        assert.equal(direction, 'up');
+        swipes++;
+        if (scrollMoves) shifted++;
+      },
+      async tap(_description, selector, outcome) {
+        if (selector.label !== '关于 Reader') return;
+        assert.equal(shifted, 2, 'the native tap center is still covered by bottom tabs');
+        assert.equal(outcome.route, 'settings');
+        assert.equal(outcome.all[0].label, '查看开源许可与声明');
+        throw opened;
+      },
+    };
+    await assert.rejects(journeys.J7(ui), scrollMoves ? failure => failure === opened : /无法在底栏外定位/u);
+    assert.equal(swipes, scrollMoves ? 2 : 1);
+  }
 });
 
 test('J6 proves Back closes the drawer, hides the toolbar in reading, then exits to detail', async () => {

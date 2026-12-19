@@ -187,6 +187,27 @@ test('paged native text projects admitted glyphs instead of the retained full pa
   assert.equal(audit.project(2, '3', textFrame, owner), undefined);
 });
 
+test('native glyph evidence retries an unavailable layout and caches only a measured owner', () => {
+  const audit = new ReaderNativeTextSliceAudit();
+  const frame = rect(30, 100, 240, 200);
+  let queries = 0;
+  audit.publish(2, 3, () => {
+    queries++;
+    if (queries === 1) throw Error('layout manager temporarily unavailable');
+    if (queries === 2) return undefined;
+    return rect(1, 2, 238, 190);
+  }, 0);
+  assert.equal(audit.project(2, '4', frame, frame), undefined);
+  assert.equal(queries, 0);
+  assert.equal(audit.project(2, '3', frame, frame), undefined);
+  assert.equal(audit.project(2, '3', frame, frame), undefined);
+  assert.deepEqual(audit.project(2, '3', frame, frame), { bounds: rect(31, 102, 238, 190), parentBounds: frame });
+  assert.ok(audit.project(2, '3', frame, frame));
+  assert.equal(queries, 3);
+  audit.retire(2);
+  assert.equal(audit.project(2, '3', frame, frame), undefined);
+});
+
 test('native whole paragraphs with ink beyond the Text frame audit the real owner clip', async () => {
   const hooks = registerStrictHarmonyHooks({
     loadEts: true,
@@ -251,7 +272,10 @@ test('native whole paragraphs with ink beyond the Text frame audit the real owne
     measuredHeight = 444;
     window.configure(0, 1, 0);
     assert.equal(inkQueries, 1);
-    assert.equal(readerNativeTextSliceAudit.project(8, '7', frame, owner), undefined);
+    assert.deepEqual(readerNativeTextSliceAudit.project(8, '7', owner, owner), projected);
+    assert.equal(inkQueries, 2);
+    assert.deepEqual(readerNativeTextSliceAudit.project(8, '7', owner, owner), projected);
+    assert.equal(inkQueries, 2);
   } finally {
     window.close();
   }

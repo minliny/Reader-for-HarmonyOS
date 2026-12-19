@@ -1640,7 +1640,8 @@ export struct SourceJourneySurface {
         const ui = this.getUIContext();
         ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
           if (this.mounted && this.pane === 'catalog' && targetIndex >= 0 && targetIndex < this.rows.totalCount()) {
-            try { this.listScroller.scrollToIndex(targetIndex, false, ScrollAlign.END); }
+            // The filter is the native List's first item, outside the projected source rows.
+            try { this.listScroller.scrollToIndex(targetIndex + 1, false, ScrollAlign.END); }
             catch (_) { /* Scroller may detach before frame callback completes. */ }
           }
         }));

@@ -1,8 +1,10 @@
 import type { LayoutInvariantRect } from './LayoutInvariantEvaluator';
 
+type NativeTextInk = LayoutInvariantRect | (() => LayoutInvariantRect | undefined);
+
 interface LayoutNativeTextSlice {
   readonly ownerId: number;
-  readonly inkInText: LayoutInvariantRect;
+  inkInText: NativeTextInk;
   readonly clipRightOutsetVp: number;
 }
 
@@ -16,7 +18,7 @@ interface LayoutNativeTextSlicePaint {
 export class ReaderNativeTextSliceAudit {
   private readonly slices: Map<number, LayoutNativeTextSlice> = new Map<number, LayoutNativeTextSlice>();
 
-  publish(textId: number, ownerId: number, inkInText: LayoutInvariantRect, clipRightOutsetVp: number): void {
+  publish(textId: number, ownerId: number, inkInText: NativeTextInk, clipRightOutsetVp: number): void {
     this.slices.set(textId, { ownerId, inkInText, clipRightOutsetVp });
   }
 
@@ -29,7 +31,11 @@ export class ReaderNativeTextSliceAudit {
     const slice = this.slices.get(textId);
     if (slice === undefined || slice.ownerId.toString() !== parentKey || textFrame === undefined || ownerFrame === undefined)
       return undefined;
-    const ink = slice.inkInText;
+    let ink: LayoutInvariantRect | undefined;
+    try { ink = typeof slice.inkInText === 'function' ? slice.inkInText() : slice.inkInText; }
+    catch (_) { return undefined; } // The mounted layout can retire between native reads.
+    if (ink === undefined) return undefined;
+    slice.inkInText = ink;
     return {
       bounds: { x: textFrame.x + ink.x, y: textFrame.y + ink.y, width: ink.width, height: ink.height },
       parentBounds: { x: ownerFrame.x, y: ownerFrame.y,

@@ -136,11 +136,12 @@ export async function applyVmJourneyProfile(ui) {
   ui.assertProfile();
 }
 
-async function reveal(ui, selector, scroll, name, directions = 'up', swipeOptions) {
+async function reveal(ui, selector, scroll, name, directions = 'up',
+  { baseSwipes = 4, isRevealed = target => ui.has(target), ...swipeOptions } = {}) {
   const targets = [selector].flat();
-  const found = () => targets.every(target => ui.has(target));
-  if (found()) return;
-  const budget = Math.ceil(4 * Math.max(1, ui.environment()?.fontScale ?? 1));
+  const found = () => targets.every(isRevealed);
+  if (found()) return true;
+  const budget = Math.ceil(baseSwipes * Math.max(1, ui.environment()?.fontScale ?? 1));
   let limit = budget;
   for (const direction of [directions].flat()) {
     const attempts = limit;
@@ -148,12 +149,13 @@ async function reveal(ui, selector, scroll, name, directions = 'up', swipeOption
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const before = ui.scrollPosition(scroll);
       await ui.swipe(`滚动${name}定位目标（${attempt + 1}）`, scroll, direction, { all: [scroll] }, swipeOptions);
-      if (found()) return;
+      if (found()) return true;
       if (before !== undefined && ui.scrollPosition(scroll) === before) break;
       // A reverse scan must traverse the distance already covered before looking farther.
       limit += 1;
     }
   }
+  return false;
 }
 
 const sourceCheckReport = id('reader-source-v9-check-sheet');
@@ -188,7 +190,8 @@ export async function checkPublicSourceReport(ui, description, sourceName) {
 }
 
 function revealShelfItem(ui, selector, name = '书架列表') {
-  return reveal(ui, selector, shelfViewport, name, ['up', 'down']);
+  // The seeded novel can move behind the tall discovery cards after a source switch.
+  return reveal(ui, selector, shelfViewport, name, ['up', 'down'], { baseSwipes: 7 });
 }
 
 function restoreShelfToolbar(ui) {
@@ -330,10 +333,19 @@ async function openSettings(ui) {
 }
 
 async function openLicenses(ui) {
-  const about = action('关于 Reader');
+  const about = { ...action('关于 Reader'), within: id('reader-settings-home-group:other') };
   const licenses = action('查看开源许可与声明');
   const notices = action('第三方组件声明');
-  await reveal(ui, about, settingsScroll, '设置首页');
+  const clearOfBottomTabs = target => {
+    const bounds = ui.visibleFrame(target);
+    const original = nativeBounds(ui.value(target, 'origBounds'));
+    if (!bounds || !original || bounds.some((edge, index) => edge !== original[index])) return false;
+    const tabs = ui.visibleFrame({ type: 'Tabs', id: 'hdsTabs' });
+    const centerY = Math.round((bounds[1] + bounds[3]) / 2);
+    return !tabs || centerY < tabs[1];
+  };
+  const reachable = await reveal(ui, about, settingsScroll, '设置首页', 'up', { isRevealed: clearOfBottomTabs });
+  if (!reachable) throw Error('无法在底栏外定位关于 Reader 的可点击行');
   await ui.tap('从其他组进入关于 Reader', about, { route: 'settings', all: [licenses] });
   await ui.tap('从关于页打开开源许可', licenses, {
     route: 'settings', all: [text('开源许可与声明'), notices], transition: routeMotion('push', 'settings-licenses'), filmstrip: true,
