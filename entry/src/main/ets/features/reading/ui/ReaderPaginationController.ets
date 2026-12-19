@@ -67,6 +67,7 @@ import {
 import type { ReaderContinuousRenderFrame } from './ReaderContinuousReadingStage';
 import { PhysicalReadingPage, ReadingSurfacePageFragment } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
+import type { ReaderBodyTextHorizontalGeometry } from './ReaderPageGeometryHost';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import {
@@ -210,8 +211,8 @@ export class ReaderPaginationController {
         context: (): UIContext => this.ctx.route.uiContext(),
         appearance: (): ReaderAppearanceSnapshot => this.ctx.renderState.chrome.appearanceSnapshot,
         layout: (): ReaderReadingLayoutSnapshot => this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()),
-        punctuationOverflow: (layout: ReaderReadingLayoutSnapshot, fontSize: number): boolean =>
-          this.ctx.shared.pageGeometry.allowsPunctuationOverflow(layout, fontSize, (): UIContext => this.ctx.route.uiContext()),
+        bodyTextHorizontalGeometry: (layout: ReaderReadingLayoutSnapshot, fontSize: number): ReaderBodyTextHorizontalGeometry =>
+          this.ctx.shared.pageGeometry.bodyTextHorizontalGeometry(layout, fontSize, this.ctx.route.uiContext()),
       },
       this.nativeParagraphResources,
       this.measurementRun,

@@ -222,6 +222,10 @@ test('native pagination uses a hanging-punctuation signature only when a shaped 
   const oversized = host.sessionPaginationLayoutSignature(chrome, route as never, metrics);
   assert.doesNotMatch(oversized, /\|punctuation-overflow\|/u);
   assert.notEqual(oversized, withRoom);
+  const single = host.sessionLayout(chrome, route as never, metrics);
+  assert.deepEqual(host.bodyTextHorizontalGeometry(single, 22, context as never), {
+    punctuationOverflow: false, rightPaintOutsetVp: single.contentRight - single.pageChromeVisualSafeRight,
+  });
   const unsupported = new ReaderPageGeometryHost();
   assert.doesNotMatch(unsupported.sessionPaginationLayoutSignature(chrome, route as never, metrics),
     /\|punctuation-overflow\|/u);
@@ -232,6 +236,9 @@ test('native pagination uses a hanging-punctuation signature only when a shaped 
   const expandedMetrics = makeStatusMetrics(1200, 844, 38);
   const spread = host.sessionLayout(chrome, expandedRoute as never, expandedMetrics);
   assert.ok(spread.facingChapterWidth > 0);
+  assert.deepEqual(host.bodyTextHorizontalGeometry(spread, 22, context as never), {
+    punctuationOverflow: false, rightPaintOutsetVp: spread.facingChapterGap / 2,
+  });
   assert.doesNotMatch(host.sessionPaginationLayoutSignature(chrome, expandedRoute as never, expandedMetrics),
     /\|punctuation-overflow\|/u);
 });

@@ -16,12 +16,12 @@ export type { ReaderNativeTextStyle } from '../presentation/ReadingPhysicalPageM
 // Ink is deliberately absent: changing theme must not invalidate geometry.
 const nativeTextGeometry: WeakMap<typeNode.Text, string> = new WeakMap();
 const nativeTextContent: WeakMap<typeNode.Text, string> = new WeakMap();
-const nativeTextPunctuationOverhang: WeakMap<typeNode.Text, number> = new WeakMap();
+const nativeTextRightPaintOutset: WeakMap<typeNode.Text, number> = new WeakMap();
 export function readerNativeTextGeometryKey(style: ReaderNativeTextStyle): string {
   return JSON.stringify(['v4', style.widthVp, style.fontFamily, style.fontSize, style.fontWeight,
     style.lineHeight, style.letterSpacing, style.alignment, style.breakAll,
     style.bookBody === true, style.indentVp ?? 0, style.direction ?? null, style.extraLineSpacingVp ?? 0,
-    style.bookBody === true && style.punctuationOverflow === true]);
+    style.bookBody === true && style.punctuationOverflow === true, style.rightPaintOutsetVp ?? 0]);
 }
 export function readerNativeTextNodeGeometry(node: typeNode.Text): string | undefined {
   return nativeTextGeometry.get(node);
@@ -29,8 +29,8 @@ export function readerNativeTextNodeGeometry(node: typeNode.Text): string | unde
 export function readerNativeTextNodeContent(node: typeNode.Text): string | undefined {
   return nativeTextContent.get(node);
 }
-export function readerNativeTextPunctuationOverhang(node: typeNode.Text): number {
-  return nativeTextPunctuationOverhang.get(node) ?? 0;
+export function readerNativeTextRightPaintOutset(node: typeNode.Text): number {
+  return nativeTextRightPaintOutset.get(node) ?? 0;
 }
 
 export function readerNativeBodyPunctuationAvailable(): boolean {
@@ -71,16 +71,16 @@ export class ReaderNativeTextMeasurement {
         attribute.fallbackLineSpacing?.(true);
         attribute.compressLeadingPunctuation?.(true);
         attribute.optimizeTrailingSpace?.(true);
+        const outsetPx = context.vp2px(style.rightPaintOutsetVp ?? 0);
+        if (Number.isFinite(outsetPx) && outsetPx > 0) {
+          node.commonAttribute.clip(false);
+          nativeTextRightPaintOutset.set(node, outsetPx);
+        }
         if (style.punctuationOverflow === true && deviceInfo.distributionOSApiVersion >= 260000) {
           try {
             if (deviceInfo.apiAvailable('26.0.0') && attribute.punctuationOverflow !== undefined) {
-              const emPx = context.fp2px(style.fontSize);
-              if (Number.isFinite(emPx) && emPx > 0) {
-                attribute.punctuationOverflow(true);
-                attribute.orphanCharOptimization?.(true);
-                node.commonAttribute.clip(false);
-                nativeTextPunctuationOverhang.set(node, emPx);
-              }
+              attribute.punctuationOverflow(true);
+              attribute.orphanCharOptimization?.(true);
             }
           } catch (_) { /* The standard Text measurement remains available. */ }
         }

@@ -418,6 +418,7 @@ export class ReaderPageChromeAndContinuousController {
     const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
     const appearance = this.ctx.renderState.chrome.appearanceSnapshot;
     const ui = this.ctx.route.uiContext();
+    const horizontal = this.ctx.shared.pageGeometry.bodyTextHorizontalGeometry(layout, appearance.fontSize, ui);
     const style: ReaderNativeTextStyle = {
       widthVp: layout.bodyWidth(),
       fontFamily: readerRegisteredFontFamily(ui.getFont(), readerAppearanceSnapshotFontFamily(appearance)),
@@ -429,7 +430,8 @@ export class ReaderPageChromeAndContinuousController {
       alignment: readerAppearanceUsesJustify(appearance.alignment) ? TextAlign.JUSTIFY : TextAlign.Start,
       breakAll: false,
       bookBody: true,
-      punctuationOverflow: this.ctx.shared.pageGeometry.allowsPunctuationOverflow(layout, appearance.fontSize, (): UIContext => ui),
+      punctuationOverflow: horizontal.punctuationOverflow,
+      rightPaintOutsetVp: horizontal.rightPaintOutsetVp,
       indentVp: ui.px2vp(ui.fp2px(readerAppearanceParagraphIndent(appearance.fontSize, appearance.indent))),
     };
     const layoutSignature = this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());

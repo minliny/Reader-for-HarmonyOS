@@ -20,6 +20,7 @@ export interface ReaderNativeTextStyle {
   breakAll: boolean;
   bookBody?: boolean;
   punctuationOverflow?: boolean;
+  rightPaintOutsetVp?: number;
   indentVp?: number;
   direction?: Direction;
   extraLineSpacingVp?: number;

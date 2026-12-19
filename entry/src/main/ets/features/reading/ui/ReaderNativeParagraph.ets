@@ -7,7 +7,7 @@ import {
   readerNativeTextGeometryKey,
   readerNativeTextNodeGeometry,
   readerNativeTextNodeContent,
-  readerNativeTextPunctuationOverhang,
+  readerNativeTextRightPaintOutset,
 } from './ReaderNativeTextMeasurement';
 import type { ReaderNativeParagraphRecipe } from '../presentation/ReadingPhysicalPageModels';
 import { readerQuoteSelection, readerShareSelectionMenu } from './ReaderSharePresentation';
@@ -262,7 +262,7 @@ export class ReaderNativeTextWindow {
   private readonly node: typeNode.Text;
   private readonly controller: TextController;
   private readonly widthPx: number;
-  private readonly punctuationOverhangPx: number;
+  private readonly rightPaintOutsetPx: number;
   private readonly geometryKey: string | undefined;
   private readonly originalText: string | undefined;
   private readonly density: number;
@@ -286,7 +286,7 @@ export class ReaderNativeTextWindow {
     this.node = node;
     this.controller = controller;
     this.widthPx = widthPx;
-    this.punctuationOverhangPx = readerNativeTextPunctuationOverhang(node);
+    this.rightPaintOutsetPx = readerNativeTextRightPaintOutset(node);
     this.geometryKey = readerNativeTextNodeGeometry(node);
     this.originalText = readerNativeTextNodeContent(node);
     this.density = context.vp2px(1);
@@ -303,7 +303,7 @@ export class ReaderNativeTextWindow {
       // The production owner supplies just its admitted visible range. Keep
       // baseline/width evidence for that range without a whole-paragraph copy.
       for (let line = firstLine; line <= last; line += 1) this.base.set(line, manager.getLineMetrics(line));
-      this.root.commonAttribute.width(`${widthPx}px`).clip(this.punctuationOverhangPx === 0);
+      this.root.commonAttribute.width(`${widthPx}px`).clip(this.rightPaintOutsetPx === 0);
       this.root.appendChild(node);
       this.attached = true;
     } catch (error) {
@@ -362,10 +362,10 @@ export class ReaderNativeTextWindow {
     this.startUtf16 = first.startIndex;
     this.endUtf16 = last.endIndex;
     this.root?.commonAttribute.height(`${this.heightPx}px`);
-    if (this.punctuationOverhangPx > 0) {
+    if (this.rightPaintOutsetPx > 0) {
       // Keep the original line width and vertical slice. Only the clip's
-      // right edge extends into the paper margin for one full-width glyph.
-      this.root?.commonAttribute.clipShape(new RectShape().width(`${this.widthPx + this.punctuationOverhangPx}px`)
+      // right edge extends only into the available paper margin.
+      this.root?.commonAttribute.clipShape(new RectShape().width(`${this.widthPx + this.rightPaintOutsetPx}px`)
         .height(`${this.heightPx}px`));
     }
     this.node.commonAttribute.translate({ y: `${-this.topPx}px` });
@@ -377,7 +377,7 @@ export class ReaderNativeTextWindow {
         const start = this.startUtf16, end = this.endUtf16;
         // Measure the mounted paragraph in the steady audit, outside the page commit.
         readerNativeTextSliceAudit.publish(textId, ownerId, (): LayoutInvariantRect | undefined =>
-          this.glyphInk(start, end), this.context.px2vp(this.punctuationOverhangPx));
+          this.glyphInk(start, end), this.context.px2vp(this.rightPaintOutsetPx));
         this.auditedTextId = textId;
       }
     }
@@ -472,7 +472,7 @@ export class ReaderNativeTextWindow {
       graphicsText.RectWidthStyle.TIGHT, graphicsText.RectHeightStyle.TIGHT);
     const result: ReaderNativeGlyphRect[] = [];
     for (const box of boxes) {
-      const left = Math.max(0, box.rect.left), right = Math.min(this.widthPx + this.punctuationOverhangPx, box.rect.right);
+      const left = Math.max(0, box.rect.left), right = Math.min(this.widthPx + this.rightPaintOutsetPx, box.rect.right);
       const top = Math.max(0, box.rect.top - this.topPx);
       const bottom = Math.min(this.heightPx, box.rect.bottom - this.topPx);
       if (![left, right, top, bottom].every((value: number): boolean => Number.isFinite(value)))

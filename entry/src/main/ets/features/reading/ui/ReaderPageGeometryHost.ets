@@ -42,6 +42,11 @@ export interface ReaderBookKeyRoute {
 
 export interface ReaderPageGeometryRoute extends ReaderPageLayoutRoute, ReaderBookKeyRoute {}
 
+export interface ReaderBodyTextHorizontalGeometry {
+  readonly punctuationOverflow: boolean;
+  readonly rightPaintOutsetVp: number;
+}
+
 export function firstReaderParagraphStart(chapter: ReadingSessionChapter, bookKind: string | undefined): number {
   const ranges = collectReadingParagraphUtf16Ranges(chapter.content, readingParagraphBoundaryMode(chapter.sourceId, bookKind));
   return ranges.length === 0 ? 0 : readingChapterLayoutMap(chapter).scalarForUtf16(ranges[0].startUtf16);
@@ -148,15 +153,15 @@ export class ReaderPageGeometryHost {
     this.nativePunctuationAvailable = nativePunctuationAvailable;
   }
 
-  allowsPunctuationOverflow(layout: ReaderReadingLayoutSnapshot, fontSize: number, context: () => UIContext): boolean {
-    if (!this.nativePunctuationAvailable) return false;
-    const ui = context();
+  bodyTextHorizontalGeometry(layout: ReaderReadingLayoutSnapshot, fontSize: number, ui: UIContext): ReaderBodyTextHorizontalGeometry {
     const em = ui.px2vp(ui.fp2px(fontSize));
     const windowMargin = layout.contentRight - layout.pageChromeVisualSafeRight;
     const rightMargin = layout.facingChapterWidth > 0 ? Math.min(windowMargin, layout.facingChapterGap / 2) : windowMargin;
-    // ArkUI may use a full em outside the shaped line. Keep that cell inside
-    // the reading pane so the ancestor clip can still be audited in full.
-    return Number.isFinite(em) && em > 0 && em <= rightMargin;
+    const validEm = Number.isFinite(em) && em > 0;
+    // The shaped line keeps its width. Native glyph runs can use one em of
+    // safe paper margin, while hanging punctuation needs the entire em.
+    return { rightPaintOutsetVp: validEm ? Math.max(0, Math.min(em, rightMargin)) : 0,
+      punctuationOverflow: this.nativePunctuationAvailable && validEm && em <= rightMargin };
   }
 
   sessionViewportWidth(chrome: ReadingChromeState, route: ReaderPageLayoutRoute,
@@ -206,11 +211,10 @@ export class ReaderPageGeometryHost {
     metrics: ReaderWindowMetricsSnapshot,
   ): string {
     const layout = this.sessionLayout(chrome, route, metrics);
-    return createNativeReadingPaginationLayoutSignature(
-      layout,
-      chrome.appearanceSnapshot,
-      this.allowsPunctuationOverflow(layout, chrome.appearanceSnapshot.fontSize, (): UIContext => route.uiContext()),
-    );
+    const appearance = chrome.appearanceSnapshot;
+    const geometry = this.bodyTextHorizontalGeometry(layout, appearance.fontSize, route.uiContext());
+    return createNativeReadingPaginationLayoutSignature(layout, appearance, geometry.punctuationOverflow) +
+      `|rightPaintOutset=${geometry.rightPaintOutsetVp}`;
   }
 
   chapterKey(render: ReadingRenderState, route: ReaderPageGeometryRoute, metrics: ReaderWindowMetricsSnapshot,

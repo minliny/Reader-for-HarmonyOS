@@ -252,7 +252,8 @@ test('native whole paragraphs with ink beyond the Text frame audit the real owne
     specifiers: {
       '@ohos.arkui.node': `export class NodeController {}
         export class FrameNode {
-          commonAttribute = { width: () => this.commonAttribute, clip() {}, height() {}, clipShape() {} };
+          commonAttribute = { width: () => this.commonAttribute, clip() {}, height() {},
+            clipShape: shape => { this.shape = shape; } };
           getUniqueId() { return 7; }
           appendChild() {}
           removeChild() {}
@@ -261,7 +262,10 @@ test('native whole paragraphs with ink beyond the Text frame audit the real owne
         export const LengthMetrics = {};
         export const typeNode = {};`,
       '@ohos.arkui.UIContext': 'export class UIContext {}',
-      '@ohos.arkui.shape': 'export class RectShape { width() { return this; } height() { return this; } }',
+      '@ohos.arkui.shape': `export class RectShape {
+        width(value) { this.widthValue = value; return this; }
+        height(value) { this.heightValue = value; return this; }
+      }`,
       '@kit.ArkGraphics2D': 'export const text = { RectWidthStyle: { TIGHT: 0 }, RectHeightStyle: { TIGHT: 0 } };',
       '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
       './ReaderSharePresentation': 'export function readerQuoteSelection() {} export function readerShareSelectionMenu() {}',
@@ -269,7 +273,7 @@ test('native whole paragraphs with ink beyond the Text frame audit the real owne
         export function readerNativeTextGeometryKey() {}
         export function readerNativeTextNodeGeometry() {}
         export function readerNativeTextNodeContent() { return 'Reader 公开验证章节。'; }
-        export function readerNativeTextPunctuationOverhang(node) { return node.hangingOutset ?? 0; }`,
+        export function readerNativeTextRightPaintOutset(node) { return node.rightPaintOutset ?? 0; }`,
       '../../../ui/foundation/ReaderLayoutInvariantSignals': 'export const READER_LAYOUT_DEBUG_BUILD = true;',
     },
   });
@@ -323,7 +327,7 @@ test('native whole paragraphs with ink beyond the Text frame audit the real owne
     return [{ rect: { top: 52, left: 0, bottom: 160, right: 1050 } },
       { rect: { top: 270, left: 0, bottom: 385, right: 1218 } }];
   } };
-  const hangingWindow = new ReaderNativeTextWindow(context, { ...nativeText, hangingOutset: 140 },
+  const hangingWindow = new ReaderNativeTextWindow(context, { ...nativeText, rightPaintOutset: 140 },
     { getLayoutManager: () => hangingLayout }, 1122);
   const frame = rect(19.5, 199.5, 280.5, 111);
   const viewport = rect(0, 0, 320, 708);
@@ -340,6 +344,23 @@ test('native whole paragraphs with ink beyond the Text frame audit the real owne
     assert.deepEqual(check(rect(0, 0, 335, 708)), []);
   } finally {
     hangingWindow.close();
+  }
+
+  const justifiedLayout = { ...hangingLayout, getRectsForRange(range: { start: number; end: number }) {
+    assert.deepEqual(range, { start: 0, end: 14 });
+    return [{ rect: { top: 52, left: 0, bottom: 385, right: 1170 } }];
+  } };
+  const justifiedWindow = new ReaderNativeTextWindow(context, { ...nativeText, rightPaintOutset: 78 },
+    { getLayoutManager: () => justifiedLayout }, 1122);
+  try {
+    justifiedWindow.configure(0, 1, 0);
+    assert.deepEqual(check(viewport), [], 'the native range fits inside the actual right paper margin');
+    const actualClip = justifiedWindow.frame() as unknown as { shape: { widthValue: string; heightValue: string } };
+    assert.equal(actualClip.shape.widthValue, '1200px');
+    assert.equal(actualClip.shape.heightValue, '444px');
+    assert.deepEqual(check(rect(0, 0, 309, 708)), ['R13']);
+  } finally {
+    justifiedWindow.close();
   }
 });
 

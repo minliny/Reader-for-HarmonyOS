@@ -11,6 +11,7 @@ import { READER_MEASUREMENT_UNICODE_PROBE, ReaderMeasurementRun,
 import { readerAppearanceLineHeight, readerAppearanceParagraphOpticalIndent, readerAppearanceSnapshotFontFamily,
   readerAppearanceThemeStyle, readerAppearanceUsesJustify } from './ReaderAppearanceRenderStyle';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
+import type { ReaderBodyTextHorizontalGeometry } from './ReaderPageGeometryHost';
 import {
   ReaderNativeParagraphResources,
   type ReaderNativeParagraphRecipe,
@@ -39,7 +40,7 @@ export interface ReaderReadingMeasurementSurface {
   readonly context: () => UIContext;
   readonly appearance: () => ReaderAppearanceSnapshot;
   readonly layout: () => ReaderReadingLayoutSnapshot;
-  readonly punctuationOverflow: (layout: ReaderReadingLayoutSnapshot, fontSize: number) => boolean;
+  readonly bodyTextHorizontalGeometry: (layout: ReaderReadingLayoutSnapshot, fontSize: number) => ReaderBodyTextHorizontalGeometry;
 }
 
 export interface ReaderForwardParagraphMeasurement {
@@ -288,10 +289,11 @@ export class ReaderReadingMeasurementNative {
     const appearance = this.surface.appearance();
     const layout = this.surface.layout();
     const widthVp = layout.bodyWidth();
-    const punctuationOverflow = this.surface.punctuationOverflow(layout, appearance.fontSize);
+    const horizontal = this.surface.bodyTextHorizontalGeometry(layout, appearance.fontSize);
     const cacheKey = `${widthVp}|${appearance.font}|${appearance.customFont?.familyName ?? ''}|` +
       `${appearance.customFont?.fingerprint ?? ''}|${appearance.fontSize}|${appearance.lineHeightMultiplier}|` +
-      `${appearance.letterSpacing}|${appearance.activeTheme}|${appearance.alignment}|${appearance.indent}|${punctuationOverflow}`;
+      `${appearance.letterSpacing}|${appearance.activeTheme}|${appearance.alignment}|${appearance.indent}|` +
+      `${horizontal.punctuationOverflow}|${horizontal.rightPaintOutsetVp}`;
     let base = this.cachedBaseStyle;
     if (base === undefined || this.cachedBaseStyleKey !== cacheKey) {
       base = {
@@ -301,7 +303,8 @@ export class ReaderReadingMeasurementNative {
         lineHeight: readerAppearanceLineHeight(appearance), letterSpacing: appearance.letterSpacing,
         color: readerAppearanceThemeStyle(appearance.activeTheme).ink,
         alignment: readerAppearanceUsesJustify(appearance.alignment) ? TextAlign.JUSTIFY : TextAlign.Start,
-        breakAll: false, bookBody: true, punctuationOverflow,
+        breakAll: false, bookBody: true, punctuationOverflow: horizontal.punctuationOverflow,
+        rightPaintOutsetVp: horizontal.rightPaintOutsetVp,
       };
       this.cachedBaseStyleKey = cacheKey;
       this.cachedBaseStyle = base;
@@ -314,7 +317,7 @@ export class ReaderReadingMeasurementNative {
       widthVp: base.widthVp, fontFamily: base.fontFamily, fontSize: base.fontSize, fontWeight: base.fontWeight,
       lineHeight: base.lineHeight, letterSpacing: base.letterSpacing, color: base.color,
       alignment: base.alignment, breakAll: base.breakAll, bookBody: base.bookBody,
-      punctuationOverflow: base.punctuationOverflow, indentVp,
+      punctuationOverflow: base.punctuationOverflow, rightPaintOutsetVp: base.rightPaintOutsetVp, indentVp,
     };
   }
 
