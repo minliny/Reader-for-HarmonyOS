@@ -343,7 +343,15 @@ test('ReaderChapterSessionController preserves directory recovery retry callback
   assert.equal(sessionResources.renderState.overlay.readerRecoveryActionLabel, '关闭');
   assert.equal(sessionResources.renderState.overlay.readerRecoveryView.canRetry, false);
 
+  const previousNotice = sessionResources.renderState.overlay.readerRecoveryView;
   controller.publishDirectoryFailure('err_toc_after_close', '目录重试恢复');
+  assert.equal(sessionResources.renderState.overlay.failureHint, '目录重试恢复');
+  assert.equal(sessionResources.renderState.overlay.readerRecoveryView, previousNotice,
+    'failure metadata must not advertise a retry before its action has been installed');
+  controller.showDirectoryRecovery('网络恢复后重试第300章', '重试', () => { retriedTarget = 300; });
   assert.equal(sessionResources.renderState.overlay.readerRecoveryActionLabel, '重试');
   assert.equal(sessionResources.renderState.overlay.readerRecoveryView.canRetry, true);
+  assert.equal(sessionResources.renderState.overlay.readerRecoveryView.generation, previousNotice.generation + 1);
+  controller.retryLoad();
+  assert.equal(retriedTarget, 300);
 });

@@ -119,8 +119,9 @@ export function readerVmJourneyResponse(params: JsonObject): JsonObject | undefi
     } else if (source.manga) {
       body = '<img src="/fixture-image/1.png"><img src="/fixture-image/2.png">';
     } else {
-      body = '<div class="content">Reader 公开验证章节。<br>' +
-        `${source.name} 验证正文 ${path.endsWith('/chapter/2') ? 2 : 1}。<br>` +
+      const chapter = book[2].endsWith('/2') ? 2 : 1;
+      body = `<div class="content">Reader 公开验证章节。在线正文校验编号 ${chapter}。<br>` +
+        `${source.name} 验证正文 ${chapter}。<br>` +
         Array.from({ length: 32 }, (_, index: number): string =>
           `第 ${index + 1} 段。用同一份公开内容验证目录、阅读、切换书源和退出后的书架状态。<br>`).join('') + '</div>';
     }

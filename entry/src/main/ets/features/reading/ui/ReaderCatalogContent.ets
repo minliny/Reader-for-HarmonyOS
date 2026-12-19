@@ -110,11 +110,14 @@ export struct ReaderCatalogContent {
   @State private dockShape: ReaderRaisedShape | undefined = undefined;
   @State private layoutEpoch: number = 0;
   @Prop showLocate: boolean = true;
+  @Prop integratedDock: boolean = false;
   @Prop showTools: boolean = true;
   @Prop sourceId: string = '';
   @Prop bookId: string = '';
   @Prop prepareLocalTxt: boolean = false;
   @Prop navigationRevision: number = 0;
+  @Prop chapterSelectionPending: boolean = false;
+  @Prop pendingChapterIndex: number = -1;
   @Prop @Watch('onRowsChanged') currentChapterIndex: number = -1;
   @Prop rowHeight: number = 44;
   @Prop @Watch('resize') availableWidth: number = 0;
@@ -463,11 +466,13 @@ export struct ReaderCatalogContent {
       });
     } else {
       ReaderDirectoryChapterRow({ entry, rowHeight: this.chapterRowHeight(), currentChapterIndex: this.currentChapterIndex,
+        chapterIdentity: this.opening + ':' + entry.index,
+        resolving: this.pendingChapterIndex === entry.index,
         variant: this.compact ? 'control' : 'standalone', compactSheet: this.compact,
         chapterDownloadEnabled: this.downloadEnabled, bookmarkActionsEnabled: this.bookmarkWriteEnabled,
         chapterStartBookmarkCreationEnabled: this.bookmarkCreationEnabled,
         selectionFocusId: this.verificationActions && entry.index !== this.currentChapterIndex ? `reader-control-directory-chapter:${entry.index}` : '',
-        canActOnEntry: (): boolean => this.chapterCurrent(entry),
+        canActOnEntry: (candidate: LocalReadingTocEntry): boolean => this.chapterCurrent(candidate),
         onSelectChapter: this.onSelectChapter, onDownloadChapter: this.onDownloadChapter,
         onDeleteBookmarks: this.onDeleteBookmarks, onCreateChapterStartBookmark: this.onCreateBookmark });
     }
@@ -511,6 +516,7 @@ export struct ReaderCatalogContent {
     if (this.bookId.length > 0) {
       ReaderDirectoryNavigationSurface({ sourceId: this.sourceId, bookId: this.bookId, openRevision: this.opening,
         query: this.query, ascending: this.ascending, currentChapterIndex: this.currentChapterIndex,
+        pendingChapterIndex: this.pendingChapterIndex,
         locateCurrentRevision: this.locateRevision, refreshRevision: this.navigationRevision,
         prepareLocalTxt: this.prepareLocalTxt, navigationPortFactory: this.navigationPortFactory,
         interactionEnabled: this.interactionEnabled, inputCurrent: (): boolean => this.current(),
@@ -742,6 +748,7 @@ export struct ReaderCatalogContent {
       .readerCatalogMotion(this.pressTarget?.key === 'bottom', this.reduceMotion)
       .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'bottom', this.current()); })
       .enabled(this.current())
+      .id('reader-control-directory-to-bottom')
       .accessibilityText('前往目录底部')
       .onClick((): void => this.scrollEdge(Edge.Bottom));
     }
@@ -865,8 +872,17 @@ export struct ReaderCatalogContent {
     this.actionDock(false);
   }
 
+  @Builder
+  private integratedActionDock() {
+    Column() {
+      if (this.tab === 'bookmarks') this.bookmarkActions();
+      else this.locateActions();
+    }.id('reader-control-directory-native-dock').width('100%').padding({ top: 2, bottom: 2 })
+      .onAreaChange(this.slotAreaHandler('dock'));
+  }
+
   private showsNotice(): boolean {
-    return this.tab === 'directory' && !this.catalogComplete && !this.navigationActive;
+    return this.tab === 'directory' && (this.chapterSelectionPending || !this.catalogComplete && !this.navigationActive);
   }
 
   private showsLocateDock(): boolean {
@@ -883,7 +899,7 @@ export struct ReaderCatalogContent {
     if (!this.compact) return '';
     const content: (string | number | boolean)[] = slot === 'tools'
       ? [this.showTools, this.ascending, this.onOpenCacheManagement !== undefined] :
-      slot === 'notice' ? [this.showsNotice(), this.catalogBusy, this.catalogMessage] :
+      slot === 'notice' ? [this.showsNotice(), this.catalogBusy, this.catalogMessage, this.chapterSelectionPending] :
         [this.showsLocateDock(), this.showsBookmarkDock(), this.currentLocateOrdinal().length > 0];
     return JSON.stringify([this.layoutEpoch, this.opening, this.sourceId, this.bookId, this.tab, this.availableWidth,
       this.systemFontScale, readerFontFamilyReady(READER_FONT_NOTO_SANS_SC_UI_REGULAR),
@@ -910,6 +926,9 @@ export struct ReaderCatalogContent {
 
   private catalogHeight(): number | string {
     if (!this.compact) return '100%';
+    // In the native sheet the notice and dock occupy fixed slots; the weighted
+    // list takes the remaining space within its measured viewport.
+    if (this.integratedDock) return this.compactViewportHeight;
     // Reserve two rows even before the first area callbacks. Subsequent layouts
     // use the actual tools, load notice and dock heights (including wrapped text).
     const row = this.chapterRowHeight();
@@ -924,17 +943,20 @@ export struct ReaderCatalogContent {
     Column({ space: 6 }) {
       if (this.showTools) this.catalogTools();
       if (this.showsNotice()) {
-        ReaderPageState({ loading: this.catalogBusy, variant: 'inline', padded: false,
-          message: this.catalogMessage || (this.catalogBusy ? '正在加载完整目录' : '目录尚未加载完整'),
-          actionLabel: this.catalogBusy ? '' : '加载完整目录',
-          onAction: (): void => { if (this.current()) this.onRequireCatalog(); } })
+        ReaderPageState({ loading: this.chapterSelectionPending || this.catalogBusy, variant: 'inline', padded: false,
+          message: this.chapterSelectionPending ? '正在打开章节' :
+            this.catalogMessage || (this.catalogBusy ? '正在加载完整目录' : '目录尚未加载完整'),
+          actionLabel: this.chapterSelectionPending || this.catalogBusy ? '' : '加载完整目录',
+          onAction: (): void => { if (this.current() && !this.chapterSelectionPending) this.onRequireCatalog(); } })
           .onAreaChange(this.slotAreaHandler('notice'));
       }
       Column() {
         if (this.tab === 'bookmarks') this.bookmarkList();
         else this.chapterList();
       }.width('100%').layoutWeight(1);
-      if (this.showsLocateDock()) {
+      if (this.integratedDock && (this.showsLocateDock() || this.showsBookmarkDock())) {
+        this.integratedActionDock();
+      } else if (this.showsLocateDock()) {
         this.quickActionDock();
       } else if (this.showsBookmarkDock()) {
         this.actionDock(true);

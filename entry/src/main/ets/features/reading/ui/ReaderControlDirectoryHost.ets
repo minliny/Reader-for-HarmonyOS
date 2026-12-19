@@ -229,8 +229,10 @@ export function readerControlFrame(
     dockOffsetY: activeLaunch?.sample.dockOffsetY ?? 0,
     recovering: activeLaunch?.ownership === 'handoffPending',
   };
-  const selectionPending = shared.directoryOps.selection.ticket !== undefined ||
+  const selectionTicket = shared.directoryOps.selection.ticket;
+  const selectionPending = selectionTicket !== undefined ||
     (published.currentChapter === undefined && published.retainedChapterFrame !== undefined);
+  const chapterSelectionPending = selectionPending && !overlay.readerRecoveryRequested && session.phase !== 'failed';
   const owner = route.bookmarkIdentity();
   const previousBook = previous?.document.bookmarks.book;
   const retainBookmarks = controlVisible && selectionPending && previous !== undefined &&
@@ -262,7 +264,9 @@ export function readerControlFrame(
       name: route.sourceName(),
     },
     progressPercent: renderState.controlProgress(),
-    chapterSelectionPending: selectionPending,
+    chapterSelectionPending,
+    pendingChapterIndex: chapterSelectionPending && selectionTicket?.controlOpenRevision === chrome.controlOpenRevision
+      ? selectionTicket.targetChapterIndex : -1,
     totalChapters: catalogFacts.totalChapters,
     readableChapterPosition: catalogFacts.readableChapterPosition,
     chapterIndex,
@@ -421,6 +425,7 @@ function sameDocument(first: ReaderControlDocumentSnapshot, second: ReaderContro
     first.source.name === second.source.name &&
     first.progressPercent === second.progressPercent &&
     first.chapterSelectionPending === second.chapterSelectionPending &&
+    first.pendingChapterIndex === second.pendingChapterIndex &&
     first.totalChapters === second.totalChapters &&
     first.readableChapterPosition === second.readableChapterPosition &&
     first.chapterIndex === second.chapterIndex &&

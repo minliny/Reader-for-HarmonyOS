@@ -54,6 +54,7 @@ function fixture() {
     captureVisibleOrigin: () => state.visible,
     anchor: display => display?.anchor,
     matchesLayout: display => display.matchesLayout,
+    rejectUnavailable: chapterIndex => { calls.push(`unavailable:${chapterIndex}`); },
     beginFailure: error => { calls.push(`failed:${error.message}`); },
     invalidateUnverifiedDisplay: () => { calls.push('invalidate-display'); },
     showFailure: (ticket, _error, detail) => { calls.push(`show:${detail}`); retry = owner.retryAction(ticket); },
@@ -109,6 +110,15 @@ test('an unknown chapter defers to the exact control opening, then waits for set
   assert.equal(f.queued()?.controlOwnerRevision, 8);
   assert.deepEqual(f.queued()?.positionContext?.anchors, [{ id: 'requested', offset: 11 }]);
   assert.deepEqual(f.calls, ['prepare', 'catalogue', 'prepare', 'loading:4']);
+});
+
+test('a completed catalog with no target rejects the selection visibly without advancing or closing', () => {
+  const f = fixture();
+  f.state.known = false;
+  f.owner.select(f.request(47));
+  assert.deepEqual(f.calls, ['prepare', 'unavailable:47']);
+  assert.equal(f.owner.ticket, undefined);
+  assert.equal(f.scope.selectionToken, 3);
 });
 
 test('a later selection inherits the committed display and only its current first-page producer may retain a candidate', () => {
@@ -231,18 +241,20 @@ test('non-control TTS and progress requests retain their dispatch rules without 
   assert.equal(f.owner.recover(new Error('background'), 2), false);
 });
 
-test('a matching Core directory proof opens an unlisted chapter without waiting for the catalog', () => {
-  const f = fixture();
-  f.state.known = false;
-  f.state.pending = true;
-  const proof = { sourceId: f.scope.sourceId, bookId: f.scope.bookId, chapterIndex: 50,
-    catalogRevision: 'catalog', structureRevision: 'structure', nodeId: 'node-50', url: 'chapter-50' };
-  const context = { anchors: [], directoryTargetProof: proof };
-  f.owner.select(new ReaderDeferredChapterSelection(50, 0, true, true, undefined, -2, true, false, context));
-  assert.equal(f.deferred.length, 0);
-  assert.equal(f.loads[0]?.positionContext?.directoryTargetProof, proof);
-  assert.equal(f.owner.ticket?.targetChapterIndex, 50);
-});
+for (const catalogPending of [true, false]) {
+  test(`a matching Core directory proof opens an unlisted chapter with catalogPending=${catalogPending}`, () => {
+    const f = fixture();
+    f.state.known = false;
+    f.state.pending = catalogPending;
+    const proof = { sourceId: f.scope.sourceId, bookId: f.scope.bookId, chapterIndex: 50,
+      catalogRevision: 'catalog', structureRevision: 'structure', nodeId: 'node-50', url: 'chapter-50' };
+    const context = { anchors: [], directoryTargetProof: proof };
+    f.owner.select(new ReaderDeferredChapterSelection(50, 0, true, true, undefined, -2, true, false, context));
+    assert.equal(f.deferred.length, 0);
+    assert.equal(f.loads[0]?.positionContext?.directoryTargetProof, proof);
+    assert.equal(f.owner.ticket?.targetChapterIndex, 50);
+  });
+}
 
 test('a proof from another catalog identity cannot bypass the unlisted chapter gate', () => {
   const f = fixture();

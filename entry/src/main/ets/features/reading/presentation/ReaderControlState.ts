@@ -188,6 +188,7 @@ export interface ReaderControlDocumentSnapshot {
   readonly progressPercent: number;
   readonly inBookshelf?: boolean;
   readonly chapterSelectionPending: boolean;
+  readonly pendingChapterIndex: number;
   readonly totalChapters: number;
   readonly readableChapterPosition: number;
   readonly chapterIndex: number;
@@ -308,6 +309,7 @@ export type ReaderControlIntent =
   | { readonly kind: 'togglePageBookmark' }
   | { readonly kind: 'createCurrentPageBookmark' }
   | { readonly kind: 'exitReading' }
+  | { readonly kind: 'requestBack' }
   | { readonly kind: 'dismiss' }
   | { readonly kind: 'sourceSwitch'; readonly focusId?: string }
   | { readonly kind: 'openRecovery'; readonly identity: string }

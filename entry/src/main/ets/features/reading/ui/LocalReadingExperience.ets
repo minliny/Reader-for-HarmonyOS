@@ -632,7 +632,11 @@ export struct ReadingExperience {
     },
     loadSelection: (request: ReaderDeferredChapterSelection, lifecycle: number, selection: number): void =>
       this.chapterSession.openDirectorySelection(request, lifecycle, selection),
-    closeControl: (): void => this.playbackAndControl.hideControlAfterChapterCommit(),
+    closeControl: (): void => {
+      const awaitingPage = !this.renderState.continuousActive() &&
+        this.pageTurn.bridge.scheduledRevision !== this.pageTurnState.pageTurnRenderRevision;
+      this.playbackAndControl.hideControlAfterChapterCommit(awaitingPage);
+    },
     reopenRefreshed: (
       _ticket: ReaderControlSelectionTicket,
       stored: ReaderControlSelectionStoredProgress,
@@ -1190,6 +1194,8 @@ export struct ReadingExperience {
         return this.auxiliarySession.admitSessionMorphSourceMeasurement(intent.measurement);
       case 'exitReading':
         return this.chapterSession.beginExit();
+      case 'requestBack':
+        return this.playbackAndControl.requestBack();
       case 'dismiss':
         return this.playbackAndControl.hideControl();
       case 'sourceSwitch':
@@ -1416,6 +1422,7 @@ export struct ReadingExperience {
     this.chapterSession.handoffBeforeRetiringPlayback();
     this.playbackAndControl.dispose();
     this.chapterSession.resetRetiredSession();
+    this.transientFeedback.reset();
   }
 
   private restartReadingEntry(): void {

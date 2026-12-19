@@ -473,7 +473,7 @@ test('structured diagnostics survive string-only boundaries and integration host
   assert.match(source('entry/src/main/ets/features/source/application/SourceSwitchGateway.ts'),
     /const message = remoteReadingFailureMessageWithDetails\(error\);/);
   assert.match(source('entry/src/main/ets/features/reading/ui/ReaderControlDirectoryOperationsHost.ets'),
-    /readingFailureHint\(admittedCode, remoteReadingFailureKindOf\(error\),\s*remoteReadingPublicationFailureOf\(error\), remoteReadingRecoveryHintOf\(error\)\)/);
+    /readingFailureHint\(admittedCode, remoteReadingFailureKindOf\(error\),\s*remoteReadingPublicationFailureOf\(error\), remoteReadingRecoveryHintOf\(error\), positionVerified\)/);
   assert.match(source('entry/src/main/ets/features/search/presentation/LibrarySearchPresentation.ets'),
     /readingFailureHint\(diagnosticCodeOf\(errorMessageOf\(error\)\), remoteReadingFailureKindOf\(error\),\s*remoteReadingPublicationFailureOf\(error\), remoteReadingRecoveryHintOf\(error\)\)/);
 });

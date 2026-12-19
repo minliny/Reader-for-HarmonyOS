@@ -208,9 +208,11 @@ export class ReaderControlDirectoryOperationsHost {
       anchor: (display: ReaderControlSelectionDisplay | undefined): ReaderControlSelectionDisplayAnchor | undefined => this.anchor(display),
       matchesLayout: (display: ReaderControlSelectionDisplay): boolean =>
         display.layoutSignature === this.display.layoutSignature() && display.continuous === this.display.continuous(),
-      beginFailure: (error: Error): void => this.beginFailure(error),
+      rejectUnavailable: (_chapterIndex: number): void => this.showUnavailableChapter(),
+      beginFailure: (_error: Error): void => this.beginFailure(),
       invalidateUnverifiedDisplay: (): void => this.display.invalidateUnverifiedDisplay(),
-      showFailure: (ticket: ReaderControlSelectionTicket, error: Error, detail: string): void => this.showFailure(ticket, error, detail),
+      showFailure: (ticket: ReaderControlSelectionTicket, error: Error, detail: string, originVerified: boolean): void =>
+        this.showFailure(ticket, error, detail, originVerified),
       restore: (display: ReaderControlSelectionDisplay, stored: ReaderControlSelectionStoredProgress): void =>
         this.display.restoreVerified(display, stored),
       completeRestoredTarget: (ticket: ReaderControlSelectionTicket, display: ReaderControlSelectionDisplay,
@@ -449,6 +451,7 @@ export class ReaderControlDirectoryOperationsHost {
   selectChapter(chapterIndex: number): void {
     if (!this.data.isKnownChapter(chapterIndex)) {
       if (this.data.catalogPending()) this.selectAnchor(chapterIndex, 0, true);
+      else this.showUnavailableChapter();
       return;
     }
     const from = this.selection.captureOrigin()?.committedProgress.chapterIndex ?? -1;
@@ -461,7 +464,10 @@ export class ReaderControlDirectoryOperationsHost {
     positionScope?: RemoteReadingPositionScope, directoryTargetProof?: ReaderDirectoryTargetProof): void {
     const scope = this.view.scope();
     if (directoryTargetProof !== undefined && (directoryTargetProof.sourceId !== scope.sourceId ||
-      directoryTargetProof.bookId !== scope.bookId || directoryTargetProof.chapterIndex !== chapterIndex)) return;
+      directoryTargetProof.bookId !== scope.bookId || directoryTargetProof.chapterIndex !== chapterIndex)) {
+      this.showUnavailableChapter();
+      return;
+    }
     const wholeChapter = chapterOffset === 0 && positionScope === undefined;
     const from = wholeChapter ? this.selection.captureOrigin()?.committedProgress.chapterIndex ?? -1 : -1;
     if (wholeChapter && this.closeAtCurrentChapter(chapterIndex, from)) return;
@@ -573,11 +579,10 @@ export class ReaderControlDirectoryOperationsHost {
     });
   }
 
-  private beginFailure(error: Error): void {
+  private beginFailure(): void {
     const ticket = this.selection.ticket;
     if (ticket !== undefined) this.display.beginRetainedFailure(ticket);
     this.display.resetAfterSelectionFailure();
-    this.publishFailure(error);
   }
 
   private anchor(display: ReaderControlSelectionDisplay | undefined): ReaderControlSelectionDisplayAnchor | undefined {
@@ -614,18 +619,43 @@ export class ReaderControlDirectoryOperationsHost {
     return delivered;
   }
 
-  private showFailure(ticket: ReaderControlSelectionTicket, error: Error, detail: string): void {
-    this.publishFailure(error);
+  private showFailure(ticket: ReaderControlSelectionTicket, error: Error, detail: string, originVerified: boolean): void {
     this.display.retireFailedTurn();
     const retry = this.selection.retryAction(ticket);
     hilog.error(0x5244, 'Reader', '%{private}s', `ReadingExperience control selection failed: ${error.message}; ${detail}`);
-    this.display.showRecovery(ticket.refreshContent === true ? '本章暂未刷新，原书签和记录已保留。' :
-      '暂未跳转，原阅读位置已保留。', '重试', retry);
+    if (originVerified && this.directoryOpen() && this.canDispatchChapterIntent() &&
+      ticket.controlOpenRevision === this.view.openRevision()) {
+      this.showSelectionFeedback(this.failureHint(error, error.message), this.captureCatalogOwner(), retry);
+      return;
+    }
+    if (!originVerified) this.publishFailure(error);
+    const message = !originVerified ? '暂未打开目标章节，当前阅读位置仍需核实。' :
+      ticket.refreshContent === true ? '本章暂未刷新，原书签和记录已保留。' : '暂未跳转，原阅读位置已保留。';
+    this.display.showRecovery(message, '重试', retry);
+  }
+
+  private showUnavailableChapter(): void {
+    const scope = this.view.scope();
+    const owner = this.view.controlVisible() ? this.captureCatalogOwner() : (): boolean =>
+      !this.view.controlVisible() && this.view.selectionActive(scope.lifecycleToken, scope.selectionToken);
+    this.showSelectionFeedback('无法打开该章节，请从目录重新选择', owner);
+  }
+
+  private showSelectionFeedback(message: string, owner: () => boolean, retry?: () => void): void {
+    const current = (): boolean => owner() && this.feedbackCurrent();
+    this.transientFeedback.show(() => this.view.uiContext(), {
+      message,
+      tone: 'error',
+      action: retry === undefined ? undefined : { label: '重试', onAction: (): void => { if (current()) retry(); } },
+    }, current);
+  }
+
+  private failureHint(error: Error, admittedCode: string, positionVerified: boolean = true): string {
+    return readingFailureHint(admittedCode, remoteReadingFailureKindOf(error),
+      remoteReadingPublicationFailureOf(error), remoteReadingRecoveryHintOf(error), positionVerified);
   }
 
   private publishFailure(error: Error): void {
-    this.display.publishFailure(error.message, (admittedCode: string): string =>
-      readingFailureHint(admittedCode, remoteReadingFailureKindOf(error),
-        remoteReadingPublicationFailureOf(error), remoteReadingRecoveryHintOf(error)));
+    this.display.publishFailure(error.message, (admittedCode: string): string => this.failureHint(error, admittedCode, false));
   }
 }

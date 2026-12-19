@@ -110,6 +110,31 @@ test('directory tree computes indentation once and avoids double guide/current b
   assert.doesNotMatch(surface, /Math\.min\(24, \(node\.depth - 1\) \* 10\)/);
 });
 
+test('the real directory tree binds a row to resolution and passes the resolved proof to the sheet intent', () => {
+  const readingUi = new URL('../../entry/src/main/ets/features/reading/ui/', import.meta.url);
+  const source = (name: string) => readFileSync(new URL(name, readingUi), 'utf8');
+  const tree = source('ReaderDirectoryNavigationSurface.ets');
+  const checkTree = (candidate: string) => {
+    assert.match(candidate, /onSelectChapter:\s*\(\):\s*void\s*=>\s*this\.useTarget\(this\.currentPaintNode\(node\)\)/);
+    const resolve = /gateway\.resolveTarget\(bookId, view\.viewId, node\.nodeId, current\)\.then\(([\s\S]*?)\}\)\.catch/.exec(candidate);
+    assert.ok(resolve, 'the tree row must resolve against the current directory view');
+    assert.match(resolve[1], /this\.onSelectTarget\(target\.chapterIndex,\s*target\.chapterOffsetScalar,\s*target\.positionScope,\s*target\.directoryTargetProof\)/,
+      'the real tree must forward the Core target on selection');
+  };
+  checkTree(tree);
+  assert.match(source('ReaderCatalogContent.ets'), /ReaderDirectoryNavigationSurface\(\{[\s\S]*?onSelectTarget:\s*this\.onSelectTarget/);
+  assert.match(source('ReaderControlDirectoryContent.ets'), /onSelectTarget:\s*this\.onSelectNavigationTarget/);
+  assert.match(source('ReaderControlPanelModuleContent.ets'),
+    /scene\.dispatch\(\{\s*kind:\s*'selectNavigationTarget',\s*chapterIndex,\s*chapterOffsetScalar,\s*positionScope,\s*directoryTargetProof\s*\}\)/);
+
+  const disconnected = tree.replace(
+    'this.onSelectTarget(target.chapterIndex, target.chapterOffsetScalar, target.positionScope, target.directoryTargetProof);',
+    '{ void target; }',
+  );
+  assert.notEqual(disconnected, tree, 'the counterexample must remove the real selection dispatch');
+  assert.throws(() => checkTree(disconnected), /the real tree must forward the Core target on selection/);
+});
+
 test('control panel host timing matches ProductMotionTiming and reduced motion still animates', () => {
   assert.equal(READER_CONTROL_MODULE_SWITCH_MS, 240);
   assert.equal(READER_CONTROL_LAYER_SWITCH_MS, 220);
@@ -192,7 +217,9 @@ test('fixed-height editor scrolls align top and toast overlays are wired', () =>
   assert.match(fullDirectory, /\.width\('100%'\)\.layoutWeight\(1\)\.align\(Alignment\.TopStart\)\.scrollBar\(BarState\.Off\)/);
 
   const host = readSource('ReaderControlPanelHost.ets');
-  assert.equal((host.match(/hostTransientToast: true/g) ?? []).length, 2);
+  assert.match(block(host, /private MoreDetailsSheet\(/, /\n  @Builder/), /hostTransientToast: true/);
+  assert.match(block(host, /private NativeDirectSheet\(/, /\n  private currentFacts/), /hostTransientToast: true/);
+  assert.match(block(host, /if \(this\.topBarPaint\.presentationId\.length > 0\)/, /\n    \}\.visibility/), /hostTransientToast: true/);
   const detail = readSource('LocalBookDetail.ets');
   assert.equal((detail.match(/hostTransientToast: true/g) ?? []).length, 1);
 

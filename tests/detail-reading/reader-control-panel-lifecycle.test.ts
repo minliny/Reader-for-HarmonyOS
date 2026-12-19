@@ -192,6 +192,7 @@ function makeFacts(reduceMotion: boolean): ReaderControlPanelFacts {
       source: { id: 'local', bookId: 'book-1', name: 'Local' },
       progressPercent: 10,
       chapterSelectionPending: false,
+      pendingChapterIndex: -1,
       totalChapters: 10,
       readableChapterPosition: 0,
       chapterIndex: 0,
@@ -266,7 +267,8 @@ function makeFacts(reduceMotion: boolean): ReaderControlPanelFacts {
   };
 }
 
-function makeRuntimeHarness(options: { reduceMotion: boolean; onVisualIntent?: (state: ReaderControlSessionState) => void }) {
+function makeRuntimeHarness(options: { reduceMotion: boolean; usesNativeDirectSheet?: boolean;
+  onVisualIntent?: (state: ReaderControlSessionState) => void }) {
   const paint = new ReaderControlPanelMotionPaint();
   let facts = makeFacts(options.reduceMotion);
   let linked: ReaderControlSessionState = createReaderControlSessionState();
@@ -283,6 +285,7 @@ function makeRuntimeHarness(options: { reduceMotion: boolean; onVisualIntent?: (
   const env = {
     facts: () => delivery.active() ?? facts,
     paint: () => paint,
+    usesNativeDirectSheet: () => options.usesNativeDirectSheet === true,
     context: () => ({
       animateTo: (param: { onFinish?: () => void }, apply: () => void) => {
         apply();
@@ -426,6 +429,29 @@ test('ReaderControlPanelRuntimeHost duration<=0 settles synchronously with dockT
   await new Promise(resolve => setTimeout(resolve, 110)); // fallback timer duration(20) + 64ms must be cancelled
   assert.equal(asyncHarness.publishedSessions.length - countBeforeFinish, 1);
   asyncHarness.host.unmount();
+});
+
+test('a native directory exit settles the reader owner after the linked watcher finishes', async () => {
+  const harness = makeRuntimeHarness({ reduceMotion: false, usesNativeDirectSheet: true });
+  harness.host.mount();
+  const opening = setReaderControlHostPage(openReaderControlSession(harness.getLinked(), 0), 'moduleDirectory', {
+    showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 0, navigateDurationMs: 0,
+  });
+  harness.setLinked(opening);
+  harness.host.onControlSessionChanged();
+  const published = harness.publishedSessions.length;
+  const animations = harness.pendingOnFinish.length;
+  const dismissing = dismissReaderControlSession(harness.getLinked(), 200);
+  harness.setLinked(dismissing);
+  harness.host.onControlSessionChanged();
+  assert.equal(harness.publishedSessions.length, published, 'owner must receive the acknowledgement after its current watch');
+  assert.equal(harness.pendingOnFinish.length, animations, 'bindSheet owns the only close animation');
+  await Promise.resolve();
+  assert.equal(harness.publishedSessions.length, published + 1);
+  assert.equal(harness.getLinked().location.level, 'hidden');
+  assert.equal(harness.getLinked().transition, undefined);
+  assert.equal(harness.visualIntents.at(-1)?.transition, undefined);
+  harness.host.unmount();
 });
 
 test('ReaderControlDirectorySession.admitVisual triggers applyWindowPolicy on visibility transitions and pairs with reduceMotion=true dismiss', () => {

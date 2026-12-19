@@ -355,7 +355,8 @@ export struct ReaderControlSearchContent {
           .opacity(readerPressOpacity(this.pressTarget?.key === 'clear', this.reduceMotion))
           .animation(readerPressAnimation(this.reduceMotion))
           .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'clear', this.editorCurrent()); })
-          .accessibilityText('清空正文搜索').hitTestBehavior(this.editorCurrent() ? HitTestMode.Default : HitTestMode.None)
+          .enabled(this.editorCurrent()).accessibilityText('清空正文搜索')
+          .hitTestBehavior(this.editorCurrent() ? HitTestMode.Default : HitTestMode.None)
           .onClick((): void => { if (this.editorCurrent()) this.onQueryChange(''); })
       }
       Button('搜索', { type: ButtonType.Normal, stateEffect: false }).id('reader-control-search-submit').accessibilityText('搜索正文')
@@ -369,6 +370,7 @@ export struct ReaderControlSearchContent {
         .animation(readerPressAnimation(this.reduceMotion))
         .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'submit', this.canSubmit()); })
         .responseRegion(readerActionTouchRegion('100%', this.searchHeight()))
+        .enabled(this.canSubmit())
         .hitTestBehavior(this.canSubmit() ? HitTestMode.Default : HitTestMode.None).onClick((): void => this.submit())
     }.width('100%').padding(6)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
@@ -427,7 +429,7 @@ export struct ReaderControlSearchContent {
                           this.actionable() && this.results()?.loadingMore !== true);
                       })
                       .enabled(this.results()?.loadingMore !== true)
-                      .hitTestBehavior(this.actionable() ? HitTestMode.Default : HitTestMode.None)
+                      .hitTestBehavior(this.actionable() && this.results()?.loadingMore !== true ? HitTestMode.Default : HitTestMode.None)
                       .accessibilityText(this.continuationPresentation()?.actionLabel ?? '')
                       .accessibilityDescription(this.results()?.loadingMore === true ? '正在加载更多结果' : '')
                       .onClick((): void => this.actOnContinuation(this.resultScope, true))
@@ -468,7 +470,7 @@ export struct ReaderControlSearchContent {
                   .onTouch((event: TouchEvent): void => {
                     this.pressTarget = readerPressTarget(event, this.pressTarget, 'retry-initial', this.actionable());
                   })
-                  .hitTestBehavior(this.actionable() ? HitTestMode.Default : HitTestMode.None)
+                  .enabled(this.actionable()).hitTestBehavior(this.actionable() ? HitTestMode.Default : HitTestMode.None)
                   .accessibilityText('重试搜索')
                   .onClick((): void => {
                     const current = this.state();

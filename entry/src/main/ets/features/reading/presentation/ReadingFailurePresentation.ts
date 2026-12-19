@@ -16,25 +16,27 @@ function storageReasonText(value: string | undefined): string | undefined {
   return undefined;
 }
 
-function recoveryHintText(value: string | undefined): string | undefined {
+function recoveryHintText(value: string | undefined, positionVerified: boolean): string | undefined {
   if (value === undefined) return undefined;
   const trimmed = value.trim();
   if (trimmed.length === 0) return undefined;
+  const position = positionVerified ? '当前正文处理结果与原阅读位置暂时无法核对，原位置已保留。' :
+    '当前正文处理结果与原阅读位置暂时无法核对。';
   if (trimmed === 'reimport_original_with_position_migration') {
-    return '当前正文处理结果与原阅读位置暂时无法核对，原位置已保留。请重新导入本地原书以迁移位置，或检查简繁转换和正文替换后重试。';
+    return `${position}请重新导入本地原书以迁移位置，或检查简繁转换和正文替换后重试。`;
   }
   if (trimmed === 'check_processing_settings') {
-    return '当前正文处理结果与原阅读位置暂时无法核对，原位置已保留。可在阅读设置中检查简繁转换和正文替换后重试，或切换书源。';
+    return `${position}可在阅读设置中检查简繁转换和正文替换后重试，或切换书源。`;
   }
   return storageReasonText(trimmed);
 }
 
 /** Public copy only. The owning operation retains the original diagnostic. */
 export function readingFailureHint(code: string, kind?: RemoteReadingFailureKind,
-  publicationFailure?: ChapterPublicationFailureCode, recoveryHint?: string): string {
+  publicationFailure?: ChapterPublicationFailureCode, recoveryHint?: string, positionVerified: boolean = true): string {
   const normalized = typeof code === 'string' ? code : '';
   const upper = normalized.toUpperCase();
-  const hintText = recoveryHintText(recoveryHint);
+  const hintText = recoveryHintText(recoveryHint, positionVerified);
   if (kind === 'POSITION_CONTEXT_STALE') {
     return hintText ?? '章节内容已变化，原位置暂时无法对应，请重新打开本章。';
   }

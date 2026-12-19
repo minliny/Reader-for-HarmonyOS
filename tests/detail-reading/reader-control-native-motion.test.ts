@@ -95,7 +95,7 @@ test('ReaderControlPanel isolates directSheet above scrim and base control dock 
   assert.match(controlPanel, /this\.Dock\(\{ frame: this\.geometry\.baseLayoutFrame\(\), direct: false \}\)/);
   assert.match(controlPanel, /this\.Dock\(\{ frame: this\.geometry\.directSheetLayoutFrame\(\), direct: true \}\)/);
   assert.match(dock, /\.zIndex\(\$\$\.direct \? 4 : 2\)/);
-  assert.match(controlPanel, /ReaderControlPanelScrim\(\{\s*direct: this\.geometry\.directSheetVisible\(\),/);
+  assert.match(controlPanel, /if \(!this\.usesNativeDirectSheet\(\) && this\.geometry\.directSheetVisible\(\)\) \{\s*ReaderControlPanelScrim\(\{\s*direct: true,/);
   assert.match(scrim, /\.zIndex\(\$\$\.direct \? 3 : 1\)/);
   assert.doesNotMatch(dock.replace(/\$\$\.direct \? this\.motionPaint\.directSheetTranslate[XY] : 0/g, ''),
     /directSheetTranslate[XY]/);
@@ -115,4 +115,16 @@ test('ReaderControlPanel isolates directSheet above scrim and base control dock 
   assert.equal(/\.visibility\([^)]*sourceSwitchVisible\(\)/.test(
     readingSurfaceHost.slice(controlHostIndex, launchStageIndex)), false,
   'ReaderReadingSurfaceHost must not hide ReaderControlDirectoryHost while SourceSwitchPanel scrim is open');
+});
+
+test('native sheet dismissal keeps the binding mounted and avoids starting a second control animation', () => {
+  const host = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets', import.meta.url), 'utf8',
+  );
+  const runtime = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelSurface.ets', import.meta.url), 'utf8',
+  );
+  const build = host.slice(host.indexOf('  build() {'));
+  assert.match(build, /if \(this\.usesNativeDirectSheet\(\)\) this\.NativeDirectSheet\(\);\s*if \(this\.motionPaint\.controlActorsRetained/);
+  assert.match(runtime, /if \(nativeSheetExit\) \{[\s\S]*?this\.syncSettledVisualState\(settled, true\);[\s\S]*?return;[\s\S]*?this\.runNativeMotion\(/);
 });

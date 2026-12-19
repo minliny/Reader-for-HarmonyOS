@@ -68,7 +68,7 @@ interface ReaderControlHeaderInput {
   readonly scene: ReaderControlHeaderScene;
 }
 
-function headerTitle(location: ReaderControlLocation): string {
+export function headerTitle(location: ReaderControlLocation): string {
   switch (location.module) {
     case 'directory': return location.directoryTab === 'bookmarks' ? '书签' : '目录';
     case 'tts': return '朗读';

@@ -74,6 +74,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/delivery/real-core-cli-session.test.ts',
   WAVE_0_HOST_TRIAGE_TEST,
   'tests/detail-reading/bookmark-library-switch-recovery.test.ts',
+  'tests/detail-reading/directory-online-target-core.test.ts',
   'tests/detail-reading/directory-rules-protocol.test.ts',
   'tests/detail-reading/manga-offline-menu.test.ts',
   'tests/detail-reading/p0-intent-and-offline-regressions.test.ts',

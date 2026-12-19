@@ -34,6 +34,8 @@ const readingStage = id('reader-reading-stage');
 const readerDirectory = id('reader-control-entry-directory');
 const readerDirectoryContent = id('reader-control-module-directory');
 const readerChapterList = { type: 'List', within: readerDirectoryContent };
+const nativeReadingSheet = id('reader-control-native-direct-sheet');
+const nativeDirectoryDock = id('reader-control-directory-native-dock');
 const switchSource = { id: /^reader-source-trigger:.*"detail-source"\]$/, enabled: 'true' };
 const sourceA = id(/^reader-source-trigger:.*novel-a\.reader-journeys\.invalid.*"detail-source"\]$/);
 const sourceB = id(/^reader-source-trigger:.*novel-b\.reader-journeys\.invalid.*"detail-source"\]$/);
@@ -315,10 +317,10 @@ async function openLocalReader(ui) {
   return ensureReadingMode(ui);
 }
 
-async function openReadingDirectory(ui) {
+async function openReadingDirectory(ui, baseSwipes = 4) {
   await controls(ui, 'directory');
   const anchors = [chapterRow(SECOND_LOCAL_CHAPTER), chapterRow(THIRD_LOCAL_CHAPTER)];
-  await reveal(ui, anchors, readerChapterList, '目录列表', ['up', 'down']);
+  await reveal(ui, anchors, readerChapterList, '目录列表', ['up', 'down'], { baseSwipes });
   await ui.wait('确认目录显示真实公开章节', { route: 'reading', all: anchors });
 }
 
@@ -326,12 +328,84 @@ const chapterRow = title => ({ text: title, within: [readerDirectoryContent, { t
 const controlTopBar = id('reader-control-motion-topbar');
 const controlTitle = title => ({ text: title, within: controlTopBar });
 
+export function readingListTailFits(visible, original, viewport, dock) {
+  if (!visible || !original || !viewport || !dock ||
+    visible.some((edge, index) => edge !== original[index])) return false;
+  return visible[0] >= viewport[0] && visible[1] >= viewport[1] &&
+    visible[2] <= viewport[2] && visible[3] <= viewport[3] && visible[3] <= dock[1];
+}
+
+async function verifyNativeReadingSheets(ui) {
+  const environment = ui.environment();
+  if (environment?.nativeChrome !== true || environment.material !== 'native' ||
+    readerIsExpandedWidth(environment.widthVp)) return;
+  const lastTitle = '第三十二章 测试编号 32';
+  const lastChapter = chapterRow(lastTitle);
+  const bottomAction = { id: 'reader-control-directory-to-bottom', type: 'Button',
+    enabled: 'true', clickable: 'true', within: nativeDirectoryDock };
+  await controls(ui, 'directory');
+  await ui.wait('确认目录由原生底部抽屉呈现', {
+    route: 'reading', all: [nativeReadingSheet, nativeDirectoryDock, bottomAction], modalOpen: true,
+  });
+  await ui.tap('定位目录末行并检查操作栏避让', bottomAction, {
+    route: 'reading', all: [lastChapter, nativeDirectoryDock], modalOpen: true, screenCapture: true,
+  });
+  if (!readingListTailFits(ui.visibleFrame(lastChapter), nativeBounds(ui.value(lastChapter, 'origBounds')),
+    ui.visibleFrame(readerChapterList), ui.visibleFrame(nativeDirectoryDock))) {
+    throw Error('目录末行文本被视口裁切或被底部操作栏覆盖');
+  }
+  await jumpToLocalChapter(ui, lastTitle);
+  await controls(ui, 'search');
+  await ui.wait('确认正文搜索由同一个原生抽屉呈现', {
+    route: 'reading', all: [nativeReadingSheet,
+      { id: 'reader-control-search-field', within: nativeReadingSheet }], modalOpen: true, screenCapture: true,
+  });
+  await ui.key('系统返回关闭正文搜索，恢复阅读主控', 'Back', {
+    route: 'reading', all: [entry('replace')], none: [nativeReadingSheet, moduleId('search')],
+  });
+  await ui.tap('打开替换规则并确认原生抽屉内容', entry('replace'), {
+    route: 'reading', all: [nativeReadingSheet, { ...moduleId('replace'), within: nativeReadingSheet }],
+    modalOpen: true, screenCapture: true,
+  });
+  await ui.tap('通过原生抽屉关闭按钮返回阅读主控', { id: 'reader-control-collapse', within: nativeReadingSheet }, {
+    route: 'reading', all: [entry('replace')], none: [nativeReadingSheet, moduleId('replace')],
+  });
+  await ui.key('收起恢复后的阅读主控', 'Back', {
+    route: 'reading', all: [readingStage], none: [entry('replace')], modalOpen: false,
+  });
+}
+
 async function jumpToLocalChapter(ui, target) {
+  const chapter = /测试编号 (\d+)$/u.exec(target)?.[1];
   await ui.tap(`选择目录锚点 ${target}`, chapterRow(target), {
-    route: 'reading', all: [readingStage, { type: 'Text', text: target, within: readingStage }],
+    route: 'reading', all: [readingStage, { type: 'Text', text: target, within: readingStage },
+      { type: 'Text', text: new RegExp(`第 ${chapter} 个检查位置`, 'u'), within: readingStage }],
     none: [readerDirectoryContent, controlTopBar], modalOpen: false,
     transition: chapterAdvance('reader-chapter-local'), filmstrip: true,
   });
+}
+
+async function verifyOnlineDirectoryTarget(ui) {
+  await search(ui, SHELF_NOVEL, true);
+  await ui.tap('打开公开在线书详情', searchRow(SHELF_NOVEL), {
+    route: 'detail', all: [readBook, text(SHELF_NOVEL)],
+  });
+  await ui.tap('进入在线正文', readBook, { route: 'reading', all: [readingStage], modalOpen: false });
+  await ensureReadingMode(ui);
+  await controls(ui, 'directory');
+  const tree = { ...id('reader-control-directory-tree'), within: readerDirectoryContent };
+  const treeRow = title => ({ text: title, within: [tree, { type: 'ListItem' }] });
+  await ui.wait('在线目录已通过树视图加载两个章节', {
+    route: 'reading', all: [tree, treeRow(FIRST_REMOTE_CHAPTER), treeRow(SECOND_REMOTE_CHAPTER)], modalOpen: true,
+  });
+  const chapter = ui.has(controlTitle(SECOND_REMOTE_CHAPTER)) ? 1 : 2;
+  const target = chapter === 1 ? FIRST_REMOTE_CHAPTER : SECOND_REMOTE_CHAPTER;
+  await ui.tap(`点击在线目录树章节 ${target} 并核对唯一正文`, treeRow(target), {
+    route: 'reading', all: [readingStage, { ...text(target), within: readingStage },
+      { type: 'Text', text: new RegExp(`在线正文校验编号 ${chapter}`, 'u'), within: readingStage }],
+    none: [tree, readerDirectoryContent, controlTopBar], modalOpen: false, screenCapture: true,
+  });
+  await ui.key('退出在线正文并回到详情', 'Back', { route: 'detail', all: [readBook, text(SHELF_NOVEL)] });
 }
 
 async function openSettings(ui) {
@@ -760,7 +834,7 @@ export const journeys = {
     } else {
       await ui.swipe('连续正文向上滚动', stageMode(mode), 'up', { ...steadyReader(mode), screenCapture: true });
     }
-    await openReadingDirectory(ui);
+    await openReadingDirectory(ui, 8);
     const target = ui.has(controlTitle(SECOND_LOCAL_CHAPTER)) ? THIRD_LOCAL_CHAPTER : SECOND_LOCAL_CHAPTER;
     await jumpToLocalChapter(ui, target);
     await ui.coldRestart('冷重启后返回书架准备核对章节进度持久化', bookshelfReady);
@@ -768,10 +842,12 @@ export const journeys = {
     await ui.wait('冷重启重开本地正文仍停留在目标章节', {
       route: 'reading', all: [readingStage, { type: 'Text', text: target, within: readingStage }], modalOpen: false,
     });
+    await verifyNativeReadingSheets(ui);
     await ui.key('退出本地阅读返回详情', 'Back', {
       route: 'detail', all: [text(LOCAL_TXT), readBook],
     });
     await ui.key('从本地详情返回书架', 'Back', { route: 'bookshelf', all: [text(LOCAL_TXT)] });
+    await verifyOnlineDirectoryTarget(ui);
   },
 
   async J5(ui) {
