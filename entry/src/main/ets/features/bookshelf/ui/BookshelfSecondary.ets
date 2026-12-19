@@ -8,7 +8,7 @@ import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibil
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import type { ReaderPageChromeMode } from '../../../ui/layout/ReaderPageChromeFrame';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
-import type { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
+import { ReaderSecondaryActionGroup, type ReaderSecondaryAction, type ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
@@ -259,23 +259,31 @@ struct BookshelfMultiSelectPage {
     if (this.cancelAllowed()) this.onCancel();
   }
 
+  private selectionActions(): ReaderSecondaryAction[] {
+    return [{
+      id: 'reader-bookshelf-multiselect-select-all', label: this.selectAllLabel(),
+      symbol: readerUiSymbol(this.books.length > 0 && this.selected.length === this.books.length ? 'minus' : 'check'),
+      enabled: this.inputAllowed() && this.books.length > 0,
+      onAction: (): void => this.toggleAll(),
+    }];
+  }
+
+  @Builder
+  private selectionTrailing() {
+    ReaderSecondaryActionGroup({ actions: this.selectionActions(), active: this.inputAllowed(), nativeTitle: false });
+  }
+
   @Builder
   private selectionHeader() {
     PageBackBar({ floating: true, centered: true, chromeMode: this.chromeMode,
       secondaryChrome: this.secondaryChrome,
       title: '已选择 ' + this.selected.length.toString() + ' 本',
-      backEnabled: this.cancelAllowed(),
-      secondaryActions: [
-        {
-          id: 'reader-bookshelf-multiselect-select-all', label: this.selectAllLabel(), borderless: true,
-          enabled: this.inputAllowed() && this.books.length > 0, onAction: (): void => this.toggleAll(),
-        },
-        {
-          id: 'reader-bookshelf-multiselect-cancel', label: '取消', borderless: true,
-          enabled: this.cancelAllowed(), onAction: (): void => this.cancelSelection(),
-        },
-      ],
-      onBack: (): void => this.cancelSelection() });
+      backSymbol: 'close', backLabel: '退出多选', backFocusId: 'reader-bookshelf-multiselect-cancel',
+      backEnabled: this.cancelAllowed(), balancedCenteredSlots: true,
+      secondaryActions: this.selectionActions(),
+      onBack: (): void => this.cancelSelection(),
+      trailing: (): void => { this.selectionTrailing(); },
+    });
   }
 
   @Builder

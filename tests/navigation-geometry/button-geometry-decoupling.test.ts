@@ -406,26 +406,49 @@ test('SDK AST contract enforces finite half-height borderRadius on SourceJourney
   assert.equal(searchRadiusExpr, "resolveSourceControlHeight('searchField', this.fontScale) / 2");
 });
 
-test('SDK AST contract enforces borderless: true on BookshelfMultiSelectPage.selectionHeader actions', (t) => {
+test('SDK AST contract keeps BookshelfMultiSelectPage selection and exit on their icon controls', (t) => {
   const ast = createAstHarness(t);
   if (!ast) return;
   const { ts, parse, findFirstNode } = ast;
+  const tree = (relativePath: string) => {
+    const file = path.join(ETS_ROOT, relativePath);
+    return parse(file, fs.readFileSync(file, 'utf8'));
+  };
+  const method = (scope: any, name: string) => findFirstNode(scope, (node) =>
+    ts.isMethodDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name);
+  const property = (scope: any, name: string) => findFirstNode(scope, (node) =>
+    ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === name)?.initializer;
+  const call = (scope: any, name: string) => findFirstNode(scope, (node) =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    ts.isIdentifier(node.expression) && node.expression.text === name);
 
-  const secondaryPath = path.join(ETS_ROOT, 'features/bookshelf/ui/BookshelfSecondary.ets');
-  const secondaryTree = parse(secondaryPath, fs.readFileSync(secondaryPath, 'utf8'));
-  const selectionHeaderMethod = findFirstNode(secondaryTree, (n) =>
-    ts.isMethodDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'selectionHeader');
-  assert.ok(selectionHeaderMethod, 'BookshelfSecondary.ets must define selectionHeader');
-  const secondaryActionsProp = findFirstNode(selectionHeaderMethod, (n) =>
-    ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === 'secondaryActions');
-  assert.ok(secondaryActionsProp && ts.isArrayLiteralExpression(secondaryActionsProp.initializer),
-    'selectionHeader must pass an array literal to secondaryActions');
-  const actionObjects = secondaryActionsProp.initializer.elements.filter((el: any) => ts.isObjectLiteralExpression(el));
-  assert.equal(actionObjects.length, 2, 'selectionHeader must declare select-all and cancel actions');
-  for (const actionObj of actionObjects) {
-    const borderlessProp = actionObj.properties.find((p: any) =>
-      ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === 'borderless');
-    assert.ok(borderlessProp && borderlessProp.initializer.getText(secondaryTree).trim() === 'true',
-      `BookshelfMultiSelectPage.selectionHeader action must set borderless: true: ${actionObj.getText(secondaryTree)}`);
-  }
+  const shelf = tree('features/bookshelf/ui/BookshelfSecondary.ets');
+  const header = call(method(shelf, 'selectionHeader'), 'PageBackBar').arguments[0];
+  assert.equal(property(header, 'backSymbol')?.getText(), "'close'");
+  assert.equal(property(header, 'backFocusId')?.getText(), "'reader-bookshelf-multiselect-cancel'");
+  const selection = property(header, 'secondaryActions');
+  assert.ok(selection && ts.isCallExpression(selection) && ts.isPropertyAccessExpression(selection.expression));
+  const classic = call(method(shelf, 'selectionTrailing'), 'ReaderSecondaryActionGroup').arguments[0];
+  assert.equal(property(classic, 'actions')?.getText(), selection.getText());
+  const actions = method(shelf, selection.expression.name.text)?.body.statements[0]?.expression;
+  assert.ok(actions && ts.isArrayLiteralExpression(actions));
+  assert.equal(actions.elements.length, 1);
+  assert.equal(property(actions.elements[0], 'id')?.getText(), "'reader-bookshelf-multiselect-select-all'");
+  assert.ok(call(property(actions.elements[0], 'symbol'), 'readerUiSymbol'), 'select-all must use a symbol');
+
+  const pageBackBar = tree('ui/chrome/PageBackBar.ets');
+  const nativeBack = call(method(pageBackBar, 'secondaryLeadingAction'), 'readerSecondaryBackAction');
+  assert.equal(property(nativeBack.arguments[3], 'symbol')?.getText(), 'this.backSymbol');
+  const classicBack = method(pageBackBar, 'backButton');
+  assert.equal(property(call(classicBack, 'ReaderSymbolIcon').arguments[0], 'symbol')?.getText(),
+    'readerUiSymbol(this.backSymbol)');
+  const press = findFirstNode(classicBack, (node) => ts.isNewExpression(node) &&
+    node.expression.getText() === 'ReaderPressFeedback');
+  assert.equal(press?.arguments[0].getText(), 'Color.Transparent');
+
+  const secondaryChrome = tree('ui/chrome/ReaderSecondaryChrome.ets');
+  const iconBranch = findFirstNode(secondaryChrome, (node) => ts.isIfStatement(node) &&
+    node.expression.getText() === 'this.action.symbol !== undefined' && node.elseStatement !== undefined);
+  assert.ok(call(iconBranch?.thenStatement, 'ReaderFloatingGlassButton'));
+  assert.equal(iconBranch.elseStatement.expression.getText(), 'this.action.borderless');
 });
