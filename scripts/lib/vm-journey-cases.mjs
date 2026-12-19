@@ -666,7 +666,8 @@ export const journeys = {
   async J5(ui) {
     await coldShelf(ui);
     await openShelfMore(ui);
-    const novelRow = { id: /^reader-download:book-title:.*ReaderShelfNovel/, enabled: 'true' };
+    const downloadList = { type: 'List', id: /^reader-editing-scroll:\d+$/u };
+    const novelRow = { id: /^reader-download:book-title:.*ReaderShelfNovel/, enabled: 'true', within: downloadList };
     const downloadFilter = id('reader-download:filter');
     // The Button owns the spoken label. DumpLayout preserves its visual Text as originalText.
     const statusChips = [
@@ -676,15 +677,18 @@ export const journeys = {
       within: { type: 'Button', id: `reader-download:filter-${state}`, enabled: 'true', clickable: 'true' },
     }));
     await ui.tap('从书架进入下载管理', downloadManagement, {
-      route: 'downloads', all: [text('下载管理'), novelRow, downloadFilter], modalOpen: false, screenCapture: true, requiredRules: ['R12', 'R13'],
+      route: 'downloads', all: [text('下载管理'), downloadList, downloadFilter],
+      modalOpen: false, screenCapture: true, requiredRules: ['R12', 'R13'],
     });
     await ui.tap('打开下载状态筛选', downloadFilter, {
       route: 'downloads', all: [text('筛选'), ...statusChips], modalOpen: true, requiredRules: ['R9', 'R10'],
     });
     await ui.key('关闭下载筛选后恢复列表交互', 'Back', {
-      route: 'downloads', all: [novelRow, downloadFilter],
+      route: 'downloads', all: [downloadList, downloadFilter],
       none: statusChips.map(chip => id(chip.within.id)), modalOpen: false,
     });
+    await reveal(ui, novelRow, downloadList, '下载书目列表', 'up', { baseSwipes: 7 });
+    await ui.wait('核对下载列表中的在线小说条目', { route: 'downloads', all: [downloadList, novelRow], modalOpen: false });
     await ui.tap('打开在线小说的章节下载列表', novelRow, {
       route: 'downloads', all: [text('章节下载'), text(FIRST_REMOTE_CHAPTER), text(SECOND_REMOTE_CHAPTER)],
     });
@@ -725,8 +729,12 @@ export const journeys = {
     await ui.wait('确认返回前台后第二章已保存', {
       ...downloadState, all: [...downloadState.all, downloaded, savedChapter], screenCapture: true,
     });
-    await ui.key('从章节下载返回管理首页并核对计数', 'Back', {
-      route: 'downloads', all: [{ text: /^已下载 [12] \/ 2 章$/, within: novelRow }],
+    await ui.key('从章节下载返回管理首页', 'Back', {
+      route: 'downloads', all: [text('下载管理'), downloadList], modalOpen: false,
+    });
+    await reveal(ui, novelRow, downloadList, '下载书目列表', ['up', 'down'], { baseSwipes: 7 });
+    await ui.wait('核对返回后在线小说的已下载章节数', {
+      route: 'downloads', all: [{ text: /^已下载 [12] \/ 2 章$/, within: [downloadList, novelRow] }],
     });
     await ui.key('退出下载管理回到书架', 'Back', { route: 'bookshelf', all: [searchEntry] });
   },

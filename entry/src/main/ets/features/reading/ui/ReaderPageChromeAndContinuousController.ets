@@ -429,7 +429,7 @@ export class ReaderPageChromeAndContinuousController {
       alignment: readerAppearanceUsesJustify(appearance.alignment) ? TextAlign.JUSTIFY : TextAlign.Start,
       breakAll: false,
       bookBody: true,
-      punctuationOverflow: this.measurement.punctuationOverflow,
+      punctuationOverflow: this.ctx.shared.pageGeometry.allowsPunctuationOverflow(layout, appearance.fontSize, (): UIContext => ui),
       indentVp: ui.px2vp(ui.fp2px(readerAppearanceParagraphIndent(appearance.fontSize, appearance.indent))),
     };
     const layoutSignature = this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());

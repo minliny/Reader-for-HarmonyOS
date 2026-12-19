@@ -118,6 +118,7 @@ import { ReaderPageChromeAndContinuousController } from './ReaderPageChromeAndCo
 import { readerPageBottomJustifyGap } from './ReaderPageChromeLayout';
 import { readerPageOpensChapter } from './ReaderPhysicalPaginationOwner';
 import { type ReaderBookKeyRoute, ReaderPageGeometryHost } from './ReaderPageGeometryHost';
+import { readerNativeBodyPunctuationAvailable } from './ReaderNativeTextMeasurement';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 import { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import { planReaderTtsFollowPage, ReaderTtsPageFollow, type ReaderTtsFollowTarget } from './ReaderTtsPageFollow';
@@ -308,7 +309,7 @@ export struct ReadingExperience {
 
   private readonly bookTurnSurfaceId: string = `reader-book-turn-surface-${Date.now()}`;
   private readonly replaceRuntime: ReaderRuntimeOwner = ReaderRuntimeOwner.current();
-  private readonly pageGeometry: ReaderPageGeometryHost = new ReaderPageGeometryHost();
+  private readonly pageGeometry: ReaderPageGeometryHost = new ReaderPageGeometryHost(readerNativeBodyPunctuationAvailable());
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private readonly auxiliaryFlows: ReadingAuxiliaryFlowBridge = new ReadingAuxiliaryFlowBridge();
   private readonly quickSearchPublication: ReaderContentSearchPublication = new ReaderContentSearchPublication();

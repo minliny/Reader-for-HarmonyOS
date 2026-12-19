@@ -69,6 +69,7 @@ const READER_NATIVE_SURFACES: ReaderNativeSurfaceSpec[] = [
   { id: 'reader-control-tts-manager-overlay', close: 'close-action', placement: 'center',
     contentId: 'reader-tts-manager-content' },
   { id: 'reader-source-filter-sheet', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
+  { id: 'reader-source-v9-check-sheet', close: 'close-action', placement: 'bottom-center', windowEdge: true },
   { id: 'reader-search-sheet:filter', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
   { id: 'reader-search-sheet:task', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
   { id: 'reader-bookshelf-more-sheet', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },

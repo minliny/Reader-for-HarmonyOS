@@ -210,6 +210,8 @@ export class ReaderPaginationController {
         context: (): UIContext => this.ctx.route.uiContext(),
         appearance: (): ReaderAppearanceSnapshot => this.ctx.renderState.chrome.appearanceSnapshot,
         layout: (): ReaderReadingLayoutSnapshot => this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()),
+        punctuationOverflow: (layout: ReaderReadingLayoutSnapshot, fontSize: number): boolean =>
+          this.ctx.shared.pageGeometry.allowsPunctuationOverflow(layout, fontSize, (): UIContext => this.ctx.route.uiContext()),
       },
       this.nativeParagraphResources,
       this.measurementRun,

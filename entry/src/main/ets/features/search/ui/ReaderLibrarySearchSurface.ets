@@ -44,6 +44,12 @@ import type { SearchReadState } from '../application/SearchHost';
 import { LibrarySearchPresentation, type LibrarySearchMode } from '../presentation/LibrarySearchPresentation';
 import type { ReaderRootTitleBarActionHost } from '../../../app/navigation/ReaderRootTitleBarActionPolicy';
 
+const SEARCH_HISTORY_DELETE_CHIP_WIDTH = 240;
+const SEARCH_HISTORY_CHIP_LEFT_PADDING = 12;
+const SEARCH_HISTORY_DELETE_CHIP_RIGHT_PADDING = 10;
+const SEARCH_HISTORY_CHIP_ICON_GAP = 6;
+const SEARCH_HISTORY_DELETE_ICON_SIZE = 11;
+
 interface HeaderEvidence {
   editorId: string;
   identity: number;
@@ -152,6 +158,12 @@ struct LibrarySearchHistoryBody {
   private chipMinHeight(): number {
     return readerSearchHistoryChipMinHeight(this.systemFontScale);
   }
+  private deleteChipLabelWidth(): number {
+    const borderWidth = this.classicDropdown ? 0 : TOK_BORDER_W;
+    return SEARCH_HISTORY_DELETE_CHIP_WIDTH - SEARCH_HISTORY_CHIP_LEFT_PADDING -
+      SEARCH_HISTORY_DELETE_CHIP_RIGHT_PADDING - 2 * borderWidth -
+      SEARCH_HISTORY_CHIP_ICON_GAP - SEARCH_HISTORY_DELETE_ICON_SIZE;
+  }
   private horizontal(left: boolean): number {
     if (this.classicDropdown) return 14;
     this.metricsRevision;
@@ -177,13 +189,13 @@ struct LibrarySearchHistoryBody {
         ReaderPageState({ variant: 'inline', title: '暂无搜索历史', message: '可输入书名或作者搜索本地与在线书籍' });
       }
       if (this.historyWindow.words.length > 0) {
-        Row({ space: 8 }) {
+        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
           Text('最近搜索')
             .fontFamily(TYPE_APP_SECTION_LABEL.fontFamily)
             .fontWeight(FontWeight.Medium)
             .fontSize(13).lineHeight('18fp')
             .fontColor(readerAppColor('TOK_INK', this.scheme));
-          Blank();
           if (this.managingHistory) {
             Row({ space: 4 }) {
               Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -278,9 +290,10 @@ struct LibrarySearchHistoryBody {
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(SEARCH_HISTORY_GAP), cross: LengthMetrics.vp(SEARCH_HISTORY_GAP) } }) {
             ForEach(this.historyWindow.words, (word: string): void => {
               Button({ type: ButtonType.Normal, stateEffect: false }) {
-                Row({ space: 6 }) {
+                Row({ space: SEARCH_HISTORY_CHIP_ICON_GAP }) {
                   Text(word)
                     .flexShrink(1)
+                    .constraintSize(this.managingHistory ? { maxWidth: this.deleteChipLabelWidth() } : undefined)
                     .fontFamily(TYPE_SEARCH_HISTORY_KEYWORD.fontFamily)
                     .fontWeight(TYPE_SEARCH_HISTORY_KEYWORD.fontWeight)
                     .fontSize(TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp)
@@ -289,16 +302,18 @@ struct LibrarySearchHistoryBody {
                     .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis });
                   if (this.managingHistory) {
                     ReaderSymbolIcon({
-                      symbol: readerUiSymbol('close'), iconSize: 11,
+                      symbol: readerUiSymbol('close'), iconSize: SEARCH_HISTORY_DELETE_ICON_SIZE,
                       iconColor: readerAppColor('TOK_MUTED', this.scheme), iconOpacity: 0.72,
                     });
                   }
                 }.alignItems(VerticalAlign.Center);
               }
-              .padding({ left: 12, right: this.managingHistory ? 10 : 12, top: 6, bottom: 6 })
+              .padding({ left: SEARCH_HISTORY_CHIP_LEFT_PADDING,
+                right: this.managingHistory ? SEARCH_HISTORY_DELETE_CHIP_RIGHT_PADDING : SEARCH_HISTORY_CHIP_LEFT_PADDING,
+                top: 6, bottom: 6 })
               .constraintSize({
                 minWidth: 44,
-                maxWidth: this.managingHistory ? 240 : 220,
+                maxWidth: this.managingHistory ? SEARCH_HISTORY_DELETE_CHIP_WIDTH : 220,
                 minHeight: this.chipMinHeight(),
               })
               .borderRadius(10)

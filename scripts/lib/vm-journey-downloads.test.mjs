@@ -19,13 +19,37 @@ function downloadFilterDump() {
   ]);
 }
 
-async function observeFilter(root) {
+async function observeFilter(root, novelBelowFold = false) {
   const finished = new Error('download filter observed');
   let opened = false;
+  let closed = false;
+  let offset = 0;
+  const book = 'reader-download:book-title:public:ReaderShelfNovel';
+  const isNovelRow = selector => selector.id instanceof RegExp && selector.id.test(book);
   const ui = {
-    has: () => true,
-    async wait() {},
+    has: selector => !isNovelRow(selector) || !novelBelowFold || offset >= 11,
+    environment: () => ({ fontScale: 1.75 }),
+    scrollPosition: () => String(offset),
+    async wait(_description, outcome) {
+      assert.ok(outcome.all.every(ui.has));
+    },
+    async swipe(_description, list, direction) {
+      assert.equal(closed, true);
+      assert.equal(list.type, 'List');
+      assert.match('reader-editing-scroll:1', list.id);
+      assert.equal(direction, 'up');
+      offset++;
+    },
     async tap(_description, selector, outcome) {
+      if (outcome.route === 'downloads') {
+        assert.ok(outcome.all.every(ui.has), 'the required novel row is still offscreen');
+      }
+      if (isNovelRow(selector)) {
+        assert.equal(offset, 11);
+        assert.equal(selector.enabled, 'true');
+        assert.ok(outcome.all.some(target => target.text === '章节下载'));
+        throw finished;
+      }
       if (selector.id !== 'reader-download:filter') return;
       assert.equal(outcome.route, 'downloads');
       assert.equal(outcome.modalOpen, true);
@@ -41,7 +65,9 @@ async function observeFilter(root) {
         assert.ok(outcome.none.some(target => matchingNodes(root, target).some(match => match.node === chip)),
           `J5 requires ${chip.attributes.id} to disappear after Back`);
       }
-      throw finished;
+      assert.ok(outcome.all.every(ui.has), 'Back must restore the downloads viewport before scrolling');
+      closed = true;
+      if (!novelBelowFold) throw finished;
     },
   };
   try {
@@ -54,6 +80,10 @@ async function observeFilter(root) {
 
 test('J5 recognizes each visible native filter label from its own enabled button', async () => {
   await observeFilter(downloadFilterDump());
+});
+
+test('J5 closes the download filter and scrolls the actual list to reach a later novel row', async () => {
+  await observeFilter(downloadFilterDump(), true);
 });
 
 test('J5 rejects a missing, wrong, misplaced or unavailable download status label', async () => {

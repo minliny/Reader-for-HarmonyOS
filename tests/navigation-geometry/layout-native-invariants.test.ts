@@ -209,13 +209,50 @@ test('native glyph evidence retries an unavailable layout and caches only a meas
   assert.equal(audit.project(2, '3', frame, frame), undefined);
 });
 
+test('the mounted source check sheet yields measured R9 and R10 for its actual close and placement', async () => {
+  const hooks = registerStrictHarmonyHooks({
+    loadEts: true,
+    specifiers: { '@kit.ArkGraphics2D': 'export const text = {};' },
+  });
+  const { ReaderNativeLayoutAudit } = await import('../../entry/src/main/ets/app/diagnostics/ReaderNativeLayoutAudit.ets')
+    .finally(() => hooks.deregister());
+  const oldHitModes = globalThis.HitTestMode;
+  globalThis.HitTestMode = { Default: 0, Block: 1, Transparent: 2, None: 3, BLOCK_DESCENDANTS: 4 };
+  try {
+    const reportId = 'reader-source-v9-check-sheet';
+    const screen = rect(0, 0, 320, 708);
+    const safe = rect(0, 34, 320, 650);
+    const fixture = (panel: LayoutInvariantRect, addsClose = true) => {
+      const collector = new ReaderNativeLayoutAudit();
+      const frame = nativeId => ({
+        getInspectorInfo: () => ({ $ID: nativeId, $attrs: { enabled: true, hitTestBehavior: 0 } }),
+        getCustomProperty: () => undefined,
+      });
+      const report = collector.record({}, frame(7), 7, reportId, 'Column', 1, panel, screen, screen, undefined, false);
+      if (addsClose) collector.record({}, frame(8), 8, 'reader-source-v9-check-close', 'Button', 1,
+        rect(256, 134, 44, 44), panel, panel, { key: report.key, type: report.type, bounds: panel, scrollClip: false,
+          suppressInput: false, inputSubtreeDisabled: false, insideDock: false }, true);
+      return gate({ viewport: screen, safeViewport: safe, surfaces: collector['surfaces'](safe, screen),
+        requiredRules: ['R9', 'R10'] }, 1.75);
+    };
+    const normal = fixture(rect(0, 113, 320, 595));
+    for (const rule of ['R9', 'R10']) assert.ok(normal.observedRules.includes(rule));
+    assert.deepEqual(normal.violations, []);
+    assert.ok(fixture(rect(0, 113, 320, 595), false).violations.some(issue => issue.rule === 'R9' && issue.nodeId === reportId));
+    assert.ok(fixture(rect(16, 113, 320, 595)).violations.some(issue => issue.rule === 'R10' && issue.nodeId === reportId));
+  } finally {
+    if (oldHitModes === undefined) delete globalThis.HitTestMode;
+    else globalThis.HitTestMode = oldHitModes;
+  }
+});
+
 test('native whole paragraphs with ink beyond the Text frame audit the real owner clip', async () => {
   const hooks = registerStrictHarmonyHooks({
     loadEts: true,
     specifiers: {
       '@ohos.arkui.node': `export class NodeController {}
         export class FrameNode {
-          commonAttribute = { width: () => this.commonAttribute, clip() {}, height() {} };
+          commonAttribute = { width: () => this.commonAttribute, clip() {}, height() {}, clipShape() {} };
           getUniqueId() { return 7; }
           appendChild() {}
           removeChild() {}
@@ -224,7 +261,7 @@ test('native whole paragraphs with ink beyond the Text frame audit the real owne
         export const LengthMetrics = {};
         export const typeNode = {};`,
       '@ohos.arkui.UIContext': 'export class UIContext {}',
-      '@ohos.arkui.shape': 'export class RectShape {}',
+      '@ohos.arkui.shape': 'export class RectShape { width() { return this; } height() { return this; } }',
       '@kit.ArkGraphics2D': 'export const text = { RectWidthStyle: { TIGHT: 0 }, RectHeightStyle: { TIGHT: 0 } };',
       '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
       './ReaderSharePresentation': 'export function readerQuoteSelection() {} export function readerShareSelectionMenu() {}',
@@ -232,7 +269,7 @@ test('native whole paragraphs with ink beyond the Text frame audit the real owne
         export function readerNativeTextGeometryKey() {}
         export function readerNativeTextNodeGeometry() {}
         export function readerNativeTextNodeContent() { return 'Reader 公开验证章节。'; }
-        export function readerNativeTextPunctuationOverhang() { return 0; }`,
+        export function readerNativeTextPunctuationOverhang(node) { return node.hangingOutset ?? 0; }`,
       '../../../ui/foundation/ReaderLayoutInvariantSignals': 'export const READER_LAYOUT_DEBUG_BUILD = true;',
     },
   });
@@ -279,6 +316,30 @@ test('native whole paragraphs with ink beyond the Text frame audit the real owne
     assert.equal(inkQueries, 2);
   } finally {
     window.close();
+  }
+
+  const hangingLayout = { ...layout, getRectsForRange(range: { start: number; end: number }) {
+    assert.deepEqual(range, { start: 0, end: 14 });
+    return [{ rect: { top: 52, left: 0, bottom: 160, right: 1050 } },
+      { rect: { top: 270, left: 0, bottom: 385, right: 1218 } }];
+  } };
+  const hangingWindow = new ReaderNativeTextWindow(context, { ...nativeText, hangingOutset: 140 },
+    { getLayoutManager: () => hangingLayout }, 1122);
+  const frame = rect(19.5, 199.5, 280.5, 111);
+  const viewport = rect(0, 0, 320, 708);
+  const check = (clip: LayoutInvariantRect) => {
+    const result = readerNativeTextSliceAudit.project(8, '7', frame, frame);
+    assert.ok(result);
+    const paragraph = leaf('Text', 'hanging-period', result.bounds, { parentBounds: result.parentBounds, clip });
+    return gate({ nodes: [paragraph], viewport }, 1.75).violations.map(issue => issue.rule);
+  };
+  try {
+    hangingWindow.configure(0, 1, 0);
+    assert.deepEqual(check(viewport), ['R13']);
+    assert.deepEqual(check(rect(0, 0, 301, 708)), ['R13']);
+    assert.deepEqual(check(rect(0, 0, 335, 708)), []);
+  } finally {
+    hangingWindow.close();
   }
 });
 

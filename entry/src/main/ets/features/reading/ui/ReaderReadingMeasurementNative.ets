@@ -1,7 +1,5 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
-import { i18n } from '@kit.LocalizationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import { readerRegisteredFontFamily } from '../../../ui/foundation/ReaderFonts';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import { ParagraphRange, type MeasuredReadingLine, READER_MEASUREMENT_BATCH_PARAGRAPHS,
@@ -41,6 +39,7 @@ export interface ReaderReadingMeasurementSurface {
   readonly context: () => UIContext;
   readonly appearance: () => ReaderAppearanceSnapshot;
   readonly layout: () => ReaderReadingLayoutSnapshot;
+  readonly punctuationOverflow: (layout: ReaderReadingLayoutSnapshot, fontSize: number) => boolean;
 }
 
 export interface ReaderForwardParagraphMeasurement {
@@ -57,23 +56,10 @@ export interface ReaderReverseParagraphMeasurement {
   readonly capacityAt: (start: number) => number;
 }
 
-function nativeBodyPunctuationOverflow(): boolean {
-  if (!readerHarmonyCapabilities().api26) return false;
-  try {
-    const preferred = i18n.System.getAppPreferredLanguage();
-    const language = preferred.length === 0 || preferred === 'default' ? i18n.System.getSystemLanguage() : preferred;
-    const locale = new Intl.Locale(language).maximize();
-    return locale.language === 'zh';
-  } catch (_) {
-    return false;
-  }
-}
-
 /** Owns bounded native text nodes until the accepted paragraph or title takes
  * the exact node and controller for rendering. Clearing a trial allocation
  * must not dispose a resource already transferred to the visible page. */
 export class ReaderReadingMeasurementNative {
-  readonly punctuationOverflow: boolean = nativeBodyPunctuationOverflow();
   private readonly unicodeProbe: TextController = new TextController();
   private titleController: TextController = new TextController();
   private titleRecipe: ReaderNativeParagraphRecipe | undefined = undefined;
@@ -300,10 +286,12 @@ export class ReaderReadingMeasurementNative {
 
   private bodyStyle(paragraphText?: string): ReaderNativeTextStyle {
     const appearance = this.surface.appearance();
-    const widthVp = this.surface.layout().bodyWidth();
+    const layout = this.surface.layout();
+    const widthVp = layout.bodyWidth();
+    const punctuationOverflow = this.surface.punctuationOverflow(layout, appearance.fontSize);
     const cacheKey = `${widthVp}|${appearance.font}|${appearance.customFont?.familyName ?? ''}|` +
       `${appearance.customFont?.fingerprint ?? ''}|${appearance.fontSize}|${appearance.lineHeightMultiplier}|` +
-      `${appearance.letterSpacing}|${appearance.activeTheme}|${appearance.alignment}|${appearance.indent}`;
+      `${appearance.letterSpacing}|${appearance.activeTheme}|${appearance.alignment}|${appearance.indent}|${punctuationOverflow}`;
     let base = this.cachedBaseStyle;
     if (base === undefined || this.cachedBaseStyleKey !== cacheKey) {
       base = {
@@ -313,7 +301,7 @@ export class ReaderReadingMeasurementNative {
         lineHeight: readerAppearanceLineHeight(appearance), letterSpacing: appearance.letterSpacing,
         color: readerAppearanceThemeStyle(appearance.activeTheme).ink,
         alignment: readerAppearanceUsesJustify(appearance.alignment) ? TextAlign.JUSTIFY : TextAlign.Start,
-        breakAll: false, bookBody: true, punctuationOverflow: this.punctuationOverflow,
+        breakAll: false, bookBody: true, punctuationOverflow,
       };
       this.cachedBaseStyleKey = cacheKey;
       this.cachedBaseStyle = base;

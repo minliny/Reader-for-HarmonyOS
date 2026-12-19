@@ -1,6 +1,8 @@
 import { typeNode, LengthMetrics } from '@ohos.arkui.node';
 import { UIContext } from '@ohos.arkui.UIContext';
 import deviceInfo from '@ohos.deviceInfo';
+import { i18n } from '@kit.LocalizationKit';
+import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import type { ReaderNativeTextStyle } from '../presentation/ReadingPhysicalPageModels';
 
 // The chapter heading is part of the reading layout contract. Keep its size
@@ -29,6 +31,17 @@ export function readerNativeTextNodeContent(node: typeNode.Text): string | undef
 }
 export function readerNativeTextPunctuationOverhang(node: typeNode.Text): number {
   return nativeTextPunctuationOverhang.get(node) ?? 0;
+}
+
+export function readerNativeBodyPunctuationAvailable(): boolean {
+  if (!readerHarmonyCapabilities().api26) return false;
+  try {
+    const preferred = i18n.System.getAppPreferredLanguage();
+    const language = preferred.length === 0 || preferred === 'default' ? i18n.System.getSystemLanguage() : preferred;
+    return new Intl.Locale(language).maximize().language === 'zh';
+  } catch (_) {
+    return false;
+  }
 }
 
 /** Bounded platform adapter. Text shaping remains entirely in ArkUI, using

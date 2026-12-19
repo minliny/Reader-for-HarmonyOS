@@ -49,6 +49,8 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderSurfaceResolvers': `
       export function readerScaledControlHeight(value) { return value; }
       export function resolveSourceControlHeight() { return 44; }
+      export const SOURCE_CHECK_CATEGORY_BADGE_LINE_HEIGHT = 17;
+      export const SOURCE_CHECK_CATEGORY_BADGE_SIZE = 28;
       export const SOURCE_FILTER_CHIP_MIN_WIDTH = 64;
       export const SOURCE_FORM_INPUT_RADIUS = 8;
     `,

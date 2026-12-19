@@ -26,6 +26,8 @@ import {
 import {
   readerScaledControlHeight,
   resolveSourceControlHeight,
+  SOURCE_CHECK_CATEGORY_BADGE_LINE_HEIGHT,
+  SOURCE_CHECK_CATEGORY_BADGE_SIZE,
   SOURCE_FILTER_CHIP_MIN_WIDTH,
   SOURCE_FORM_INPUT_RADIUS,
 } from '../../../ui/foundation/ReaderSurfaceResolvers';
@@ -253,14 +255,15 @@ struct SourceCheckRowView {
         } else {
           Text(this.row.category === 'comic' ? '漫' : '文')
             .fontSize(12.5)
-            .lineHeight('17fp')
+            .lineHeight(`${SOURCE_CHECK_CATEGORY_BADGE_LINE_HEIGHT}fp`)
             .fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor(this.row.category === 'comic' ? 'TOK_ACCENT' : 'TOK_PRIMARY_DARK', this.row.scheme));
         }
       }
-      .width(28)
-      .height(28)
-      .borderRadius(14)
+      .width(SOURCE_CHECK_CATEGORY_BADGE_SIZE)
+      .height(this.row.active || this.row.batchMode ? SOURCE_CHECK_CATEGORY_BADGE_SIZE :
+        resolveSourceControlHeight('checkCategoryBadge', this.fontScale))
+      .borderRadius(SOURCE_CHECK_CATEGORY_BADGE_SIZE / 2)
       .flexShrink(0)
       .backgroundColor(this.row.active ? Color.Transparent : readerAppColor(
         this.row.batchMode ? this.summaryIconBg(this.row.status) :

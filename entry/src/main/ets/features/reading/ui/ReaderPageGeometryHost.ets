@@ -142,6 +142,22 @@ export class ReaderPageGeometryHost {
   bookmarkHintWidth: number = 0;
   bookmarkHintHeight: number = 0;
   private bookmarkHintBodyTop: number = 0;
+  private readonly nativePunctuationAvailable: boolean;
+
+  constructor(nativePunctuationAvailable: boolean = false) {
+    this.nativePunctuationAvailable = nativePunctuationAvailable;
+  }
+
+  allowsPunctuationOverflow(layout: ReaderReadingLayoutSnapshot, fontSize: number, context: () => UIContext): boolean {
+    if (!this.nativePunctuationAvailable) return false;
+    const ui = context();
+    const em = ui.px2vp(ui.fp2px(fontSize));
+    const windowMargin = layout.contentRight - layout.pageChromeVisualSafeRight;
+    const rightMargin = layout.facingChapterWidth > 0 ? Math.min(windowMargin, layout.facingChapterGap / 2) : windowMargin;
+    // ArkUI may use a full em outside the shaped line. Keep that cell inside
+    // the reading pane so the ancestor clip can still be audited in full.
+    return Number.isFinite(em) && em > 0 && em <= rightMargin;
+  }
 
   sessionViewportWidth(chrome: ReadingChromeState, route: ReaderPageLayoutRoute,
     metrics: ReaderWindowMetricsSnapshot): number {
@@ -189,10 +205,11 @@ export class ReaderPageGeometryHost {
     route: ReaderPageLayoutRoute,
     metrics: ReaderWindowMetricsSnapshot,
   ): string {
+    const layout = this.sessionLayout(chrome, route, metrics);
     return createNativeReadingPaginationLayoutSignature(
-      this.sessionLayout(chrome, route, metrics),
+      layout,
       chrome.appearanceSnapshot,
-      false,
+      this.allowsPunctuationOverflow(layout, chrome.appearanceSnapshot.fontSize, (): UIContext => route.uiContext()),
     );
   }
 

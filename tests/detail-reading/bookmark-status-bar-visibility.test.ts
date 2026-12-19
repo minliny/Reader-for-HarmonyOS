@@ -203,6 +203,39 @@ test('toggling control bar never mutates readingLayout().contentTop or sessionPa
   assert.equal(openSig, closedSig);
 });
 
+test('native pagination uses a hanging-punctuation signature only when a shaped em fits the right margin', () => {
+  const host = new ReaderPageGeometryHost(true);
+  const chrome = new ReadingChromeState();
+  chrome.viewportWidth = 390;
+  chrome.viewportHeight = 844;
+  const metrics = makeStatusMetrics(390, 844, 38);
+  const context = makeFakeUiContext();
+  const route = {
+    expandedLayout: () => false,
+    paneWidthHint: () => 390,
+    paneHeightHint: () => 844,
+    uiContext: () => context as never,
+  };
+  const withRoom = host.sessionPaginationLayoutSignature(chrome, route as never, metrics);
+  assert.match(withRoom, /\|punctuation-overflow\|/u);
+  context.fp2px = fp => fp * 3;
+  const oversized = host.sessionPaginationLayoutSignature(chrome, route as never, metrics);
+  assert.doesNotMatch(oversized, /\|punctuation-overflow\|/u);
+  assert.notEqual(oversized, withRoom);
+  const unsupported = new ReaderPageGeometryHost();
+  assert.doesNotMatch(unsupported.sessionPaginationLayoutSignature(chrome, route as never, metrics),
+    /\|punctuation-overflow\|/u);
+  context.fp2px = fp => fp;
+  chrome.viewportWidth = 1200;
+  chrome.readerSettingsSnapshot = { ...createDefaultReaderSettingsSnapshot(), widePageLayout: 'spread' };
+  const expandedRoute = { ...route, expandedLayout: () => true };
+  const expandedMetrics = makeStatusMetrics(1200, 844, 38);
+  const spread = host.sessionLayout(chrome, expandedRoute as never, expandedMetrics);
+  assert.ok(spread.facingChapterWidth > 0);
+  assert.doesNotMatch(host.sessionPaginationLayoutSignature(chrome, expandedRoute as never, expandedMetrics),
+    /\|punctuation-overflow\|/u);
+});
+
 test('canonical readerStatusBarTemporarilyVisible reveals status bar during stageFlying even when hideStatusBar is enabled', () => {
   const closedSession = createReaderControlSessionState();
   const openSession = openReaderControlSession(closedSession, {

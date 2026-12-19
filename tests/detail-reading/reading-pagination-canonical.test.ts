@@ -321,6 +321,7 @@ const hooks = registerStrictHarmonyHooks({
     '@kit.InputKit': 'export const KeyCode = {}; export const inputConsumer = {};',
     '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@kit.AssetStoreKit': 'export const asset = {};',
+    '@ohos.arkui.node': 'export const typeNode = {}; export const LengthMetrics = {};',
     '@ohos.arkui.UIContext': 'export class UIContext {}',
     '@ohos.systemDateTime': 'export default { TimeType: { ACTIVE: 1 }, getUptime: () => globalThis.__paginationTestHarness.nowMs };',
     '@ohos.animator': 'export default {};',

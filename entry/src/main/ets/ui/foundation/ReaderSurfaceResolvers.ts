@@ -285,7 +285,10 @@ export function resolveSourceCatalogRowHeight(fontScale: number, border: number)
     2 * singleLinePair, fontScale, SOURCE_CATALOG_LINE_GAP / 2 + border);
 }
 
-export type SourceControlGeometryKind = 'filterChip' | 'selectedTag' | 'searchField' | 'formInput' | 'segmentChip';
+export const SOURCE_CHECK_CATEGORY_BADGE_SIZE = 28;
+export const SOURCE_CHECK_CATEGORY_BADGE_LINE_HEIGHT = 17;
+
+export type SourceControlGeometryKind = 'filterChip' | 'selectedTag' | 'searchField' | 'formInput' | 'segmentChip' | 'checkCategoryBadge';
 
 export function resolveSourceControlHeight(kind: SourceControlGeometryKind, fontScale: number): number {
   switch (kind) {
@@ -299,6 +302,8 @@ export function resolveSourceControlHeight(kind: SourceControlGeometryKind, font
       return readerScaledControlHeight(SOURCE_FORM_INPUT_HEIGHT, SOURCE_FORM_INPUT_LINE_HEIGHT, fontScale);
     case 'segmentChip':
       return readerScaledControlHeight(SOURCE_SEGMENT_CHIP_HEIGHT, SOURCE_SEGMENT_CHIP_LINE_HEIGHT, fontScale);
+    case 'checkCategoryBadge':
+      return readerScaledBarHeight(SOURCE_CHECK_CATEGORY_BADGE_SIZE, SOURCE_CHECK_CATEGORY_BADGE_LINE_HEIGHT, fontScale, 0);
   }
 }
 

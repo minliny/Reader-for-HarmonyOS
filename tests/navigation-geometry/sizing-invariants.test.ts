@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { measuredTextReflowClips } from '../../entry/src/main/ets/app/diagnostics/LayoutInvariantNativeAudit.ts';
 import { readerCompactSearchHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSearchControlGeometry.ts';
 import {
   TOK_CONTENT_MAX_W_PHONE,
@@ -12,6 +13,7 @@ import {
   readerScaledBarHeight,
   readerScaledControlHeight,
   readerScaledWidth,
+  resolveSourceControlHeight,
 } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
 import {
   readerStandardPageSpec,
@@ -79,4 +81,13 @@ test('source management shared controls keep 44vp touch bounds at narrow-phone f
     assert.ok(readerScaledWidth(58, scale, availableWidth) <= availableWidth);
     previousHeight = height;
   }
+});
+
+test('source check category badges admit the measured line at 2.0x without growing at default scale', () => {
+  assert.equal(resolveSourceControlHeight('checkCategoryBadge', 1), 28);
+  const measuredLine = { independentHeightVp: 34 };
+  assert.equal(measuredTextReflowClips('source-check-category', 28, measuredLine), true);
+  const height = resolveSourceControlHeight('checkCategoryBadge', 2);
+  assert.equal(measuredTextReflowClips('source-check-category', height, measuredLine), false);
+  assert.equal(height, 34);
 });
