@@ -153,14 +153,18 @@ export class ReaderPageGeometryHost {
     this.nativePunctuationAvailable = nativePunctuationAvailable;
   }
 
+  private rightPaperMargin(layout: ReaderReadingLayoutSnapshot): number {
+    const windowMargin = layout.contentRight - layout.pageChromeVisualSafeRight;
+    return Math.max(0, layout.facingChapterWidth > 0 ? Math.min(windowMargin, layout.facingChapterGap / 2) : windowMargin);
+  }
+
   bodyTextHorizontalGeometry(layout: ReaderReadingLayoutSnapshot, fontSize: number, ui: UIContext): ReaderBodyTextHorizontalGeometry {
     const em = ui.px2vp(ui.fp2px(fontSize));
-    const windowMargin = layout.contentRight - layout.pageChromeVisualSafeRight;
-    const rightMargin = layout.facingChapterWidth > 0 ? Math.min(windowMargin, layout.facingChapterGap / 2) : windowMargin;
+    const rightMargin = this.rightPaperMargin(layout);
     const validEm = Number.isFinite(em) && em > 0;
     // The shaped line keeps its width. Native glyph runs can use one em of
     // safe paper margin, while hanging punctuation needs the entire em.
-    return { rightPaintOutsetVp: validEm ? Math.max(0, Math.min(em, rightMargin)) : 0,
+    return { rightPaintOutsetVp: validEm ? Math.min(em, rightMargin) : 0,
       punctuationOverflow: this.nativePunctuationAvailable && validEm && em <= rightMargin };
   }
 
@@ -212,9 +216,10 @@ export class ReaderPageGeometryHost {
   ): string {
     const layout = this.sessionLayout(chrome, route, metrics);
     const appearance = chrome.appearanceSnapshot;
-    const geometry = this.bodyTextHorizontalGeometry(layout, appearance.fontSize, route.uiContext());
-    return createNativeReadingPaginationLayoutSignature(layout, appearance, geometry.punctuationOverflow) +
-      `|rightPaintOutset=${geometry.rightPaintOutsetVp}`;
+    const punctuationOverflow = this.nativePunctuationAvailable &&
+      this.bodyTextHorizontalGeometry(layout, appearance.fontSize, route.uiContext()).punctuationOverflow;
+    return createNativeReadingPaginationLayoutSignature(layout, appearance, punctuationOverflow) +
+      `|rightPaperMargin=${this.rightPaperMargin(layout)}`;
   }
 
   chapterKey(render: ReadingRenderState, route: ReaderPageGeometryRoute, metrics: ReaderWindowMetricsSnapshot,
