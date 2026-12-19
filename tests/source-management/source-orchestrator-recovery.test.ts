@@ -137,6 +137,7 @@ const shim = new Map([
       return undefined;
     }
     async submitLogin(_sourceId, values, _action, responseBody) {
+      if (this.owner.submitLogin) return this.owner.submitLogin(_sourceId, values, _action, responseBody);
       globalThis.__sourceOrchTest.loginCalls.push({ values, responseBody });
       if (responseBody === undefined && globalThis.__sourceOrchTest.phase1Request() !== undefined) {
         return {
@@ -260,6 +261,46 @@ test('SourceOrchestrator.submitLogin forwards responseBody in phase-2 submit and
   assert.deepEqual(rememberedLogins.map((entry) => entry.header), [{ Cookie: 'stage=1' }, { Cookie: 'stage=2' }]);
   assert.deepEqual(outcome?.updatedLoginInfo, { user: 'alice' });
   orch.detach('id-2');
+});
+
+test('failed login belongs to its own form and closing it retires the old error', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const { ReaderCoreRequestError } = await import('@reader/core-harmony');
+  const request = Promise.withResolvers<never>();
+  const owner = {
+    ...createOwner(),
+    submitLogin: () => request.promise,
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('login-errors', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const source = host.current().sources[0]!;
+    const before = host.current().statusMessage;
+    const form = (await host.beginLogin('login-errors', source))!;
+    const submitted = host.submitLogin('login-errors', form);
+    await flushAsyncReads();
+    assert.equal(host.current().loginForm?.submitting, true);
+    request.reject(new ReaderCoreRequestError({
+      protocolVersion: 1, requestId: 1, type: 'error',
+      error: {
+        code: 'INVALID_PARAMS', message: 'sensitive-raw-script', retryable: false,
+        details: { reason: 'SOURCE_LOGIN_JS_FAILED', stage: 'loginUrl', category: 'SYNTAX',
+          message: 'source login JavaScript syntax error' },
+      },
+    }));
+    await assert.rejects(submitted);
+    assert.equal(host.current().loginForm?.submitting, false);
+    assert.match(host.current().loginForm?.errorMessage ?? '', /loginUrl.*SYNTAX/);
+    assert.doesNotMatch(host.current().loginForm?.errorMessage ?? '', /sensitive-raw-script/);
+    assert.equal(host.current().statusMessage, before);
+    host.cancelLogin();
+    assert.equal(host.current().loginForm, undefined);
+    const reopened = await host.beginLogin('login-errors', source);
+    assert.equal(reopened?.errorMessage, undefined);
+  } finally {
+    host.detach('login-errors');
+  }
 });
 
 test('SourceOrchestrator routes type=2 replaceRule subscriptions through Core preview/apply and cold-start recovery', async () => {
@@ -1699,6 +1740,156 @@ test('P1-G: setEnabled emits confirmed enabled/version before reload settles and
     assert.match(errorSnapshots[0]!.statusMessage, /^已更新 1 个书源，列表刷新失败：reload timeout$/);
   } finally {
     host.detach('p1g-immediate');
+  }
+});
+
+for (const queuedWriteMs of [149, 300]) {
+  test(`single-row toggles confirm independently and share readback when B takes ${queuedWriteMs}ms`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    currentSnapshot = { blocked: false, method: '', message: '' };
+    const sources = ['a', 'b'].map(sourceId => ({
+      sourceId, name: sourceId, enabled: true, sourceVersion: 'v1', group: '', hasExplore: false,
+    }));
+    const writeA = Promise.withResolvers<void>();
+    const writeB = Promise.withResolvers<void>();
+    const heldReadback = Promise.withResolvers<void>();
+    const events: string[] = [];
+    const errors: string[] = [];
+    let notify: () => void = () => assert.fail('source observer was not attached');
+    let loadCalls = 0;
+    const owner = {
+      ...createOwner(),
+      observeSourceManagementChanges(callback: () => void) {
+        notify = callback;
+        return () => {};
+      },
+      async loadSources() {
+        if (++loadCalls === 1) return sources;
+        events.push('readback');
+        await heldReadback.promise;
+        throw new Error('source list unavailable');
+      },
+      async updateSource(sourceId: string, patch: { expectedSourceVersion?: string }) {
+        assert.equal(patch.expectedSourceVersion, 'v1');
+        events.push(`write-${sourceId}`);
+        await (sourceId === 'a' ? writeA.promise : writeB.promise);
+        notify();
+        return `v2-${sourceId}`;
+      },
+    };
+    const host = new SourceOrchestrator(owner as never);
+    host.attach('row-toggle', () => true, snap => {
+      if (snap.listReadFailed) errors.push(snap.statusMessage);
+    });
+    const writes: Array<Promise<unknown>> = [];
+    try {
+      await flushAsyncReads();
+      const toggleA = host.setEnabled('row-toggle', ['a'], false, false, { a: 'v1' }, false);
+      writes.push(toggleA);
+      await flushAsyncReads();
+      assert.deepEqual(events, ['write-a']);
+      const toggleB = host.setEnabled('row-toggle', ['b'], false, false, { b: 'v1' }, false);
+      writes.push(toggleB);
+      await flushAsyncReads();
+      assert.deepEqual(events, ['write-a'], 'B stays in the original serial writer until A acknowledges');
+      assert.deepEqual(host.current().sources.map(row => row.enabled), [true, true]);
+
+      writeA.resolve();
+      assert.deepEqual((await toggleA).updatedVersions, { a: 'v2-a' });
+      await flushAsyncReads();
+      assert.deepEqual(events, ['write-a', 'write-b']);
+      assert.deepEqual(host.current().sources.map(row => [row.enabled, row.sourceVersion]), [
+        [false, 'v2-a'], [true, 'v1'],
+      ]);
+
+      t.mock.timers.tick(queuedWriteMs);
+      await flushAsyncReads();
+      assert.equal(loadCalls, 1, 'the notified list must remain unread while B is writing');
+      writeB.resolve();
+      assert.deepEqual((await toggleB).updatedVersions, { b: 'v2-b' });
+      t.mock.timers.tick(1);
+      await flushAsyncReads();
+      assert.equal(loadCalls, 1, 'A and B use the same pending notification schedule');
+      assert.deepEqual(host.current().sources.map(row => [row.enabled, row.sourceVersion]), [
+        [false, 'v2-a'], [false, 'v2-b'],
+      ]);
+      t.mock.timers.tick(149);
+      await flushAsyncReads();
+      assert.deepEqual(events, ['write-a', 'write-b', 'readback']);
+      assert.deepEqual(errors, [], 'readback is still held');
+
+      heldReadback.resolve();
+      await flushAsyncReads();
+      assert.deepEqual(errors, ['已更新 2 个书源，列表刷新失败：source list unavailable']);
+      assert.deepEqual(host.current().sources.map(row => [row.enabled, row.sourceVersion]), [
+        [false, 'v2-a'], [false, 'v2-b'],
+      ]);
+    } finally {
+      writeA.resolve();
+      writeB.resolve();
+      heldReadback.resolve();
+      await Promise.allSettled(writes);
+      host.detach('row-toggle');
+    }
+  });
+}
+
+test('a toggle acknowledged after reattach refreshes the new catalog without publishing into its snapshot', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const written = Promise.withResolvers<void>();
+  const replacingRead = Promise.withResolvers<void>();
+  const before = { sourceId: 'a', name: 'Before reopen', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false };
+  const replacement = { ...before, name: 'Replacement read' };
+  const confirmed = { ...replacement, enabled: false, sourceVersion: 'v2' };
+  let reads = 0;
+  let dispatched = false;
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      ++reads;
+      if (reads === 1) return [before];
+      if (reads === 2) {
+        await replacingRead.promise;
+        return [replacement];
+      }
+      return [confirmed];
+    },
+    async updateSource() {
+      dispatched = true;
+      await written.promise;
+      return 'v2';
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  const identity = 'source-route';
+  host.attach(identity, () => true, () => {});
+  let write: Promise<unknown> | undefined;
+  try {
+    await flushAsyncReads();
+    write = host.setEnabled(identity, ['a'], false, false, { a: 'v1' }, false);
+    await flushAsyncReads();
+    assert.equal(dispatched, true);
+    host.detach(identity);
+    host.attach(identity, () => true, () => {});
+    await flushAsyncReads();
+    assert.equal(reads, 2);
+    written.resolve();
+    assert.deepEqual(await write, { updatedIds: ['a'], updatedVersions: { a: 'v2' }, failedCount: 0, blocked: false });
+    assert.deepEqual(host.current().sources, [before], 'the old receipt must not directly update the new lease');
+
+    replacingRead.resolve();
+    await flushAsyncReads();
+    assert.deepEqual(host.current().sources, [replacement], 'the old receipt must not invalidate the new lease read');
+    t.mock.timers.tick(150);
+    await flushAsyncReads();
+    assert.deepEqual(host.current().sources, [confirmed], 'a fresh current-lease read must reflect the committed write');
+    assert.equal(reads, 3);
+  } finally {
+    written.resolve();
+    replacingRead.resolve();
+    await write;
+    host.detach(identity);
   }
 });
 

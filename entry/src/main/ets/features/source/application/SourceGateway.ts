@@ -112,6 +112,10 @@ export class SourceGateway {
     const params: JsonObject = { sourceId, fields };
     if (action !== undefined && action.trim().length > 0) params['action'] = action;
     if (responseBody !== undefined) params['responseBody'] = responseBody;
+    const loginInfo = this.runtimeOwner.sourceHost.sourceLoginInfo(sourceId);
+    const loginHeader = this.runtimeOwner.sourceHost.sourceLoginHeader(sourceId);
+    if (loginInfo !== undefined) params['loginInfo'] = loginInfo;
+    if (loginHeader !== undefined) params['loginHeader'] = loginHeader;
     const result = await this.runtimeOwner.request('source.login.submit', params, {
       canDispatch: current, canContinue: current,
       shouldCancel: current === undefined ? undefined : (): boolean => !current(),

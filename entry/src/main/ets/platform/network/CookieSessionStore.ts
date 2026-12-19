@@ -306,20 +306,38 @@ export class CookieSessionStore {
     return { stored: true };
   }
 
-  async clearSession(sessionId: string): Promise<void> {
+  async clearSession(sessionId: string, sourceUrl?: string): Promise<void> {
     const normalized = this.requireSessionId(sessionId);
+    let sourceHost: string | undefined = undefined;
+    if (sourceUrl !== undefined) {
+      try {
+        sourceHost = this.parseHttpUrl(sourceUrl).hostname.toLowerCase();
+      } catch (_) {
+        // A source without a valid HTTP host has no verified cookie scope.
+        return;
+      }
+    }
     // Invalidate already admitted HTTP/WebView work before the first await.
     this.sessionGenerations.set(normalized, this.sessionGeneration(normalized) + 1);
     await this.ensureLoaded();
-    const bucket = this.jar.cookiesBySession.get(normalized);
-    if (bucket !== undefined && bucket.length > 0) {
-      for (const removed of bucket) {
-        this.jar.totalCookieBytes = Math.max(0, this.jar.totalCookieBytes - this.cookieBytes(removed));
-      }
-      this.jar.cookiesBySession.delete(normalized);
+    if (sourceHost !== undefined) {
       for (let index = this.jar.cookies.length - 1; index >= 0; index -= 1) {
-        if (this.jar.cookies[index].sessionId === normalized) {
-          this.jar.cookies.splice(index, 1);
+        const cookie = this.jar.cookies[index];
+        if (cookie.sessionId === normalized && this.cookieMatchesHost(cookie, sourceHost)) {
+          this.removeCookieAt(index);
+        }
+      }
+    } else {
+      const bucket = this.jar.cookiesBySession.get(normalized);
+      if (bucket !== undefined && bucket.length > 0) {
+        for (const removed of bucket) {
+          this.jar.totalCookieBytes = Math.max(0, this.jar.totalCookieBytes - this.cookieBytes(removed));
+        }
+        this.jar.cookiesBySession.delete(normalized);
+        for (let index = this.jar.cookies.length - 1; index >= 0; index -= 1) {
+          if (this.jar.cookies[index].sessionId === normalized) {
+            this.jar.cookies.splice(index, 1);
+          }
         }
       }
     }
@@ -1108,14 +1126,17 @@ export class CookieSessionStore {
     if (cookie.expiresAtMs !== null && cookie.expiresAtMs <= now) {
       return false;
     }
-    const host = parsed.hostname.toLowerCase();
-    if (cookie.hostOnly ? host !== cookie.domain : !this.domainMatches(host, cookie.domain)) {
+    if (!this.cookieMatchesHost(cookie, parsed.hostname.toLowerCase())) {
       return false;
     }
     if (cookie.secure && parsed.protocol.toLowerCase() !== 'https:') {
       return false;
     }
     return this.pathMatches(parsed.pathname, cookie.path);
+  }
+
+  private cookieMatchesHost(cookie: StoredCookie, host: string): boolean {
+    return cookie.hostOnly ? host === cookie.domain : this.domainMatches(host, cookie.domain);
   }
 
   private pathMatches(requestPath: string, cookiePath: string): boolean {

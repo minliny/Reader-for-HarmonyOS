@@ -11,6 +11,7 @@ import {
   sourceDeleteVersionCurrent, type SourceDeleteRequest, sourceGroupAvailable, sourceGroupChanged, sourceGroupCounts,
   sourceGroupKey, sourceGroupNameError, sourceGroupRows, sourceLoginAccessibilityText, sourceMoreMenuActionEnabled,
   resolveSourceReviewEligibility, sourceReviewSelectedIds, sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts, sourceVisibleSelection,
+  sourceToggleNeedsRecovery,
   type SourceCatalogFilter, type SourceCatalogRowData, type SourceFooterAction, type SourceFooterState,
   type SourceMoreMenuAction, type SourceReviewPolicyInput,
 } from '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts';
@@ -175,6 +176,53 @@ test('catalog snapshots keep stable IDs for identical refreshes and target only 
   for (const patch of [{ busy: true }, { blocked: true }, { batch: false }, { scheme: 'night' }]) {
     assert.equal(sourceCatalogChanged(first[0], { ...first[0], ...patch }), true);
   }
+});
+
+test('a dispatched row toggle keeps unrelated rows stable and a retained recovery still blocks writes', () => {
+  const original = {
+    generation: 1, blocked: true, busy: true, method: 'source.update', writeStage: 'core' as const,
+    confirmation: 'unknown' as const, label: '书源开关', canRetryOriginal: false, message: '',
+    original: { method: 'source.update', params: { sourceId: 'a', enabled: false } },
+  };
+  assert.equal(sourceToggleNeedsRecovery(original, ['a']), false);
+  assert.equal(sourceToggleNeedsRecovery(original, ['b']), true);
+  assert.equal(sourceToggleNeedsRecovery({ ...original, busy: false }, ['a']), true);
+  assert.equal(sourceToggleNeedsRecovery({ ...original, writeStage: 'cleanup' }, ['a']), true);
+  const rows = (pending: string[]) => projectSourceCatalog(
+    sources, catalog, { query: '', status: 0, type: 0, group: '', adding: false },
+    [], false, false, false, 'day', pending,
+  ).rows;
+  const initial = rows([]);
+  const afterA = rows(['a']);
+  assert.deepEqual(afterA.filter((row, index) => sourceCatalogChanged(initial[index], row)).map(sourceCatalogKey), ['a']);
+  const afterB = rows(['a', 'b']);
+  assert.deepEqual(afterB.filter((row, index) => sourceCatalogChanged(afterA[index], row)).map(sourceCatalogKey), ['b']);
+  assert.deepEqual(afterB.map(row => row.togglePending), [true, true, false, false]);
+  assert.equal(afterB.some(row => row.busy || row.blocked), false);
+});
+
+test('other row menus stay usable during a live toggle while protected writes remain gated', () => {
+  const original = {
+    generation: 1, blocked: true, busy: true, method: 'source.update', writeStage: 'core' as const,
+    confirmation: 'unknown' as const, label: '书源开关', canRetryOriginal: false, message: '',
+    original: { method: 'source.update', params: { sourceId: 'a', enabled: false } },
+  };
+  const catalogState = { busy: false, blocked: true, catalogReady: true, detail: true, group: 'g' };
+  const source = { loginUrl: 'https://book.example.test/session' };
+  for (const pending of [['a', 'b'], ['a', 'b', 'c']]) {
+    const live = { ...catalogState, awaitingToggleConfirmation: !sourceToggleNeedsRecovery(original, pending) };
+    for (const action of ['check', 'edit', 'login']) {
+      assert.equal(sourceRowActionEligibility(live, source, action).enabled, true, action);
+    }
+    for (const action of ['delete', 'moveGroup', 'removeGroup']) {
+      assert.equal(sourceRowActionEligibility(live, source, action).enabled, false, action);
+    }
+  }
+  const retained = { ...catalogState,
+    awaitingToggleConfirmation: !sourceToggleNeedsRecovery({ ...original, busy: false }, ['a', 'b', 'c']) };
+  assert.equal(sourceRowActionEligibility(retained, source, 'edit').enabled, false);
+  assert.equal(sourceRowActionEligibility(retained, source, 'login').enabled, false);
+  assert.equal(sourceRowActionEligibility(retained, source, 'check').enabled, true);
 });
 
 test('group identity survives renames, count changes, and switching the import destination', () => {

@@ -88,6 +88,7 @@ export struct SourceCatalogRow {
   @Prop batch: boolean = false;
   @Prop selected: boolean = false;
   @Prop busy: boolean = false;
+  @Prop togglePending: boolean = false;
   @Prop blocked: boolean = false;
   @Prop focusPrefix: string = '';
   @Prop @Watch('clearPress') pressEnabled: boolean = true;
@@ -295,13 +296,19 @@ export struct SourceCatalogRow {
             if (!this.busy && this.acceptsAction()) this.onOpenCheck();
           });
         Stack() {
-          ReaderToggle({ value: this.source.enabled, accessibilityLabel: this.source.name,
-            inputIdentity: `${this.focusPrefix}:${this.source.sourceId}`,
-            actionEnabled: !this.busy && !this.blocked, isBusy: this.busy,
-            onToggle: (value: boolean): void => {
-              if (!this.acceptsAction() || this.blocked) return;
-              this.onSetEnabled(value);
-            } });
+          if (this.togglePending) {
+            LoadingProgress().width(20).height(20)
+              .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+              .accessibilityText(`${this.source.name}，正在更新`);
+          } else {
+            ReaderToggle({ value: this.source.enabled, accessibilityLabel: this.source.name,
+              inputIdentity: `${this.focusPrefix}:${this.source.sourceId}`,
+              actionEnabled: !this.busy && !this.blocked, isBusy: this.busy,
+              onToggle: (value: boolean): void => {
+                if (!this.acceptsAction() || this.blocked) return;
+                this.onSetEnabled(value);
+              } });
+          }
         }.width(44).height(44).margin({ right: SOURCE_TOGGLE_INSET }).zIndex(1)
           .onTouch((event: TouchEvent): void => event.stopPropagation());
       }

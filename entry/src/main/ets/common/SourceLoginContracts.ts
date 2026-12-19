@@ -27,16 +27,19 @@ export type SourceLoginSubmission = {
   request?: JsonObject;
   updatedLoginHeader?: JsonObject;
   updatedLoginInfo?: JsonObject;
+  removedLoginHeader?: boolean;
 };
 
 export type SourceLoginValue = string;
 
 export type SourceLoginFormState = {
   sourceId: string;
+  sourceBaseUrl?: string;
   mode: SourceLoginInspection['mode'];
   loginUrl?: string;
   fields: SourceLoginField[];
   values: Record<string, SourceLoginValue>;
   generation: number;
   submitting: boolean;
+  errorMessage?: string;
 };

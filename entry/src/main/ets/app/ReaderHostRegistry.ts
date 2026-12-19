@@ -81,7 +81,10 @@ export interface ReaderLocalBookHost {
 /** Source login and sanitized transport diagnostics only. */
 export interface ReaderSourceHost {
   clearSourceCookieSession(sourceId: string): Promise<void>;
-  rememberSourceLoginState(sourceId: string, header: JsonObject | undefined, info: JsonObject | undefined): void;
+  rememberSourceLoginState(sourceId: string, header: JsonObject | undefined, info: JsonObject | undefined,
+    removedHeader?: boolean, sourceBaseUrl?: string): Promise<void>;
+  sourceLoginHeader(sourceId: string): JsonObject | undefined;
+  sourceLoginInfo(sourceId: string): JsonObject | undefined;
   openSourceLogin(sourceId: string, loginUrl: string, sourceName: string,
     isCurrent?: () => boolean, clearReport?: () => Promise<boolean>, subresourceUrls?: string[]): Promise<void>;
   executeSourceLoginRequest(request: JsonObject, current?: () => boolean): Promise<JsonObject>;
@@ -189,12 +192,18 @@ export class ReaderHostRegistry {
     await CookieSessionStore.instance.clearSession(sourceId);
   }
 
-  rememberSourceLoginState(sourceId: string, header: JsonObject | undefined, info: JsonObject | undefined): void {
+  async rememberSourceLoginState(sourceId: string, header: JsonObject | undefined, info: JsonObject | undefined,
+    removedHeader?: boolean, sourceBaseUrl?: string): Promise<void> {
     this.requireLiveHost();
     this.sourceLoginState.remember(sourceId, {
-      sourceId, mode: 'form', updatedLoginHeader: header, updatedLoginInfo: info,
+      sourceId, mode: 'form', updatedLoginHeader: header, updatedLoginInfo: info, removedLoginHeader: removedHeader,
     });
+    if (removedHeader === true && sourceBaseUrl !== undefined) {
+      await CookieSessionStore.instance.clearSession(sourceId, sourceBaseUrl);
+    }
   }
+
+  sourceLoginHeader(sourceId: string): JsonObject | undefined { return this.sourceLoginState.header(sourceId); }
 
   sourceLoginInfo(sourceId: string): JsonObject | undefined { return this.sourceLoginState.info(sourceId); }
 

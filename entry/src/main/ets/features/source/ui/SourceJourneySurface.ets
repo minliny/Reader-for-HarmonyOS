@@ -91,6 +91,7 @@ import { collectSourceExpectedVersions, projectSourceCatalog, projectSourceRecov
   sourceDisplayDomain, sourceGroupRows, sourceGroupKey, sourceGroupChanged,
   createSourceGroupCountsCache, resolveSourceCatalogLayerInteractive, resolveSourceFilterSheetLayout,
   sourceMoreMenuActionEnabled, sourceReviewSelectionPolicy, sourceRowActionEligibility, sourceStatusCounts,
+  sourceToggleNeedsRecovery,
   formatSourceGroupCountLabel, sourceGroupDisplayName,
   sourceGroupFilterHasMatches, sourceGroupMatchesQuery,
   type SourceFilterSheetLayout, type SourceGroupListRow, type SourceGroupCountSummary, type SourceGroupDraftDecision,
@@ -1342,6 +1343,7 @@ export struct SourceJourneySurface {
   @State private editorDraft: string = '';
   @State private error: string = '';
   @State @Watch('onListInputsChanged') private busy: boolean = false;
+  private pendingSourceIds: string[] = [];
   @State private pendingDelete: SourceDeleteRequest | undefined = undefined;
   private deleteConfirmationGeneration: number = 0;
   @State private login: SourceLoginFormState | undefined = undefined;
@@ -1384,7 +1386,7 @@ export struct SourceJourneySurface {
     this.unsubscribe = this.presentation.observe((view: SourceJourneySnapshot): void => {
       if (this.host() === undefined) return;
       this.view = view;
-      const liveLogin = view.management.loginForm;
+      const liveLogin = this.snapshot().loginForm;
       if (liveLogin !== undefined && this.login !== undefined &&
         liveLogin.sourceId === this.login.sourceId && liveLogin.generation === this.login.generation) {
         this.login = liveLogin;
@@ -1485,7 +1487,9 @@ export struct SourceJourneySurface {
       const projected = projectSourceCatalog(state.sources, state.catalog, {
         query: this.query, status: this.statusIndex, type: this.typeIndex, group: this.grouping.group,
         adding: this.grouping.addingGroupMembers,
-      }, this.grouping.selection, this.grouping.batch, this.busy, state.original?.blocked === true, this.scheme);
+      }, this.grouping.selection, this.grouping.batch, this.busy,
+      sourceToggleNeedsRecovery(state.original, this.pendingSourceIds), this.scheme,
+      this.pendingSourceIds);
       this.projection = projected;
       this.grouping.syncSelection(projected.selected);
       this.visibleCount = projected.rows.length;
@@ -1715,6 +1719,23 @@ export struct SourceJourneySurface {
 
   private ids(): string[] { return this.grouping.selection.slice(); }
 
+  private async setRowEnabled(source: BookSource, enabled: boolean): Promise<void> {
+    const host = this.host();
+    if (!this.acceptsAction() || host === undefined ||
+      sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds) ||
+      this.pendingSourceIds.includes(source.sourceId)) return;
+    this.pendingSourceIds.push(source.sourceId);
+    this.projectRows();
+    try {
+      await host.setEnabled(this.identity, [source.sourceId], enabled, false, collectSourceExpectedVersions([source]), false);
+    } catch (error) {
+      if (this.mounted && this.host() === host) host.showError(errorMessageOf(error));
+    } finally {
+      this.pendingSourceIds = this.pendingSourceIds.filter((id: string): boolean => id !== source.sourceId);
+      if (this.mounted && this.host() === host) this.projectRows();
+    }
+  }
+
   private toggleSelected(id: string): void {
     this.grouping.toggleSelected(id);
     this.projectRows();
@@ -1792,6 +1813,7 @@ export struct SourceJourneySurface {
   }
 
   private closeLogin(): void {
+    if (this.login?.submitting === true) return;
     this.host()?.cancelLogin();
     this.login = undefined;
     this.publishBack();
@@ -1902,9 +1924,11 @@ export struct SourceJourneySurface {
 
   private rowActionState(): SourceRowActionState {
     const snapshot = this.snapshot();
+    const blocked = snapshot.original?.blocked === true;
     return {
       busy: this.busy,
-      blocked: snapshot.original?.blocked === true,
+      blocked,
+      awaitingToggleConfirmation: blocked && !sourceToggleNeedsRecovery(snapshot.original, this.pendingSourceIds),
       catalogReady: snapshot.catalog !== undefined,
       detail: this.pane === 'group-detail',
       group: this.grouping.group,
@@ -2378,6 +2402,7 @@ export struct SourceJourneySurface {
               batch: row.batch,
               selected: row.selected,
               busy: row.busy,
+              togglePending: row.togglePending === true,
               blocked: row.blocked,
               reduceMotion: this.reduceMotion,
               focusPrefix: this.focus,
@@ -2387,12 +2412,7 @@ export struct SourceJourneySurface {
               onToggleSelected: (): void => this.toggleSelected(row.source.sourceId),
               onOpenCheck: (): void => this.openCheck([row.source.sourceId]),
               onOpenLogin: (): void => this.loginSource(row.source),
-              onSetEnabled: (value: boolean): void => {
-                const expectedVersions = collectSourceExpectedVersions([row.source]);
-                void this.run(async (host): Promise<void> => {
-                  await host.setEnabled(this.identity, [row.source.sourceId], value, false, expectedVersions);
-                });
-              },
+              onSetEnabled: (value: boolean): void => { void this.setRowEnabled(row.source, value); },
               onOpenActions: (): void => {
                 this.rowActionSource = row.source;
                 this.publishBack();
@@ -3118,10 +3138,10 @@ export struct SourceJourneySurface {
         Scroll(this.detailScroller) {
           SourceEditorPane({
             scheme: this.scheme,
-            busy: this.busy,
+            busy: this.busy || this.snapshot().original?.blocked === true,
             sourceId: this.focused.sourceId,
             initialDraft: this.editorDraft,
-            acceptsAction: (): boolean => this.acceptsAction(),
+            acceptsAction: (): boolean => this.acceptsAction() && this.snapshot().original?.blocked !== true,
             onSave: (sourceId: string, draft: string): void => {
               void this.run(async (host): Promise<void> => {
                 if (await host.saveEditor(this.identity, sourceId, draft) && this.host() === host) {
@@ -3166,26 +3186,27 @@ export struct SourceJourneySurface {
       containerWidthVp: $$.width,
       reduceMotion: this.reduceMotion,
       inputEnabled: this.current() && !this.busy,
-      errorMessage: this.error,
+      errorMessage: this.login?.errorMessage ?? '',
       onCancel: (): void => { if (this.current() && this.login !== undefined) this.closeLogin(); },
       onValueChange: (name: string, value: string): void => {
         const snapshot = this.login, host = this.host();
         if (this.current() && snapshot !== undefined && host !== undefined) this.login = host.loginValue(snapshot, name, value);
       },
       onSubmit: (action?: string, hasCountdown?: boolean): void => {
-        void this.run(async (host): Promise<void> => {
-          const snapshot = this.login;
-          if (snapshot === undefined) return;
-          const result = await host.submitLogin(this.identity, snapshot, action);
-          if (result === undefined || this.host() !== host || hasCountdown) return;
-          this.closeLogin();
-        });
+        const snapshot = this.login, host = this.host();
+        if (!this.current() || host === undefined || snapshot === undefined || snapshot.submitting) return;
+        void host.submitLogin(this.identity, snapshot, action).then((result): void => {
+          if (result !== undefined && this.current() && this.host() === host && !hasCountdown &&
+            this.login?.generation === snapshot.generation) this.closeLogin();
+        }).catch((): void => { /* The submitting form owns its diagnostic. */ });
       },
     });
   }
 
   private recoveryNotice(): SourceRecoveryNoticeProjection {
-    return projectSourceRecoveryNotice(this.snapshot());
+    const snapshot = this.snapshot();
+    const original = sourceToggleNeedsRecovery(snapshot.original, this.pendingSourceIds) ? snapshot.original : undefined;
+    return projectSourceRecoveryNotice({ original, statusMessage: snapshot.statusMessage, recoveryWarning: snapshot.recoveryWarning });
   }
 
   private showSuccessToast(message: string): void {
@@ -3514,7 +3535,7 @@ export struct SourceJourneySurface {
         ReaderDialogHost({
           host: this.dialogBounds(),
           transitionSubject: 'source-login',
-          dismissible: !this.busy,
+          dismissible: !this.busy && this.login?.submitting !== true,
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-login:${this.identity}`,
