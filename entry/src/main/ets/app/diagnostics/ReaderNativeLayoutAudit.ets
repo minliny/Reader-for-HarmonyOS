@@ -539,7 +539,11 @@ export class ReaderNativeLayoutAudit {
     this.pushBoxDensity(result, 'settings-single-row', this.byId.get('reader-settings-rules-management'), viewport);
     this.pushBoxDensity(result, 'settings-two-line-row', this.byId.get('reader-settings-general'), viewport);
 
-    this.pushBoxDensity(result, 'source-filter-block', this.byId.get('reader-source-filter-block'), viewport);
+    const sourceFilter = this.byId.get('reader-source-filter-block');
+    const groupDetail = this.byId.get('reader-source-v9-group-detail-motion');
+    const groupMemberSummary = sourceFilter !== undefined && groupDetail !== undefined &&
+      this.within(sourceFilter, groupDetail.key);
+    this.pushBoxDensity(result, groupMemberSummary ? 'source-group-member-summary' : 'source-filter-block', sourceFilter, viewport);
     for (const chipId of ['reader-source-status-all', 'reader-source-status-enabled', 'reader-source-status-disabled', 'reader-source-status-error']) {
       this.pushBoxDensity(result, 'source-status-chip', this.byId.get(chipId), viewport);
     }

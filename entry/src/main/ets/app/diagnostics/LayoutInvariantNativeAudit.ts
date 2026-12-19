@@ -218,6 +218,8 @@ const DENSITY_SPECS: LayoutDensitySpec[] = [
   { id: 'settings-two-line-row', minHeight: 56, maxHeight: 62, lineGrowth: 36, maximumGap: 62, strict: true },
   { id: 'reader-toggle', minHeight: 24, maxHeight: 28, lineGrowth: 0, maximumGap: 28, minWidth: 42, maxWidth: 46, strict: true },
   { id: 'source-filter-block', minHeight: 80, maxHeight: 160, lineGrowth: 40, maximumGap: 160, expectedInsetX: 16, insetTolerance: 1.5, strict: true },
+  // Group detail shows a 16fp count and can include a compact cancel action.
+  { id: 'source-group-member-summary', minHeight: 18, maxHeight: 38, lineGrowth: 20, maximumGap: 38, expectedInsetX: 16, insetTolerance: 1.5, strict: true },
   { id: 'source-status-chip', minHeight: 26, maxHeight: 30, lineGrowth: 14, maximumGap: 30, strict: true },
   { id: 'source-footer-action', minHeight: 42, maxHeight: 46, lineGrowth: 0, maximumGap: 46, minWidth: 42, strict: true },
   { id: 'download-book-cover', minHeight: 64, maxHeight: 68, lineGrowth: 0, maximumGap: 68, minWidth: 46, maxWidth: 50, minAspectRatio: 0.68, maxAspectRatio: 0.78, strict: true },

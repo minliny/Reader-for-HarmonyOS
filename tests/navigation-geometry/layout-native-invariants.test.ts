@@ -80,6 +80,26 @@ test('R12 admits one additional subtitle line only with measured large-type refl
   assert.equal(row(165, 2, 3).length, 1);
 });
 
+test('R12 measures a group-member count separately from the full source filter', () => {
+  const audit = (specId: string, height: number, scale: number = 1, inset: number = 16) => {
+    const frame = rect(inset, 100, 320 - inset * 2, height);
+    return gate({ density: [{ id: 'reader-source-filter-block', specId, bounds: frame, contentBounds: frame,
+      insetLeft: inset, insetRight: inset, viewportWidth: 320 }] }, scale);
+  };
+  const summary = 'source-group-member-summary';
+  const simpleGroup = audit(summary, 18);
+  assert.ok(simpleGroup.observedRules.includes('R12'));
+  assert.deepEqual(simpleGroup.violations, []);
+  assert.deepEqual(simpleGroup.missing, []);
+  for (const [height, scale] of [[34, 1], [34, 2], [54, 2]]) {
+    assert.deepEqual(audit(summary, height, scale).violations, []);
+  }
+  assert.equal(audit(summary, 88).violations[0]?.rule, 'R12');
+  assert.equal(audit(summary, 18, 1, 20).violations[0]?.rule, 'R12');
+  assert.equal(audit('source-filter-block', 18).violations[0]?.rule, 'R12');
+  assert.deepEqual(audit('source-filter-block', 88).violations, []);
+});
+
 test('R13 detects a transparent default container intercepting a lower Stack branch', () => {
   const area = rect(210, 240, 84, 120);
   const target = leaf('Button', 'next-chapter', rect(230, 260, 44, 44), { parentKey: 'dock', parentType: 'Stack' });
