@@ -40,6 +40,8 @@ interface RulesPerformOptions {
   readonly shouldRefresh?: () => boolean;
   readonly recovery?: boolean;
   readonly importOverlay?: boolean;
+  readonly showValidationMessage?: boolean;
+  readonly validationPreview?: RuleSourceSubscriptionPreview;
   readonly refreshFailureMessage?: string;
   readonly recoveryActor?: RulesRecoveryActor;
   readonly pendingDeleteApply?: () => RulesSnapshotUpdate;
@@ -310,7 +312,7 @@ export class RulesManagementPresentation {
         });
       }
       return '';
-    }, { refresh: true });
+    }, { refresh: true, showValidationMessage: true });
   }
   applySubscriptionPreview(ids: string[], identity: string, fence?: RulesSubscriptionPreviewApplyFence): void {
     const preview = this.snapshot.preview;
@@ -321,7 +323,6 @@ export class RulesManagementPresentation {
         !rulesListWriteBlocked(this.snapshot)) {
         this.publish({
           busy: false,
-          failed: true,
           message: validation.reason ?? '请重新核对订阅更新预览',
         });
       }
@@ -341,7 +342,7 @@ export class RulesManagementPresentation {
       const summary = `已更新 ${applied.length} 项书源`;
       if (current()) this.publish({ baselinePending: true, message: summary });
       return summary;
-    }, { refresh: true });
+    }, { refresh: true, showValidationMessage: true, validationPreview: preview });
   }
   dismissSubscriptionPreview(identity: string): void {
     if (this.inputAllowed(identity)) {
@@ -505,10 +506,11 @@ export class RulesManagementPresentation {
         }
         this.publish({
           busy: false,
-          message: validation ? '' : error.message,
+          message: validation && options.showValidationMessage !== true ? '' : error.message,
           failed: !validation,
           mutation,
-          clearPreview: true,
+          preview: validation ? options.validationPreview : undefined,
+          clearPreview: !validation || options.validationPreview === undefined,
           refreshFailed: keepRecovery && this.snapshot.refreshFailed === true,
           recoveryActor: 'none',
         });

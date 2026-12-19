@@ -1,3 +1,4 @@
+import type { MangaTileDecodeTarget } from '../common/reading/MangaTileGeometry';
 import type common from '@ohos.app.ability.common';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from './BookRequestScheduler';
@@ -157,6 +158,7 @@ export class ReaderRuntimeImageResources {
     mangaPreview?: boolean,
     mangaDecodeRevision?: string,
     mangaDisplaySessionId?: number,
+    mangaDecodeTarget?: MangaTileDecodeTarget,
   ): Promise<ReadingBodyImagePayload> {
     this.assertReadingImageCurrent(isCurrent);
     const embedded = resourceRef === undefined && imageUrl.trim().toLowerCase().startsWith('data:image/');
@@ -194,7 +196,7 @@ export class ReaderRuntimeImageResources {
         this.ports.captureMangaContentValidity(identity.sourceId, identity.bookId));
     this.assertReadingImageCurrent(cacheCurrent);
     this.assertReadingImageCurrent(persistCurrent);
-    if (mangaDisplaySessionId !== undefined && resourceRef !== undefined && baseUrl !== undefined &&
+    if (mangaDecodeTarget === undefined && mangaDisplaySessionId !== undefined && resourceRef !== undefined && baseUrl !== undefined &&
       expectedSourceVersion !== undefined && mangaDecodeRevision !== undefined) {
       const prepared = this.tryAcquireMangaPreparedImage(mangaDisplaySessionId,
         { sourceId, bookId, chapterId: baseUrl, contentVersion, sourceRuleVersion: expectedSourceVersion,
@@ -205,7 +207,7 @@ export class ReaderRuntimeImageResources {
     const sampled = this.probe.readingSamplingEnabled();
     const load = (work?: MangaImageWork): Promise<ReadingBodyImagePayload> => {
       const render = (): Promise<ReadingBodyImagePayload> => this.loadReadingImageOwned(identity, allowNetwork, cacheCurrent,
-        mangaPosition, expectedSourceVersion, mangaPreview, work, persistCurrent);
+        mangaPosition, expectedSourceVersion, mangaPreview, work, persistCurrent, mangaDecodeTarget);
       return sampled ? this.probe.observeReadingImageWork(sourceId, bookId, resourceRef !== undefined, render,
         work === undefined ? undefined : (): Promise<void> | undefined => work.drain) : render();
     };
@@ -215,11 +217,11 @@ export class ReaderRuntimeImageResources {
   /** Called only after the manga lane is acquired, or by the unchanged novel path. */
   private async loadReadingImageOwned(identity: ReadingImageCacheIdentity, allowNetwork: boolean,
     cacheCurrent: () => boolean, mangaPosition?: number, expectedSourceVersion?: string, mangaPreview?: boolean,
-    work?: MangaImageWork, persistCurrent: () => boolean = cacheCurrent): Promise<ReadingBodyImagePayload> {
+    work?: MangaImageWork, persistCurrent: () => boolean = cacheCurrent, mangaDecodeTarget?: MangaTileDecodeTarget): Promise<ReadingBodyImagePayload> {
     const cached = await this.readCachedReadingImage(identity, cacheCurrent, allowNetwork);
     if (cached !== undefined) {
       try {
-        return await this.renderReadingImage(identity, cached, cacheCurrent, mangaPosition, mangaPreview, expectedSourceVersion);
+        return await this.renderReadingImage(identity, cached, cacheCurrent, mangaPosition, mangaPreview, expectedSourceVersion, mangaDecodeTarget);
       } catch (error) {
         // loadResource already verified manga original bytes. Native decoding,
         // display I/O and allocation failures are not proof of corruption and
@@ -236,7 +238,7 @@ export class ReaderRuntimeImageResources {
       throw new Error('REMOTE_READING_IMAGE_NOT_DOWNLOADED');
     }
     const bytes = await this.prepareReadingImageBytes(identity, cacheCurrent, expectedSourceVersion);
-    const admitted = await this.renderReadingImage(identity, bytes, cacheCurrent, mangaPosition, mangaPreview, expectedSourceVersion);
+    const admitted = await this.renderReadingImage(identity, bytes, cacheCurrent, mangaPosition, mangaPreview, expectedSourceVersion, mangaDecodeTarget);
     // The display resource is already decoded and actionable. Persistent
     // cache maintenance must not keep first paint waiting for a second disk
     // write; explicit offline prefetch retains its strict awaited path below.
@@ -280,12 +282,12 @@ export class ReaderRuntimeImageResources {
   }
 
   private async renderReadingImage(identity: ReadingImageCacheIdentity, bytes: Uint8Array, current: () => boolean,
-    position?: number, preview?: boolean, sourceVersion?: string): Promise<ReadingBodyImagePayload> {
+    position?: number, preview?: boolean, sourceVersion?: string, mangaDecodeTarget?: MangaTileDecodeTarget): Promise<ReadingBodyImagePayload> {
     const body = ReadingBodyImageHost.instance;
     const decoded = identity.resourceRef === undefined ? await body.loadBytes(bytes, current, position, preview) :
-      await body.loadMangaBytes(bytes, this.mangaStorageChapter(identity), current, position ?? 0, preview);
+      await body.loadMangaBytes(bytes, this.mangaStorageChapter(identity), current, position ?? 0, preview, 'foreground', undefined, mangaDecodeTarget);
     const admitted = this.admitReadingImage(decoded, current);
-    if (identity.resourceRef !== undefined && (this.mangaDisplaySessions?.size ?? 0) > 0)
+    if (mangaDecodeTarget === undefined && identity.resourceRef !== undefined && (this.mangaDisplaySessions?.size ?? 0) > 0)
       this.publishMangaPreparedImage(identity, sourceVersion, position ?? 0, preview === true, admitted);
     return admitted;
   }

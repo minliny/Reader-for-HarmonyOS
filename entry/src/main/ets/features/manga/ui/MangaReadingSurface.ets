@@ -1,3 +1,4 @@
+import { mangaTileDisplayHeight } from '../../../common/reading/MangaTileGeometry';
 import inputMethod from '@ohos.inputMethod';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -71,6 +72,7 @@ import {
   resolveMangaPageIndicator,
   resolveMangaRecoveryBannerTop,
   resolveMangaScaledContentSize,
+  type MangaScaledContentSize,
   resolveMangaSliderPageIndex,
   resolveMangaToolsPadding,
   resolveMangaVisibleTileWindow,
@@ -136,7 +138,7 @@ struct MangaTileItem {
   onTileImageError: (page: number, region: number, uri: string, epoch: number) => void = (): void => {};
   onRetryTile: (page: number, region: number, code: string) => void = (): void => {};
 
-  private computedWidth(): number {
+  private computedSize(): MangaScaledContentSize {
     return resolveMangaScaledContentSize(
       this.geometryWidth,
       this.geometryHeight,
@@ -144,25 +146,25 @@ struct MangaTileItem {
       this.viewportHeight,
       this.fit,
       this.zoom,
-    ).width;
+    );
   }
 
   private computedHeight(): number {
-    const widthScale = this.viewportWidth / Math.max(1, this.geometryWidth);
-    const scale = this.fit ? Math.min(widthScale, this.viewportHeight / Math.max(1, this.geometryHeight)) : widthScale;
-    return Math.max(1, Math.min(this.geometryTileHeight, this.geometryHeight - this.region * this.geometryTileHeight) * scale * this.zoom);
+    return mangaTileDisplayHeight(this.geometryHeight, this.geometryTileHeight, this.region, this.computedSize().height);
   }
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
       if (this.readTileUri(this.page, this.region, this.revision).length > 0 && this.failedRegion !== this.region) {
-        Image(this.readTileUri(this.page, this.region, this.revision))
-          .width(this.computedWidth())
-          .height(this.computedHeight())
-          .objectFit(ImageFit.Contain)
-          .translate({ x: this.panX })
-          .onComplete((): void => this.onTilePaint(this.page, this.region, this.readTileUri(this.page, this.region, this.revision), this.epoch))
-          .onError((): void => this.onTileImageError(this.page, this.region, this.readTileUri(this.page, this.region, this.revision), this.epoch));
+        ForEach([this.readTileUri(this.page, this.region, this.revision)], (uri: string): void => {
+          Image(uri)
+            .width(this.computedSize().width)
+            .height(this.computedHeight())
+            .objectFit(ImageFit.Fill)
+            .translate({ x: this.panX })
+            .onComplete((): void => this.onTilePaint(this.page, this.region, uri, this.epoch))
+            .onError((): void => this.onTileImageError(this.page, this.region, uri, this.epoch));
+        }, (uri: string): string => uri);
       } else {
         ReaderPageState({
           loading: this.readTileError(this.page, this.region, this.revision).length === 0,
@@ -617,10 +619,9 @@ export struct MangaReadingSurface {
   private geometry(revision: number): MangaPageGeometry | undefined {
     return this.controller?.pageGeometry(this.ordinal(revision));
   }
-  private tileHeight(region: number, geometry: MangaPageGeometry): number {
-    const widthScale = this.viewportWidth / geometry.width;
-    const scale = this.effectiveFit() ? Math.min(widthScale, this.viewportHeight / geometry.height) : widthScale;
-    return Math.max(1, Math.min(geometry.tileHeight, geometry.height - region * geometry.tileHeight) * scale * this.zoom);
+  private displayHeight(geometry: MangaPageGeometry): number {
+    return resolveMangaScaledContentSize(geometry.width, geometry.height, this.viewportWidth, this.viewportHeight,
+      this.effectiveFit(), this.zoom).height;
   }
   private regions(revision: number): number[] {
     const geometry = this.geometry(revision);
@@ -637,6 +638,14 @@ export struct MangaReadingSurface {
     return first;
   }
 
+  private refreshTileResolution(): void {
+    let first = Number.POSITIVE_INFINITY, last = -1;
+    this.activeTiles.forEach((region: number): void => {
+      first = Math.min(first, region); last = Math.max(last, region);
+    });
+    if (last >= first) this.observeRegion(first, last);
+  }
+
   private observeRegion(first: number, last: number): void {
     const controller = this.controller;
     const geometry = this.geometry(this.revision);
@@ -649,8 +658,11 @@ export struct MangaReadingSurface {
       const restore = this.restore;
       this.restore = undefined;
       const region = Math.min(regions - 1, Math.floor(restore.y * geometry.height / geometry.tileHeight));
-      this.scroller.scrollTo({ xOffset: 0, yOffset: restore.y * this.tileHeight(0, geometry) * geometry.height / geometry.tileHeight, animation: false });
-      first = region; last = Math.max(last, region);
+      const displayHeight = this.displayHeight(geometry);
+      const stripHeight = mangaTileDisplayHeight(geometry.height, geometry.tileHeight, 0, displayHeight);
+      this.scroller.scrollTo({ xOffset: 0, yOffset: restore.y * displayHeight, animation: false });
+      first = region;
+      last = Math.min(regions - 1, region + Math.ceil(this.viewportHeight / stripHeight));
     }
     const window = resolveMangaVisibleTileWindow({
       geometryWidth: geometry.width,
@@ -658,16 +670,23 @@ export struct MangaReadingSurface {
       tileHeight: geometry.tileHeight,
       viewportWidth: this.viewportWidth,
       viewportHeight: this.viewportHeight,
+      pixelsPerVp: this.getUIContext().vp2px(1),
+      budgetBytes: controller.viewportTileBudget(),
       fit: this.effectiveFit(),
       zoom: this.zoom,
       firstVisibleRegion: first,
       lastVisibleRegion: last,
     });
+    const landing = this.adjacent?.candidate === controller ? this.landingRegion(controller) : -1;
     for (const region of window.tileIndexes) {
-      wanted.push({ ordinal: page, tileIndex: region }); this.activeTiles.add(region);
+      const request: MangaTileRequest = { ordinal: page, tileIndex: region,
+        decodeWidth: window.decodeWidth, decodeHeightLimit: window.decodeHeightLimit };
+      if (region === landing) wanted.unshift(request);
+      else wanted.push(request);
+      this.activeTiles.add(region);
     }
-    controller.setNativeViewportTiles(wanted, window.windowBudget);
-    void controller.setTileWindow(wanted, window.windowBudget).catch((error: Error): void => {
+    controller.setNativeViewportTiles(wanted);
+    void controller.setTileWindow(wanted).catch((error: Error): void => {
       if (this.current() && this.controller === controller && page === controller.displayedOrdinal) {
         const pending = this.adjacent;
         if (pending !== undefined && pending.candidate === controller) {
@@ -686,8 +705,9 @@ export struct MangaReadingSurface {
     const manifest = controller?.chapter?.manifest.manifestVersion;
     const uri = this.paintedRegions.get(region);
     const page = this.ordinal(this.revision);
-    if (manifest === undefined || geometry === undefined || uri === undefined || !this.activeTiles.has(region)) return;
-    const displayHeight = this.tileHeight(0, geometry) * geometry.height / geometry.tileHeight;
+    if (manifest === undefined || geometry === undefined || uri === undefined || !this.activeTiles.has(region) ||
+      controller?.tile(page, region)?.image?.fileUri !== uri) return;
+    const displayHeight = this.displayHeight(geometry);
     const scroll = Number(this.scroller.currentOffset().yOffset);
     const y = Math.min(1, Math.max(0, Number.isFinite(scroll) && displayHeight > 0 ? scroll / displayHeight : region * geometry.tileHeight / geometry.height));
     this.painted = { manifest, page, region, uri }; this.anchor = { page, x: this.anchor.x, y };
@@ -839,6 +859,8 @@ export struct MangaReadingSurface {
       this.committedChapter = chapter.manifest.chapter.chapterId;
       this.chapterTitle = chapter.chapterTitle;
       await pending.previous.close('chapter');
+      pending.candidate.completeViewportHandoff();
+      this.refreshTileResolution();
       this.onAdjacentChapterCommitted(chapter.chapterIndex, chapter.chapterTitle);
     } catch (_) {
       await this.retireAdjacent(pending, true, 'MANGA_TILE_FAILED');
@@ -904,7 +926,11 @@ export struct MangaReadingSurface {
       if (action === 'downloads') { this.downloads = false; this.downloadGeneration++; this.syncWindow(); return; }
       if (action === 'directory') { this.closeDirectory(); return; }
       if (action === 'controls') { this.controls = false; this.more = false; this.sliderPreviewPage = -1; this.syncWindow(); return; }
-      if (action === 'resetZoom') { this.resetZoom(); return; }
+      if (action === 'resetZoom') {
+        this.resetZoom();
+        this.refreshTileResolution();
+        return;
+      }
     }
     if (intent === 'explicit') this.more = false;
     this.sliderPreviewPage = -1;
@@ -1101,6 +1127,7 @@ export struct MangaReadingSurface {
             this.lastGestureDragEndMs = Date.now();
             if (this.zoom <= 1) this.resetZoom();
             else this.clampPan(this.panX);
+            this.refreshTileResolution();
           })
           .onActionCancel((): void => {
             this.pinching = false;
@@ -1109,6 +1136,7 @@ export struct MangaReadingSurface {
             this.lastGestureDragEndMs = Date.now();
             if (this.zoom <= 1) this.resetZoom();
             else this.clampPan(this.panX);
+            this.refreshTileResolution();
           }),
         PanGesture({ direction: this.zoom > 1 || this.horizontal ? PanDirection.Horizontal : PanDirection.Vertical })
           .onActionStart((): void => {
@@ -1408,7 +1436,10 @@ export struct MangaReadingSurface {
     if (this.fitMode !== view.fitMode) this.fitMode = view.fitMode;
     const fitChanged = this.syncEffectiveFit();
     if (this.showPageNumbers !== view.showPageNumbers) this.showPageNumbers = view.showPageNumbers;
-    if (fitChanged) this.clampPan(this.panX);
+    if (fitChanged) {
+      this.clampPan(this.panX);
+      this.refreshTileResolution();
+    }
   }
 
   private syncMangaSettingsFromGateway(): void {
@@ -2671,10 +2702,11 @@ export struct MangaReadingSurface {
       });
     }.width('100%').height('100%').backgroundColor(this.paper())
       .onAreaChange((_old: Area, area: Area): void => {
-        const prevWidth = this.viewportWidth;
+        const prevWidth = this.viewportWidth, prevHeight = this.viewportHeight;
         this.viewportWidth = Math.max(1, readerPageAreaLength(area.width));
         this.viewportHeight = Math.max(1, readerPageAreaLength(area.height));
         this.clampPan(this.panX);
+        if (prevWidth !== this.viewportWidth || prevHeight !== this.viewportHeight) this.refreshTileResolution();
         if (this.directory && (prevWidth >= 600) !== (this.viewportWidth >= 600)) {
           this.syncCatalogChrome();
         }

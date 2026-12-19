@@ -46,11 +46,12 @@ function makeScopeAndHost(options: {
   removeOutcome?: () => unknown;
 }) {
   let currentSnapshot = options.initialSnapshot ?? { ...EMPTY_BOOKSHELF_OPERATION_SNAPSHOT };
-  let activeRoute: 'bookshelfMultiSelect' | 'bookshelf' = 'bookshelfMultiSelect';
+  let activeRoute: 'bookshelfMultiSelect' | 'bookshelf' | 'detail' = 'bookshelfMultiSelect';
   let listener: ((snapshot?: BookshelfOperationSnapshot) => void) | undefined;
   let finishSelectionCalls = 0;
   let confirmCalls = 0;
   let applyCalls = 0;
+  let importCalls = 0;
   let pendingConfirm: (() => void) | undefined;
   const feedbacks: string[] = [];
   const owner = { __current: true, currentLibraryActivationChecker: () => () => true };
@@ -62,6 +63,8 @@ function makeScopeAndHost(options: {
     current: () => currentSnapshot,
     isObservedBy: () => true,
     remove: async () => options.removeOutcome?.(),
+    canMutate: () => !currentSnapshot.busy && !currentSnapshot.reconcileBusy,
+    importFiles: async () => { importCalls += 1; },
   };
   const host = { operations: () => fakeOperation };
   const shelfState: BookshelfState = { books: [FIRST], total: 1, offset: 0, unfilteredTotal: 1 };
@@ -76,6 +79,10 @@ function makeScopeAndHost(options: {
     generation: () => 1,
     filter: () => ({ readingState: 'all', sourceKind: 'all' }),
     pickerInputAllowed: () => true,
+    detailBook: () => FIRST as never,
+    detailBlocked: () => false,
+    inBookshelf: () => true,
+    showFailure: (_title, message) => { feedbacks.push(message); },
     invalidate: () => {},
     refreshShelf: () => {},
     apply: () => { applyCalls += 1; },
@@ -109,12 +116,13 @@ function makeScopeAndHost(options: {
       currentSnapshot = next;
       listener?.(next);
     },
-    setRoute(next: 'bookshelfMultiSelect' | 'bookshelf') {
+    setRoute(next: 'bookshelfMultiSelect' | 'bookshelf' | 'detail') {
       activeRoute = next;
     },
     get finishSelectionCalls() { return finishSelectionCalls; },
     get confirmCalls() { return confirmCalls; },
     get applyCalls() { return applyCalls; },
+    get importCalls() { return importCalls; },
     get feedbacks() { return feedbacks; },
     async runConfirmedRemoval() {
       assert.ok(pendingConfirm, 'expected confirmRemoval callback');
@@ -214,6 +222,8 @@ test('ReaderLibraryJourney.backFromSelection blocks exiting multi-select during 
   let visibleRoute = opened.route;
 
   let batchRemovalBusy = false;
+  let busy = false;
+  let reconcileBusy = false;
   let selectionVerifying = false;
   const owner = { __current: true };
   const journey = new ReaderLibraryJourney(navigation, {
@@ -227,8 +237,9 @@ test('ReaderLibraryJourney.backFromSelection blocks exiting multi-select during 
     preparePersistedShelf: () => {},
     emptyShelfReady: () => {},
     mutations: () => ({
-      snapshot: { batchRemovalBusy },
+      snapshot: { batchRemovalBusy, busy, reconcileBusy },
       selectionVerifying,
+      selectionBusy: () => batchRemovalBusy || busy || reconcileBusy || selectionVerifying,
     }) as never,
     search: () => ({ model: {}, close() {} }) as never,
     acquisition: () => ({ currentOwner: () => owner, endSearch() {} }) as never,
@@ -254,8 +265,36 @@ test('ReaderLibraryJourney.backFromSelection blocks exiting multi-select during 
   journey.backFromSelection();
   assert.equal(visibleRoute, 'bookshelfMultiSelect');
 
-  // Once neither busy nor verifying, backFromSelection returns to bookshelf.
   selectionVerifying = false;
+  busy = true;
+  journey.backFromSelection();
+  assert.equal(visibleRoute, 'bookshelfMultiSelect');
+  busy = false;
+  reconcileBusy = true;
+  journey.backFromSelection();
+  assert.equal(visibleRoute, 'bookshelfMultiSelect');
+  reconcileBusy = false;
+
+  // After every busy state clears, backFromSelection returns to bookshelf.
   journey.backFromSelection();
   assert.equal(visibleRoute, 'bookshelf');
+});
+
+
+test('detail confirmation rejected before dispatch shows an explicit failure', async () => {
+  const h = makeScopeAndHost({});
+  h.setRoute('detail');
+  h.presentation.request(h.presentation.identity());
+  await h.runConfirmedRemoval();
+  assert.match(h.feedbacks.at(-1) ?? '', /无法移除|未能移除/);
+  assert.equal(h.applyCalls, 0);
+});
+
+test('dropping valid local files during a pending shelf write reports why no import starts', () => {
+  const h = makeScopeAndHost({});
+  h.setRoute('bookshelf');
+  h.pushSnapshot({ ...EMPTY_BOOKSHELF_OPERATION_SNAPSHOT, reconcileBusy: true });
+  assert.equal(h.presentation.importDroppedFiles({ uris: ['file://novel.txt'] }, 1), false);
+  assert.match(h.feedbacks.at(-1) ?? '', /书架操作仍在处理/);
+  assert.equal(h.importCalls, 0);
 });

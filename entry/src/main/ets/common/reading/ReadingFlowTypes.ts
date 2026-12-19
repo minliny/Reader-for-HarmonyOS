@@ -1,3 +1,4 @@
+import type { MangaTileDecodeTarget } from './MangaTileGeometry';
 import type { image } from '@kit.ImageKit';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { ShelfBook } from '@reader/foundation-contracts';
@@ -299,7 +300,7 @@ export interface ReadingImageResourcesPort {
   loadReadingImage(sourceId: string, bookId: string, chapterIndex: number, contentVersion: string,
     imageUrl: string, baseUrl: string | undefined, allowNetwork: boolean, isCurrent?: () => boolean,
     resourceRef?: string, mangaPosition?: number, expectedSourceVersion?: string, mangaPreview?: boolean,
-    mangaDecodeRevision?: string, mangaDisplaySessionId?: number): Promise<ReadingGatewayImage>;
+    mangaDecodeRevision?: string, mangaDisplaySessionId?: number, mangaDecodeTarget?: MangaTileDecodeTarget): Promise<ReadingGatewayImage>;
   readMangaImageForSave(identity: ReadingGatewayImageCacheIdentity, sourceRuleVersion: string,
     allowNetwork: boolean, current: () => boolean): Promise<Uint8Array | undefined>;
   prefetchReadingImage(identity: ReadingGatewayImageCacheIdentity, isCurrent?: () => boolean,

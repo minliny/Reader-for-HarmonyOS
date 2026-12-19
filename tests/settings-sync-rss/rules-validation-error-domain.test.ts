@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
+import { ReaderCoreRequestError, type JsonObject, type ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
 import { registerRuntimeRequestPort, type ReaderRuntimeRequestPort } from '../../entry/src/main/ets/app/ReaderRuntimePort.ts';
-import type { ReplaceRuleDraft, RuleSubscriptionDraft } from '../../entry/src/main/ets/common/RulesManagementContracts.ts';
+import type { ManagedRuleSubscription, ReplaceRuleDraft, RuleSubscriptionDraft } from '../../entry/src/main/ets/common/RulesManagementContracts.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_PERFORMANCE_KIT_STUB,
@@ -44,7 +44,8 @@ function okEvent(data: JsonObject): ReaderCoreResultEvent {
 
 async function createRulesHarness(
   t: { after: (fn: () => Promise<void>) => void },
-  options: { validateValid?: boolean; onApply?: () => never } = {},
+  options: { validateValid?: boolean; onApply?: () => never; subscriptionCapability?: boolean;
+    documentText?: string; previewError?: ReaderCoreRequestError } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'reader-rules-err-domain-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -52,7 +53,9 @@ async function createRulesHarness(
   const port = {
     __current: true,
     getUIAbilityContext: () => ({ filesDir: dir }),
-    supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1',
+    supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1' ||
+      (cap === 'rules.mutation.subscription.v1' && options.subscriptionCapability === true),
+    jsonDocuments: { loadOnlineJsonDocument: async () => ({ text: options.documentText ?? '[]' }) },
     async request(method: string, _params: JsonObject, reqOpts?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
       calls.push(method);
       if (method === 'replace.validate') {
@@ -62,6 +65,9 @@ async function createRulesHarness(
       if (method === 'rules.mutation.query') {
         reqOpts?.onDispatch?.();
         return okEvent({ head: null, receipt: null });
+      }
+      if (method === 'rule-sub.update.preview.v1' && options.previewError !== undefined) {
+        throw options.previewError;
       }
       if (method === 'rules.mutation.apply') {
         reqOpts?.onDispatch?.();
@@ -159,3 +165,49 @@ test('post-dispatch transport drop on valid write enters blocked rules recovery 
   assert.equal(notice.tag, '规则待处理');
   assert.equal(notice.actionLabel, '核对与刷新');
 });
+
+
+const subscription: ManagedRuleSubscription = {
+  id: 42, update: 0, customOrder: 0, name: '订阅', url: 'https://example.invalid/rules.json',
+  autoUpdate: false, type: 2,
+};
+
+test('unsupported subscription capability reports validation before preview or mutation RPC', async t => {
+  const { presentation, calls } = await createRulesHarness(t);
+  presentation.refreshRuleSubscription(subscription, 'rules-err-domain');
+  while (presentation.snapshot.busy) await nextTurn();
+  assert.equal(presentation.snapshot.failed, false);
+  assert.equal(presentation.snapshot.message, '当前版本不支持订阅差异更新');
+  assert.deepEqual(calls, []);
+});
+
+for (const [documentText, expected] of [['{unclosed', '替换规则订阅包含无效 JSON'], ['null', '替换规则订阅必须包含 JSON 对象或数组']]) {
+  test(`invalid subscription document "${documentText}" reports a local format error without a pending write`, async t => {
+    const { presentation, calls } = await createRulesHarness(t, { subscriptionCapability: true, documentText });
+    presentation.refreshRuleSubscription(subscription, 'rules-err-domain');
+    while (presentation.snapshot.busy) await nextTurn();
+    assert.equal(presentation.snapshot.failed, false);
+    assert.equal(presentation.snapshot.message, expected);
+    assert.deepEqual(calls, ['rules.mutation.query']);
+  });
+}
+
+for (const [type, documentText, coreMessage] of [
+  [0, '[{}]', 'subscription source has no stable bookSourceUrl'],
+  [2, '{"replaceRules":"bad"}', 'replace-rule subscription rules must be an array'],
+] as const) {
+  test(`Core rejects the ${type === 0 ? 'book-source' : 'replace-rule'} document on the read-only preview`, async t => {
+    const previewError = new ReaderCoreRequestError({
+      type: 'error', protocolVersion: 1, requestId: 4,
+      error: { code: 'INVALID_PARAMS', message: coreMessage, retryable: false },
+    });
+    const { presentation, calls } = await createRulesHarness(t, {
+      subscriptionCapability: true, documentText, previewError,
+    });
+    presentation.refreshRuleSubscription({ ...subscription, type }, 'rules-err-domain');
+    while (presentation.snapshot.busy) await nextTurn();
+    assert.equal(presentation.snapshot.failed, false);
+    assert.match(presentation.snapshot.message, /订阅.*核对/);
+    assert.deepEqual(calls, ['rules.mutation.query', 'rule-sub.update.preview.v1']);
+  });
+}

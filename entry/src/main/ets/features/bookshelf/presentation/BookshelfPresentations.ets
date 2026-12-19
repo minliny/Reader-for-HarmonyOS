@@ -752,7 +752,7 @@ export class BookshelfMutationPresentation {
     return this.snapshot.action === 'import' ? readerRecoveryView(this.snapshot.receipt) : HIDDEN;
   }
   importBlockMessage(): string {
-    return this.snapshot.busy || this.snapshot.reconcileBusy ? '上次书架操作仍在处理。' :
+    return this.snapshot.busy || this.snapshot.reconcileBusy ? '上次书架操作仍在处理，请稍候。' :
       this.hasUnknownWrite() ? '上次操作结果待核对，请先刷新书架。' : '';
   }
 
@@ -788,9 +788,17 @@ export class BookshelfMutationPresentation {
         '没有可读取的本地文件，请重试或从系统文件中选择', current);
       return false;
     }
-    if (!operation.canMutate() || operation.current().importPresentation !== undefined) return false;
+    if (!operation.canMutate() || operation.current().importPresentation !== undefined) {
+      const otherImport = operation.current().importPresentation !== undefined;
+      this.scope.feedback(this.importBlockMessage() || (otherImport ? '请先完成当前本地导入，再拖入文件。' :
+        '当前无法导入文件，请稍后重试。'), current);
+      return false;
+    }
     const identity = this.openImport();
-    if (identity === undefined) return false;
+    if (identity === undefined) {
+      this.scope.feedback('暂时无法导入文件，请重试。', current);
+      return false;
+    }
     void operation.importFiles(this.scope.filter(),
       (): boolean => current() && this.importCurrent(owner, identity, navigation), drop.uris);
     return true;
@@ -851,7 +859,7 @@ export class BookshelfMutationPresentation {
   removing(): boolean { return this.snapshot.removalKey.length > 0; }
 
   mutationEnabled(book: ReadingBookDetail): boolean {
-    return !this.scope.detailBlocked(book) && !this.removing() && !this.snapshot.busy && !this.hasUnknownWrite() &&
+    return !this.scope.detailBlocked(book) && !this.removing() && !this.snapshot.busy && !this.snapshot.reconcileBusy && !this.hasUnknownWrite() &&
       !this.admission(book).canRetryCancellation;
   }
 
@@ -892,13 +900,19 @@ export class BookshelfMutationPresentation {
 
   request(identity: string | undefined): void {
     const book = this.scope.detailBook();
-    if (!this.isCurrent(identity) || book === undefined || !this.canMutate(book)) return;
+    if (!this.isCurrent(identity) || book === undefined) return;
+    if (!this.canMutate(book)) {
+      if (this.scope.inBookshelf()) this.scope.showFailure('未能移除书籍', this.unavailableRemovalMessage());
+      return;
+    }
     if (this.scope.inBookshelf()) {
       const message = book.sourceId === 'local' ?
         `确定将“${book.title}”从书架移除吗？应用内解析内容、阅读进度和离线任务将一并删除；系统中的原始文件不受影响。` :
         `确定将“${book.title}”从书架移除吗？书源、阅读进度和已缓存正文不会删除，可再次通过搜索加入书架。`;
       this.scope.confirmRemoval(message, (): void => {
-        if (this.isCurrent(identity) && this.canMutate(book)) this.removeDetail(book);
+        if (!this.isCurrent(identity)) return;
+        if (this.canMutate(book)) this.removeDetail(book);
+        else this.scope.showFailure('未能移除书籍', this.unavailableRemovalMessage());
       });
     } else if (book.sourceId !== 'local') {
       this.operateReadable(book, false);
@@ -1003,9 +1017,20 @@ export class BookshelfMutationPresentation {
     const owner = this.scope.owner();
     if (owner === undefined || !this.scope.isCurrentOwner(owner)) return;
     const current = this.detailAdmission(owner, book);
-    void this.operation?.remove([{ sourceId: book.sourceId, bookId: book.bookId }], false, this.scope.filter(), current).then((outcome): void => {
-      if (outcome === undefined || !current()) return;
+    const operation = this.operation;
+    if (operation === undefined) {
+      if (current()) this.scope.showFailure('未能移除书籍', this.unavailableRemovalMessage());
+      return;
+    }
+    void operation.remove([{ sourceId: book.sourceId, bookId: book.bookId }], false, this.scope.filter(), current).then((outcome): void => {
+      if (!current()) return;
+      if (outcome === undefined || outcome.receipt.receipt.confirmation === 'undispatched') {
+        this.scope.showFailure('未能移除书籍', outcome?.receipt.receipt.message || this.unavailableRemovalMessage());
+        return;
+      }
       this.projectRemovalConfirmation(outcome.receipt.receipt.confirmation === 'confirmed', outcome.shelf);
+    }).catch((): void => {
+      if (current()) this.scope.showFailure('未能移除书籍', this.unavailableRemovalMessage());
     });
   }
 }

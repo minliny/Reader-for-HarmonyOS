@@ -5,6 +5,7 @@
 
 import { errorMessageOf, isLoginCancelledError } from '../../../common/ErrorMessage';
 import type { MangaDisplayHints } from '../../../common/MangaContracts';
+import { mangaTileDecodeHeight, MANGA_FOREGROUND_VIEWPORT_BYTES, MANGA_MAX_TILE_BYTES, MANGA_POST_SCALE_ROUNDING_PIXELS } from '../../../common/reading/MangaTileGeometry';
 
 /** Optical clearance below a live status/cutout edge for the 54vp control top bar. */
 export const READER_CONTROL_SAFE_TOP_GAP = 10;
@@ -12,8 +13,6 @@ export const READER_CONTROL_SAFE_TOP_GAP = 10;
 export const MANGA_BOUNDARY_PULL_THRESHOLD_VP = 64;
 export const MANGA_MIN_ZOOM = 1;
 export const MANGA_MAX_ZOOM = 3;
-export const MANGA_DEFAULT_TILE_WINDOW_BUDGET = 8;
-export const MANGA_MAX_VIEWPORT_TILE_WINDOW_BUDGET = 24;
 
 export type MangaBackAction =
   | 'keyboard'
@@ -170,6 +169,8 @@ export interface MangaVisibleTileWindowInput {
   readonly tileHeight: number;
   readonly viewportWidth: number;
   readonly viewportHeight: number;
+  readonly pixelsPerVp?: number;
+  readonly budgetBytes?: number;
   readonly fit: boolean;
   readonly zoom: number;
   readonly firstVisibleRegion: number;
@@ -179,34 +180,38 @@ export interface MangaVisibleTileWindowInput {
 export interface MangaVisibleTileWindow {
   readonly totalRegions: number;
   readonly tileIndexes: number[];
-  readonly windowBudget: number;
+  readonly decodeWidth?: number;
+  readonly decodeHeightLimit?: number;
 }
 
-/**
- * Resolves the visible tile window for a page geometry. Tall images may widen
- * the window beyond the baseline 8-tile budget so every visible region is
- * requested, while retaining the hard 24-tile memory cap.
- */
+/** Each source strip keeps its address, independent of its display resolution. */
 export function resolveMangaVisibleTileWindow(input: MangaVisibleTileWindowInput): MangaVisibleTileWindow {
-  const geometryHeight = Number.isFinite(input.geometryHeight) && input.geometryHeight > 0 ? input.geometryHeight : 1;
-  const tileHeight = Number.isFinite(input.tileHeight) && input.tileHeight > 0 ? input.tileHeight : 1;
-  const totalRegions = Math.max(1, Math.ceil(geometryHeight / tileHeight));
+  const geometryWidth = Math.max(1, Number.isFinite(input.geometryWidth) ? Math.floor(input.geometryWidth) : 1);
+  const geometryHeight = Math.max(1, Number.isFinite(input.geometryHeight) ? Math.floor(input.geometryHeight) : 1);
+  const tileHeight = Math.max(1, Number.isFinite(input.tileHeight) ? Math.floor(input.tileHeight) : 1);
+  const totalRegions = Math.ceil(geometryHeight / tileHeight);
   const rawFirst = Number.isFinite(input.firstVisibleRegion) ? Math.floor(input.firstVisibleRegion) : 0;
   const rawLast = Number.isFinite(input.lastVisibleRegion) ? Math.floor(input.lastVisibleRegion) : rawFirst;
-  const firstVisibleRegion = Math.min(totalRegions - 1, Math.max(0, rawFirst));
-  const lastVisibleRegion = Math.min(totalRegions - 1, Math.max(firstVisibleRegion, rawLast));
-  const visibleSpan = lastVisibleRegion - firstVisibleRegion + 1;
-  const windowBudget = Math.min(
-    totalRegions,
-    MANGA_MAX_VIEWPORT_TILE_WINDOW_BUDGET,
-    Math.max(MANGA_DEFAULT_TILE_WINDOW_BUDGET, visibleSpan),
-  );
-  const end = Math.min(lastVisibleRegion, firstVisibleRegion + windowBudget - 1);
+  const first = Math.min(totalRegions - 1, Math.max(0, rawFirst));
+  const last = Math.min(totalRegions - 1, Math.max(first, rawLast));
+  const visibleCount = last - first + 1;
+  const scaled = resolveMangaScaledContentSize(geometryWidth, geometryHeight,
+    input.viewportWidth, input.viewportHeight, input.fit, input.zoom);
+  const visiblePixels = Math.min(MANGA_MAX_TILE_BYTES, (input.budgetBytes ?? MANGA_FOREGROUND_VIEWPORT_BYTES) / visibleCount) / 4;
+  const budgetWidth = Math.min(visiblePixels, Math.sqrt(visiblePixels * geometryWidth / tileHeight));
+  // A resolution bucket avoids new decode variants on fractional pinch/resize steps.
+  const density = Number.isFinite(input.pixelsPerVp) && input.pixelsPerVp !== undefined
+    ? Math.max(1, input.pixelsPerVp) : 1;
+  const screenWidth = Math.max(1, Math.ceil(scaled.width * density / 32) * 32);
+  const rounding = MANGA_POST_SCALE_ROUNDING_PIXELS;
+  const fullStripFits = screenWidth >= geometryWidth && geometryWidth * tileHeight <= visiblePixels;
+  const width = fullStripFits ? geometryWidth : Math.max(1, Math.floor(Math.min(geometryWidth, screenWidth, budgetWidth - rounding)));
+  // Leave room for one pixel on each scaled axis inside the existing visible tile budget.
+  const heightLimit = fullStripFits ? tileHeight : Math.max(1, Math.floor(visiblePixels / (width + rounding)) - rounding);
   const tileIndexes: number[] = [];
-  for (let region = firstVisibleRegion; region <= end; region += 1) {
-    tileIndexes.push(region);
-  }
-  return { totalRegions, tileIndexes, windowBudget };
+  for (let region = first; region <= last; region += 1) tileIndexes.push(region);
+  return { totalRegions, tileIndexes, decodeWidth: width < geometryWidth ? width : undefined,
+    decodeHeightLimit: heightLimit < mangaTileDecodeHeight(geometryWidth, tileHeight, width) ? heightLimit : undefined };
 }
 
 export function resolveMangaScaledContentSize(

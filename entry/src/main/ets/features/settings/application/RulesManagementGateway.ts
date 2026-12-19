@@ -7,7 +7,7 @@ import {
   replaceReaderAtomicSnapshot,
 } from '../../../app/ReaderAtomicSnapshotFile';
 import { matchesLibraryActivation, readLibraryActivationState } from '../../../common/ReaderRuntimeOwnerPort';
-import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
+import { ReaderCoreRequestError, type JsonObject, type ReaderCoreResultEvent } from '@reader/core-harmony';
 import { isCurrentRuntimeRequestPort, currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { BookRequestNotDispatchedError } from '../../../common/BookRequestTypes';
@@ -863,9 +863,9 @@ export class RulesManagementGateway {
   }
 
   async captureSourceSubscription(sub: ManagedRuleSubscription, current: () => boolean): Promise<JsonObject> {
-    if (sub.type !== 0 && sub.type !== 2) throw new Error('当前版本不支持此订阅类型');
+    if (sub.type !== 0 && sub.type !== 2) throw new RulesValidationError('当前版本不支持此订阅类型');
     if (this.runtime.supportsCoreCapability?.('rules.mutation.subscription.v1') !== true)
-      throw new Error('当前版本不支持订阅差异更新');
+      throw new RulesValidationError('当前版本不支持订阅差异更新');
     const state = await this.runtime.request('rules.mutation.query', {}, { canDispatch: current, canContinue: current });
     return { subscription: this.subscriptionParams(sub), rulesHead: state.data['head'] };
   }
@@ -878,10 +878,20 @@ export class RulesManagementGateway {
   }
   private async previewSubscription(id: number, text: string, expected: JsonObject, current: () => boolean,
     targetKind?: 'bookSource' | 'replaceRule'): Promise<RuleSourceSubscriptionPreview> {
+    const label = targetKind === 'replaceRule' ? '替换规则订阅' : '书源订阅';
+    this.subscriptionDocument(text, label);
     const params: JsonObject = { subscriptionId: id, remoteJson: text, expected };
     if (targetKind !== undefined) params['targetKind'] = targetKind;
-    const event = await this.runtime.request('rule-sub.update.preview.v1', params,
-      { canDispatch: current, canContinue: current, shouldCancel: (): boolean => !current() });
+    let event: ReaderCoreResultEvent;
+    try {
+      event = await this.runtime.request('rule-sub.update.preview.v1', params,
+        { canDispatch: current, canContinue: current, shouldCancel: (): boolean => !current() });
+    } catch (error) {
+      if (error instanceof ReaderCoreRequestError && error.event.error.code === 'INVALID_PARAMS') {
+        throw new RulesValidationError(`${label}内容或预览条件无效，请核对后重试`);
+      }
+      throw error;
+    }
     const data = event.data;
     const planId = field<string>(data, 'planId', 'string');
     const remoteDigest = field<string>(data, 'remoteDigest', 'string');
@@ -918,9 +928,9 @@ export class RulesManagementGateway {
     targetKind?: 'bookSource' | 'replaceRule', prepare?: () => Promise<void>): Promise<string[]> {
     if (Date.now() >= preview.expiresAt || new Set(sourceIds).size !== sourceIds.length || !sourceIds.every((id: string): boolean =>
       preview.changes.some((row: RuleSourceChange): boolean => id === row.sourceId && (row.kind === 'added' || row.kind === 'update'))))
-      throw new Error('请重新核对订阅更新预览');
+      throw new RulesValidationError('请重新核对订阅更新预览');
     if (preview.targetKind !== undefined && targetKind !== undefined && preview.targetKind !== targetKind)
-      throw new Error('订阅应用目标类型不符');
+      throw new RulesValidationError('订阅应用目标类型不符');
     const params: JsonObject = { planId: preview.planId, sourceIds };
     if (targetKind !== undefined) params['targetKind'] = targetKind;
     const data = await this.mutate('rule-sub.update.apply.v1', params, prepare, current,
@@ -941,7 +951,7 @@ export class RulesManagementGateway {
   async importReplaceRuleDocument(json: string): Promise<string> { return this.importBundle(this.replaceBundle(json), false); }
   async refreshSubscription(sub: ManagedRuleSubscription, document: string, sourcePlan: undefined,
     current: () => boolean, onReplaceCount?: (count: number) => void, prepare?: () => Promise<void>): Promise<string> {
-    if (sub.type !== 2 || sourcePlan !== undefined) throw new Error('请使用书源订阅差异入口');
+    if (sub.type !== 2 || sourcePlan !== undefined) throw new RulesValidationError('请使用书源订阅差异入口');
     const expected = await this.captureSourceSubscription(sub, current);
     const preview = await this.previewReplaceRuleSubscription(sub.id, document, expected, current);
     const selected = preview.changes
@@ -951,19 +961,18 @@ export class RulesManagementGateway {
     onReplaceCount?.(applied.length);
     return '已导入替换规则并更新订阅';
   }
-  private replaceBundle(raw: string): string {
-    const text = raw.trim();
-    if (!text.startsWith('[') && !text.startsWith('{')) throw new Error('替换规则订阅必须包含 JSON 对象或数组');
+  private subscriptionDocument(raw: string, label: string): object {
     let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch (_error) {
-      throw new Error('替换规则订阅包含无效 JSON');
-    }
+    try { parsed = JSON.parse(raw.trim()); }
+    catch (_) { throw new RulesValidationError(`${label}包含无效 JSON`); }
     if (typeof parsed !== 'object' || parsed === null) {
-      throw new Error('替换规则订阅必须包含 JSON 对象或数组');
+      throw new RulesValidationError(`${label}必须包含 JSON 对象或数组`);
     }
-    const replaceRules: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+    return parsed;
+  }
+  private replaceBundle(raw: string): string {
+    const parsed = this.subscriptionDocument(raw, '替换规则订阅');
+    const replaceRules: object[] = Array.isArray(parsed) ? parsed : [parsed];
     return JSON.stringify({
       schemaVersion: 1,
       replaceRules,

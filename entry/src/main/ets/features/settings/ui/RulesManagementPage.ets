@@ -211,6 +211,8 @@ struct RulesPreviewDialog {
   @Prop selected: string[] = [];
   @Prop busy: boolean = false;
   @Prop applyEnabled: boolean = true;
+  @Prop message: string = '';
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop identity: string = '';
   canWrite: () => boolean = (): boolean => false;
   onClose: () => void = (): void => {};
@@ -239,6 +241,9 @@ struct RulesPreviewDialog {
   @Builder
   private previewRows() {
     List() {
+      if (this.message.length > 0) {
+        ListItem() { Text(this.message).fontColor(readerAppColor('TOK_MUTED', this.scheme)).width('100%'); }
+      }
       LazyForEach(this.changes, (change: RuleSourceChange): void => {
         ListItem() {
           ReaderFormRow({ label: change.name, secondaryText: this.changeLabel(change.kind) }) {
@@ -693,6 +698,7 @@ export struct RulesManagementPage {
         containerWidthVp: this.dialogWidthVp > 0 ? this.dialogWidthVp : width,
         containerHeightVp: this.dialogHeightVp > 0 ? this.dialogHeightVp : height,
         preview: this.snapshot.preview,
+        message: this.snapshot.message,
         selected: this.selected,
         busy: this.snapshot.busy,
         applyEnabled: this.current(true),

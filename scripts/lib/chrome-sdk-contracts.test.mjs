@@ -1700,6 +1700,27 @@ test('manga buttons use the shared clock and keep source and selected more surfa
   assert.equal(feedback.arguments[6].kind, ts.SyntaxKind.FalseKeyword);
 });
 
+test('manga fit changes and back-to-reset-zoom refresh the existing visible tile window', () => {
+  const file = 'features/manga/ui/MangaReadingSurface.ets';
+  const call = (scope, name) => one(descendants(scope, node => ts.isCallExpression(node) &&
+    node.expression.getText() === `this.${name}`), name);
+  const fit = method(file, 'applyMangaPreferencesView');
+  const fitChanged = one(descendants(fit, node => ts.isIfStatement(node) && node.expression.getText() === 'fitChanged'),
+    'effective fit changed');
+  call(fitChanged.thenStatement, 'clampPan');
+  call(fitChanged.thenStatement, 'refreshTileResolution');
+
+  const back = one(descendants(parse('entry/src/main/ets/' + file),
+    node => ts.isIfStatement(node) && node.expression.getText() === "action === 'resetZoom'"), 'return/back resets zoom');
+  const reset = call(back.thenStatement, 'resetZoom');
+  const refresh = call(back.thenStatement, 'refreshTileResolution');
+  assert.ok(reset.getStart() < refresh.getStart(), 'replan after zoom is reset');
+  const plan = component(method(file, 'observeRegion'), 'resolveMangaVisibleTileWindow');
+  assert.equal(property(plan.arguments[0], 'fit').getText(), 'this.effectiveFit()');
+  assert.equal(property(plan.arguments[0], 'zoom').getText(), 'this.zoom');
+  call(method(file, 'refreshTileResolution'), 'observeRegion');
+});
+
 test('reader more sheet keeps the backing mode until the matching close and revokes input first', () => {
   const file = 'features/reading/ui/ReaderControlPanelHost.ets';
   const body = name => method(file, name, 'ReaderControlPanel');
