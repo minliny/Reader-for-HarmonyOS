@@ -615,7 +615,8 @@ test('ReaderSessionLaunchController + ReaderControlDirectorySession coordinate c
   harness.host.onControlSessionChanged();
   assert.equal(windowControlsPresented, false);
 
-  // Advance to 380ms settle, then toggle reduceMotion=true mid-ownership.
+  // Start the drawable timeline before advancing to 380ms and reducing motion.
+  assert.equal(launchController.advance(started.generation, 1032)?.sample.timeMs, 0);
   const settled = launchController.advance(started.generation, 1032 + 380);
   assert.equal(settled?.sample.finished, true);
   assert.equal(settled?.ownership, 'stage');

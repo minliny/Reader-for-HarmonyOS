@@ -7,7 +7,7 @@ import { evaluateTransitionInvariants, READER_LAUNCH_LEADING, READER_LAUNCH_LEAD
   READER_LAUNCH_PROXY, READER_LAUNCH_SHARP, READER_LAUNCH_SHARP_SCALE, READER_LAUNCH_SOURCE_CLIP,
   resolveTransitionSampleWindowMs }
   from '../../ui/layout/TransitionInvariantEvaluator';
-import type { ReaderLaunchSourceClip, ReaderTransitionEvaluation, ReaderTransitionFrame, ReaderTransitionKind, ReaderTransitionNode,
+import type { ReaderLaunchMotionGeometry, ReaderLaunchSourceClip, ReaderTransitionEvaluation, ReaderTransitionFrame, ReaderTransitionKind, ReaderTransitionNode,
   ReaderTransitionObservation } from '../../ui/layout/TransitionInvariantEvaluator';
 import { readerWindowMetrics } from '../../ui/foundation/ReaderWindowEnvironment';
 
@@ -56,11 +56,14 @@ interface TransitionReceipt extends ReaderTransitionEvaluation {
   frameCount: number;
   durationMs: number;
   interrupted: boolean;
+  staticMotion?: boolean;
 }
 
 interface TransitionFrameRecord {
   sequence: number;
   frames: ReaderTransitionFrame[];
+  launchGeometry?: ReaderLaunchMotionGeometry;
+  sourceActorId?: string;
 }
 
 /** Bounded ID lookups per real frame. The steady-state tree scanner is never run at frame rate. */
@@ -164,7 +167,12 @@ export class ReaderTransitionRecorder {
         }
         if (owner === null || owner.isDisposed() || !owner.isAttached()) continue;
         const node = this.readNode(context, id, owner, request.layoutBounds === true);
-        if (request.kind === 'launch' && node.visible) this.clipLaunchContent(sample, node, owner);
+        if (request.kind === 'launch' && node.visible) {
+          this.clipLaunchContent(sample, node, owner);
+          if (id === READER_LAUNCH_SHARP && node.visible && request.launchGeometry !== undefined) {
+            node.bodyVisible = this.findBodyAnchor(context, owner, node) !== undefined;
+          }
+        }
         if (request.kind === 'chapter' && index < (request.chapterBodyCount ?? 0) && node.visible) {
           // Paged text is measured inside the title/body column. Use that
           // native viewport origin and the first actual visible text leaf.
@@ -310,9 +318,12 @@ export class ReaderTransitionRecorder {
     const receipt: TransitionReceipt = { schemaVersion: 1, sequence: recording.sequence, kind: request.kind, action: request.action,
       subject: request.subject, route: recording.route, status: result.missing.length === 0 ? 'measured' : 'incomplete',
       observedRules: result.observedRules, violations: result.violations, missing: result.missing,
-      frameCount: recording.frames.length, durationMs: last, interrupted };
+      frameCount: recording.frames.length, durationMs: last, interrupted, staticMotion: request.staticMotion };
     hilog.info(0x5244, 'Reader', 'READER_TRANSITION_INVARIANTS %{public}s', JSON.stringify(receipt));
-    const frameRecord: TransitionFrameRecord = { sequence: recording.sequence, frames: recording.frames };
+    const frameRecord: TransitionFrameRecord = {
+      sequence: recording.sequence, frames: recording.frames, launchGeometry: request.launchGeometry,
+      sourceActorId: request.launchGeometry === undefined ? undefined : request.nodes[0],
+    };
     const record = JSON.stringify(frameRecord);
     const chunks = Math.ceil(record.length / CHUNK_SIZE);
     for (let index = 0; index < chunks; index += 1) {

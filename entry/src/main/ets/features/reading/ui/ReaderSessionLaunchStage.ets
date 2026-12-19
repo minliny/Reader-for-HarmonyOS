@@ -34,7 +34,6 @@ interface ReaderSessionLaunchAutomaticSource {
 }
 
 interface ReaderSessionLaunchSpeechSource {
-  readonly chapterTitle?: string;
   readonly state: ReaderTtsState;
   readonly timerMode: ReaderTtsTimerMode;
   readonly timerMinutes: number;
@@ -49,6 +48,7 @@ interface ReaderSessionLaunchSpeechSource {
 interface ReaderSessionLaunchSharpSourceInput {
   readonly generation: number;
   readonly source: ReaderControlLaunchSource | undefined;
+  readonly chapterTitle: string;
   readonly reduceMotion: boolean;
   readonly automatic: ReaderSessionLaunchAutomaticSource;
   readonly speech: ReaderSessionLaunchSpeechSource;
@@ -57,12 +57,13 @@ interface ReaderSessionLaunchSharpSourceInput {
 /** Renders the frozen sharp source only while its measured control pose is current. */
 @Builder
 function ReaderSessionLaunchSharpSource($$: ReaderSessionLaunchSharpSourceInput) {
-  if ($$.source !== undefined && $$.source.generation === $$.generation && $$.source.current()) {
+  if ($$.source !== undefined && $$.source.generation === $$.generation) {
     if ($$.source.kind === 'quickAutoPage' || $$.source.kind === 'fullAutoPagePlayback') {
       ReaderControlAutoPageContent({
         fixedIsland: true,
         sourceOnly: $$.source.kind === 'quickAutoPage' ? 'quick' : 'full',
         form: $$.source.kind === 'quickAutoPage' ? 'quick' : 'full',
+        chapterTitle: $$.chapterTitle,
         motionProgress: $$.source.motionProgress, availableWidth: $$.source.width,
         availableHeight: $$.source.height, fullViewportHeight: $$.source.fullHeight,
         interactionEnabled: false, status: $$.automatic.status, speedSeconds: $$.automatic.speedSeconds,
@@ -78,7 +79,7 @@ function ReaderSessionLaunchSharpSource($$: ReaderSessionLaunchSharpSourceInput)
         sourceOnly: $$.source.kind === 'quickTts' ? 'quick' : 'full',
         reduceMotion: $$.reduceMotion,
         form: $$.source.kind === 'quickTts' ? 'quick' : 'full',
-        chapterTitle: $$.speech.chapterTitle ?? '',
+        chapterTitle: $$.chapterTitle,
         interactionEnabled: false, frozenState: $$.speech.state,
       });
     }
@@ -162,7 +163,7 @@ export struct ReaderSessionLaunchStage {
   }
 
   private onGenerationChanged(): void {
-    if (this.lastProxyWidth > 0 && this.lastProxyHeight > 0) {
+    if (this.reduceMotion && !this.sample.sourceNeeded && this.lastProxyWidth > 0 && this.lastProxyHeight > 0) {
       this.reportProxyLayoutReady(this.lastProxyWidth, this.lastProxyHeight);
     }
   }
@@ -282,7 +283,9 @@ export struct ReaderSessionLaunchStage {
       if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
         this.lastProxyWidth = width;
         this.lastProxyHeight = height;
-        this.reportProxyLayoutReady(width, height);
+        // Reduced motion has no sharp source. Its fully materialized capsule is
+        // enough to admit the existing native retirement handshake.
+        if (!this.sample.sourceNeeded) this.reportProxyLayoutReady(width, height);
       }
     })
     .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
@@ -330,17 +333,19 @@ export struct ReaderSessionLaunchStage {
           .position({ x: 0, y: this.sourceSurfaceTopInset * (1 - this.sample.flight) }).hitTestBehavior(HitTestMode.None);
       }.id(READER_LAUNCH_SOURCE).width('100%').height('100%')
         .opacity(this.sample.sourceSurfaceOpacity).hitTestBehavior(HitTestMode.None);
-      if (this.sample.sharpOpacity > 0) {
+      if (this.sample.sharpOpacity > 0 && this.sharpSource.source?.generation === this.generation) {
         Stack({ alignContent: Alignment.TopStart }) {
           ReaderSessionLaunchSharpSource({
             generation: this.sharpSource.generation,
             source: this.sharpSource.source,
+            chapterTitle: this.sharpSource.chapterTitle,
             reduceMotion: this.sharpSource.reduceMotion,
             automatic: this.sharpSource.automatic,
             speech: this.sharpSource.speech,
           });
         }
           .id(READER_LAUNCH_SHARP)
+          .onAreaChange(this.sharpSourceLayout(this.generation))
           .customProperty(READER_LAUNCH_SHARP_SCALE, readerTransitionsEnabled() ? this.sample.sourceContentScale : undefined)
           .customProperty(READER_LAUNCH_SOURCE_CLIP, this.sourceClipInsets())
           .width(this.sample.sourceWidth).height(this.sample.sourceHeight)
@@ -350,6 +355,15 @@ export struct ReaderSessionLaunchStage {
           .opacity(this.sample.sharpOpacity).hitTestBehavior(HitTestMode.None);
       }
     }.width('100%').height('100%').clipShape(this.sourceClip()).hitTestBehavior(HitTestMode.None);
+  }
+
+  private sharpSourceLayout(generation: number): (_old: Area, next: Area) => void {
+    return (_old: Area, next: Area): void => {
+      // Report only a laid-out content actor from this captured generation.
+      // The capsule shell can lay out before the original source is published.
+      if (generation !== this.generation || this.sharpSource.source?.generation !== generation) return;
+      this.reportProxyLayoutReady(Number(next.width), Number(next.height));
+    };
   }
 
   private metrics(): ReaderSessionCapsuleMetrics {

@@ -175,7 +175,6 @@ export interface ReaderControlLaunchSource {
   readonly fullHeight: number;
   readonly canPrevious: boolean;
   readonly canNext: boolean;
-  readonly current: () => boolean;
 }
 
 export interface ReaderControlDocumentSnapshot {

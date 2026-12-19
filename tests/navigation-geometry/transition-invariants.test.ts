@@ -17,6 +17,65 @@ function request(kind: ReaderTransitionObservation['kind'], action: string, node
   return { kind, action, subject: 'fixture', scope: 'fixture', nodes };
 }
 
+const launchGeometry = {
+  source: { x: 20, y: 500, width: 280, height: 180 },
+  dot: { x: 280, y: 740, width: 24, height: 24 },
+};
+
+function launchActors() {
+  const source = actor('source', launchGeometry.source);
+  const first = actor(READER_LAUNCH_PROXY, { nativeId: 2, ...launchGeometry.source });
+  const flightStart = actor(READER_LAUNCH_PROXY, { nativeId: 2, x: 92, y: 566, width: 201, height: 135 });
+  const flight = actor(READER_LAUNCH_PROXY, { nativeId: 2, x: 164, y: 634, width: 122, height: 90 });
+  const dot = actor(READER_LAUNCH_PROXY, { nativeId: 2, ...launchGeometry.dot });
+  const expanded = actor(READER_LAUNCH_PROXY, { nativeId: 2, x: 210, y: 740, width: 94, height: 24 });
+  const sharp = actor(READER_LAUNCH_SHARP, { bodyVisible: true });
+  const contents = [actor(READER_LAUNCH_LEADING_ICON), actor(READER_LAUNCH_LEADING_LABEL), actor(READER_LAUNCH_PAUSE)];
+  return { source, first, flightStart, flight, dot, expanded, sharp, contents };
+}
+
+test('T3 rejects a skipped flight, empty moving shell, premature expansion, and the wrong origin', () => {
+  const input = { ...request('launch', 'tts', readerTransitionLaunchNodes('source')), launchGeometry };
+  const { source, first, flightStart, flight, dot, expanded, sharp, contents } = launchActors();
+  const normal = samples([source], [first, sharp], [flightStart, sharp], [flight, sharp], [dot], [expanded, ...contents]);
+  assert.deepEqual(evaluateTransitionInvariants(input, normal).observedRules, ['T3']);
+  const refinements = [
+    { label: 'skipped flight', frames: samples([source], [dot, sharp], [expanded, ...contents]) },
+    { label: 'empty shell', frames: samples([source], [first, sharp], [flightStart, { ...sharp, bodyVisible: false }],
+      [flight, { ...sharp, bodyVisible: false }],
+      [dot], [expanded, ...contents]) },
+    { label: 'early expansion', frames: samples([source], [first, sharp], [flightStart, sharp], [flight, sharp],
+      [{ ...flight, width: flight.width + 15 }], [dot], [expanded, ...contents]) },
+    { label: 'early expansion along target right edge', frames: samples([source], [first, sharp], [flightStart, sharp], [flight, sharp],
+      [{ ...flight, x: 244, width: 60 }], [{ ...flight, x: 224, width: 80 }], [dot], [expanded, ...contents]) },
+    { label: 'wrong origin', frames: samples([source], [{ ...first, x: 65 }, sharp], [flightStart, sharp], [flight, sharp],
+      [dot], [expanded, ...contents]) },
+  ];
+  const falselyAccepted = refinements.filter(({ frames }) => {
+    const result = evaluateTransitionInvariants(input, frames);
+    return result.missing.length === 0 && result.violations.length === 0;
+  }).map(({ label }) => label);
+  assert.deepEqual(falselyAccepted, []);
+});
+
+test('T3 requires two distinct moving frames with visible source content before reaching the dot', () => {
+  const input = { ...request('launch', 'tts', readerTransitionLaunchNodes('source')), launchGeometry };
+  const { source, first, flightStart, flight, dot, expanded, sharp, contents } = launchActors();
+  const valid = samples([source], [first, sharp], [flightStart, sharp], [flight, sharp], [dot], [expanded, ...contents]);
+  assert.deepEqual(evaluateTransitionInvariants(input, valid).observedRules, ['T3']);
+  const singleMovingFrame = samples([source], [first, sharp], [flight, sharp], [dot], [expanded, ...contents]);
+  const repeatedPosition = samples([source], [first, sharp], [flight, sharp], [flight, sharp], [dot], [expanded, ...contents]);
+  const emptySecondFrame = samples([source], [first, sharp], [flightStart, sharp], [flight], [dot], [expanded, ...contents]);
+  const sameTimestamp = valid.map((frame, index) => index === 3 ? { ...frame, atMs: valid[2].atMs } : frame);
+  const invalidFlights = [
+    ['one moving frame', singleMovingFrame], ['repeated position', repeatedPosition],
+    ['empty second frame', emptySecondFrame], ['same-timestamp frames', sameTimestamp],
+  ] as const;
+  const falselyAccepted = invalidFlights.filter(([, frames]) =>
+    !evaluateTransitionInvariants(input, frames).missing.includes('T3:required-actor-unobserved'));
+  assert.deepEqual(falselyAccepted.map(([description]) => description), []);
+});
+
 test('T1 measures the header/footer/popup anchor and permits motion only on the authored axis', () => {
   const header = actor('header');
   const footer = actor('footer', { nativeId: 2, y: 740 });
@@ -82,25 +141,21 @@ test('T2 rejects reversed pushes, pop reversal smaller than 2vp per frame, and d
 });
 
 test('T3 detects same-frame source/proxy ink and requires actual proxy samples', () => {
-  const input = request('launch', 'tts', readerTransitionLaunchNodes('source'));
-  const source = actor('source', { x: 20, y: 500, width: 280, height: 180 });
-  const proxyFly = actor(READER_LAUNCH_PROXY, { nativeId: 2, x: 240, y: 740, width: 24, height: 24 });
-  const proxyExpand = actor(READER_LAUNCH_PROXY, { nativeId: 2, x: 210, y: 740, width: 94, height: 24 });
-  const sharp = actor(READER_LAUNCH_SHARP);
-  const contents = [actor(READER_LAUNCH_LEADING_ICON), actor(READER_LAUNCH_LEADING_LABEL), actor(READER_LAUNCH_PAUSE)];
-  const accepted = evaluateTransitionInvariants(input, samples([source], [proxyFly, sharp], [proxyExpand, ...contents]));
+  const input = { ...request('launch', 'tts', readerTransitionLaunchNodes('source')), launchGeometry };
+  const { source, first, flightStart, flight, dot, expanded, sharp, contents } = launchActors();
+  const accepted = evaluateTransitionInvariants(input, samples([source], [first, sharp], [flightStart, sharp], [flight, sharp], [dot], [expanded, ...contents]));
   assert.deepEqual(accepted.observedRules, ['T3']);
   assert.deepEqual(accepted.violations, []);
-  assert.deepEqual(evaluateTransitionInvariants({ ...input, action: 'autoPage' }, samples([source], [source, proxyFly], [proxyExpand]))
+  assert.deepEqual(evaluateTransitionInvariants({ ...input, action: 'autoPage' }, samples([source], [source, flight], [expanded]))
     .violations, [{ rule: 'T3', frame: 1, code: 'source-and-proxy-visible' }]);
   assert.deepEqual(evaluateTransitionInvariants(input, samples([source], [source])).missing, ['T3:required-actor-unobserved']);
-  const unreadable = samples([proxyFly, sharp], [proxyExpand, ...contents]);
+  const unreadable = samples([source], [first, sharp], [flight, sharp], [dot], [expanded, ...contents]);
   unreadable[0].unreadableIds.push('source');
   assert.deepEqual(evaluateTransitionInvariants(input, unreadable).missing, ['T3:native-frame-unreadable']);
-  assert.deepEqual(evaluateTransitionInvariants(input, samples([proxyFly], [proxyExpand, ...contents])).missing,
+  assert.deepEqual(evaluateTransitionInvariants(input, samples([first], [flight], [dot], [expanded, ...contents])).missing,
     ['T3:required-actor-unobserved']);
   assert.deepEqual(evaluateTransitionInvariants({ ...input, staticMotion: true },
-    samples([proxyExpand, ...contents], [proxyExpand, ...contents])).missing, []);
+    samples([expanded, ...contents], [expanded, ...contents])).missing, []);
 });
 
 test('T3 rejects highly visible sharp source content intersecting the leading ink or pause circle', () => {
@@ -116,10 +171,11 @@ test('T3 rejects highly visible sharp source content intersecting the leading in
       samples([proxyFly, sharp], [proxyExpand, sharp, contender], [proxyExpand, contender])).violations,
       [{ rule: 'T3', frame: 1, code: 'sharp-and-capsule-content-overlap' }]);
   }
-  const input = request('launch', 'tts', readerTransitionLaunchNodes('source'));
-  const accepted = evaluateTransitionInvariants(input, samples(
-    [proxyFly, sharp, { ...icon, opacity: .1 }, { ...label, x: 58 }, { ...pause, visible: false }],
-    [proxyExpand, icon, label, pause]));
+  const input = { ...request('launch', 'tts', readerTransitionLaunchNodes('source')), launchGeometry };
+  const { source, first, flightStart, flight, dot, expanded } = launchActors();
+  const accepted = evaluateTransitionInvariants(input, samples([source], [first, sharp], [flightStart, { ...sharp, bodyVisible: true }],
+    [flight, { ...sharp, bodyVisible: true }, { ...icon, opacity: .1 }, { ...label, x: 58 }, { ...pause, visible: false }],
+    [dot], [expanded, icon, label, pause]));
   assert.deepEqual(accepted.violations, []);
   assert.deepEqual(accepted.observedRules, ['T3']);
 });

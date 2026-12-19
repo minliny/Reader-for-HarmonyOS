@@ -23,6 +23,18 @@ export interface ReaderLaunchSourceClip {
   bottom: number;
 }
 
+export interface ReaderLaunchMotionBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ReaderLaunchMotionGeometry {
+  source: ReaderLaunchMotionBounds;
+  dot: ReaderLaunchMotionBounds;
+}
+
 export function readerTransitionLaunchNodes(sourceActorId: string): string[] {
   return [sourceActorId, READER_LAUNCH_PROXY, READER_LAUNCH_SOURCE, READER_LAUNCH_SHARP,
     READER_LAUNCH_LEADING, READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADING_LABEL, READER_LAUNCH_PAUSE];
@@ -42,6 +54,8 @@ export interface ReaderTransitionObservation {
   staticMotion?: boolean;
   /** The retained capsule can fade next to the restored card after a handoff. */
   launchHandoff?: boolean;
+  /** Measured control bounds and the resting capsule's dot, before playback starts. */
+  launchGeometry?: ReaderLaunchMotionGeometry;
   /** Native rest position captured before an edge preview changes that actor. */
   routeOriginX?: number;
   firstChildBounds?: boolean;
@@ -252,7 +266,60 @@ function launchRule(input: ReaderTransitionObservation, frames: ReaderTransition
       return true;
     }
   }
-  return hasRequiredActors;
+  return hasRequiredActors && (input.staticMotion === true || input.launchHandoff === true ||
+    launchFlightRule(input.launchGeometry, frames, result));
+}
+
+function sameLaunchBounds(actor: ReaderTransitionNode, expected: ReaderLaunchMotionBounds): boolean {
+  return !excessive(actor.x, expected.x) && !excessive(actor.y, expected.y) &&
+    !excessive(actor.width, expected.width) && !excessive(actor.height, expected.height);
+}
+
+function launchFlightRule(geometry: ReaderLaunchMotionGeometry | undefined, frames: ReaderTransitionFrame[],
+  result: ReaderTransitionEvaluation): boolean {
+  if (geometry === undefined) return false;
+  let previous: ReaderTransitionNode | undefined;
+  let firstMovingContent: ReaderTransitionNode | undefined;
+  let firstMovingContentAtMs = 0;
+  let sawDistinctMovingContent = false;
+  let arrived = false;
+  let expanded = false;
+  const targetRight = geometry.dot.x + geometry.dot.width;
+  for (let index = 0; index < frames.length; index += 1) {
+    const frame = frames[index];
+    const proxy = node(frame, READER_LAUNCH_PROXY);
+    if (proxy?.visible !== true) continue;
+    if (previous === undefined && !sameLaunchBounds(proxy, geometry.source)) {
+      result.violations.push({ rule: 'T3', code: 'launch-proxy-wrong-origin', frame: index });
+      return true;
+    }
+    if (sameLaunchBounds(proxy, geometry.dot)) arrived = true;
+    if (previous !== undefined && proxy.width > previous.width + TOLERANCE_VP) {
+      if (!arrived) {
+        result.violations.push({ rule: 'T3', code: 'launch-expanded-before-dot', frame: index });
+        return true;
+      }
+      if (excessive(proxy.x + proxy.width, targetRight)) {
+        result.violations.push({ rule: 'T3', code: 'launch-expansion-anchor-shift', frame: index });
+        return true;
+      }
+      expanded = true;
+    }
+    const sharp = node(frame, READER_LAUNCH_SHARP);
+    if (!arrived && !sawDistinctMovingContent && sharp?.visible === true && sharp.bodyVisible === true &&
+      (excessive(proxy.x, geometry.source.x) || excessive(proxy.y, geometry.source.y)) &&
+      (proxy.width < geometry.source.width - TOLERANCE_VP || proxy.height < geometry.source.height - TOLERANCE_VP)) {
+      if (firstMovingContent === undefined) {
+        firstMovingContent = proxy;
+        firstMovingContentAtMs = frame.atMs;
+      } else if (frame.atMs > firstMovingContentAtMs &&
+        (excessive(proxy.x, firstMovingContent.x) || excessive(proxy.y, firstMovingContent.y))) {
+        sawDistinctMovingContent = true;
+      }
+    }
+    previous = proxy;
+  }
+  return sawDistinctMovingContent && arrived && expanded;
 }
 
 function highVisibilityOverlap(sharp: ReaderTransitionNode, actor?: ReaderTransitionNode): boolean {

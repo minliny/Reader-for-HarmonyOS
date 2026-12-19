@@ -32,6 +32,7 @@ import {
 } from './ReaderSessionCapsule';
 import {
   deriveReaderSessionCapsule,
+  READER_SESSION_CAPSULE_HEIGHT,
   type ReaderSessionCapsuleSnapshot,
   type ReaderSessionCapsuleState,
   type ReaderSessionCapsuleType,
@@ -480,6 +481,11 @@ export class ReaderAuxiliarySessionHost {
         scope: 'reader-session-launch',
         nodes: readerTransitionLaunchNodes(source.actorId),
         staticMotion: this.ctx.route.reduceMotion(),
+        launchGeometry: this.ctx.route.reduceMotion() ? undefined : {
+          source: { x: geometry.sourceLeft, y: geometry.sourceTop, width: geometry.sourceWidth, height: geometry.sourceHeight },
+          dot: { x: geometry.dotLeft, y: geometry.targetTop + (geometry.capsuleHeight - READER_SESSION_CAPSULE_HEIGHT) / 2,
+            width: READER_SESSION_CAPSULE_HEIGHT, height: READER_SESSION_CAPSULE_HEIGHT },
+        },
       });
     }
     this.armSourceTransferDeadline(tx.generation);
@@ -682,8 +688,13 @@ export class ReaderAuxiliarySessionHost {
       actorId.length === 0 || actorId !== current.identity.sourceActorId) {
       return;
     }
+    const result = this.launchController.confirmSourceTransfer(generation, Date.now(), true, true);
+    if (result === 'fallback') {
+      this.fallbackSourceTransfer();
+      return;
+    }
+    if (result !== 'present') return;
     this.clearDeadline();
-    this.launchController.confirmSourceTransfer(generation, Date.now(), true, true);
     const next = this.launchController.snapshot();
     if (next !== undefined) {
       this.ctx.renderState.overlay.sessionLaunch = next;

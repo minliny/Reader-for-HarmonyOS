@@ -18,12 +18,14 @@ const layout = {
   environment: { widthVp: 320, heightVp: 610, fontScale: 1.6, material: 'performance', reducedMotion: true },
 };
 const transition = { schemaVersion: 1, sequence: 8, kind: 'launch', action: 'tts', subject: 'reader-session-launch',
-  status: 'measured', observedRules: ['T3'], missing: [], violations: [], frameCount: 3 };
+  status: 'measured', observedRules: ['T3'], missing: [], violations: [], frameCount: 3, staticMotion: true };
 const frames = [0, 16, 32].map(atMs => ({ atMs, nodes: [], unreadableIds: [] }));
 const frameText = JSON.stringify({ sequence: 8, frames });
 const firstChunk = log('401', 'READER_TRANSITION_FRAMES', `8/0/2 ${frameText.slice(0, 15)}`);
 const lastChunk = log('401', 'READER_TRANSITION_FRAMES', `8/1/2 ${frameText.slice(15)}`);
 const summary = log('401', 'READER_TRANSITION_INVARIANTS', JSON.stringify(transition));
+const reducedCheckpoint = { expected: true, before: true, after: true };
+const standardCheckpoint = { expected: false, before: false, after: false };
 
 test('matrix selects all fourteen journeys and expands independently supported axes', () => {
   assert.deepEqual(Object.keys(journeys), Array.from({ length: 14 }, (_, index) => `J${index + 1}`));
@@ -100,10 +102,29 @@ test('transition evidence joins out-of-order chunks under exact process, subject
   assert.equal(matchingTransitions(output, 7, { kind: 'launch', action: 'tts', subject: 'reader-session-launch' }).length, 1);
   assert.equal(matchingTransitions(output, 8, { kind: 'launch', action: 'tts' }).length, 0);
   assert.equal(matchingTransitions(output, 7, { kind: 'launch', action: 'autoPage' }).length, 0);
-  assert.equal(transitionReceiptProblem(output[0], ['T3']), '');
+  assert.equal(transitionReceiptProblem(output[0], ['T3'], reducedCheckpoint), '');
+  assert.match(transitionReceiptProblem({ ...output[0], staticMotion: false }, ['T3'], standardCheckpoint), /起点和圆点几何/);
   assert.match(transitionReceiptProblem(output[0], ['T1']), /T 规则/);
   assert.match(transitionReceiptProblem({ ...output[0], violations: [{ rule: 'T3' }] }, ['T3']), /违规/);
   assert.match(transitionReceiptProblem({ ...output[0], frames: [...frames].reverse() }, ['T3']), /采样顺序/);
+});
+
+test('T3 launch receipt must agree with the expected and observed checkpoint motion mode', () => {
+  const [receipt] = transitionReports([summary, firstChunk, lastChunk].join('\n'), '401');
+  assert.equal(transitionReceiptProblem(receipt, ['T3'], reducedCheckpoint), '');
+  const invalidMotion = [
+    { label: 'static receipt in standard mode', receipt, motion: standardCheckpoint },
+    { label: 'missing checkpoint mode', receipt, motion: undefined },
+    { label: 'pre-action mode mismatch', receipt, motion: { ...reducedCheckpoint, before: false } },
+    { label: 'post-action mode mismatch', receipt, motion: { ...reducedCheckpoint, after: false } },
+    { label: 'missing post-action mode', receipt, motion: { ...reducedCheckpoint, after: undefined } },
+    { label: 'dynamic receipt in reduced mode', receipt: { ...receipt, staticMotion: false }, motion: reducedCheckpoint },
+    { label: 'missing receipt mode', receipt: { ...receipt, staticMotion: undefined }, motion: reducedCheckpoint },
+  ];
+  const missed = invalidMotion.filter(({ receipt, motion }) =>
+    !/动效模式/.test(transitionReceiptProblem(receipt, ['T3'], motion)));
+  assert.deepEqual(missed.map(({ label }) => label), []);
+  assert.equal(transitionReceiptProblem({ ...receipt, subject: 'reader-session-launch-handoff' }, ['T3']), '');
 });
 
 test('a preceding in-flight transition cannot fulfill the next identical action', () => {

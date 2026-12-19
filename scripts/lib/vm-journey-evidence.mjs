@@ -194,7 +194,8 @@ export function transitionReports(text, pid) {
       const entry = chunks.get(row.sequence);
       const frameReport = !entry || entry.inconsistent || entry.parts.size !== entry.count ? undefined :
         parse(Array.from({ length: entry.count }, (_, index) => entry.parts.get(index)).join(''));
-      return { ...row, frames: frameReport?.sequence === row.sequence && Array.isArray(frameReport.frames) ? frameReport.frames : [] };
+      if (frameReport?.sequence !== row.sequence || !Array.isArray(frameReport.frames)) return { ...row, frames: [] };
+      return { ...row, frames: frameReport.frames, launchGeometry: frameReport.launchGeometry, sourceActorId: frameReport.sourceActorId };
     }).sort((a, b) => a.sequence - b.sequence);
 }
 
@@ -206,7 +207,7 @@ export function matchingTransitions(reports, afterSequence, expected) {
     (expected.route === undefined || expected.route === row.route));
 }
 
-export function transitionReceiptProblem(receipt, requiredRules) {
+export function transitionReceiptProblem(receipt, requiredRules, motion) {
   if (receipt.status !== 'measured' || !Array.isArray(receipt.missing) || receipt.missing.length ||
     !Array.isArray(receipt.violations) || receipt.violations.length) return '原生逐帧回执存在违规或缺失';
   if (!Array.isArray(receipt.frames) || receipt.frames.length < 2 || receipt.frames.length !== receipt.frameCount) return '逐帧分片不完整';
@@ -216,7 +217,31 @@ export function transitionReceiptProblem(receipt, requiredRules) {
   if (!Array.isArray(receipt.observedRules) || requiredRules.some(rule => !receipt.observedRules.includes(rule))) {
     return '逐帧回执未观察到要求的 T 规则';
   }
+  if (requiredRules.includes('T3') && receipt.subject === 'reader-session-launch') {
+    if (typeof motion?.expected !== 'boolean' || motion.before !== motion.expected || motion.after !== motion.expected ||
+        receipt.staticMotion !== motion.expected) {
+      return '胶囊逐帧回执的动效模式与检查点环境不符';
+    }
+    if (motion.expected) return '';
+    const { launchGeometry, sourceActorId } = receipt;
+    if (typeof sourceActorId !== 'string' || sourceActorId.length === 0 ||
+        !validLaunchBounds(launchGeometry?.source) || !validLaunchBounds(launchGeometry?.dot)) {
+      return '逐帧回执缺少胶囊的起点和圆点几何';
+    }
+    const proof = evaluateTransitionInvariants({
+      kind: 'launch', action: receipt.action, subject: receipt.subject, scope: receipt.subject,
+      nodes: readerTransitionLaunchNodes(sourceActorId), launchGeometry,
+    }, receipt.frames);
+    if (proof.missing.length || proof.violations.length) {
+      return '逐帧回执未验证胶囊从播放控件缩移并在圆点展开';
+    }
+  }
   return '';
+}
+
+function validLaunchBounds(bounds) {
+  return bounds !== undefined && bounds !== null &&
+    [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) && bounds.width > 0 && bounds.height > 0;
 }
 
 export function layoutReceiptProblem(receipt, outcome) {
@@ -257,3 +282,4 @@ export function sizeBudgetReceiptProblem(audit, budget, { fontScale, expectedFon
   if (audit.status === 'UNSUPPORTED' || missing.length) return `缺少通过的 R12 尺寸预算测量（${missing.join('、') || required.join('、')}）`;
   return '';
 }
+import { evaluateTransitionInvariants, readerTransitionLaunchNodes } from '../../entry/src/main/ets/ui/layout/TransitionInvariantEvaluator.ts';

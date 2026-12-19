@@ -199,7 +199,8 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
   async function checkpoint(description, outcome, command) {
     currentStep = description;
     const stepStart = performance.now();
-    const priorSequence = (await layoutLog()).sample?.sequence ?? 0;
+    const before = (await layoutLog()).sample;
+    const priorSequence = before?.sequence ?? 0;
     const expectations = [outcome.transition].flat().filter(Boolean);
     const priorTransition = expectations.length ? (await transitionLog()).watermark : 0;
     const recoverModal = sample?.modalOpen === true && outcome.modalOpen === false;
@@ -301,6 +302,12 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
         const problems = [layoutReceiptProblem(observed, outcome), sizeProblem].filter(Boolean);
         let waitingForTransition = false;
         if (expectations.length) {
+          const motion = {
+            expected: profile.dimensions.motion === undefined ? before?.environment?.reducedMotion :
+              profile.dimensions.motion === 'reduced',
+            before: before?.environment?.reducedMotion,
+            after: observed.environment?.reducedMotion,
+          };
           const transition = sampledTransition ?? await transitionLog();
           sampledTransition = undefined;
           step.transitionReportSeq = transition.seq;
@@ -310,7 +317,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
             if (!matches.length) waitingForTransition = true;
             for (const matched of matches) {
               step.transition.push(matched);
-              const problem = transitionReceiptProblem(matched, expected.rules ?? []);
+              const problem = transitionReceiptProblem(matched, expected.rules ?? [], motion);
               if (problem === '逐帧分片不完整') { waitingForTransition = true; continue; }
               if (problem) problems.push(`${problem} (${matched.kind}/${matched.action})`);
             }

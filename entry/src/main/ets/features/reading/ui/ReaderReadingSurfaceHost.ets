@@ -654,6 +654,7 @@ export struct ReaderMountedReadingScene {
           sharpSource: {
             generation: this.overlayState.sessionLaunch?.generation ?? 0,
             source: this.overlayState.sessionLaunchControlSource,
+            chapterTitle: this.chrome.chapterTitle,
             reduceMotion: this.reduceMotion,
             automatic: {
               status: this.actors!.capsule.sourceAutoStatus,
@@ -664,7 +665,6 @@ export struct ReaderMountedReadingScene {
               followHighlight: this.actors!.playback.automaticConfiguration().followHighlight,
             },
             speech: {
-              chapterTitle: this.chrome.chapterTitle,
               state: this.actors!.capsule.sourceTtsState,
               timerMode: this.session.ttsTimerMode,
               timerMinutes: this.session.ttsTimerMinutes,

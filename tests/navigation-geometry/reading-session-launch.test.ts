@@ -131,9 +131,54 @@ test('regular launch holds origin paint until a measured proxy is ready and will
   assert.equal(admitted?.startTimeMs, 100);
   assert.equal(admitted?.businessStatus, 'playing');
   assert.equal(admitted?.sample.timeMs, 0);
-  assert.equal(controller.advance(start.generation, 196)?.sample.timeMs, 16);
+  assert.equal(controller.advance(start.generation, 196)?.sample.timeMs, 0);
+  assert.equal(controller.advance(start.generation, 212)?.sample.timeMs, 16);
   assert.equal(controller.cancel('openControl')?.ownership, 'handoffPending');
   assert.equal(controller.confirmHandoffReady(start.generation), true);
+});
+
+test('a delayed first presentation frame still starts the nonlinear flight at the frozen control pose', () => {
+  const nativeBezier = (x: number, x1: number, x2: number): number => {
+    let min = 0;
+    let max = 1;
+    for (let i = 0; i < 36; i += 1) {
+      const t = (min + max) / 2;
+      const inverse = 1 - t;
+      const trial = 3 * inverse * inverse * t * x1 + 3 * inverse * t * t * x2 + t ** 3;
+      if (trial < x) min = t;
+      else max = t;
+    }
+    const t = (min + max) / 2;
+    return 3 * (1 - t) * t * t + t ** 3;
+  };
+  const standard = (x: number): number => nativeBezier(x, 0.2, 0);
+  const controller = new ReaderSessionLaunchController({
+    flight: standard, expand: standard, easeOut: (x: number): number => nativeBezier(x, 0, 0.58),
+  });
+  const start = startSourceTransfer(controller, 100);
+  assert.equal(controller.confirmSourceTransfer(start.generation, 116, true, false), 'retireSource');
+  assert.equal(controller.confirmSourceTransfer(start.generation, 132, true, true), 'present');
+
+  // The UI can stall between native retirement and the first renderable tick.
+  const first = controller.advance(start.generation, 282)?.sample;
+  assert.ok(first);
+  assert.equal(first.proxyHeight, start.geometry.sourceHeight);
+  assert.equal(first.proxyTop, start.geometry.sourceTop);
+  assert.equal(first.sharpOpacity, 1);
+  assert.equal(first.expansion, 0);
+
+  const moving = controller.advance(start.generation, 330)?.sample;
+  assert.ok(moving && moving.flight > 0 && moving.flight < 1);
+  assert.ok(moving.proxyTop > first.proxyTop && moving.proxyHeight < first.proxyHeight);
+  assert.ok(moving.sharpOpacity > 0);
+  assert.equal(moving.expansion, 0);
+  const point = controller.advance(start.generation, 502)?.sample;
+  assert.ok(point);
+  assert.equal(point.proxyHeight, 24);
+  assert.equal(point.expansion, 0);
+  const expanded = controller.advance(start.generation, 542)?.sample;
+  assert.ok(expanded && expanded.expansion > 0 && expanded.proxyWidth > point.proxyWidth);
+  assert.ok(Math.abs(expanded.proxyLeft + expanded.proxyWidth - point.proxyLeft - point.proxyWidth) < 0.001);
 });
 
 test('a missing or stale native transfer cannot block playback or resume a cancelled launch', () => {
@@ -485,6 +530,7 @@ test('380ms flight settlement preserves stage and flightOriginLocation while rel
     fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
 
+    fixture.flushFrames(); // First drawable frame anchors the timeline.
     // Advance past 380ms flight duration (1032 + 400 = 1432ms)
     now = 1432;
     fixture.flushFrames();
@@ -529,6 +575,7 @@ test('reconcileLayout preserves flightOriginLocation before finish() clears it',
     fixture.flushFrames();
     now = 2032;
     fixture.host.onOriginalSourceRetired(gen2, 'quick-auto');
+    fixture.flushFrames(); // First drawable frame anchors the timeline.
     now = 2432;
     fixture.flushFrames();
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);
@@ -892,6 +939,7 @@ test('ReaderPlaybackAndControlController.requestBack settles in-flight sessionLa
     fixture.flushFrames();
     now = 7032;
     fixture.host.onOriginalSourceRetired(backGen, 'quick-auto');
+    fixture.flushFrames(); // First drawable frame anchors the timeline.
     now = 7432;
     fixture.flushFrames();
     assert.equal(controller.controlVisible(), false);
@@ -978,6 +1026,7 @@ test('onSessionStopped drives 200ms reader.session.capsule.exit with footer exit
     fixture.flushFrames();
     now = 9032;
     fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
+    fixture.flushFrames(); // First drawable frame anchors the timeline.
     now = 9450;
     fixture.flushFrames();
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);
@@ -1015,6 +1064,7 @@ test('onSessionStopped drives 200ms reader.session.capsule.exit with footer exit
     fixture.flushFrames();
     now = 9532;
     fixture.host.onOriginalSourceRetired(nextGen, 'quick-auto');
+    fixture.flushFrames(); // First drawable frame anchors the timeline.
     now = 9950;
     fixture.flushFrames();
     fixture.host.onSessionStopped('autoPage');
@@ -1086,6 +1136,7 @@ test('reverse handoff invokes restoreControlAfterHandoff at most once per genera
       now += 16;
       fixture.host.onOriginalSourceRetired(gen, actorId);
       assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
+      fixture.flushFrames(); // First drawable frame anchors the timeline.
       now += 400;
       fixture.flushFrames();
       assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);

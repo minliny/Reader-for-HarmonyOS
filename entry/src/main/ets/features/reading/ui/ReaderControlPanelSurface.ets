@@ -648,7 +648,6 @@ export class ReaderControlPanelRuntimeHost {
       fullHeight: this.layoutGeometry.frame().content.height,
       canPrevious: this.host.canStepChapter(-1),
       canNext: this.host.canStepChapter(1),
-      current: (): boolean => this.runtimeMounted && this.host.facts().launch.generation === generation,
     };
     this.host.intent({ kind: 'launchSource', source: launchSource });
   }

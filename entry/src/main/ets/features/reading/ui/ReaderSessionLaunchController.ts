@@ -62,7 +62,7 @@ export class ReaderSessionLaunchController {
   private generation: number = 0;
   private current: ReaderSessionLaunchTransaction | undefined = undefined;
   private lastTimeMs: number = 0;
-  private presentationStartMs: number = 0;
+  private presentationStartMs: number | undefined = undefined;
   private sourceTransferDeadlineMs: number = 0;
   private reducedMotion: boolean = false;
   private readonly curves: ReaderSessionLaunchCurves;
@@ -86,6 +86,7 @@ export class ReaderSessionLaunchController {
     }
     this.generation += 1;
     this.lastTimeMs = monotonicTimeMs;
+    this.presentationStartMs = undefined;
     this.sourceTransferDeadlineMs = monotonicTimeMs + READER_SESSION_SOURCE_TRANSFER_DEADLINE_MS;
     this.reducedMotion = reduceMotion;
     this.current = {
@@ -105,8 +106,11 @@ export class ReaderSessionLaunchController {
   advance(generation: number, monotonicTimeMs: number): ReaderSessionLaunchTransaction | undefined {
     const value = this.current;
     if (value === undefined || !this.isCurrent(generation)) return value;
-    if (value.sourceTransfer !== 'presenting') return value;
-    if (Number.isFinite(monotonicTimeMs)) this.lastTimeMs = Math.max(this.lastTimeMs, monotonicTimeMs);
+    if (value.sourceTransfer !== 'presenting' || !Number.isFinite(monotonicTimeMs)) return value;
+    this.lastTimeMs = Math.max(this.lastTimeMs, monotonicTimeMs);
+    // The first scheduled frame owns time zero. Native retirement can finish well
+    // before the first drawable frame when startup or layout occupies the UI thread.
+    this.presentationStartMs ??= this.lastTimeMs;
     const sample = sampleReaderSessionLaunch((this.lastTimeMs - this.presentationStartMs) / this.timeScale,
       value.geometry, this.curves, this.reducedMotion);
     this.current = { ...value, sample };
@@ -128,7 +132,6 @@ export class ReaderSessionLaunchController {
     }
     if (!sourceRetired) return 'waiting';
     this.lastTimeMs = nowMs;
-    this.presentationStartMs = nowMs;
     this.current = { ...current, sourceTransfer: 'presenting' };
     return 'present';
   }
