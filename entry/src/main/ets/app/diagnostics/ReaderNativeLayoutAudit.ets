@@ -541,6 +541,7 @@ export class ReaderNativeLayoutAudit {
     this.pushBoxDensity(result, 'settings-two-line-row', this.byId.get('reader-settings-general'), viewport);
 
     const sourceFilter = this.byId.get('reader-source-filter-block');
+    const sourceFooter = this.byId.get('reader-source-footer');
     const groupDetail = this.byId.get('reader-source-v9-group-detail-motion');
     const groupMemberSummary = sourceFilter !== undefined && groupDetail !== undefined &&
       this.within(sourceFilter, groupDetail.key);
@@ -559,6 +560,10 @@ export class ReaderNativeLayoutAudit {
         if (result.length > before) toggleCount += 1;
       } else if (item.id.endsWith(':tools:footer') || item.id.endsWith(':import:footer')) {
         this.pushBoxDensity(result, 'source-footer-action', item, viewport);
+      } else if (sourceFooter !== undefined && item.type === 'Button' &&
+        /^reader-source-batch-(?:enable|disable|group|check|delete)$/u.test(item.id) &&
+        this.within(item, sourceFooter.key)) {
+        this.pushBoxDensity(result, 'source-batch-footer-action', item, viewport);
       } else if (item.id.endsWith('"detail-source"]')) {
         const before = result.length;
         this.pushBoxDensity(result, 'detail-inline-source-target', item, viewport);

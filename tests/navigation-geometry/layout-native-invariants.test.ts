@@ -246,6 +246,47 @@ test('the mounted source check sheet yields measured R9 and R10 for its actual c
   }
 });
 
+test('native source batch dock actions measure R12 when the filter and ordinary toggles are scrolled out', async () => {
+  const hooks = registerStrictHarmonyHooks({
+    loadEts: true,
+    specifiers: { '@kit.ArkGraphics2D': 'export const text = {};' },
+  });
+  const { ReaderNativeLayoutAudit } = await import('../../entry/src/main/ets/app/diagnostics/ReaderNativeLayoutAudit.ets')
+    .finally(() => hooks.deregister());
+  const oldHitModes = globalThis.HitTestMode;
+  globalThis.HitTestMode = { Default: 0, Block: 1, Transparent: 2, None: 3, BLOCK_DESCENDANTS: 4 };
+  try {
+    const id = 'reader-source-batch-delete';
+    const viewport = rect(0, 0, 365.7, 809.1);
+    const dock = rect(16, 700, 333.7, 64);
+    const fixture = (scale: number, width: number, height: number, inDock = true) => {
+      const collector = new ReaderNativeLayoutAudit();
+      const nativeFrame = (nodeId: number) => ({
+        getInspectorInfo: () => ({ $ID: nodeId, $attrs: { enabled: true, hitTestBehavior: 0 } }),
+        getCustomProperty: () => undefined,
+      });
+      const footer = collector.record({}, nativeFrame(7), 7, 'reader-source-footer', 'Column', 1, dock,
+        viewport, viewport, undefined, false);
+      const owner = { key: footer.key, type: footer.type, bounds: dock, scrollClip: false,
+        suppressInput: false, inputSubtreeDisabled: false, insideDock: true };
+      collector.record({}, nativeFrame(8), 8, id, 'Button', 1, rect(283, 703, width, height),
+        viewport, viewport, inDock ? owner : undefined, true);
+      return gate({ viewport, density: collector['density'](viewport) }, scale);
+    };
+    for (const [scale, height] of [[1, 52], [1.75, 57], [2, 57]]) {
+      const normal = fixture(scale, 60, height);
+      assert.ok(normal.observedRules.includes('R12'), 'real batch dock action must be measured at this scale');
+      assert.deepEqual(normal.violations, []);
+      assert.ok(fixture(scale, 60, height + 4).violations.some(issue => issue.rule === 'R12' && issue.nodeId === id));
+      assert.ok(fixture(scale, 40, height).violations.some(issue => issue.rule === 'R12' && issue.nodeId === id));
+    }
+    assert.ok(!fixture(1, 60, 52, false).observedRules.includes('R12'));
+  } finally {
+    if (oldHitModes === undefined) delete globalThis.HitTestMode;
+    else globalThis.HitTestMode = oldHitModes;
+  }
+});
+
 test('native whole paragraphs with ink beyond the Text frame audit the real owner clip', async () => {
   const hooks = registerStrictHarmonyHooks({
     loadEts: true,

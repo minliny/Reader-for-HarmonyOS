@@ -1,5 +1,6 @@
 import { evaluateReaderIslandContrast, readerIslandContrastPalette, type ReaderIslandContrastCheck }
   from '../../ui/layout/ReaderIslandContrastEvaluator';
+import { readerScaledControlHeight } from '../../ui/foundation/ReaderSurfaceResolvers';
 import { evaluateLayoutInvariants, type LayoutInvariantNode, type LayoutInvariantResult, type LayoutInvariantSample }
   from '../../ui/layout/LayoutInvariantEvaluator';
 import type { LayoutAuditPlacement, LayoutInvariantRect, LayoutInvariantRule, LayoutInvariantSurfaceHint,
@@ -222,6 +223,7 @@ const DENSITY_SPECS: LayoutDensitySpec[] = [
   { id: 'source-group-member-summary', minHeight: 18, maxHeight: 38, lineGrowth: 20, maximumGap: 38, expectedInsetX: 16, insetTolerance: 1.5, strict: true },
   { id: 'source-status-chip', minHeight: 26, maxHeight: 30, lineGrowth: 14, maximumGap: 30, strict: true },
   { id: 'source-footer-action', minHeight: 42, maxHeight: 46, lineGrowth: 0, maximumGap: 46, minWidth: 42, strict: true },
+  { id: 'source-batch-footer-action', minHeight: 50, maxHeight: 54, lineGrowth: 0, maximumGap: 54, minWidth: 42, strict: true },
   { id: 'download-book-cover', minHeight: 64, maxHeight: 68, lineGrowth: 0, maximumGap: 68, minWidth: 46, maxWidth: 50, minAspectRatio: 0.68, maxAspectRatio: 0.78, strict: true },
   { id: 'detail-inline-source-target', minHeight: 44, maxHeight: 48, minWidth: 44, lineGrowth: 16, maximumGap: 48, strict: true },
   { id: 'detail-inline-source-action', minHeight: 30, maxHeight: 34, lineGrowth: 16, maximumGap: 34, strict: true },
@@ -478,14 +480,16 @@ function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | u
     }
     if (!result.observedRules.includes('R12')) result.observedRules.push('R12');
     const reasons: string[] = [];
-    // The footer's 42–46vp range already includes the full 2vp geometry tolerance.
-    const footerAction = spec.id === 'source-footer-action';
+    // Footer ranges already include the full 2vp geometry tolerance.
+    const batchFooterAction = spec.id === 'source-batch-footer-action';
+    const footerAction = spec.id === 'source-footer-action' || batchFooterAction;
     const heightTol = footerAction ? 0 : spec.strict === true ? 0.1 : 2;
     const growth = Math.max(0, fontScale - 1);
     const baseline = spec.maxHeight + spec.lineGrowth * growth;
-    const chapterHeight = fontScale > 1.05 ? scaledControlChapterHeight(spec.id, fontScale) : undefined;
-    const minHeight = chapterHeight === undefined ? spec.minHeight : chapterHeight - 2;
-    const maxHeight = chapterHeight === undefined ? wrappedDensityLimit(measurement, frame, fontScale, baseline) : chapterHeight + 2;
+    const resolvedHeight = batchFooterAction ? readerScaledControlHeight(52, 12, Math.min(1.4, fontScale)) :
+      fontScale > 1.05 ? scaledControlChapterHeight(spec.id, fontScale) : undefined;
+    const minHeight = resolvedHeight === undefined ? spec.minHeight : resolvedHeight - 2;
+    const maxHeight = resolvedHeight === undefined ? wrappedDensityLimit(measurement, frame, fontScale, baseline) : resolvedHeight + 2;
     const free = frame.height - content.height;
     if (frame.height < minHeight - heightTol || frame.height > maxHeight + heightTol ||
       free > spec.maximumGap + 2 || !contains(frame, content)) {
