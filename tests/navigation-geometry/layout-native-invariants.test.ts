@@ -11,7 +11,7 @@ import { evaluateLayoutAndNativeInvariants, measureMountedTextEvidence, measured
   from '../../entry/src/main/ets/app/diagnostics/LayoutInvariantNativeAudit.ts';
 import { inspectReaderNativeMaterialPaint } from '../../entry/src/main/ets/ui/layout/ReaderNativeMaterialPaint.ts';
 import { ReaderNativeTextSliceAudit, readerNativeTextSliceAudit } from '../../entry/src/main/ets/ui/layout/ReaderNativeTextSliceAudit.ts';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const rect = (x: number, y: number, width: number, height: number): LayoutInvariantRect => ({ x, y, width, height });
 const viewport = rect(0, 0, 320, 600);
@@ -204,7 +204,7 @@ test('native whole paragraphs with ink beyond the Text frame audit the real owne
       '@ohos.arkui.UIContext': 'export class UIContext {}',
       '@ohos.arkui.shape': 'export class RectShape {}',
       '@kit.ArkGraphics2D': 'export const text = { RectWidthStyle: { TIGHT: 0 }, RectHeightStyle: { TIGHT: 0 } };',
-      '@kit.PerformanceAnalysisKit': 'export const hilog = { warn() {} };',
+      '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
       './ReaderSharePresentation': 'export function readerQuoteSelection() {} export function readerShareSelectionMenu() {}',
       './ReaderNativeTextMeasurement': `export class ReaderNativeTextMeasurement {}
         export function readerNativeTextGeometryKey() {}
