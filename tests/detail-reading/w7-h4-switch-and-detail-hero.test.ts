@@ -71,7 +71,7 @@ test('W7-H4 #4 source switch captures the resolved name before advance retires n
   assert.match(workflowPorts, /detailForShelf: \(book: ShelfBook\): ReadingBookDetail => \{\s*this\.cacheNamedCandidates\(\);\s*return this\.ports\.entry\(\)\.detailForShelf\(book, this\.ports\.sourceName\(book\.sourceId, book\.sourceName\)\);\s*\},/);
 
   const actions = readEts('entry/src/main/ets/app/composition/ReaderReadingEntryActions.ets');
-  assert.match(actions, /openShelfEntry\(book: ShelfBook, intent: ReadingShelfEntryIntent, parent\?: DetailReturnRoute,\s*sourceNameOverride\?: string\): void \{/);
+  assert.match(actions, /openShelfEntry\(book: ShelfBook, intent: ReadingShelfEntryIntent, parent\?: DetailReturnRoute,\s*sourceNameOverride\?: string, chapterIndex\?: number\): boolean \{/);
   const override = method(actions, 'openShelfEntry(book: ShelfBook, intent: ReadingShelfEntryIntent, parent?: DetailReturnRoute,');
   assert.match(override, /const overrideName = sourceNameOverride\?\.trim\(\);/);
   assert.match(override, /sourceName: \(\): string => overrideName !== undefined && overrideName\.length > 0\s*\?\s*overrideName : this\.ports\.sourceName\(book\.sourceId, book\.sourceName\),/);

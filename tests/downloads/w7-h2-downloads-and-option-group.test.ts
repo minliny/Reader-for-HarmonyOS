@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
+  COMPACT_OPTION_CHIP_GAP,
+  COMPACT_OPTION_CHIP_PADDING,
+  COMPACT_OPTION_CHIP_ROW_GAP,
   OPTION_CHIP_STACKED_BASE_HEIGHT,
   OPTION_ITEM_MAX_WIDTH_1X,
   OPTION_ITEM_MIN_WIDTH_1X,
@@ -67,14 +70,17 @@ test('W7-H2 #13: ReaderOptionGroup compact chips stay content-sized while stacke
   assert.equal(group.includes('stackedTrackWidth'), false);
   assert.match(group, /\.width\(this\.controlWidth > 0 \? this\.controlWidth : '100%'\)/);
   assert.match(group, /Flex\(\{ wrap: FlexWrap\.Wrap, alignItems: ItemAlign\.Center,/);
-  assert.match(group, /space: \{ main: LengthMetrics\.vp\(8\), cross: LengthMetrics\.vp\(6\) \}/);
+  assert.deepEqual([COMPACT_OPTION_CHIP_GAP, COMPACT_OPTION_CHIP_ROW_GAP], [8, 6]);
+  assert.match(group, /space: \{ main: LengthMetrics\.vp\(COMPACT_OPTION_CHIP_GAP\), cross: LengthMetrics\.vp\(COMPACT_OPTION_CHIP_ROW_GAP\) \}/);
 
   const compactStart = group.indexOf('private compactChipButton(');
   const chipsRowStart = group.indexOf('private chipsRow()');
   assert.ok(compactStart > 0 && chipsRowStart > compactStart);
   const compact = group.slice(compactStart, chipsRowStart);
   assert.equal(compact.includes('.layoutWeight('), false);
-  assert.match(compact, /\.padding\(\{ left: 10, right: 10, top: 4, bottom: 4 \}\)/);
+  assert.doesNotMatch(compact, /\.width\(/, 'The EPUB and 999 labels must use native intrinsic width');
+  assert.equal(COMPACT_OPTION_CHIP_PADDING, 10);
+  assert.match(compact, /\.padding\(\{ left: COMPACT_OPTION_CHIP_PADDING, right: COMPACT_OPTION_CHIP_PADDING, top: 4, bottom: 4 \}\)/);
   assert.match(compact, /\.constraintSize\(\{ minWidth: 44, minHeight: this\.chipHeight\(false\) \}\)/);
   assert.match(compact, /\.responseRegion\(readerUnionTouchRegion\('100%', this\.chipHeight\(false\)\)\)/);
 

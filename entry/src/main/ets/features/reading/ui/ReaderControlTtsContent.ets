@@ -98,8 +98,9 @@ interface ReaderTtsCardHeader {
   readonly height: number;
 }
 
-interface ReaderTtsCardSlot {
-  readonly height: number;
+interface ReaderTtsCardStatusSlots {
+  readonly recoveryHeight: number;
+  readonly messageHeight: number;
 }
 
 interface ReaderTtsPresetChipProps {
@@ -1565,40 +1566,37 @@ export struct ReaderControlTtsContent {
   }
 
   @Builder
-  private configurationNoticeSlot($$: ReaderTtsCardSlot) {
-    Column() {
-      ReaderRecoveryNotice({ view: this.speech.configurationRecovery, tag: '朗读配置', actionLabel: '' });
-    }.width('100%').justifyContent(FlexAlign.Center)
-      .constraintSize({ minHeight: $$.height, maxHeight: $$.height });
-  }
-
-  @Builder
-  private configurationMessageSlot($$: ReaderTtsCardSlot) {
-    Column() {
-      ReaderPageState({
-        variant: 'inline',
-        padded: false,
-        loading: this.speech.configurationLoading,
-        message: this.message || (!this.speech.configurationRecovery.visible && this.speech.configurationLoadFailed
-          ? '无法读取在线 TTS 配置' : ''),
-      });
-    }.width('100%').justifyContent(FlexAlign.Center)
-      .constraintSize({ minHeight: $$.height, maxHeight: $$.height });
+  private configurationStatusRows($$: ReaderTtsCardStatusSlots) {
+    if ($$.recoveryHeight > 0) {
+      ListItem() {
+        Column() {
+          ReaderRecoveryNotice({ view: this.speech.configurationRecovery, tag: '朗读配置', actionLabel: '' });
+        }.width('100%').justifyContent(FlexAlign.Center).constraintSize({ minHeight: $$.recoveryHeight });
+      }
+    }
+    if ($$.messageHeight > 0) {
+      ListItem() {
+        Column() {
+          ReaderPageState({
+            variant: 'inline',
+            padded: false,
+            loading: this.speech.configurationLoading,
+            message: this.message || (!this.speech.configurationRecovery.visible && this.speech.configurationLoadFailed
+              ? '无法读取在线 TTS 配置' : ''),
+          });
+        }.width('100%').justifyContent(FlexAlign.Center).constraintSize({ minHeight: $$.messageHeight });
+      }
+    }
   }
 
   @Builder
   private configurationCard($$: ReaderTtsConfigurationCardSize) {
     Column({ space: this.configLayout($$.width, $$.height).gap }) {
       this.configurationHeader({ title: this.title(), height: this.configLayout($$.width, $$.height).headerHeight });
-      if (this.speech.configurationRecovery.visible) {
-        this.configurationNoticeSlot({ height: this.configLayout($$.width, $$.height).recoverySlotHeight });
-      }
-      if (this.message.length > 0 || this.speech.configurationLoading ||
-        (!this.speech.configurationRecovery.visible && this.speech.configurationLoadFailed)) {
-        this.configurationMessageSlot({ height: this.configLayout($$.width, $$.height).messageSlotHeight });
-      }
       if (this.field === 'manage') {
         List({ space: 8, scroller: this.managerScroller }) {
+          this.configurationStatusRows({ recoveryHeight: this.configLayout($$.width, $$.height).recoverySlotHeight,
+            messageHeight: this.configLayout($$.width, $$.height).messageSlotHeight });
           this.manager();
         }.width('100%')
           .constraintSize({ maxHeight: this.configLayout($$.width, $$.height).listMaxHeight })
@@ -1614,6 +1612,8 @@ export struct ReaderControlTtsContent {
           .id('reader-tts-manager-content');
       } else {
         List({ space: 8 }) {
+          this.configurationStatusRows({ recoveryHeight: this.configLayout($$.width, $$.height).recoverySlotHeight,
+            messageHeight: this.configLayout($$.width, $$.height).messageSlotHeight });
           this.choices();
         }.width('100%')
           .constraintSize({ maxHeight: this.configLayout($$.width, $$.height).listMaxHeight })

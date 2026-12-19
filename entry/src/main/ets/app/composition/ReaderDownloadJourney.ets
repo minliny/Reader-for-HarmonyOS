@@ -73,7 +73,7 @@ export class ReaderDownloadJourney {
       showBookshelf: this.ports.showBookshelf,
       showSettings: this.ports.showSettings,
       restoreReader: (context: ReaderReturnContext | undefined): boolean => this.restoreReaderReturn(context),
-      resumeReader: (book: ShelfBook): void => this.ports.readingActions().resumeShelf(book),
+      resumeReader: (book: ShelfBook): void => { this.ports.readingActions().resumeShelf(book); },
       showBook: (book: ShelfBook, parent: DetailReturnRoute, restoreDirectory: boolean, detailSeed?: RemoteReadingBookSeed): void => {
         this.reopenDetail(book, parent, detailSeed);
         const current = this.ports.reading().book;

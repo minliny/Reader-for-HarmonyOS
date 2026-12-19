@@ -8,6 +8,9 @@ import {
 } from '../../entry/src/main/ets/app/InteractiveHostCapabilityAdapter.ts';
 import { readerCoreRequestTimeoutMs } from '../../entry/src/main/ets/app/ReaderCoreRequestTimeout.ts';
 import {
+  COMPACT_OPTION_CHIP_GAP,
+  COMPACT_OPTION_CHIP_PADDING,
+  COMPACT_OPTION_CHIP_ROW_GAP,
   resolveStackedOptionColumnCount,
 } from '../../entry/src/main/ets/ui/controls/ReaderOptionGroupGeometry.ts';
 
@@ -217,10 +220,12 @@ test('W7-H2 #13: option groups keep compact content-sized chips and stacked rows
   const compactButton = group.slice(compactStart, compactEnd);
   assert.equal(compactButton.includes('.layoutWeight('), false,
     'Compact chips must size to content instead of filling the row');
-  assert.match(compactButton, /\.padding\(\{ left: 10, right: 10, top: 4, bottom: 4 \}\)/);
+  assert.equal(COMPACT_OPTION_CHIP_PADDING, 10);
+  assert.match(compactButton, /\.padding\(\{ left: COMPACT_OPTION_CHIP_PADDING, right: COMPACT_OPTION_CHIP_PADDING, top: 4, bottom: 4 \}\)/);
   assert.match(compactButton, /\.constraintSize\(\{ minWidth: 44, minHeight: this\.chipHeight\(false\) \}\)/);
   assert.match(compactButton, /\.responseRegion\(readerUnionTouchRegion\('100%', this\.chipHeight\(false\)\)\)/);
-  assert.match(group, /Flex\(\{ wrap: FlexWrap\.Wrap, alignItems: ItemAlign\.Center,\s*space: \{ main: LengthMetrics\.vp\(8\), cross: LengthMetrics\.vp\(6\) \} \}\)/);
+  assert.deepEqual([COMPACT_OPTION_CHIP_GAP, COMPACT_OPTION_CHIP_ROW_GAP], [8, 6]);
+  assert.match(group, /Flex\(\{ wrap: FlexWrap\.Wrap, alignItems: ItemAlign\.Center,\s*space: \{ main: LengthMetrics\.vp\(COMPACT_OPTION_CHIP_GAP\), cross: LengthMetrics\.vp\(COMPACT_OPTION_CHIP_ROW_GAP\) \} \}\)/);
   assert.equal(group.includes('stackedTrackWidth'), false,
     'Stacked mode must never size itself from computed column widths');
   assert.equal(group.includes('stackedColumnsWidth'), false);

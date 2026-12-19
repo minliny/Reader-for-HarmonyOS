@@ -160,11 +160,12 @@ function makeLaunchPort(overrides: Partial<NativeLaunchDispatchPort>): NativeLau
     canDispatch: () => true,
     shelfReady: () => true,
     shelfBooks: () => [],
+    loadShelfBook: async () => undefined,
     continueReadingBook: () => undefined,
-    openSearch: () => {},
-    openImport: () => {},
-    openShelfBook: () => {},
-    openRemoteContinuation: () => {},
+    openSearch: () => true,
+    openImport: () => true,
+    openShelfBook: () => true,
+    openRemoteContinuation: () => true,
     ...overrides,
   };
 }
@@ -356,7 +357,38 @@ test('MangaSessionController.setTileWindow accepts viewport budget matching tall
   }
 });
 
-test('N05: ReaderNativeLaunchBridge forwards continuation.chapterIndex on shelf match and notifies when local book is missing', () => {
+test('N05 includes the latest committed text or manga chapter in the outgoing continuation', (t) => {
+  const bridge = new ReaderNativeLaunchBridge();
+  t.after(() => { bridge.dispose(); ReaderContinuationState.clear(); });
+  const entry = new ReadingEntryPresentation((book: { sourceId: string; bookId: string; title: string; author: string },
+    chapterIndex: number) => bridge.syncActiveReading('reading', book, chapterIndex));
+  const book = { sourceId: 'local', sourceName: '本地', bookId: 'b1', title: '接续测试', author: '作者' };
+  const owner = { downloads: { setDownloadReadingProtection() {} } } as never;
+  entry.book = book;
+  entry.startReading(owner);
+  bridge.syncActiveReading('reading', book, -1);
+  const outgoingChapter = (): number | undefined => {
+    const want: Record<string, Object> = {};
+    assert.equal(ReaderContinuationState.writeToWantParam(want), true);
+    assert.equal(ReaderContinuationState.stageFromWant(want), true);
+    return ReaderContinuationState.consumeIncoming()?.chapterIndex;
+  };
+  entry.presentPreparedPage(1, false, () => ({ runtime: () => undefined, current: () => true, afterOpening: () => {} }));
+  assert.equal(outgoingChapter(), 1, 'the first admitted page can precede directory projection');
+  entry.toc = [2, 8].map(index => ({ index, title: `第${index}章` })) as never;
+  entry.commitDirectoryChapter(owner, 2, '第2章', () => {});
+  assert.equal(outgoingChapter(), 2);
+  entry.commitDirectoryChapter(owner, 7, '不存在', () => {});
+  assert.equal(outgoingChapter(), 2);
+  entry.contentKind = 'manga';
+  entry.commitMangaAdjacentChapter(owner, 8, '第8章', () => {});
+  assert.equal(outgoingChapter(), 8);
+  entry.endReading(owner);
+  bridge.syncActiveReading('bookshelf', undefined, -1);
+  assert.equal(ReaderContinuationState.writeToWantParam({}), false);
+});
+
+test('N05: ReaderNativeLaunchBridge forwards continuation.chapterIndex on shelf match and notifies when local book is missing', async () => {
   ReaderContinuationState.clear();
   try {
     const matchedBook: ShelfBook = {
@@ -382,9 +414,10 @@ test('N05: ReaderNativeLaunchBridge forwards continuation.chapterIndex on shelf 
     }), true);
     bridge.dispatchPending(makeLaunchPort({
       shelfBooks: () => [matchedBook],
-      openShelfBook: ((book: ShelfBook, chapterIndex?: number): void => {
+      openShelfBook: (book: ShelfBook, chapterIndex?: number): boolean => {
         shelfOpened.push({ book, chapterIndex });
-      }) as NativeLaunchDispatchPort['openShelfBook'],
+        return true;
+      },
     }));
     assert.equal(shelfOpened.length, 1);
     assert.equal(shelfOpened[0].book.bookId, 'b1');
@@ -407,6 +440,7 @@ test('N05: ReaderNativeLaunchBridge forwards continuation.chapterIndex on shelf 
         unavailableCalls.push({ payload, reason });
       },
     } as NativeLaunchDispatchPort);
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(unavailableCalls.length, 1);
     assert.equal(unavailableCalls[0].reason, 'localBookMissing');
     assert.equal(unavailableCalls[0].payload.bookId, 'local:missing');
@@ -425,10 +459,12 @@ test('N05: ReaderNativeLaunchBridge forwards continuation.chapterIndex on shelf 
     }), true);
     bridge.dispatchPending(makeLaunchPort({
       shelfBooks: () => [],
-      openRemoteContinuation: (payload: ReaderContinuationPayload): void => {
+      openRemoteContinuation: (payload: ReaderContinuationPayload): boolean => {
         remoteOpened.push(payload);
+        return true;
       },
     }));
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(remoteOpened.length, 1);
     assert.equal(remoteOpened[0].chapterIndex, 7);
   } finally {
@@ -511,5 +547,25 @@ test('N05: ReaderReadingEntryActions.resumeShelf forwards continuation chapterIn
   };
   (actions as unknown as { resumeShelf: (b: ShelfBook, chapterIndex?: number) => void }).resumeShelf(onlineBook, 9);
 
+  entry.finishReading(owner);
+  navigation.show('bookshelf');
+  const bridge = new ReaderNativeLaunchBridge();
+  ReaderContinuationState.clear();
+  let projected: ShelfBook = { ...localBook, contentKind: 'audio' };
+  const port = makeLaunchPort({
+    shelfBooks: () => [projected],
+    openShelfBook: (book, chapterIndex) => actions.resumeShelf(book, chapterIndex),
+  });
+  assert.equal(ReaderContinuationState.stageFromWant({ readerContinuationPayload: JSON.stringify({
+    version: 1, sourceId: localBook.sourceId, bookId: localBook.bookId, bookTitle: localBook.title, chapterIndex: 23,
+  }) }), true);
+  bridge.dispatchPending(port);
+  assert.equal(navigation.snapshot().route, 'bookshelf');
+  assert.equal(ReaderContinuationState.peekIncoming()?.chapterIndex, 23);
   assert.deepEqual(recordedChapters, [12, 9]);
+
+  projected = localBook;
+  bridge.dispatchPending(port);
+  assert.equal(ReaderContinuationState.peekIncoming(), undefined);
+  assert.deepEqual(recordedChapters, [12, 9, 23]);
 });

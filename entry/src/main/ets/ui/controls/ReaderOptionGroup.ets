@@ -18,6 +18,10 @@ import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { ReaderActionAccessibility, readerUnionTouchRegion } from './ReaderActionAccessibility';
 import { triggerReaderHaptic } from './ReaderTouchHaptic';
 import {
+  COMPACT_OPTION_CHIP_BORDER,
+  COMPACT_OPTION_CHIP_GAP,
+  COMPACT_OPTION_CHIP_PADDING,
+  COMPACT_OPTION_CHIP_ROW_GAP,
   OPTION_STACKED_GAP,
   optionChipHeight,
   optionGroupMinRowWidth,
@@ -348,10 +352,10 @@ export struct ReaderOptionGroup {
     .scale(readerPressScale(this.choicePressed(choice), this.reduceMotion))
     .opacity(readerPressOpacity(this.choicePressed(choice), this.reduceMotion))
     .animation(readerPressAnimation(this.reduceMotion))
-    .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+    .padding({ left: COMPACT_OPTION_CHIP_PADDING, right: COMPACT_OPTION_CHIP_PADDING, top: 4, bottom: 4 })
     .constraintSize({ minWidth: 44, minHeight: this.chipHeight(false) })
     .border({
-      width: TOK_BORDER_W,
+      width: COMPACT_OPTION_CHIP_BORDER,
       color: readerAppColor(
         choice.id === this.selectedId ? 'TOK_PRIMARY_DARK' : 'TOK_LINE',
         this.appThemeScheme,
@@ -391,7 +395,7 @@ export struct ReaderOptionGroup {
     if (this.compact) {
       // Each chip already includes its group context in its accessible label.
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
-        space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
+        space: { main: LengthMetrics.vp(COMPACT_OPTION_CHIP_GAP), cross: LengthMetrics.vp(COMPACT_OPTION_CHIP_ROW_GAP) } }) {
         ForEach(this.choices, (choice: ReaderOptionChoice): void => {
           this.compactChipButton(choice);
         }, (choice: ReaderOptionChoice): string => choice.id);

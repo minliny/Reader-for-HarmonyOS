@@ -7,7 +7,7 @@ import {
   searchFilterBudgetSourceChoices, searchFilterBudgetTypeChoices, searchFilterContentWidth, searchFilterSummary,
   searchFiltersFitInline, searchResultsContentEndOffset, searchResultsContentStartOffset,
 } from '../../entry/src/main/ets/features/search/presentation/SearchFilterLayout.ts';
-import { optionGroupMinRowWidth, shouldStackOptionGroup } from '../../entry/src/main/ets/ui/controls/ReaderOptionGroupGeometry.ts';
+import { compactOptionGroupRowWidth, shouldStackOptionGroup } from '../../entry/src/main/ets/ui/controls/ReaderOptionGroupGeometry.ts';
 
 const types = [{ id: '全部类型', label: '全部' }, { id: '小说', label: '小说' }, { id: '漫画', label: '漫画' }];
 const sources = [{ id: '全部', label: '全部' }, { id: '本地', label: '本地' }, { id: '在线', label: '在线' }];
@@ -55,13 +55,13 @@ test('only the current filter host may update selection or reset results', () =>
 });
 
 test('inline choice rows pay both card borders at the stacking threshold', () => {
-  const width = searchFilterContentWidth(197, false, 1);
-  assert.equal(width, 143);
+  const width = searchFilterContentWidth(207, false, 1);
+  assert.equal(width, 153);
   assert.equal(searchFiltersFitInline(width, 720, 1, types, sources, 1), false);
-  const fitting = searchFilterContentWidth(198, false, 1);
-  assert.equal(fitting, 144);
+  const fitting = searchFilterContentWidth(208, false, 1);
+  assert.equal(fitting, 154);
   assert.equal(searchFiltersFitInline(fitting, 720, 1, types, sources, 1), true);
-  assert.equal(searchFilterContentWidth(214, true, 1), fitting);
+  assert.equal(searchFilterContentWidth(224, true, 1), fitting);
 });
 
 test('long search history grows on demand and keyword IDs follow their current positions after deletion', () => {
@@ -221,8 +221,8 @@ test('streaming count growth stays invariant across viewports and never lets par
         assert.equal(inline, baselineInline, `fitInline width=${viewportWidth} scale=${fontScale} count=${n}`);
         assert.equal(axisInline, baselineAxis, `axisInline width=${viewportWidth} scale=${fontScale} count=${n}`);
 
-        const typeRowWidth = optionGroupMinRowWidth(currentTypes, fontScale, true);
-        const sourceRowWidth = optionGroupMinRowWidth(currentSources, fontScale, true);
+        const typeRowWidth = compactOptionGroupRowWidth(currentTypes, fontScale);
+        const sourceRowWidth = compactOptionGroupRowWidth(currentSources, fontScale);
         if (inline) {
           assert.equal(shouldStackOptionGroup(fontScale, contentWidth, typeRowWidth), false,
             `type wraps when card inline width=${viewportWidth} scale=${fontScale} count=${n}`);

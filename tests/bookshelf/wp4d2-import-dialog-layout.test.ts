@@ -5,7 +5,6 @@ import {
   BOOKSHELF_IMPORT_PENDING_IMPORT_LABEL,
   BOOKSHELF_IMPORT_PENDING_PICKER_LABEL,
   BOOKSHELF_IMPORT_RESULT_GAP,
-  bookshelfImportDialogActionSlotHeight,
   bookshelfImportDialogPendingActionLabel,
   resolveBookshelfImportDialogLayout,
   type BookshelfImportDialogFrame,
@@ -14,7 +13,7 @@ import {
 } from '../../entry/src/main/ets/features/bookshelf/presentation/BookshelfImportDialogLayout.ts';
 
 const FRAME: BookshelfImportDialogFrame = {
-  padding: 19, headerGap: 14, bodyActionsGap: 16, actionHeight: 44, border: 1,
+  padding: 19, headerLineHeight: 26, headerGap: 14, bodyActionsGap: 16, actionHeight: 44, border: 1,
 };
 const PHASES: readonly BookshelfImportDialogPhase[] = ['fileSelection', 'pickerOpening', 'importing', 'result'];
 const VIEWPORTS = [
@@ -47,7 +46,8 @@ test('import dialog transitional phases expose non-empty disabled action labels 
     assert.equal(label, phase === 'pickerOpening' ? BOOKSHELF_IMPORT_PENDING_PICKER_LABEL : BOOKSHELF_IMPORT_PENDING_IMPORT_LABEL);
     for (const scale of SCALES) {
       const layout = layoutFor(phase, scale, 800);
-      assert.equal(layout.actionsSlotHeight, bookshelfImportDialogActionSlotHeight(FRAME.actionHeight, scale));
+      const rowHeight = Math.ceil(44 + 20 * (scale - 1));
+      assert.equal(layout.actionsSlotHeight, scale >= 1.6 ? 2 * rowHeight + 16 : rowHeight);
       assert.ok(layout.actionsSlotHeight >= FRAME.actionHeight);
       assert.equal(layout.actionsReserved, true);
       assert.equal(layout.closeSlotReserved, true);
@@ -86,8 +86,10 @@ test('normal state reserves no message or recovery dead zone across portrait and
         assert.equal(layout.messageSlotHeight, 0, `${label} message slot`);
         assert.equal(layout.recoverySlotHeight, 0, `${label} recovery slot`);
         assert.ok(layout.messageSlotHeight + layout.recoverySlotHeight < 100, `${label} dead zone`);
-        assert.equal(layout.bodySlotHeight, layout.phaseSlotHeight, `${label} body equals phase slot`);
-        assert.equal(layout.bodyScrollable, false, `${label} body scroll`);
+        const actionSpace = viewport.height - 2 * FRAME.padding - FRAME.headerGap - layout.headerSlotHeight -
+          FRAME.bodyActionsGap - layout.actionsSlotHeight - 2 * FRAME.border;
+        assert.equal(layout.bodySlotHeight, Math.min(layout.phaseSlotHeight, actionSpace), `${label} available body`);
+        assert.equal(layout.bodyScrollable, layout.bodyViewportHeight < layout.phaseSlotHeight, `${label} body scroll`);
         assert.ok(layout.outerHeight <= viewport.height, `${label} outer height ${layout.outerHeight} > ${viewport.height}`);
         assert.equal(
           layout.outerHeight,
@@ -116,7 +118,9 @@ test('message and recovery regions appear only on demand and the clamped body ne
             const chrome = 2 * FRAME.padding + FRAME.headerGap + layout.headerSlotHeight +
               FRAME.bodyActionsGap + layout.actionsSlotHeight + 2 * FRAME.border;
             assert.equal(layout.bodySlotHeight, Math.min(naturalBody, Math.max(0, Math.floor(viewport.height - chrome))), `${label} body budget`);
-            assert.equal(layout.bodyScrollable, naturalBody > layout.bodySlotHeight, `${label} scroll flag`);
+            const stackedRows = phase !== 'fileSelection' && scale >= 1.6 ? Math.ceil(44 + 20 * (scale - 1)) + 16 : 0;
+            assert.equal(layout.bodyViewportHeight, layout.bodySlotHeight + stackedRows, `${label} body uses reclaimed action space`);
+            assert.equal(layout.bodyScrollable, naturalBody > layout.bodyViewportHeight, `${label} scroll flag`);
             assert.ok(layout.outerHeight <= viewport.height, `${label} outer height ${layout.outerHeight} > ${viewport.height}`);
             assert.ok(layout.outerHeight <= viewport.height, `${label} outer height floor`);
             assert.ok(layout.listMaxHeight >= 132, `${label} list floor`);
@@ -128,9 +132,15 @@ test('message and recovery regions appear only on demand and the clamped body ne
 });
 
 test('landscape 590x400 at 2.0x clamps the body and scrolls instead of overflowing', () => {
+  const selection = layoutFor('fileSelection', 2, 400);
+  assert.equal(selection.actionsSlotHeight, 144,
+    'two 64vp action rows and their 16vp gap both consume the card height');
+  assert.ok(selection.bodySlotHeight <= 136, 'body leaves space for the full native action stack');
+  assert.equal(selection.bodyScrollable, true);
+
   const normal = layoutFor('result', 2, 400);
   assert.ok(normal.outerHeight <= 400, `normal outer ${normal.outerHeight}`);
-  assert.equal(normal.bodyScrollable, false);
+  assert.equal(normal.bodyScrollable, normal.phaseSlotHeight > normal.bodyViewportHeight);
 
   const both = layoutFor('result', 2, 400, { messageVisible: true, recoveryVisible: true });
   assert.equal(both.outerHeight, 400);
@@ -142,4 +152,14 @@ test('landscape 590x400 at 2.0x clamps the body and scrolls instead of overflowi
   assert.ok(hostViewport.outerHeight <= 376, `host outer ${hostViewport.outerHeight}`);
   assert.equal(hostViewport.bodyScrollable, true);
   assert.equal(hostViewport.phaseSlotHeight, layoutFor('fileSelection', 2, 400).phaseSlotHeight);
+});
+
+test('the large-text import budget fits both native heading lines and the visible action stack', () => {
+  const height = 376;
+  const selection = layoutFor('fileSelection', 2, height);
+  const nativeHeading = 2 * 26 * 2;
+  assert.equal(selection.headerSlotHeight, nativeHeading);
+  assert.equal(2 * FRAME.padding + FRAME.headerGap + nativeHeading + selection.bodyViewportHeight +
+    FRAME.bodyActionsGap + selection.actionsSlotHeight + 2 * FRAME.border, height);
+  assert.equal(selection.bodyScrollable, true);
 });

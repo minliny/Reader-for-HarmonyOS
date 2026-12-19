@@ -51,6 +51,17 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.nativeLaunchPort::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
+      "owner": "AppRouteJourneyBindings",
+      "member": "nativeLaunchPort",
+      "family": "shared.transient",
+      "category": "跨设备接续无法打开或本地原书缺失的短反馈",
+      "effectiveHost": "当前 AppRouteJourneyBindings 的前台公共短反馈宿主，发布前验证 ReaderContinuationState 中的同一接续意图；可重试失败交回 ReaderNativeLaunchBridge。",
+      "retireRule": "接续被消费、新接续替换或桌面快捷成功接管后，旧反馈的重试回调不再派发；派发继续核对前台、runtime 和交互准入。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/app/composition/AppRouteLibraryPortBuilders.ets#<module>.buildLibraryJourneyPorts::shared.transient",
       "file": "entry/src/main/ets/app/composition/AppRouteLibraryPortBuilders.ets",
       "owner": "<module>",

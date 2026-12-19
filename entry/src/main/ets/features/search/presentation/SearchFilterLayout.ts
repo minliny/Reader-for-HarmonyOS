@@ -2,7 +2,7 @@ import {
   OPTION_FILTER_AXIS_GAP,
   OPTION_FILTER_AXIS_LABEL_WIDTH,
   optionChipHeight,
-  optionGroupMinRowWidth,
+  compactOptionGroupRowWidth,
   searchFilterAxisChipsWidth,
   searchFilterAxisInline,
   shouldStackOptionGroup,
@@ -112,13 +112,13 @@ export function searchFilterContentWidth(viewportWidth: number, expanded: boolea
 function maxFilterRowWidth(fontScale: number, typeChoices: readonly ReaderOptionChoice[],
   sourceChoices: readonly ReaderOptionChoice[], budgetTypeChoices?: readonly ReaderOptionChoice[],
   budgetSourceChoices?: readonly ReaderOptionChoice[]): number {
-  let minWidth = Math.max(optionGroupMinRowWidth(typeChoices, fontScale, true),
-    optionGroupMinRowWidth(sourceChoices, fontScale, true));
+  let minWidth = Math.max(compactOptionGroupRowWidth(typeChoices, fontScale),
+    compactOptionGroupRowWidth(sourceChoices, fontScale));
   if (budgetTypeChoices !== undefined && budgetTypeChoices.length > 0) {
-    minWidth = Math.max(minWidth, optionGroupMinRowWidth(budgetTypeChoices, fontScale, true));
+    minWidth = Math.max(minWidth, compactOptionGroupRowWidth(budgetTypeChoices, fontScale));
   }
   if (budgetSourceChoices !== undefined && budgetSourceChoices.length > 0) {
-    minWidth = Math.max(minWidth, optionGroupMinRowWidth(budgetSourceChoices, fontScale, true));
+    minWidth = Math.max(minWidth, compactOptionGroupRowWidth(budgetSourceChoices, fontScale));
   }
   return minWidth;
 }

@@ -20,6 +20,10 @@ export const OPTION_CHIP_LINE_HEIGHT: number = 18;
 export const OPTION_FILTER_AXIS_LABEL_WIDTH: number = 34;
 export const OPTION_FILTER_AXIS_GAP: number = 8;
 export const OPTION_STACKED_GAP: number = 8;
+export const COMPACT_OPTION_CHIP_PADDING: number = 10;
+export const COMPACT_OPTION_CHIP_BORDER: number = 1;
+export const COMPACT_OPTION_CHIP_GAP: number = 8;
+export const COMPACT_OPTION_CHIP_ROW_GAP: number = 6;
 export const OPTION_STACKED_MIN_COLUMN_WIDTH_1X: number = OPTION_ITEM_MAX_WIDTH_1X;
 export const OPTION_STACKED_MIN_COLUMNS: number = 2;
 export const OPTION_STACKED_MAX_COLUMNS: number = 3;
@@ -66,6 +70,24 @@ export function optionItemMaxWidth(maxUnits: number, fontScale: number): number 
   const scale = normalizeScale(fontScale);
   const units = normalizeUnits(maxUnits);
   return Math.max(OPTION_ITEM_MAX_WIDTH_1X, Math.ceil(units * 12 * scale + 58));
+}
+
+export function compactOptionChipWidth(label: string, fontScale: number): number {
+  // Reserve a full em for uppercase and wide glyphs. ArkUI measures the actual chip.
+  let units = 0;
+  for (const character of label) {
+    if (/^[0-9]$/.test(character)) units += 0.7;
+    else if (/^[a-ln-vx-z]$/.test(character)) units += 0.65;
+    else units += 1;
+  }
+  const labelWidth = Math.max(2, units) * 12 * normalizeScale(fontScale);
+  return Math.max(OPTION_ITEM_MIN_WIDTH_1X,
+    Math.ceil(labelWidth + 2 * (COMPACT_OPTION_CHIP_PADDING + COMPACT_OPTION_CHIP_BORDER)));
+}
+
+export function compactOptionGroupRowWidth(choices: readonly ReaderOptionChoice[], fontScale: number): number {
+  return choices.reduce((width: number, choice: ReaderOptionChoice): number => width + compactOptionChipWidth(choice.label, fontScale),
+    Math.max(0, choices.length - 1) * COMPACT_OPTION_CHIP_GAP);
 }
 
 export function optionGroupMinRowWidth(
@@ -192,14 +214,14 @@ function maxOptionFilterRowWidth(
   budgetSourceChoices?: readonly ReaderOptionChoice[],
 ): number {
   let minWidth = Math.max(
-    optionGroupMinRowWidth(typeChoices, fontScale, true),
-    optionGroupMinRowWidth(sourceChoices, fontScale, true),
+    compactOptionGroupRowWidth(typeChoices, fontScale),
+    compactOptionGroupRowWidth(sourceChoices, fontScale),
   );
   if (budgetTypeChoices !== undefined && budgetTypeChoices.length > 0) {
-    minWidth = Math.max(minWidth, optionGroupMinRowWidth(budgetTypeChoices, fontScale, true));
+    minWidth = Math.max(minWidth, compactOptionGroupRowWidth(budgetTypeChoices, fontScale));
   }
   if (budgetSourceChoices !== undefined && budgetSourceChoices.length > 0) {
-    minWidth = Math.max(minWidth, optionGroupMinRowWidth(budgetSourceChoices, fontScale, true));
+    minWidth = Math.max(minWidth, compactOptionGroupRowWidth(budgetSourceChoices, fontScale));
   }
   return minWidth;
 }

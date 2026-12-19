@@ -16,7 +16,14 @@ import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
 import { DialogSpecId, DialogSurfaceSpec, readerSurfaceElevation, resolveDialogSpec }
   from './ReaderSurfaceSpecs';
 import { readerDialogSurfacePaint } from './ReaderReadingPanelPaint';
-import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
+import {
+  READER_DIALOG_CLOSE_HEADER_MIN_HEIGHT,
+  READER_DIALOG_STACKED_ACTION_GAP,
+  readerDialogActionHeight,
+  readerDialogCloseHeaderMaxLines,
+  readerDialogStacksActions,
+  readerReadableFontScale,
+} from '../foundation/ReaderSurfaceResolvers';
 
 export function readerDialogScrimTransition(reduceMotion: boolean): TransitionEffect {
   return TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.sheet.scrim', reduceMotion));
@@ -150,7 +157,7 @@ export struct ReaderDialogSurface {
           .fontFamily(this.spec().headerFontFamily).fontWeight(this.spec().headerFontWeight)
           .fontSize(this.spec().headerFontSize).lineHeight(`${this.spec().headerLineHeight}fp`)
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(this.fontScale() >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .maxLines(readerDialogCloseHeaderMaxLines(this.fontScale())).textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(this.spec().headerTextAlign);
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           ReaderSymbolIcon({
@@ -176,7 +183,7 @@ export struct ReaderDialogSurface {
           .onClick((): void => { if (this.mounted && this.closeEnabled) this.onClose(); });
       }
       .width('100%')
-      .constraintSize({ minHeight: 44 })
+      .constraintSize({ minHeight: READER_DIALOG_CLOSE_HEADER_MIN_HEIGHT })
       .alignItems(VerticalAlign.Center);
     } else {
       Text(this.title)
@@ -190,14 +197,14 @@ export struct ReaderDialogSurface {
   }
 
   private stackActions(): boolean {
-    return this.spec().actionsLayout === 'stack' || this.fontScale() >= 1.6 ||
-      (this.actions.length >= 3 && (this.fontScale() >= 1.15 || this.resolvedCardWidth() < 360));
+    return readerDialogStacksActions(this.spec().actionsLayout === 'stack', this.fontScale(), this.actions.length,
+      this.actions.length >= 3 ? this.resolvedCardWidth() : 0);
   }
 
   @Builder
   private actionsRow() {
     if (this.stackActions()) {
-      Column({ space: 16 }) {
+      Column({ space: READER_DIALOG_STACKED_ACTION_GAP }) {
         ForEach(this.actions, (action: DialogActionView): void => {
           this.actionCell(action.id);
         }, (action: DialogActionView): string => action.id);
@@ -284,9 +291,8 @@ export struct ReaderDialogSurface {
   }
 
   private actionHeight(): number {
-    const height = readerScaledControlHeight(this.spec().actionHeight,
-      MESSAGE_ACTION.lineHeightFp as number, this.fontScale());
-    return this.stackActions() ? Math.max(44, height) : height;
+    return readerDialogActionHeight(this.spec().actionHeight, MESSAGE_ACTION.lineHeightFp as number,
+      this.fontScale(), this.stackActions());
   }
 
   private fontScale(): number {

@@ -59,8 +59,8 @@ export type ReadingShelfEntryIntent = 'info' | 'resume' | 'committedSource';
 
 export interface ReadingShelfEntryPorts {
   sourceName: () => string;
-  local: (book: ShelfBook, resume: boolean) => void;
-  remote: (entry: RemoteReadingEntryInput) => void;
+  local: (book: ShelfBook, resume: boolean) => boolean;
+  remote: (entry: RemoteReadingEntryInput) => boolean;
 }
 
 export interface CommittedReadingSourceOpening {
@@ -127,6 +127,12 @@ export interface ReadingDirectoryRouteContext {
  * acquisition, progress, directory or source-switch state is duplicated. */
 @Observed
 export class ReadingEntryPresentation {
+  private readonly onChapterCommitted: (book: ReadingBookDetail, chapterIndex: number) => void;
+
+  constructor(onChapterCommitted: (book: ReadingBookDetail, chapterIndex: number) => void = (): void => {}) {
+    this.onChapterCommitted = onChapterCommitted;
+  }
+
   book: ReadingBookDetail | undefined;
   toc: LocalReadingTocEntry[] = [];
   inBookshelf: boolean = true;
@@ -535,6 +541,7 @@ export class ReadingEntryPresentation {
     this.setDirectoryPosition(chapterIndex, chapterTitle);
     this.protectReadingChapter(owner, chapterIndex);
     if (this.contentKind === 'manga') this.mangaCommittedRequestGeneration = this.mangaChapterRequestGeneration;
+    if (this.book !== undefined) this.onChapterCommitted(this.book, chapterIndex);
   }
 
   detailForShelf(book: ShelfBook, sourceName: string): ReadingBookDetail {
@@ -571,12 +578,11 @@ export class ReadingEntryPresentation {
   }
 
   openShelfEntry(owner: ReaderRuntimeOwner, book: ShelfBook, intent: ReadingShelfEntryIntent,
-    ports: ReadingShelfEntryPorts): void {
+    ports: ReadingShelfEntryPorts): boolean {
     if (book.sourceId === LOCAL_SOURCE_ID) {
-      ports.local(book, intent !== 'info');
-      return;
+      return ports.local(book, intent !== 'info');
     }
-    ports.remote(remoteShelfDetailInput(book, ports.sourceName(), intent === 'info' ? undefined : true));
+    return ports.remote(remoteShelfDetailInput(book, ports.sourceName(), intent === 'info' ? undefined : true));
   }
 
   enterLocalDetail(owner: ReaderRuntimeOwner, book: ShelfBook, resume: boolean, prepare: () => ReadingEntryPorts): boolean {
@@ -867,6 +873,7 @@ export class ReadingEntryPresentation {
     if (matchRequestedChapter && requested !== chapterIndex) return;
     if (book.sourceId !== LOCAL_SOURCE_ID) this.verdict = 'readable';
     const opening = show();
+    if (Number.isSafeInteger(chapterIndex) && chapterIndex >= 0) this.onChapterCommitted(book, chapterIndex);
     const identity = this.readerPresentationIdentity();
     this.projectDirectoryAfterFirstPage((): ReadingEntryHost | undefined => {
       const owner = opening.runtime();
