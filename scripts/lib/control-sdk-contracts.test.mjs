@@ -699,8 +699,6 @@ test('ReaderControlPanelHost uses reader-control-details compact spec, caches mo
     const [scroll] = componentAttributes(viewport.component, 'Scroll');
     assert.equal(scroll?.attributes.get('height')?.text, '100%', name);
     assert.equal(scroll.attributes.has('constraintSize'), false, name);
-    const [content] = componentAttributes(method(mod, 'QuickContent'), 'Column');
-    assert.equal(content.attributes.has('border'), false, name);
   }
   const autoPage = findNodes(source('features/reading/ui/ReaderControlAutoPageContent'),
     node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageContent')[0];
@@ -712,6 +710,34 @@ test('ReaderControlPanelHost uses reader-control-details compact spec, caches mo
   const ttsStack = componentAttributes(method(tts, 'build'), 'Stack').find(({ attributes }) => attributes.has('id'))?.attributes;
   assert.ok(ttsStack);
   assert.equal(ttsStack.get('height')?.getText(), "this.moreSheetMode ? '100%' : (this.contentHeight ?? '100%')");
+});
+
+for (const name of ['ReaderControlAppearanceContent', 'ReaderControlSettingsContent']) {
+  test(`${name} leaves every scrolling Column free of outline paint`, () => {
+    const columns = componentAttributes(method(source(`features/reading/ui/${name}`), 'QuickContent'), 'Column');
+    assert.ok(columns.length > 0, `${name} must render scroll content`);
+    const outlineAttributes = ['border', 'borderRadius', 'backgroundColor'];
+    const paintedColumns = columns.flatMap(({ attributes }, index) =>
+      outlineAttributes.filter(attribute => attributes.has(attribute)).map(attribute => `Column[${index}].${attribute}`));
+    assert.deepEqual(paintedColumns, []);
+  });
+}
+
+test('the playback host assigns different native curves to card flight and dock exit', () => {
+  const host = source('features/reading/ui/ReaderAuxiliarySessionHost');
+  const declarations = findNodes(host, node => ts.isVariableDeclaration(node) && ts.isIdentifier(node.name));
+  const recipe = declarations.find(node => node.name.text === 'READER_SESSION_LAUNCH_CURVES').initializer;
+  const expected = new Map([['flight', [0.3, 0, 0.45, 1]], ['controlsExit', [0.2, 0, 0, 1]]]);
+  for (const [role, controlPoints] of expected) {
+    const binding = recipe.properties.find(node => ts.isPropertyAssignment(node) && node.name.getText() === role);
+    assert.ok(binding && ts.isArrowFunction(binding.initializer));
+    const { expression } = binding.initializer.body;
+    assert.ok(ts.isPropertyAccessExpression(expression) && expression.name.text === 'interpolate');
+    const curve = declarations.find(node => node.name.text === expression.expression.getText())?.initializer;
+    assert.ok(curve && ts.isCallExpression(curve));
+    assert.equal(curve.expression.getText(), 'curves.cubicBezierCurve');
+    assert.deepEqual(curve.arguments.map(node => Number(node.getText())), controlPoints);
+  }
 });
 
 test('ReaderControlPanelSurface keeps dockRect synchronized on alignment, editingOffset, and layout updates', () => {

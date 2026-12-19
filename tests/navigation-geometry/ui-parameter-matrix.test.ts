@@ -333,7 +333,7 @@ test('the reading session launch releases its controls and source before settlin
     topBarExitDistance: 52, dockExitDistance: 348.557,
   });
   assert.ok(geometry);
-  const curves = { flight: linear, expand: linear, easeOut: linear };
+  const curves = { flight: linear, controlsExit: linear, expand: linear, easeOut: linear };
   const sample = (timeMs: number, reducedMotion: boolean = false) => sampleReaderSessionLaunch(timeMs, geometry, curves, reducedMotion);
 
   const start = sample(0);

@@ -91,7 +91,7 @@ const { ReaderAuxiliarySessionHost } = await import('../../entry/src/main/ets/fe
 hooks.deregister();
 
 const linear = (progress: number): number => progress;
-const curves = { flight: linear, expand: linear, easeOut: linear };
+const curves = { flight: linear, controlsExit: linear, expand: linear, easeOut: linear };
 
 function createMorphHostHarness(options: { page?: ReaderControlPage; reduceMotion?: boolean } = {}) {
   const storageMap = new Map<string, unknown>();

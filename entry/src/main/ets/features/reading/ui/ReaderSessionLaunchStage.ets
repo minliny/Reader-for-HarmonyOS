@@ -129,6 +129,8 @@ export struct ReaderSessionLaunchStage {
   private lastProxyWidth: number = 0;
   private lastProxyHeight: number = 0;
   private reportedProxyReadyGeneration: number = 0;
+  private sharpLayoutGeneration: number = 0;
+  private sharpLayoutHandler: ((_old: Area, next: Area) => void) | undefined = undefined;
   private readonly metricsCache: ReaderSessionCapsuleMetricsCache = new ReaderSessionCapsuleMetricsCache();
   private cachedCapsuleFrameKey: string = '';
   private cachedCapsuleFrameModifier: ReaderSessionCapsuleFrame | undefined = undefined;
@@ -345,7 +347,7 @@ export struct ReaderSessionLaunchStage {
           });
         }
           .id(READER_LAUNCH_SHARP)
-          .onAreaChange(this.sharpSourceLayout(this.generation))
+          .onAreaChange(this.sharpSourceLayout())
           .customProperty(READER_LAUNCH_SHARP_SCALE, readerTransitionsEnabled() ? this.sample.sourceContentScale : undefined)
           .customProperty(READER_LAUNCH_SOURCE_CLIP, this.sourceClipInsets())
           .width(this.sample.sourceWidth).height(this.sample.sourceHeight)
@@ -357,13 +359,18 @@ export struct ReaderSessionLaunchStage {
     }.width('100%').height('100%').clipShape(this.sourceClip()).hitTestBehavior(HitTestMode.None);
   }
 
-  private sharpSourceLayout(generation: number): (_old: Area, next: Area) => void {
-    return (_old: Area, next: Area): void => {
-      // Report only a laid-out content actor from this captured generation.
-      // The capsule shell can lay out before the original source is published.
+  private sharpSourceLayout(): (_old: Area, next: Area) => void {
+    const generation = this.generation;
+    if (this.sharpLayoutHandler !== undefined && this.sharpLayoutGeneration === generation) {
+      return this.sharpLayoutHandler;
+    }
+    this.sharpLayoutGeneration = generation;
+    this.sharpLayoutHandler = (_old: Area, next: Area): void => {
+      // A delayed layout from a previous source cannot transfer the new source.
       if (generation !== this.generation || this.sharpSource.source?.generation !== generation) return;
       this.reportProxyLayoutReady(Number(next.width), Number(next.height));
     };
+    return this.sharpLayoutHandler;
   }
 
   private metrics(): ReaderSessionCapsuleMetrics {

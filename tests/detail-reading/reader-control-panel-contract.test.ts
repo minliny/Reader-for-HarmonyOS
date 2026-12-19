@@ -297,7 +297,7 @@ test('control delivery advances the launch witness and layout without mutating p
   });
   assert.ok(geometry);
   const linear = (p: number): number => p;
-  const sample = sampleReaderSessionLaunch(100, geometry, { flight: linear, expand: linear, easeOut: linear });
+  const sample = sampleReaderSessionLaunch(100, geometry, { flight: linear, controlsExit: linear, expand: linear, easeOut: linear });
   const after: ReaderControlPanelFacts = {
     ...before,
     document: {

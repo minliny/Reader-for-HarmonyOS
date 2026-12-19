@@ -17,6 +17,7 @@ const READER_SESSION_LAUNCH_PAUSE_GAP_VP = 4;
 
 export interface ReaderSessionLaunchCurves {
   flight: (p: number) => number;
+  controlsExit: (p: number) => number;
   expand: (p: number) => number;
   easeOut: (p: number) => number;
 }
@@ -220,7 +221,7 @@ export function sampleReaderSessionLaunch(
     READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS - READER_SESSION_LAUNCH_SOURCE_CONTENT_FADE_START_MS, curves.easeOut);
   const capsuleContentReveal = motionSegment(time, READER_SESSION_LAUNCH_SOURCE_RELEASE_MS,
     READER_SESSION_LAUNCH_CAPSULE_CONTENT_REVEAL_MS, curves.easeOut);
-  const outgoing = motionSegment(time, 0, READER_SESSION_LAUNCH_CONTROL_RELEASE_MS, curves.flight);
+  const outgoing = motionSegment(time, 0, READER_SESSION_LAUNCH_CONTROL_RELEASE_MS, curves.controlsExit);
   const expandedWidth = geometry.capsuleWidth - READER_SESSION_CAPSULE_HEIGHT;
   const expandedHeight = geometry.capsuleHeight - READER_SESSION_CAPSULE_HEIGHT;
   const proxyLeft = geometry.sourceLeft + (geometry.dotLeft - geometry.sourceLeft) * flight - expandedWidth * expansion;

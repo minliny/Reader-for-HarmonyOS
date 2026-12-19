@@ -60,11 +60,14 @@ import {
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderAuxiliaryInputs } from './ReadingSessionContext';
 
+// Let the dock exit ahead of the source during the initial flight.
+const LAUNCH_FLIGHT = curves.cubicBezierCurve(0.3, 0, 0.45, 1);
 const LAUNCH_STANDARD = curves.cubicBezierCurve(0.2, 0, 0, 1);
 const LAUNCH_EASE_OUT = curves.cubicBezierCurve(0, 0, 0.58, 1);
 
 const READER_SESSION_LAUNCH_CURVES: ReaderSessionLaunchCurves = {
-  flight: (progress: number): number => LAUNCH_STANDARD.interpolate(progress),
+  flight: (progress: number): number => LAUNCH_FLIGHT.interpolate(progress),
+  controlsExit: (progress: number): number => LAUNCH_STANDARD.interpolate(progress),
   expand: (progress: number): number => LAUNCH_STANDARD.interpolate(progress),
   easeOut: (progress: number): number => LAUNCH_EASE_OUT.interpolate(progress),
 };

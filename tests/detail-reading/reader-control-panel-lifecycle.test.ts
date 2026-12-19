@@ -517,7 +517,7 @@ test('ReaderControlDirectorySession.admitVisual triggers applyWindowPolicy on vi
 
 test('ReaderSessionLaunchController + ReaderControlDirectorySession coordinate capsule ownership, 380ms settle, reduceMotion settle, and handoff', () => {
   const linear = (t: number): number => t;
-  const launchController = new ReaderSessionLaunchController({ flight: linear, expand: linear, easeOut: linear });
+  const launchController = new ReaderSessionLaunchController({ flight: linear, controlsExit: linear, expand: linear, easeOut: linear });
 
   let windowControlsPresented = false;
   let sessionControlClosing = false;
@@ -1152,7 +1152,7 @@ test('0-160ms capsule launch propagates topBarTranslateY/dockTranslateY to runti
   });
   assert.ok(geometry);
 
-  const linear = { flight: (t: number) => t, expand: (t: number) => t, easeOut: (t: number) => t };
+  const linear = { flight: (t: number) => t, controlsExit: (t: number) => t, expand: (t: number) => t, easeOut: (t: number) => t };
   for (const elapsed of [80, 159]) {
     const sample = sampleReaderSessionLaunch(elapsed, geometry, linear, false);
     const prev = harness.getFacts();
@@ -1211,7 +1211,7 @@ test('atomic launch fact delivery captures quickTts sourceKind on initial launch
     dockExitDistance: 360,
   });
   assert.ok(geometry);
-  const linear = { flight: (t: number) => t, expand: (t: number) => t, easeOut: (t: number) => t };
+  const linear = { flight: (t: number) => t, controlsExit: (t: number) => t, expand: (t: number) => t, easeOut: (t: number) => t };
   const sample = sampleReaderSessionLaunch(0, geometry, linear, false);
 
   const prev = harness.getFacts();
@@ -1314,7 +1314,7 @@ test('forward launch visibility never emits or poisons launchSourceReady, and re
       dockExitDistance: 360,
     });
     assert.ok(geometry);
-    const linear = { flight: (t: number) => t, expand: (t: number) => t, easeOut: (t: number) => t };
+    const linear = { flight: (t: number) => t, controlsExit: (t: number) => t, expand: (t: number) => t, easeOut: (t: number) => t };
     const sample = sampleReaderSessionLaunch(0, geometry, linear, false);
 
     // 1) Forward launch preparingProxy (recovering=false): actor visibility must NOT emit or consume launchSourceReadyGeneration.

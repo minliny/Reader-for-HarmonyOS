@@ -98,7 +98,7 @@ const { ReaderViewportAndPrefsController } = await import('../../entry/src/main/
 hooks.deregister();
 
 const linear = (progress: number): number => progress;
-const curves = { flight: linear, expand: linear, easeOut: linear };
+const curves = { flight: linear, controlsExit: linear, expand: linear, easeOut: linear };
 
 function startSourceTransfer(controller: ReaderSessionLaunchController, now: number, reducedMotion = false) {
   const identity = { lifecycle: 1, bookIdentity: 'local:fixture', moduleVisit: 2, viewportRevision: 1,
@@ -137,23 +137,48 @@ test('regular launch holds origin paint until a measured proxy is ready and will
   assert.equal(controller.confirmHandoffReady(start.generation), true);
 });
 
-test('a delayed first presentation frame still starts the nonlinear flight at the frozen control pose', () => {
-  const nativeBezier = (x: number, x1: number, x2: number): number => {
-    let min = 0;
-    let max = 1;
-    for (let i = 0; i < 36; i += 1) {
-      const t = (min + max) / 2;
-      const inverse = 1 - t;
-      const trial = 3 * inverse * inverse * t * x1 + 3 * inverse * t * t * x2 + t ** 3;
-      if (trial < x) min = t;
-      else max = t;
-    }
+function nativeBezier(x: number, x1: number, x2: number): number {
+  let min = 0;
+  let max = 1;
+  for (let i = 0; i < 36; i += 1) {
     const t = (min + max) / 2;
-    return 3 * (1 - t) * t * t + t ** 3;
+    const inverse = 1 - t;
+    const trial = 3 * inverse * inverse * t * x1 + 3 * inverse * t * t * x2 + t ** 3;
+    if (trial < x) min = t;
+    else max = t;
+  }
+  const t = (min + max) / 2;
+  return 3 * (1 - t) * t * t + t ** 3;
+}
+
+const standard = (progress: number): number => nativeBezier(progress, 0.2, 0);
+
+test('after leaving the frozen origin the moving card separates from the departing dock', () => {
+  // Starting geometry from the paged quick-autopage VM capture.
+  const dockTop = 451;
+  const geometry = buildReaderSessionLaunchGeometry({
+    source: { kind: 'quickAutoPage', actorId: 'quick-auto', left: 26, top: 477.14, width: 313.71, height: 76, revision: 1,
+      visibleLeft: 0, visibleTop: 0, visibleRight: 313.71, visibleBottom: 76, cornerRadius: undefined },
+    fixedIsland: true, targetLeft: 247.2, targetTop: 757.14, topBarExitDistance: 64, dockExitDistance: 330,
+  });
+  assert.ok(geometry);
+  const launchCurves = {
+    ...curves,
+    flight: (progress: number): number => nativeBezier(progress, 0.3, 0.45),
+    controlsExit: standard,
   };
-  const standard = (x: number): number => nativeBezier(x, 0.2, 0);
+  for (const elapsed of [45, 79]) {
+    const sample = sampleReaderSessionLaunch(elapsed, geometry, launchCurves);
+    const gap = dockTop + sample.dockOffsetY - sample.proxyTop - sample.proxyHeight;
+    assert.ok(gap >= 8, `expected a visible gap at ${elapsed}ms, had ${gap.toFixed(1)}vp`);
+    assert.ok(sample.flight > 0 && sample.flight < 1);
+    assert.ok(sample.sharpOpacity > 0);
+  }
+});
+
+test('a delayed first presentation frame still starts the nonlinear flight at the frozen control pose', () => {
   const controller = new ReaderSessionLaunchController({
-    flight: standard, expand: standard, easeOut: (x: number): number => nativeBezier(x, 0, 0.58),
+    flight: standard, controlsExit: standard, expand: standard, easeOut: (x: number): number => nativeBezier(x, 0, 0.58),
   });
   const start = startSourceTransfer(controller, 100);
   assert.equal(controller.confirmSourceTransfer(start.generation, 116, true, false), 'retireSource');

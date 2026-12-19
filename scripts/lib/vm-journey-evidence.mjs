@@ -1,3 +1,4 @@
+import { evaluateTransitionInvariants, readerTransitionLaunchNodes } from '../../entry/src/main/ets/ui/layout/TransitionInvariantEvaluator.ts';
 import { readFocusedWindow } from '../../tools/ui-contract/collectors/harmonyos/focus-window.mjs';
 
 export const LAYOUT_MARKER = 'READER_LAYOUT_INVARIANTS ';
@@ -282,4 +283,3 @@ export function sizeBudgetReceiptProblem(audit, budget, { fontScale, expectedFon
   if (audit.status === 'UNSUPPORTED' || missing.length) return `缺少通过的 R12 尺寸预算测量（${missing.join('、') || required.join('、')}）`;
   return '';
 }
-import { evaluateTransitionInvariants, readerTransitionLaunchNodes } from '../../entry/src/main/ets/ui/layout/TransitionInvariantEvaluator.ts';
