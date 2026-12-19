@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { SDK_KEYS } from '../../scripts/lib/development-environment.mjs';
-import { createHarmonyEtsParser } from '../../scripts/lib/harmony-ets-source.mjs';
-import { resolveHarmonyTool } from '../../scripts/lib/harmony-toolchain.mjs';
-import { isHermeticHarmonyT0Ci } from '../../scripts/lib/workspace-repositories.mjs';
+import { SDK_KEYS } from './development-environment.mjs';
+import { createHarmonyEtsParser } from './harmony-ets-source.mjs';
+import { resolveHarmonyTool } from './harmony-toolchain.mjs';
+import { isHermeticHarmonyT0Ci } from './workspace-repositories.mjs';
 import {
   assertNoWiderSessionTypes,
   findWiderSessionCapabilities,
-} from '../../scripts/lib/reader-session-context-gate.mjs';
+} from './reader-session-context-gate.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
