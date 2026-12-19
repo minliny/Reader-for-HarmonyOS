@@ -77,6 +77,14 @@ test('removing a login header replaces the source header without discarding othe
   assert.deepEqual(state.header('source-b'), { Cookie: 'keep' });
 });
 
+test('login submission decodes only an explicit boolean header removal', () => {
+  const response = { sourceId: 'source-a', mode: 'form' };
+  assert.equal(Object.hasOwn(decodeSourceLoginSubmission(response, 'source-a'), 'removedLoginHeader'), false);
+  assert.equal(decodeSourceLoginSubmission({ ...response, removedLoginHeader: false }, 'source-a').removedLoginHeader, false);
+  assert.equal(decodeSourceLoginSubmission({ ...response, removedLoginHeader: true }, 'source-a').removedLoginHeader, true);
+  assert.throws(() => decodeSourceLoginSubmission({ ...response, removedLoginHeader: 'true' }, 'source-a'), /invalid removedLoginHeader/);
+});
+
 test('retired login generation cannot write another source', () => {
   const session = new SourceLoginSession();
   const first = session.begin({ sourceId: 'source-a', mode: 'form', fields: [] });

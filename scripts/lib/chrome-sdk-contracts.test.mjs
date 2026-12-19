@@ -2837,6 +2837,14 @@ test('RulesManagementPage dialogs receive viewport dimensions via @Prop without 
   assert.ok(ts.getDecorators(previewHeightProp)?.some(d => decoratorNameAndArg(d).name === 'Prop'),
     'RulesPreviewDialog.containerHeightVp must be @Prop');
 
+  const editorStruct = ownerDeclaration(rulesTree, 'RulesEditorDialogShell');
+  const editorHeightProp = one(
+    editorStruct.members.filter(p => ts.isPropertyDeclaration(p) && p.name.getText() === 'containerHeightVp'),
+    'RulesEditorDialogShell.containerHeightVp',
+  );
+  assert.ok(ts.getDecorators(editorHeightProp)?.some(d => decoratorNameAndArg(d).name === 'Prop'),
+    'RulesEditorDialogShell.containerHeightVp must be @Prop');
+
   const rulesStruct = ownerDeclaration(rulesTree, 'RulesManagementPage');
   for (const stateName of ['dialogWidthVp', 'dialogHeightVp']) {
     const stateProp = one(
@@ -2876,7 +2884,7 @@ test('RulesManagementPage dialogs receive viewport dimensions via @Prop without 
     ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
     node.expression.expression.getText() === 'this' && node.expression.name.text === 'editorDialog'),
   'this.editorDialog call'), 'editorDialog', 'this');
-  assert.deepEqual(editorCall.map(a => a.getText()), [dw]);
+  assert.deepEqual(editorCall.map(a => a.getText()), [dw, dh]);
 
   const previewComp = one(components(dialogDecl.body, 'RulesPreviewDialog'), 'RulesPreviewDialog call');
   assert.equal(property(previewComp.arguments[0], 'containerWidthVp').getText(),
@@ -2885,11 +2893,19 @@ test('RulesManagementPage dialogs receive viewport dimensions via @Prop without 
     `this.dialogHeightVp > 0 ? this.dialogHeightVp : ${dh}`);
 
   const editorDialogDecl = methodDeclaration(rulesFile, 'editorDialog', 'RulesManagementPage');
-  assert.equal(editorDialogDecl.parameters.length, 1, 'RulesManagementPage.editorDialog must take (width)');
-  const [ew] = editorDialogDecl.parameters.map(p => p.name.getText());
+  assert.equal(editorDialogDecl.parameters.length, 2, 'RulesManagementPage.editorDialog must take (width, height)');
+  const [ew, eh] = editorDialogDecl.parameters.map(p => p.name.getText());
   const shellComp = one(components(editorDialogDecl.body, 'RulesEditorDialogShell'), 'RulesEditorDialogShell call');
   assert.equal(property(shellComp.arguments[0], 'containerWidthVp').getText(),
     `this.dialogWidthVp > 0 ? this.dialogWidthVp : ${ew}`);
+  assert.equal(property(shellComp.arguments[0], 'containerHeightVp').getText(),
+    `this.dialogHeightVp > 0 ? this.dialogHeightVp : ${eh}`);
+
+  const editorBodyScroll = one(components(method(rulesFile, 'scrollableBody', 'RulesEditorDialogShell'), 'Scroll'),
+    'RulesEditorDialogShell Scroll');
+  const [editorMaxHeightConstraint] = modifier(editorBodyScroll, 'constraintSize');
+  assert.equal(property(editorMaxHeightConstraint, 'maxHeight').getText(),
+    'this.containerHeightVp > 0 ? Math.max(96, this.containerHeightVp - 180) : undefined');
 
   const previewRowsBody = method(rulesFile, 'previewRows', 'RulesPreviewDialog');
   const previewList = one(components(previewRowsBody, 'List'), 'RulesPreviewDialog List');

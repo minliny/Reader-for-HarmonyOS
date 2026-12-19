@@ -167,14 +167,15 @@ export function decodeSourceLoginSubmission(rawData: unknown, expectedSourceId: 
   if (removedHeader !== undefined && typeof removedHeader !== 'boolean') {
     throw new Error('source.login.submit returned invalid removedLoginHeader');
   }
-  return {
+  const submission: SourceLoginSubmission = {
     sourceId: returnedSourceId,
     mode: mode as SourceLoginSubmission['mode'],
     request: request as JsonObject | undefined,
     updatedLoginHeader: readOptionalSubmissionObject(data, 'updatedLoginHeader'),
     updatedLoginInfo: readOptionalSubmissionObject(data, 'updatedLoginInfo'),
-    ...(removedHeader === undefined ? {} : { removedLoginHeader: removedHeader }),
   };
+  if (typeof removedHeader === 'boolean') submission.removedLoginHeader = removedHeader;
+  return submission;
 }
 
 function summarizeRequestedCheckSteps(

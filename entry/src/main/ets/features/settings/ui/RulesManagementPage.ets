@@ -184,13 +184,33 @@ struct RulesDraftToggleRow {
 @Component
 struct RulesEditorDialogShell {
   @Prop containerWidthVp: number = 0;
+  @Prop containerHeightVp: number = 0;
   @Prop title: string = '';
   @Prop busy: boolean = false;
   @Prop blocked: boolean = false;
+  @Prop scrollNativeId: string = '';
+  scroller: Scroller = new Scroller();
   onClose: () => void = (): void => {};
   onSave: () => void = (): void => {};
+  onScrollAppeared: () => void = (): void => {};
+  onScrollDisappeared: () => void = (): void => {};
+  onScrollChanged: () => void = (): void => {};
   @BuilderParam body: () => void = this.emptyBody;
   @Builder private emptyBody() {}
+
+  @Builder private scrollableBody() {
+    Scroll(this.scroller) {
+      this.body();
+    }
+    .id(this.scrollNativeId.length > 0 ? this.scrollNativeId : undefined)
+    .width('100%')
+    .constraintSize({ maxHeight: this.containerHeightVp > 0 ? Math.max(96, this.containerHeightVp - 180) : undefined })
+    .scrollBar(BarState.Auto)
+    .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+    .onAppear((): void => this.onScrollAppeared())
+    .onDisAppear((): void => this.onScrollDisappeared())
+    .onAreaChange((): void => this.onScrollChanged());
+  }
 
   build() {
     ReaderDialogSurface({ specId: 'json-import', containerWidthVp: this.containerWidthVp, title: this.title,
@@ -198,7 +218,7 @@ struct RulesEditorDialogShell {
       actions: [new DialogActionView('cancel', '取消', 'default', !this.busy, true),
         new DialogActionView('save', '保存', 'primary', !this.busy && !this.blocked)],
       onAction: (id: string): void => { if (id === 'save') this.onSave(); else this.onClose(); },
-      body: (): void => { this.body(); } });
+      body: (): void => { this.scrollableBody(); } });
   }
 }
 
@@ -367,6 +387,7 @@ export struct RulesManagementPage {
   private readonly alerts: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly listScroller: Scroller = new Scroller();
   private scrollResetRequest: number = 0;
+  private readonly viewportScroller: Scroller = new Scroller();
   private readonly editorScroller: Scroller = new Scroller();
   private readonly editing: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly editorScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
@@ -474,19 +495,20 @@ export struct RulesManagementPage {
         .hitTestBehavior(this.editor || this.snapshot.preview !== undefined ? HitTestMode.None : HitTestMode.Default)
         .accessibilityLevel(this.editor || this.snapshot.preview !== undefined ? 'no-hide-descendants' : 'auto');
       if (this.editor || this.snapshot.preview !== undefined) {
-        ReaderDialogHost({ scrimRole: 'modal', host: this.dialogBounds(), scroller: this.editorScroller,
+        ReaderDialogHost({ scrimRole: 'modal', host: this.dialogBounds(), scroller: this.viewportScroller,
           overlayChromeToken: `rules-dialog:${this.identity}`, overlayChromeOwner: 'rules-management',
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
-          viewportNativeId: this.editorScroll.id, onDismiss: (): void => this.closeDialog(),
+          viewportNativeId: this.editor ? '' : this.editorScroll.id, onDismiss: (): void => this.closeDialog(),
           onViewportChange: (widthVp: number, heightVp: number): void => {
             if (Math.abs(widthVp - this.dialogWidthVp) > 0.1 || Math.abs(heightVp - this.dialogHeightVp) > 0.1) {
               this.dialogWidthVp = widthVp;
               this.dialogHeightVp = heightVp;
             }
           },
-          onScrollAppeared: (): void => this.editorScroll.mount(this.getUIContext(), this.editing, this.editorScroller),
-          onScrollDisappeared: (): void => this.editorScroll.unmount(), onScrollChanged: (): void => this.editing.refresh(),
+          onScrollAppeared: (): void => { if (!this.editor) this.editorScroll.mount(this.getUIContext(), this.editing, this.viewportScroller); },
+          onScrollDisappeared: (): void => { if (!this.editor) this.editorScroll.unmount(); },
+          onScrollChanged: (): void => { if (!this.editor) this.editing.refresh(); },
           content: (width: number, height: number): void => { this.dialog(width, height); } });
       }
     }.width('100%').height('100%').onAreaChange((_old: Area, next: Area): void => {
@@ -692,7 +714,7 @@ export struct RulesManagementPage {
     else this.actions()?.dismissSubscriptionPreview(this.identity);
   }
   @Builder private dialog(width: number, height: number) {
-    if (this.editor) { this.editorDialog(width); }
+    if (this.editor) { this.editorDialog(width, height); }
     else if (this.snapshot.preview !== undefined) {
       RulesPreviewDialog({
         containerWidthVp: this.dialogWidthVp > 0 ? this.dialogWidthVp : width,
@@ -716,14 +738,20 @@ export struct RulesManagementPage {
       });
     }
   }
-  @Builder private editorDialog(width: number) {
+  @Builder private editorDialog(width: number, height: number) {
     RulesEditorDialogShell({
       containerWidthVp: this.dialogWidthVp > 0 ? this.dialogWidthVp : width,
+      containerHeightVp: this.dialogHeightVp > 0 ? this.dialogHeightVp : height,
       title: this.original === undefined ? '新增规则' : '编辑规则',
       busy: this.snapshot.busy || this.submitting,
       blocked: rulesListWriteBlocked(this.snapshot),
+      scrollNativeId: this.editorScroll.id,
+      scroller: this.editorScroller,
       onClose: (): void => this.closeDialog(),
       onSave: (): void => { void this.submit(); },
+      onScrollAppeared: (): void => this.editorScroll.mount(this.getUIContext(), this.editing, this.editorScroller),
+      onScrollDisappeared: (): void => this.editorScroll.unmount(),
+      onScrollChanged: (): void => this.editing.refresh(),
       body: (): void => { this.editorFields(); },
     });
   }

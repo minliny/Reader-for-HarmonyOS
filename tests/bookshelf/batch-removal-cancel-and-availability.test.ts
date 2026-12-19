@@ -81,6 +81,7 @@ function makeScopeAndHost(options: {
     pickerInputAllowed: () => true,
     detailBook: () => FIRST as never,
     detailBlocked: () => false,
+    detailRemovalSwitchPending: () => false,
     inBookshelf: () => true,
     showFailure: (_title, message) => { feedbacks.push(message); },
     invalidate: () => {},

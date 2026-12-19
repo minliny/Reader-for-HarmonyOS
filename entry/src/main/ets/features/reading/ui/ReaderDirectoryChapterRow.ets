@@ -154,7 +154,7 @@ export struct ReaderDirectoryChapterRow {
           this.current(),
           this.entry.index === this.currentChapterIndex,
           this.entry.navigable !== false,
-          new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, this.current()),
+          new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, this.current(), false, false),
           'nativeButton',
         ))
         .onClick((): void => { if (this.current()) this.onSelectChapter(this.entry.index); });

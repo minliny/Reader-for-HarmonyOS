@@ -250,21 +250,33 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets#BookshelfGroupDialogCard.build::shared.dialog-surface",
+      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets#BookshelfGroupDialogCard.confirmDeleteGroup::native.alert",
       "file": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets",
       "owner": "BookshelfGroupDialogCard",
-      "member": "build",
-      "family": "shared.dialog-surface",
-      "category": "自绘确认/输入的公共有限弹框外框",
-      "effectiveHost": "外层弹窗宿主组件的显式显示状态、输入校验与按钮派发。",
-      "retireRule": "外层 dialog 隐藏或组件退场时清理临时草稿并屏蔽旧操作回调。",
+      "member": "confirmDeleteGroup",
+      "family": "native.alert",
+      "category": "经 ReaderNativeAlertOwner 的原生确认对话框桥接",
+      "effectiveHost": "通过 ReaderNativeAlertOwner.present 绑定的当前 mounted 组件上下文。",
+      "retireRule": "必须在 ReaderNativeAlertOwner.present 第一个回调分支内执行，owner 退场即失效。",
+      "status": "registered-source-entry",
+      "bridge": "owned-alert-native-callback"
+    },
+    {
+      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets#BookshelfGroupDialogCard.confirmDeleteGroup::shared.alert-owner",
+      "file": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets",
+      "owner": "BookshelfGroupDialogCard",
+      "member": "confirmDeleteGroup",
+      "family": "shared.alert-owner",
+      "category": "原生系统确认弹窗生命周期所有权适配器",
+      "effectiveHost": "当前 mounted 页面组件与明确准入检查闭包。",
+      "retireRule": "组件退场或新弹窗打开前调用 retire() 失效旧确认租约。",
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets#BookshelfGroupDialogCard.choices::shared.recovery-notice",
+      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets#BookshelfGroupDialogCard.recoveryNotice::shared.recovery-notice",
       "file": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets",
       "owner": "BookshelfGroupDialogCard",
-      "member": "choices",
+      "member": "recoveryNotice",
       "family": "shared.recovery-notice",
       "category": "未决操作与状态恢复提示横幅",
       "effectiveHost": "当前页面及关联业务 owner 持有的不可丢失待核对恢复事实。",
@@ -405,10 +417,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfSecondary.ets#BookshelfSettingsPage.preferences::shared.recovery-notice",
+      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfSecondary.ets#BookshelfSettingsPage.recoveryNotices::shared.recovery-notice",
       "file": "entry/src/main/ets/features/bookshelf/ui/BookshelfSecondary.ets",
       "owner": "BookshelfSettingsPage",
-      "member": "preferences",
+      "member": "recoveryNotices",
       "family": "shared.recovery-notice",
       "category": "未决操作与状态恢复提示横幅",
       "effectiveHost": "当前页面及关联业务 owner 持有的不可丢失待核对恢复事实。",
@@ -577,6 +589,17 @@
       "family": "shared.transient",
       "category": "当前组件/控制器发起的短时反馈提示",
       "effectiveHost": "绑定当前 mounted/foreground MangaReadingSurface 宿主及 modeSheet/settingsSheet hostTransientToast，在漫画阅读或底色设置持久化失败并回滚后提示用户。",
+      "retireRule": "组件卸载、离场或新会话切换时调用 transientFeedback.reset() 并拒绝过期提示。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets#MangaReadingSurface.saveCurrentPageImage::shared.transient",
+      "file": "entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets",
+      "owner": "MangaReadingSurface",
+      "member": "saveCurrentPageImage",
+      "family": "shared.transient",
+      "category": "当前组件/控制器发起的短时反馈提示",
+      "effectiveHost": "绑定当前 mounted/foreground MangaReadingSurface 宿主，在保存漫画图片到系统文件后反馈结果。",
       "retireRule": "组件卸载、离场或新会话切换时调用 transientFeedback.reset() 并拒绝过期提示。",
       "status": "registered-source-entry"
     },
@@ -757,10 +780,21 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets#ReaderControlTtsContent.configurationCard::shared.page-state",
+      "id": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets#ReaderControlTtsContent.configToastOverlay::shared.transient-presentation",
       "file": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets",
       "owner": "ReaderControlTtsContent",
-      "member": "configurationCard",
+      "member": "configToastOverlay",
+      "family": "shared.transient-presentation",
+      "category": "TTS 配置弹窗内的普通短反馈公共呈现宿主",
+      "effectiveHost": "ReaderDialogHost extraOverlay 透传区域，仅展示绑定当前 TTS 配置弹窗的受限短反馈。",
+      "retireRule": "弹窗关闭或组件卸载后释放公共呈现注册，不拦截弹窗背景点击。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets#ReaderControlTtsContent.configurationStatusRows::shared.page-state",
+      "file": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets",
+      "owner": "ReaderControlTtsContent",
+      "member": "configurationStatusRows",
       "family": "shared.page-state",
       "category": "当前页面的加载、空态或错误态占位表面",
       "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
@@ -768,14 +802,36 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets#ReaderControlTtsContent.configurationCard::shared.recovery-notice",
+      "id": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets#ReaderControlTtsContent.configurationStatusRows::shared.recovery-notice",
       "file": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets",
       "owner": "ReaderControlTtsContent",
-      "member": "configurationCard",
+      "member": "configurationStatusRows",
       "family": "shared.recovery-notice",
       "category": "未决操作与状态恢复提示横幅",
       "effectiveHost": "当前页面及关联业务 owner 持有的不可丢失待核对恢复事实。",
       "retireRule": "仅当底层 owner 确认完成或明确放弃时退出提示，不丢失原回执。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets#ReaderControlTtsContent.deleteConfirmationBody::shared.page-state",
+      "file": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets",
+      "owner": "ReaderControlTtsContent",
+      "member": "deleteConfirmationBody",
+      "family": "shared.page-state",
+      "category": "在线 TTS 删除确认弹窗内的操作状态与失败提示",
+      "effectiveHost": "当前删除确认弹框 deleteConfirmationDialog 的正文槽位内，仅展示当前删除 RPC 的 busy 加载态或失败错误 message。",
+      "retireRule": "确认删除成功退出弹窗或取消确认（非 busy）时一并清除 deleteCandidate 与 message；busy 期间不丢失状态提示。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets#ReaderControlTtsContent.deleteConfirmationDialog::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets",
+      "owner": "ReaderControlTtsContent",
+      "member": "deleteConfirmationDialog",
+      "family": "shared.dialog-surface",
+      "category": "在线 TTS 删除确认的自绘有限弹框外框",
+      "effectiveHost": "当前阅读会话 TTS 管理弹层内，由 deleteCandidate、busy 与 accepts() 控制显示与按钮派发。",
+      "retireRule": "取消、关闭、退场或引擎从刷新列表消失且空闲时清除 deleteCandidate 与旧错误提示；删除进行中（busy）拦截取消、关闭与重复派发。",
       "status": "registered-source-entry"
     },
     {
@@ -1055,6 +1111,17 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/settings/ui/SettingsPage.ets#SettingsLicensePage.content::shared.page-state",
+      "file": "entry/src/main/ets/features/settings/ui/SettingsPage.ets",
+      "owner": "SettingsLicensePage",
+      "member": "content",
+      "family": "shared.page-state",
+      "category": "许可正文的加载和读取失败",
+      "effectiveHost": "当前开源许可子页呈现所选许可文件的读取状态。",
+      "retireRule": "许可文件或页面代次变化时，旧读取结果不可见。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/settings/ui/SettingsPage.ets#SettingsPage.confirm::native.alert",
       "file": "entry/src/main/ets/features/settings/ui/SettingsPage.ets",
       "owner": "SettingsPage",
@@ -1075,17 +1142,6 @@
       "category": "原生确认的宿主生命周期",
       "effectiveHost": "当前设置页面持有缓存清理或设置恢复的确认身份。",
       "retireRule": "退出页面或新确认替换旧确认时退役当前 owner。",
-      "status": "registered-source-entry"
-    },
-    {
-      "id": "entry/src/main/ets/features/settings/ui/SettingsPage.ets#SettingsLicensePage.content::shared.page-state",
-      "file": "entry/src/main/ets/features/settings/ui/SettingsPage.ets",
-      "owner": "SettingsLicensePage",
-      "member": "content",
-      "family": "shared.page-state",
-      "category": "许可正文的加载和读取失败",
-      "effectiveHost": "当前开源许可子页呈现所选许可文件的读取状态。",
-      "retireRule": "许可文件或页面代次变化时，旧读取结果不可见。",
       "status": "registered-source-entry"
     },
     {
@@ -1111,25 +1167,14 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceCheckSheet.ets#SourceCheckSheet.sheetContent::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceCheckSheet.ets",
-      "owner": "SourceCheckSheet",
-      "member": "sheetContent",
+      "id": "entry/src/main/ets/features/source/ui/SourceCheckReportsView.ets#SourceCheckReportsView.build::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceCheckReportsView.ets",
+      "owner": "SourceCheckReportsView",
+      "member": "build",
       "family": "shared.page-state",
-      "category": "书源检测执行失败与筛选空态的行内状态",
-      "effectiveHost": "当前挂载的 SourceCheckSheet 底部弹层内容区（ReaderBottomSheet）；仅展示当前筛选结果空态或执行异常。",
-      "retireRule": "切换筛选条件、启动新一轮检测或关闭底部弹层时撤下。",
-      "status": "registered-source-entry"
-    },
-    {
-      "id": "entry/src/main/ets/features/source/ui/SourceCheckSheet.ets#SourceCheckSheet.onRunFinished::shared.transient",
-      "file": "entry/src/main/ets/features/source/ui/SourceCheckSheet.ets",
-      "owner": "SourceCheckSheet",
-      "member": "onRunFinished",
-      "family": "shared.transient",
-      "category": "批量检测结束存在可禁用失败书源时提供一键禁用提示",
-      "effectiveHost": "当前挂载的 SourceCheckSheet 底部弹层（ReaderBottomSheet hostTransientToast），动作绑定本轮仍在启用的失败书源 ID。",
-      "retireRule": "点击动作时校验当前代次并派发禁用；关闭弹层、切后台、新提示覆盖或重测时退役。",
+      "category": "当前页面的加载、空态或错误态占位表面",
+      "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
+      "retireRule": "离开页面、世代切换或数据就绪后替换展示并退役旧重试回调。",
       "status": "registered-source-entry"
     },
     {
@@ -1144,14 +1189,25 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceCheckSheet.ets#SourceCheckSheet.undoDisable::shared.transient",
+      "id": "entry/src/main/ets/features/source/ui/SourceCheckSheet.ets#SourceCheckSheet.onRunFinished::shared.transient",
       "file": "entry/src/main/ets/features/source/ui/SourceCheckSheet.ets",
       "owner": "SourceCheckSheet",
-      "member": "undoDisable",
+      "member": "onRunFinished",
       "family": "shared.transient",
-      "category": "撤销禁用恢复启用后的短反馈",
-      "effectiveHost": "当前挂载且处于同一代次的 SourceCheckSheet 底部弹层。",
-      "retireRule": "超时 2 秒、关闭弹层或新提示覆盖时退役。",
+      "category": "批量检测结束存在可禁用失败书源时提供一键禁用提示",
+      "effectiveHost": "当前挂载的 SourceCheckSheet 底部弹层（ReaderBottomSheet hostTransientToast），动作绑定本轮仍在启用的失败书源 ID。",
+      "retireRule": "点击动作时校验当前代次并派发禁用；关闭弹层、切后台、新提示覆盖或重测时退役。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/source/ui/SourceCheckSheet.ets#SourceCheckSheet.sheetContent::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceCheckSheet.ets",
+      "owner": "SourceCheckSheet",
+      "member": "sheetContent",
+      "family": "shared.page-state",
+      "category": "书源检测执行失败与筛选空态的行内状态",
+      "effectiveHost": "当前挂载的 SourceCheckSheet 底部弹层内容区（ReaderBottomSheet）；仅展示当前筛选结果空态或执行异常。",
+      "retireRule": "切换筛选条件、启动新一轮检测或关闭底部弹层时撤下。",
       "status": "registered-source-entry"
     },
     {
@@ -1166,14 +1222,14 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceCheckReportsView.ets#SourceCheckReportsView.build::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceCheckReportsView.ets",
-      "owner": "SourceCheckReportsView",
-      "member": "build",
-      "family": "shared.page-state",
-      "category": "当前页面的加载、空态或错误态占位表面",
-      "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
-      "retireRule": "离开页面、世代切换或数据就绪后替换展示并退役旧重试回调。",
+      "id": "entry/src/main/ets/features/source/ui/SourceCheckSheet.ets#SourceCheckSheet.undoDisable::shared.transient",
+      "file": "entry/src/main/ets/features/source/ui/SourceCheckSheet.ets",
+      "owner": "SourceCheckSheet",
+      "member": "undoDisable",
+      "family": "shared.transient",
+      "category": "撤销禁用恢复启用后的短反馈",
+      "effectiveHost": "当前挂载且处于同一代次的 SourceCheckSheet 底部弹层。",
+      "retireRule": "超时 2 秒、关闭弹层或新提示覆盖时退役。",
       "status": "registered-source-entry"
     },
     {
@@ -1200,10 +1256,87 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceImportPane.build::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceImportPane",
+      "member": "build",
+      "family": "shared.page-state",
+      "category": "书源导入预览的临时检测错误",
+      "effectiveHost": "当前导入页的检测区按本次预览和勾选显示失败项，保留同批报告与直接导入入口。写入告警仍由父页管理。",
+      "retireRule": "改选、重新检测、替换预览或退出时清除。退场开始、宿主或预览代次改变、当前项结算后拒绝旧回调。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.catalog::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceJourneySurface",
+      "member": "catalog",
+      "family": "shared.page-state",
+      "category": "当前页面的加载、空态或错误态占位表面",
+      "effectiveHost": "当前路由/组件渲染周期内的书源列表读态与按 readGeneration 门控的只读重新读取入口。",
+      "retireRule": "离开页面、readGeneration 推进、正在忙碌或数据就绪后替换展示并退役旧重试回调。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.closeCheck::shared.transient",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceJourneySurface",
+      "member": "closeCheck",
+      "family": "shared.transient",
+      "category": "当前组件/控制器发起的短时反馈提示",
+      "effectiveHost": "绑定当前 mounted SourceJourneySurface 宿主，在检测面板关闭但后台检测继续运行时提示用户。",
+      "retireRule": "页面退场或身份失效后拒绝过期提示。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.deleteConfirmDialog::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceJourneySurface",
+      "member": "deleteConfirmDialog",
+      "family": "shared.dialog-surface",
+      "category": "自绘确认/输入的公共有限弹框外框",
+      "effectiveHost": "外层弹窗宿主组件的显式显示状态、输入校验与按钮派发。",
+      "retireRule": "外层 dialog 隐藏或组件退场时清理临时草稿并屏蔽旧操作回调。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.groupEditDialog::shared.dialog-surface",
       "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
       "owner": "SourceJourneySurface",
       "member": "groupEditDialog",
+      "family": "shared.dialog-surface",
+      "category": "自绘确认/输入的公共有限弹框外框",
+      "effectiveHost": "外层弹窗宿主组件的显式显示状态、输入校验与按钮派发。",
+      "retireRule": "外层 dialog 隐藏或组件退场时清理临时草稿并屏蔽旧操作回调。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.loginSource::shared.transient",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceJourneySurface",
+      "member": "loginSource",
+      "family": "shared.transient",
+      "category": "书源登录入口前置校验失败（如相对或空 loginUrl）短反馈",
+      "effectiveHost": "SourceJourneySurface 当前 mounted 且 current() 有效的书源列表宿主，已有列表内容时不推挤页面错误区。",
+      "retireRule": "组件卸载、导航离开或 host 变更后拒绝呈现，重置 transientFeedback。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.pageContent::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceJourneySurface",
+      "member": "pageContent",
+      "family": "shared.page-state",
+      "category": "当前页面的读取失败提示与只重试读取或搜索内联入口",
+      "effectiveHost": "当前挂载且可见的 SourceJourneySurface 顶部内联状态区；当 listReadFailed 时保留既有列表并按 readGeneration 绑定纯只读重新读取动作（搜索动作继续使用 searchActionRevision 独立挂载）。",
+      "retireRule": "离开页面、身份切换、正在忙碌或 readGeneration / searchActionRevision 推进后退役旧回调，纯重试读取不重派写入。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.quickGroupDialog::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceJourneySurface",
+      "member": "quickGroupDialog",
       "family": "shared.dialog-surface",
       "category": "自绘确认/输入的公共有限弹框外框",
       "effectiveHost": "外层弹窗宿主组件的显式显示状态、输入校验与按钮派发。",
@@ -1222,47 +1355,36 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.pageContent::shared.page-state",
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.showSuccessToast::shared.transient",
       "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
       "owner": "SourceJourneySurface",
-      "member": "pageContent",
-      "family": "shared.page-state",
-      "category": "当前页面的读取失败提示与只重试读取或搜索内联入口",
-      "effectiveHost": "当前挂载且可见的 SourceJourneySurface 顶部内联状态区；当 listReadFailed 时保留既有列表并按 readGeneration 绑定纯只读重新读取动作（搜索动作继续使用 searchActionRevision 独立挂载）。",
-      "retireRule": "离开页面、身份切换、正在忙碌或 readGeneration / searchActionRevision 推进后退役旧回调，纯重试读取不重派写入。",
+      "member": "showSuccessToast",
+      "family": "shared.transient",
+      "category": "书源管理与分组操作完成短反馈",
+      "effectiveHost": "SourceJourneySurface 当前 mounted/foreground 且 isCurrent 有效的读写宿主，仅在显式 statusRevision 推进时通过 ReaderTransientFeedback 发布。",
+      "retireRule": "组件退场或身份切换时调用 transientFeedback.reset()，过期状态或 attach 重放不弹重复提示。",
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.catalog::shared.page-state",
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.subscriptionDialog::shared.dialog-surface",
       "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
       "owner": "SourceJourneySurface",
-      "member": "catalog",
+      "member": "subscriptionDialog",
+      "family": "shared.dialog-surface",
+      "category": "自绘确认/输入的公共有限弹框外框",
+      "effectiveHost": "外层弹窗宿主组件的显式显示状态、输入校验与按钮派发。",
+      "retireRule": "外层 dialog 隐藏或组件退场时清理临时草稿并屏蔽旧操作回调。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceSubscriptionsPane.build::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
+      "owner": "SourceSubscriptionsPane",
+      "member": "build",
       "family": "shared.page-state",
       "category": "当前页面的加载、空态或错误态占位表面",
-      "effectiveHost": "当前路由/组件渲染周期内的书源列表读态与按 readGeneration 门控的只读重新读取入口。",
-      "retireRule": "离开页面、readGeneration 推进、正在忙碌或数据就绪后替换展示并退役旧重试回调。",
-      "status": "registered-source-entry"
-    },
-    {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.deleteConfirmDialog::shared.dialog-surface",
-      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
-      "owner": "SourceJourneySurface",
-      "member": "deleteConfirmDialog",
-      "family": "shared.dialog-surface",
-      "category": "自绘确认/输入的公共有限弹框外框",
-      "effectiveHost": "外层弹窗宿主组件的显式显示状态、输入校验与按钮派发。",
-      "retireRule": "外层 dialog 隐藏或组件退场时清理临时草稿并屏蔽旧操作回调。",
-      "status": "registered-source-entry"
-    },
-    {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.quickGroupDialog::shared.dialog-surface",
-      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
-      "owner": "SourceJourneySurface",
-      "member": "quickGroupDialog",
-      "family": "shared.dialog-surface",
-      "category": "自绘确认/输入的公共有限弹框外框",
-      "effectiveHost": "外层弹窗宿主组件的显式显示状态、输入校验与按钮派发。",
-      "retireRule": "外层 dialog 隐藏或组件退场时清理临时草稿并屏蔽旧操作回调。",
+      "effectiveHost": "当前路由/组件渲染周期内的订阅三态读态与新建/重试入口。",
+      "retireRule": "离开页面、世代切换或订阅数据就绪后替换展示并退役旧重试回调。",
       "status": "registered-source-entry"
     },
     {
@@ -1289,43 +1411,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceImportPane.build::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
-      "owner": "SourceImportPane",
+      "id": "entry/src/main/ets/features/source/ui/SourceLoginOverlay.ets#SourceLoginOverlay.build::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/source/ui/SourceLoginOverlay.ets",
+      "owner": "SourceLoginOverlay",
       "member": "build",
-      "family": "shared.page-state",
-      "category": "书源导入预览的临时检测错误",
-      "effectiveHost": "当前导入页的检测区按本次预览和勾选显示失败项，保留同批报告与直接导入入口。写入告警仍由父页管理。",
-      "retireRule": "改选、重新检测、替换预览或退出时清除。退场开始、宿主或预览代次改变、当前项结算后拒绝旧回调。",
-      "status": "registered-source-entry"
-    },
-    {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceSubscriptionsPane.build::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
-      "owner": "SourceSubscriptionsPane",
-      "member": "build",
-      "family": "shared.page-state",
-      "category": "当前页面的加载、空态或错误态占位表面",
-      "effectiveHost": "当前路由/组件渲染周期内的订阅三态读态与新建/重试入口。",
-      "retireRule": "离开页面、世代切换或订阅数据就绪后替换展示并退役旧重试回调。",
-      "status": "registered-source-entry"
-    },
-    {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.showSuccessToast::shared.transient",
-      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
-      "owner": "SourceJourneySurface",
-      "member": "showSuccessToast",
-      "family": "shared.transient",
-      "category": "书源管理与分组操作完成短反馈",
-      "effectiveHost": "SourceJourneySurface 当前 mounted/foreground 且 isCurrent 有效的读写宿主，仅在显式 statusRevision 推进时通过 ReaderTransientFeedback 发布。",
-      "retireRule": "组件退场或身份切换时调用 transientFeedback.reset()，过期状态或 attach 重放不弹重复提示。",
-      "status": "registered-source-entry"
-    },
-    {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.subscriptionDialog::shared.dialog-surface",
-      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
-      "owner": "SourceJourneySurface",
-      "member": "subscriptionDialog",
       "family": "shared.dialog-surface",
       "category": "自绘确认/输入的公共有限弹框外框",
       "effectiveHost": "外层弹窗宿主组件的显式显示状态、输入校验与按钮派发。",
@@ -1488,6 +1577,17 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/pages/AppOverlayHost.ets#<module>.AppWindowOverlays::shared.transient-presentation",
+      "file": "entry/src/main/ets/pages/AppOverlayHost.ets",
+      "owner": "<module>",
+      "member": "AppWindowOverlays",
+      "family": "shared.transient-presentation",
+      "category": "窗口级移出书架弹窗的普通短反馈公共呈现宿主",
+      "effectiveHost": "AppWindowOverlays 在 bookRemoval.opening 有效期间承载高优先级短反馈，避免被窗口级确认框遮挡。",
+      "retireRule": "bookRemoval.opening 清空即卸载该呈现宿主，不拦截底层点击。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/pages/ReaderStartupRecovery.ets#ReaderStartupRecovery.build::shared.page-state",
       "file": "entry/src/main/ets/pages/ReaderStartupRecovery.ets",
       "owner": "ReaderStartupRecovery",
@@ -1519,17 +1619,6 @@
       "effectiveHost": "当前已登记RecoveryNotice的view.generation、view.canRetry/busy/secondaryBusy；原operation事实仍归调用者。第三个Action仅切expanded，不执行原操作。 Both busy roles retain the primary actor and its width reservation while group admission blocks duplicates. Only the owner-selected action shows busy. Other registered callers retain the existing secondaryBusy=false behavior.",
       "retireRule": "主次动作按view.generation转交原onReconcile/onSecondaryAction；新generation重置展开测量，关闭/折叠不确认或取消业务。是否仍为当前原operation最终由调用者复核。可选的原生作用域和标题长度测量只提供观察。",
       "status": "registered-adapter-boundary"
-    },
-    {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.loginSource::shared.transient",
-      "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
-      "owner": "SourceJourneySurface",
-      "member": "loginSource",
-      "family": "shared.transient",
-      "category": "书源登录入口前置校验失败（如相对或空 loginUrl）短反馈",
-      "effectiveHost": "SourceJourneySurface 当前 mounted 且 current() 有效的书源列表宿主，已有列表内容时不推挤页面错误区。",
-      "retireRule": "组件卸载、导航离开或 host 变更后拒绝呈现，重置 transientFeedback。",
-      "status": "registered-source-entry"
     },
     {
       "id": "entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets#ArkWebExecutionHost.build::shared.page-state",
@@ -1618,28 +1707,6 @@
       "category": "底部覆盖层 Sheet 内的普通短反馈公共呈现宿主",
       "effectiveHost": "当前启用 hostTransientToast 且 frameVisible 为真的 bindContentCover 底部弹层内，优先级 20，按底栏偏移避让。",
       "retireRule": "弹层关闭或覆盖层退场后卸载释放公共呈现注册；短反馈事实与失效规则仍由原业务 owner 持有。",
-      "status": "registered-source-entry"
-    },
-    {
-      "id": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets#ReaderControlTtsContent.deleteConfirmationDialog::shared.dialog-surface",
-      "file": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets",
-      "owner": "ReaderControlTtsContent",
-      "member": "deleteConfirmationDialog",
-      "family": "shared.dialog-surface",
-      "category": "在线 TTS 删除确认的自绘有限弹框外框",
-      "effectiveHost": "当前阅读会话 TTS 管理弹层内，由 deleteCandidate、busy 与 accepts() 控制显示与按钮派发。",
-      "retireRule": "取消、关闭、退场或引擎从刷新列表消失且空闲时清除 deleteCandidate 与旧错误提示；删除进行中（busy）拦截取消、关闭与重复派发。",
-      "status": "registered-source-entry"
-    },
-    {
-      "id": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets#ReaderControlTtsContent.deleteConfirmationBody::shared.page-state",
-      "file": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets",
-      "owner": "ReaderControlTtsContent",
-      "member": "deleteConfirmationBody",
-      "family": "shared.page-state",
-      "category": "在线 TTS 删除确认弹窗内的操作状态与失败提示",
-      "effectiveHost": "当前删除确认弹框 deleteConfirmationDialog 的正文槽位内，仅展示当前删除 RPC 的 busy 加载态或失败错误 message。",
-      "retireRule": "确认删除成功退出弹窗或取消确认（非 busy）时一并清除 deleteCandidate 与 message；busy 期间不丢失状态提示。",
       "status": "registered-source-entry"
     }
   ],
