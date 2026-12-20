@@ -79,6 +79,8 @@ export type BookshelfListParams = {
   readingState?: string;
   sourceKind?: string;
   contentKind?: 'all' | 'text' | 'manga';
+  group?: string;
+  hasGroup?: boolean;
   offset?: number;
   hasReadingProgress?: boolean;
   sortBy?: 'manual' | 'addedAt' | 'lastReadAt' | 'title' | 'author';
