@@ -40,6 +40,7 @@ const MAX_MANGA_DECODE_WORKING_BYTES = 32 * 1024 * 1024;
 const MAX_MANGA_WEBP_FULL_FRAME_WORKING_BYTES = 64 * 1024 * 1024;
 const MAX_MANGA_JPEG_FULL_FRAME_WORKING_BYTES = 80 * 1024 * 1024;
 const MAX_READING_DISPLAY_FILE_BYTES = 32 * 1024 * 1024;
+const MANGA_WIDE_WEBP_DMA_ROW_STRIDE_MARGIN = 256;
 type MangaDisplayPriority = 'foreground' | 'chapter' | 'background' | 'download';
 interface MangaDisplayRecord {
   format: number; key: string; owner: MangaStorageChapter; payload: ReadingBodyImagePayload; fileHash: string; fileBytes: number;
@@ -705,7 +706,7 @@ export class ReadingBodyImageHost {
         this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'pixel' });
         assertOperationCurrent(current);
         const raw = await map.getImageInfo();
-        if (manga) this.assertMangaPixelBudget(map, raw);
+        if (manga) this.assertMangaPixelBudget(map, raw, postScale !== undefined && info.mimeType === 'image/webp');
         if (wanted !== undefined && (raw.size.width !== wanted.width || raw.size.height !== wanted.height))
           throw new Error('MANGA_REGION_DECODE_MISMATCH');
         let roundedByWebpScale = false;
@@ -808,14 +809,20 @@ export class ReadingBodyImageHost {
     catch (_) { this.observeDiagnostic({ stage: 'body', event: 'release-error', resource }); }
   }
 
-  private assertMangaPixelBudget(map: image.PixelMap, info: image.ImageInfo): void {
+  private assertMangaPixelBudget(map: image.PixelMap, info: image.ImageInfo, allowStrideMargin: boolean = false): void {
     const rowBytes = map.getBytesNumberPerRow();
     const bytes = map.getPixelBytesNumber();
     const minimumRow = info.size.width * 4;
+    const allowWideStride = allowStrideMargin &&
+      (info.size.width > MAX_READING_IMAGE_DIMENSION || info.size.height > MAX_READING_IMAGE_DIMENSION);
+    const strideMargin = allowWideStride ? MANGA_WIDE_WEBP_DMA_ROW_STRIDE_MARGIN : 0;
+    const maxTileBytes = MANGA_MAX_TILE_BYTES + strideMargin * info.size.height;
     if (info.pixelFormat !== image.PixelMapFormat.RGBA_8888 ||
       !Number.isSafeInteger(rowBytes) || rowBytes < minimumRow ||
+      (strideMargin > 0 && rowBytes > minimumRow + strideMargin) ||
       !Number.isSafeInteger(bytes) || bytes < minimumRow * info.size.height ||
-      !Number.isSafeInteger(rowBytes * info.size.height) || rowBytes * info.size.height > MANGA_MAX_TILE_BYTES || bytes > MANGA_MAX_TILE_BYTES) {
+      !Number.isSafeInteger(minimumRow * info.size.height) || minimumRow * info.size.height > MANGA_MAX_TILE_BYTES ||
+      !Number.isSafeInteger(rowBytes * info.size.height) || rowBytes * info.size.height > maxTileBytes || bytes > maxTileBytes) {
       throw new Error('MANGA_REGION_MEMORY_BUDGET');
     }
   }

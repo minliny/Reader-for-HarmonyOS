@@ -954,7 +954,8 @@ export class ReadingImageDiskCache {
     const add = async (entry: MangaExternalFile, external: boolean, textOwner?: ReadingTextStorageChapter, corrupt?: boolean): Promise<void> => {
       const stat = await statIfPresent(entry.path);
       if (stat?.isFile() === true) files.push({ path: entry.path, owners: entry.owners, external, textOwner, identityCorrupt: corrupt,
-        live: entry.live || (textOwner !== undefined && this.busy.has(pair(textOwner))) || entry.owners.some(owner => this.pins.has(ownerKey(owner))),
+        live: entry.live || (!external && ((textOwner !== undefined && this.busy.has(pair(textOwner))) ||
+        entry.owners.some(owner => this.pins.has(ownerKey(owner))))),
         physicalKey: this.physicalKey(stat), mtime: String(stat.mtimeNs), size: stat.size });
     };
     const roots = scope === undefined ? [`${this.root}/images-v1`, `${this.root}/images-v2`] : await this.bookRoots(scope);
@@ -1117,11 +1118,10 @@ export class ReadingImageDiskCache {
     current: () => boolean, background: boolean): Promise<void> {
     if (this.display === undefined || !this.mangaUsable() || !current()) return;
     const candidates = (await this.getInventory(true, background)).filter(file =>
-      file.external && !file.live && file.owners.length === 1 &&
-      sameBook(file.owners[0], scope) && !this.pins.has(ownerKey(file.owners[0])));
+      file.external && file.owners.length === 1 && sameBook(file.owners[0], scope));
     if (candidates.length === 0) return;
     const classes = await this.classes(candidates);
-    const groups = new Map<string, { key: string; owner: MangaStorageChapter; mtime: bigint; files: ReadingInventoryFile[] }>();
+    const groups = new Map<string, { key: string; owner: MangaStorageChapter; mtime: bigint; hasTile: boolean; files: ReadingInventoryFile[] }>();
     for (const file of candidates) {
       const owner = file.owners[0];
       if (classes.get(ownerKey(owner)) !== 'download') continue;
@@ -1132,9 +1132,10 @@ export class ReadingImageDiskCache {
       const key = suffix === undefined ? `${ownerKey(owner)}:${file.path}` : `${ownerKey(owner)}:tile:${suffix}`;
       const mtime = /^-?\d+$/.test(file.mtime) ? BigInt(file.mtime) : 0n;
       const existing = groups.get(key);
-      if (existing === undefined) groups.set(key, { key, owner, mtime, files: [file] });
+      if (existing === undefined) groups.set(key, { key, owner, mtime, hasTile: tileKey !== undefined, files: [file] });
       else {
         existing.files.push(file);
+        if (tileKey !== undefined) existing.hasTile = true;
         if (mtime > existing.mtime) existing.mtime = mtime;
       }
     }
@@ -1142,11 +1143,10 @@ export class ReadingImageDiskCache {
       .sort((a, b) => (a.mtime < b.mtime ? -1 : a.mtime > b.mtime ? 1 : a.key.localeCompare(b.key)));
     for (const group of ordered) {
       if (!this.mangaUsable() || !current() || (capacity !== undefined && await capacity() === undefined)) return;
-      const key = ownerKey(group.owner);
-      if (this.pins.has(key) || group.files.some(file => this.display?.isLive(file.path) === true)) continue;
+      if (group.files.some(file => this.display?.isLive(file.path) === true || (!group.hasTile && file.live))) continue;
       const files = this.sortJsonLast(group.files);
       await this.display.remove(group.owner, files, {
-        current: (): boolean => this.mangaUsable() && current() && !this.pins.has(key),
+        current: (): boolean => this.mangaUsable() && current(),
         capacity, background, onUnlinked: this.onDisplayUnlinked,
       });
     }
@@ -1175,9 +1175,10 @@ export class ReadingImageDiskCache {
       mangaClass: (owner: MangaStorageChapter): MangaStorageClass | undefined => classes.get(ownerKey(owner)) };
   }
   private withLive(file: ReadingInventoryFile): ReadingInventoryFile {
-    const live = (file.external && (this.display?.isLive(file.path) ?? file.live)) ||
-      (file.textOwner !== undefined && this.busy.has(pair(file.textOwner))) ||
-      file.owners.some(owner => this.pins.has(ownerKey(owner)));
+    const live = file.external
+      ? (this.display?.isLive(file.path) ?? file.live)
+      : ((file.textOwner !== undefined && this.busy.has(pair(file.textOwner))) ||
+        file.owners.some(owner => this.pins.has(ownerKey(owner))));
     return live === file.live ? file : { ...file, live };
   }
   private async getInventory(includeDisplay: boolean = true, background: boolean = true): Promise<ReadingInventoryFile[]> {

@@ -511,7 +511,8 @@ export class MangaChapterPreparationCoordinator {
   private readonly gateway: MangaSessionGateway;
   private readonly resources: MangaResourceGateway;
   private readonly lane: AsyncSerialLane = new AsyncSerialLane();
-  private readonly cacheJobs: Map<string, Promise<void>> = new Map<string, Promise<void>>();
+  private readonly cacheJobs: Map<string, { entry: MangaProtectedChapter; promise: Promise<void> }> =
+    new Map<string, { entry: MangaProtectedChapter; promise: Promise<void> }>();
   private history: MangaProtectedChapter[] = [];
   private sessionEpoch: number = 0;
   private runtimeEpoch: number | undefined;
@@ -562,20 +563,24 @@ export class MangaChapterPreparationCoordinator {
         item.chapter.manifest.chapter.bookId === chapter.manifest.chapter.bookId &&
         item.chapter.manifest.chapter.chapterId === chapter.manifest.chapter.chapterId &&
         item.chapter.manifest.manifestVersion === chapter.manifest.manifestVersion &&
-        item.current === contentCurrent);
+        item.chapter.manifest.decodeRevision === chapter.manifest.decodeRevision);
       const protectedChapter: MangaProtectedChapter = existing ?? {
         chapter, total, allowNetwork, current: contentCurrent, started: false, completed: false, optionalPaused: false,
       };
-      protectedChapter.total = total;
-      protectedChapter.allowNetwork = protectedChapter.allowNetwork || allowNetwork;
-      protectedChapter.optionalPaused = false;
       const proposed = [protectedChapter].concat(this.history.filter(item => item.current() &&
-        item.chapter.manifest.chapter.chapterId !== chapter.manifest.chapter.chapterId)).slice(0, 3);
+        !(item.chapter.manifest.chapter.sourceId === chapter.manifest.chapter.sourceId &&
+          item.chapter.manifest.chapter.bookId === chapter.manifest.chapter.bookId &&
+          item.chapter.manifest.chapter.chapterId === chapter.manifest.chapter.chapterId))).slice(0, 3);
       await this.gateway.replaceProtection(proposed.map(item => item.chapter.manifest.chapter), this.sessionEpoch, this.runtimeEpoch, current);
       const first = chapter.manifest.pages[0].ordinal;
       const proof = await this.gateway.window(chapter, first, Math.min(32, total - first), current);
       if (proof.totalPages !== total) throw new Error('MANGA_SESSION_CONTENT_CHANGED');
       requireCurrent(current);
+      protectedChapter.chapter = chapter;
+      protectedChapter.current = contentCurrent;
+      protectedChapter.total = total;
+      protectedChapter.allowNetwork = protectedChapter.allowNetwork || allowNetwork;
+      protectedChapter.optionalPaused = false;
       this.readingActive = true;
       this.active = protectedChapter;
       this.history = proposed;
@@ -597,7 +602,7 @@ export class MangaChapterPreparationCoordinator {
     if (!entry.allowNetwork || entry.completed || !this.isInWindow(entry)) return;
     const valid = (): boolean => this.isInWindow(entry);
     const modeOf = (): 'chapter' | 'background' => this.priorityOf(entry);
-    void this.prepareCache(entry.chapter, entry.total, valid, modeOf, (): void => {
+    void this.prepareCache(entry, valid, modeOf, (): void => {
       entry.completed = true;
     }).catch((): void => {});
   }
@@ -633,15 +638,15 @@ export class MangaChapterPreparationCoordinator {
     if (this.active?.chapter === chapter) await this.gateway.recordRead(chapter, current);
   }
 
-  private prepareCache(chapter: MangaChapterResult, total: number, current: () => boolean,
+  private prepareCache(entry: MangaProtectedChapter, current: () => boolean,
     modeOf: () => 'chapter' | 'background', onComplete: () => void): Promise<void> {
-    const scope = mangaScope(chapter);
+    const scope = mangaScope(entry.chapter);
     const key = JSON.stringify([scope.sourceId, scope.bookId, scope.chapterUrl, scope.contentVersion, scope.decodeRevision]);
     const existing = this.cacheJobs.get(key);
-    if (existing !== undefined) return existing;
-    const promise = this.materialize(chapter, total, 'cache', current, modeOf, onComplete);
-    this.cacheJobs.set(key, promise);
-    const clear = (): void => { if (this.cacheJobs.get(key) === promise) this.cacheJobs.delete(key); };
+    if (existing !== undefined && this.isInWindow(existing.entry)) return existing.promise;
+    const promise = this.materialize(entry.chapter, entry.total, 'cache', current, modeOf, onComplete);
+    this.cacheJobs.set(key, { entry, promise });
+    const clear = (): void => { if (this.cacheJobs.get(key)?.promise === promise) this.cacheJobs.delete(key); };
     void promise.then(clear, clear);
     return promise;
   }
@@ -758,7 +763,7 @@ export class MangaChapterPreparationCoordinator {
       const epoch = this.runtimeEpoch;
       this.runtimeEpoch = undefined;
       this.history = [];
-      await Promise.all(Array.from(this.cacheJobs.values()).map(job => job.catch((): void => {})));
+      await Promise.all(Array.from(this.cacheJobs.values()).map(job => job.promise.catch((): void => {})));
       if (epoch !== undefined) await this.gateway.releaseProtection(this.sessionEpoch, epoch);
     });
   }
@@ -773,6 +778,11 @@ export interface MangaTileRequest {
 export interface MangaTile extends MangaTileRequest { image?: ReadingGatewayImage; error?: string; }
 export interface MangaVisiblePage { ordinal: number; pageId: string; status: 'pending' | 'ready' | 'failed'; error?: string; }
 export interface MangaPageGeometry { width: number; height: number; tileHeight: number; }
+export interface MangaResolvedPageResource {
+  readonly identity: ReadingGatewayImageCacheIdentity;
+  readonly sourceRuleVersion: string;
+  readonly hasNetworkRequest: boolean;
+}
 interface MangaKeptTile { owner: MangaRetainedTileCache; key: string; tile: MangaTile; bytes: number; }
 interface MangaRetainedScope { tiles: Set<MangaKeptTile>; limit: number; }
 
@@ -926,6 +936,80 @@ export class MangaSessionController {
       return;
     }
     this.ordinal = ordinal;
+  }
+
+  /** Moves displayedOrdinal in continuous flow without clearing sibling active/native tiles. */
+  async focusContinuousPage(ordinal: number): Promise<void> {
+    const chapter = this.chapterData;
+    if (chapter === undefined || !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= this.total) {
+      throw new Error('MANGA_PAGE_OUT_OF_RANGE');
+    }
+    const generation = this.generation, selection = ++this.pageGeneration;
+    const current = (): boolean => generation === this.generation && selection === this.pageGeneration &&
+      this.contentCurrent() && this.candidateCurrent?.() !== false;
+    requireCurrent(current);
+    if (!this.facts.has(ordinal)) {
+      const window = await this.gateway.window(chapter, ordinal, Math.min(12, this.total - ordinal), current);
+      if (window.totalPages !== this.total) throw new Error('MANGA_SESSION_CONTENT_CHANGED');
+      this.admit(window);
+    }
+    requireCurrent(current);
+    this.ordinal = ordinal;
+    if (this.pendingReplacement === undefined) this.requiresRecovery = false;
+    this.onChange?.();
+  }
+
+  /** Resolves a page's save/cache identity, preferring any admitted M03 descriptor renewal binding. */
+  resolvePageResourceIdentity(ordinal: number, fallbackPage?: MangaManifestPage,
+    fallbackRequest?: MangaResourceRequest): MangaResolvedPageResource | undefined {
+    const chapter = this.chapterData;
+    if (chapter === undefined) return undefined;
+    const fact = this.facts.get(ordinal) ?? fallbackPage;
+    if (fact === undefined) return undefined;
+    const renewedBinding = this.renewedBindings.get(fact.resourceRef);
+    if (renewedBinding !== undefined) {
+      return {
+        identity: {
+          sourceId: renewedBinding.scope.sourceId,
+          bookId: renewedBinding.scope.bookId,
+          chapterIndex: renewedBinding.scope.chapterIndex,
+          chapterId: renewedBinding.scope.chapterUrl,
+          contentVersion: renewedBinding.scope.contentVersion,
+          mangaDecodeRevision: renewedBinding.scope.decodeRevision,
+          imageUrl: renewedBinding.page.requestRule ?? renewedBinding.page.url,
+          resourceRef: renewedBinding.page.resourceRef,
+          baseUrl: renewedBinding.scope.chapterUrl,
+        },
+        sourceRuleVersion: this.renewedHead?.manifest.sourceRuleVersion ?? renewedBinding.scope.sourceRuleVersion,
+        hasNetworkRequest: true,
+      };
+    }
+    const renewedHead = this.renewedHead;
+    const useRenewedHead = renewedHead !== undefined &&
+      renewedHead.manifest.manifestVersion !== chapter.manifest.manifestVersion &&
+      renewedHead.manifest.pages.some(item => item.ordinal === ordinal);
+    const baseChapter = useRenewedHead ? renewedHead : chapter;
+    const basePage = baseChapter.manifest.pages.find(item => item.ordinal === ordinal) ?? fact;
+    const request = useRenewedHead
+      ? baseChapter.resources.find(item => item.resourceRef === basePage.resourceRef)
+      : (this.requests.get(basePage.resourceRef) ?? fallbackRequest ??
+        chapter.resources.find(item => item.resourceRef === basePage.resourceRef));
+    const scope = mangaScope(baseChapter);
+    return {
+      identity: {
+        sourceId: scope.sourceId,
+        bookId: scope.bookId,
+        chapterIndex: scope.chapterIndex,
+        chapterId: scope.chapterUrl,
+        contentVersion: scope.contentVersion,
+        mangaDecodeRevision: scope.decodeRevision,
+        imageUrl: request?.request.requestRule ?? request?.request.url ?? basePage.resourceRef,
+        resourceRef: basePage.resourceRef,
+        baseUrl: scope.chapterUrl,
+      },
+      sourceRuleVersion: scope.sourceRuleVersion,
+      hasNetworkRequest: request !== undefined,
+    };
   }
 
   /** Fetches missing page-manifest facts for upcoming pages entering the continuous viewport. */

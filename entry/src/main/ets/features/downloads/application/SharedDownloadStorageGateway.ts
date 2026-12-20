@@ -515,6 +515,9 @@ export class SharedDownloadStorageGateway {
 
   /** Unified app-level 24h gate for routine foreground manga expiry sweeps. */
   maintainRoutineMangaExpiry(run: () => Promise<void>): Promise<void> {
+    if (this.mangaExpiryAt > 0 && Date.now() - this.mangaExpiryAt < ROUTINE_STORAGE_MAINTENANCE_INTERVAL_MS) {
+      return Promise.resolve();
+    }
     return this.serial(async (): Promise<void> => {
       if (this.mangaExpiryAt > 0 && Date.now() - this.mangaExpiryAt < ROUTINE_STORAGE_MAINTENANCE_INTERVAL_MS) return;
       await run();
