@@ -13,6 +13,7 @@ export struct ReaderPasteButton {
   @Prop actionEnabled: boolean = true;
   @Prop controlId: string = '';
   @Prop scheme: string = '';
+  @Prop compact: boolean = false;
   onPaste: (result: PasteButtonOnClickResult) => void = (_result: PasteButtonOnClickResult): void => {};
 
   private effectiveScheme(): string {
@@ -24,7 +25,7 @@ export struct ReaderPasteButton {
   }
 
   private buttonHeight(): number {
-    return readerScaledControlHeight(44, 16, this.fontScale());
+    return readerScaledControlHeight(this.compact ? 32 : 44, 16, this.fontScale());
   }
 
   build() {
@@ -39,11 +40,11 @@ export struct ReaderPasteButton {
       .fontSize(12)
       .iconSize(14)
       .textIconSpace(4)
-      .fontColor(readerAppColor(this.actionEnabled ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.effectiveScheme()))
-      .iconColor(readerAppColor(this.actionEnabled ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.effectiveScheme()))
-      .backgroundColor(readerAppColor('TOK_CARD_BG', this.effectiveScheme()))
+      .fontColor(readerAppColor(this.compact ? 'TOK_MESSAGE_SOFT_INK' : (this.actionEnabled ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED'), this.effectiveScheme()))
+      .iconColor(readerAppColor(this.compact ? 'TOK_MESSAGE_SOFT_INK' : (this.actionEnabled ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED'), this.effectiveScheme()))
+      .backgroundColor(readerAppColor(this.compact ? 'TOK_MESSAGE_SOFT' : 'TOK_CARD_BG', this.effectiveScheme()))
       .borderStyle(BorderStyle.Solid)
-      .borderWidth(1)
+      .borderWidth(this.compact ? 0 : 1)
       .borderColor(readerAppColor('TOK_LINE_STRONG', this.effectiveScheme()))
       .enabled(this.actionEnabled)
       .onClick((_event: ClickEvent, result: PasteButtonOnClickResult): void => {

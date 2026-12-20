@@ -1,6 +1,8 @@
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderPasteButton } from '../../../ui/controls/ReaderPasteButton';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { MESSAGE_BODY, MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
 import { TOK_BORDER_W, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
 import { TYPE_FORM_ACTION, readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
@@ -18,6 +20,7 @@ import {
   COVER_CHANGE_URL_PREVIEW_DEBOUNCE_MS,
   validateCoverImageUrl,
 } from '../../../common/reading/CoverChangePolicy';
+import { CoverFailedHatch } from './CoverChangeSheet';
 
 type UrlPreviewState = 'idle' | 'invalid' | 'loading' | 'ready' | 'error';
 
@@ -57,6 +60,8 @@ export struct CoverUrlInputDialog {
   @State private urlInputRevision: number = 0;
   @State private previewState: UrlPreviewState = 'idle';
   @State private previewUrl: string = '';
+  @State private previewWidth: number = 0;
+  @State private previewHeight: number = 0;
   @State private errorMessage: string = '';
   private debounceTimer: number | undefined = undefined;
   private previewGeneration: number = 0;
@@ -86,6 +91,8 @@ export struct CoverUrlInputDialog {
       this.urlInputRevision += 1;
       this.previewState = 'idle';
       this.previewUrl = '';
+      this.previewWidth = 0;
+      this.previewHeight = 0;
       this.errorMessage = '';
     }
   }
@@ -117,6 +124,8 @@ export struct CoverUrlInputDialog {
         this.errorMessage = message;
         this.previewState = 'invalid';
         this.previewUrl = '';
+        this.previewWidth = 0;
+        this.previewHeight = 0;
       },
     );
   }
@@ -128,6 +137,8 @@ export struct CoverUrlInputDialog {
     if (trimmed.length === 0) {
       this.previewState = 'idle';
       this.previewUrl = '';
+      this.previewWidth = 0;
+      this.previewHeight = 0;
       this.errorMessage = '';
       return;
     }
@@ -135,11 +146,15 @@ export struct CoverUrlInputDialog {
     if (validated === undefined) {
       this.previewState = 'invalid';
       this.previewUrl = '';
+      this.previewWidth = 0;
+      this.previewHeight = 0;
       this.errorMessage = '仅支持 http(s) 图片链接';
       return;
     }
     this.errorMessage = '';
     this.previewUrl = '';
+    this.previewWidth = 0;
+    this.previewHeight = 0;
     this.previewState = 'loading';
     this.debounceTimer = setTimeout((): void => {
       this.debounceTimer = undefined;
@@ -148,16 +163,27 @@ export struct CoverUrlInputDialog {
     }, COVER_CHANGE_URL_PREVIEW_DEBOUNCE_MS);
   }
 
-  private handlePreviewComplete(url: string): void {
+  private handlePreviewComplete(url: string, width: number, height: number): void {
     if (!this.mounted || url !== this.previewUrl) return;
+    this.previewWidth = Number.isFinite(width) && width > 0 ? Math.round(width) : 0;
+    this.previewHeight = Number.isFinite(height) && height > 0 ? Math.round(height) : 0;
     this.previewState = 'ready';
     this.errorMessage = '';
   }
 
   private handlePreviewError(url: string): void {
     if (!this.mounted || url !== this.previewUrl) return;
+    this.previewWidth = 0;
+    this.previewHeight = 0;
     this.previewState = 'error';
     this.errorMessage = '图片无法加载，请检查链接是否可以直接访问';
+  }
+
+  private previewMetaText(): string {
+    if (this.previewWidth > 0 && this.previewHeight > 0) {
+      return `${this.previewWidth} × ${this.previewHeight} · 应用后替换当前封面`;
+    }
+    return '应用后替换当前封面';
   }
 
   private submitApply(): void {
@@ -243,6 +269,7 @@ export struct CoverUrlInputDialog {
           ReaderPasteButton({
             scheme: this.appThemeScheme,
             actionEnabled: !this.applying,
+            compact: true,
             controlId: 'reader-cover-url-paste',
             onPaste: (result: PasteButtonOnClickResult): void => this.pasteUrl(result),
           });
@@ -273,8 +300,8 @@ export struct CoverUrlInputDialog {
         }
       }.width('100%').alignItems(HorizontalAlign.Start);
 
-      // Centered 5:7 preview surface.
-      Column() {
+      // Compact horizontal preview row matching cover-change-ui-draft.html (7a/7b).
+      Row({ space: 12 }) {
         Stack({ alignContent: Alignment.Center }) {
           if (this.previewUrl.length > 0) {
             Image(this.previewUrl)
@@ -282,27 +309,72 @@ export struct CoverUrlInputDialog {
               .objectFit(ImageFit.Cover)
               .borderRadius(COVER_CHANGE_RADIUS_VP)
               .opacity(this.previewState === 'ready' ? 1 : 0)
-              .onComplete((): void => this.handlePreviewComplete(this.previewUrl))
+              .onComplete((event): void => {
+                if (event !== undefined && event.loadingStatus === 1) {
+                  this.handlePreviewComplete(this.previewUrl, event.width, event.height);
+                }
+              })
               .onError((): void => this.handlePreviewError(this.previewUrl));
           }
-          if (this.previewState === 'loading') {
-            LoadingProgress()
-              .width(24).height(24)
-              .color(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme));
+          if (this.previewState === 'error') {
+            CoverFailedHatch({ scheme: this.appThemeScheme });
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('pictureDamage'),
+              iconSize: 18,
+              iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme),
+            });
           } else if (this.previewState !== 'ready') {
-            Text(this.previewState === 'error' ? '预览失败' : '封面预览')
-              .fontFamily(MESSAGE_META.fontFamily as string)
-              .fontSize(12)
-              .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('picture'),
+              iconSize: 18,
+              iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme),
+            });
           }
         }
-        .width(96)
+        .width(56)
         .aspectRatio(COVER_CHANGE_ASPECT_WIDTH / COVER_CHANGE_ASPECT_HEIGHT)
         .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
         .borderRadius(COVER_CHANGE_RADIUS_VP)
         .clip(true);
-      }.width('100%').alignItems(HorizontalAlign.Center);
+
+        Column({ space: 2 }) {
+          if (this.previewState === 'loading') {
+            Row({ space: 6 }) {
+              LoadingProgress()
+                .width(12).height(12)
+                .color(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme));
+              Text('正在加载预览…')
+                .fontFamily(MESSAGE_META.fontFamily as string)
+                .fontSize(12)
+                .lineHeight('18fp')
+                .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
+            }.alignItems(VerticalAlign.Center);
+          } else if (this.previewState === 'ready') {
+            Text('预览成功')
+              .fontFamily(TYPE_FORM_ACTION.fontFamily)
+              .fontWeight(FontWeight.Medium)
+              .fontSize(13)
+              .lineHeight('18fp')
+              .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme));
+            Text(this.previewMetaText())
+              .fontFamily(MESSAGE_META.fontFamily as string)
+              .fontSize(12)
+              .lineHeight('18fp')
+              .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
+          } else {
+            Text(this.previewState === 'idle' ? '输入后自动预览' : '无法预览')
+              .fontFamily(MESSAGE_META.fontFamily as string)
+              .fontSize(12)
+              .lineHeight('18fp')
+              .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
+          }
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start);
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center);
     }.width('100%');
   }
 }

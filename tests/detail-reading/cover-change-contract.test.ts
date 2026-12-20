@@ -34,7 +34,12 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.ok(sheet.includes('.clip(false)'), 'floating pill shadow must remain unclipped');
   assert.ok(sheet.includes('radius: 999'), 'floating pill border must specify capsule radius');
   assert.ok(sheet.includes('minHeight: 44'), 'floating pill must meet 44vp touch target');
-  assert.ok(sheet.includes('bottom: this.showEmptyCard() ? 12 : 76'), 'emptyState must not stack 76vp grid bottom padding');
+  assert.ok(sheet.includes("Text('内置封面')"), 'built-in covers must live in dedicated section');
+  assert.ok(sheet.includes("Text('书源候选')"), 'candidate covers must live in dedicated section');
+  assert.ok(sheet.includes('List()'), 'sheet body must use a unified List for sections and candidate rows');
+  assert.equal(sheet.includes('bottom: this.showEmptyCard() ? 12 : 76'), false, 'unified List replaces conditional Grid padding');
+  assert.ok(sheet.includes('.contentEndOffset(76)'), 'List must use contentEndOffset(76) so covers scroll beneath floating pill');
+  assert.ok(sheet.includes('export struct CoverFailedHatch'), 'CoverFailedHatch must be exported for URL dialog reuse');
   assert.ok(sheet.includes('.opacity(this.snapshot.showApplySpinner ? 0.48 : 1)'), 'applying dim must wait for showApplySpinner and only fade foreground');
   assert.ok(sheet.includes("readerUiSymbol('link')"), 'floating pill must include link icon');
   assert.equal((sheet.match(/'native', 'native'/g) ?? []).length, 2, '2A: both action and floating capsules must use native press radius');
@@ -64,6 +69,18 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
 
   const dialog = readEts('entry/src/main/ets/features/reading/ui/CoverUrlInputDialog.ets');
   assert.ok(dialog.includes("title: '自定义图片链接'"));
+  assert.ok(dialog.includes('compact: true'), 'URL dialog must use compact PasteButton');
+  assert.ok(dialog.includes('.width(56)'), 'URL dialog must use 56x78 horizontal preview thumbnail');
+  assert.ok(dialog.includes('输入后自动预览'));
+  assert.ok(dialog.includes('正在加载预览…'));
+  assert.ok(dialog.includes('预览成功'));
+  assert.ok(dialog.includes('无法预览'));
+  assert.ok(dialog.includes('CoverFailedHatch'));
+
+  assert.ok(dialog.includes('event.loadingStatus === 1'), 'URL dialog preview must wait for decoded frame');
+  const pasteButton = readEts('entry/src/main/ets/ui/controls/ReaderPasteButton.ets');
+  assert.ok(pasteButton.includes('TOK_MESSAGE_SOFT'), 'compact PasteButton must use opaque soft tint for SecurityComponent');
+  assert.ok(pasteButton.includes('TOK_MESSAGE_SOFT_INK'), 'compact PasteButton must use paired WCAG-AA ink token');
   assert.ok(dialog.includes('.bindContentCover(this.visible,'));
   assert.ok(dialog.includes('priority: 30'));
   assert.ok(dialog.includes('bottomOffset: COVER_CHANGE_TOAST_BOTTOM_OFFSET_VP'));
@@ -71,8 +88,8 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.ok(dialog.includes("specId: 'form-url'"));
   assert.ok(dialog.includes('ReaderPasteButton'));
   assert.equal(dialog.includes('取消'), false, 'URL dialog must not render a Cancel button');
-  assert.match(dialog, /this\.errorMessage = '';\s*this\.previewUrl = '';\s*this\.previewState = 'loading';/,
-    'schedulePreview must clear previewUrl when entering loading so identical re-entries reload');
+  assert.match(dialog, /this\.errorMessage = '';\s*this\.previewUrl = '';\s*this\.previewWidth = 0;\s*this\.previewHeight = 0;\s*this\.previewState = 'loading';/,
+    'schedulePreview must clear previewUrl and dimensions when entering loading so identical re-entries reload');
 
   const detail = readEts('entry/src/main/ets/features/reading/ui/LocalBookDetail.ets');
   assert.ok(detail.includes('COVER_CHANGE_PRESS_FEEDBACK_DELAY_MS'), '1B: detail cover press feedback must wait 150ms');

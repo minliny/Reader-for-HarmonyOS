@@ -38,14 +38,8 @@ const DRAWER_MAX_WIDTH = 720;
 const DRAWER_SIDE_INSET = 20;
 const DRAWER_TOP_RESERVE = 145;
 
-interface GridCell {
-  readonly kind: 'original' | 'default' | 'candidate';
-  readonly key: string;
-  readonly candidateIndex: number;
-}
-
 @Component
-struct CoverFailedHatch {
+export struct CoverFailedHatch {
   @Prop @Watch('draw') scheme: string = 'day';
   private readonly context: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private ready: boolean = false;
@@ -194,16 +188,17 @@ export struct CoverChangeSheet {
     return this.isOriginalActive() || isDefaultCoverUrl(this.book.customCoverUrl);
   }
 
-  private gridCells(): GridCell[] {
-    const cells: GridCell[] = [];
-    if (this.originalUrl() !== undefined) {
-      cells.push({ kind: 'original', key: '__original__', candidateIndex: -1 });
+  private candidateRows(): number[][] {
+    const cols = Math.max(1, this.columns());
+    const rows: number[][] = [];
+    for (let i = 0; i < this.snapshot.candidates.length; i += cols) {
+      const row: number[] = [];
+      for (let j = i; j < Math.min(i + cols, this.snapshot.candidates.length); j += 1) {
+        row.push(j);
+      }
+      rows.push(row);
     }
-    cells.push({ kind: 'default', key: '__default__', candidateIndex: -1 });
-    for (let i = 0; i < this.snapshot.candidates.length; i += 1) {
-      cells.push({ kind: 'candidate', key: this.snapshot.candidates[i].coverUrl, candidateIndex: i });
-    }
-    return cells;
+    return rows;
   }
 
   private statusText(): string {
@@ -335,14 +330,22 @@ export struct CoverChangeSheet {
     return this.snapshot.cardStates[key] ?? { state: 'idle' };
   }
 
-  private updateVisibleWindow(start: number, end: number): void {
+  private updateVisibleRowWindow(startListIndex: number, endListIndex: number): void {
     if (this.session === undefined) return;
-    const cells = this.gridCells();
+    const rows = this.candidateRows();
+    if (rows.length === 0) {
+      this.session.setVisibleKeys([]);
+      return;
+    }
+    const cols = Math.max(1, this.columns());
+    const firstRow = Math.max(0, startListIndex - 2);
+    const lastRow = Math.max(-1, endListIndex - 2);
+    const from = Math.max(0, firstRow * cols - 3);
+    const to = Math.min(this.snapshot.candidates.length - 1, Math.max(0, (lastRow + 1) * cols - 1) + 6);
     const keys: string[] = [];
-    const from = Math.max(0, start - 3);
-    const to = Math.min(cells.length - 1, end + 6);
     for (let i = from; i <= to; i += 1) {
-      if (cells[i].kind === 'candidate') keys.push(cells[i].key);
+      const candidate = this.snapshot.candidates[i];
+      if (candidate !== undefined) keys.push(candidate.coverUrl);
     }
     this.session.setVisibleKeys(keys);
   }
@@ -454,41 +457,78 @@ export struct CoverChangeSheet {
   @Builder
   private sheetBody() {
     Stack({ alignContent: Alignment.Bottom }) {
-      Column() {
-        Grid() {
-          ForEach(this.gridCells(), (cell: GridCell): void => {
-            GridItem() {
-              if (cell.kind === 'original') {
-                this.originalCard();
-              } else if (cell.kind === 'default') {
-                this.defaultCoverCard();
-              } else {
-                this.candidateCard(cell.candidateIndex);
+      List() {
+        ListItem() {
+          Column({ space: 8 }) {
+            Text('内置封面')
+              .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+              .fontWeight(FontWeight.Medium)
+              .fontSize(12)
+              .lineHeight('16.5fp')
+              .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+            Row({ space: COVER_CHANGE_COLUMN_GAP_VP }) {
+              if (this.originalUrl() !== undefined) {
+                Column() {
+                  this.originalCard();
+                }.width(this.cardWidth());
               }
+              Column() {
+                this.defaultCoverCard();
+              }.width(this.cardWidth());
             }
-          }, (cell: GridCell): string => cell.key);
+            .width('100%')
+            .alignItems(VerticalAlign.Top);
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start);
         }
-        .columnsTemplate(this.columnsTemplate())
-        .columnsGap(COVER_CHANGE_COLUMN_GAP_VP)
-        .rowsGap(COVER_CHANGE_ROW_GAP_VP)
-        .width('100%')
-        .padding({ left: DRAWER_SIDE_INSET, right: DRAWER_SIDE_INSET, top: 4, bottom: this.showEmptyCard() ? 12 : 76 })
-        .layoutWeight(this.showEmptyCard() ? 0 : 1)
-        .scrollBar(BarState.Off)
-        .onScrollIndex((start: number, end: number): void => this.updateVisibleWindow(start, end));
+
+        ListItem() {
+          Column({ space: 10 }) {
+            Divider()
+              .strokeWidth(TOK_BORDER_W)
+              .color(readerAppColor('TOK_LINE', this.scheme))
+              .accessibilityLevel('no')
+              .hitTestBehavior(HitTestMode.None);
+            Text('书源候选')
+              .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+              .fontWeight(FontWeight.Medium)
+              .fontSize(12)
+              .lineHeight('16.5fp')
+              .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding({ top: 14, bottom: 10 });
+        }
+
+        ForEach(this.candidateRows(), (row: number[], rowIdx: number): void => {
+          ListItem() {
+            Row({ space: COVER_CHANGE_COLUMN_GAP_VP }) {
+              ForEach(row, (candidateIdx: number): void => {
+                Column() {
+                  this.candidateCard(candidateIdx);
+                }.width(this.cardWidth());
+              }, (candidateIdx: number): string => this.candidateCoverUrl(candidateIdx) || `c-${candidateIdx}`);
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+            .padding({ bottom: COVER_CHANGE_ROW_GAP_VP });
+          }
+        }, (row: number[], rowIdx: number): string => `row-${rowIdx}-${row.map((i: number): string => this.candidateCoverUrl(i)).join('\u0000')}`);
 
         if (this.showEmptyCard()) {
-          Scroll() {
+          ListItem() {
             this.emptyState();
           }
-          .layoutWeight(1)
-          .width('100%')
-          .align(Alignment.Top)
-          .scrollBar(BarState.Off);
         }
       }
       .width('100%')
-      .height('100%');
+      .height('100%')
+      .scrollBar(BarState.Off)
+      .padding({ left: DRAWER_SIDE_INSET, right: DRAWER_SIDE_INSET, top: 4 })
+      .contentEndOffset(76)
+      .onScrollIndex((start: number, end: number): void => this.updateVisibleRowWindow(start, end));
 
       Button({ type: ButtonType.Capsule, stateEffect: false }) {
         Row({ space: 6 }) {
@@ -526,13 +566,6 @@ export struct CoverChangeSheet {
     }
     .width('100%')
     .layoutWeight(1);
-  }
-
-  private columnsTemplate(): string {
-    const count = this.columns();
-    const parts: string[] = [];
-    for (let i = 0; i < count; i += 1) parts.push('1fr');
-    return parts.join(' ');
   }
 
   private originalUrl(): string | undefined {
@@ -806,7 +839,7 @@ export struct CoverChangeSheet {
       }
     }
     .width('100%')
-    .padding({ top: 28, bottom: 84, left: 24, right: 24 })
+    .padding({ top: 20, bottom: 20, left: 8, right: 8 })
     .alignItems(HorizontalAlign.Center);
   }
 
