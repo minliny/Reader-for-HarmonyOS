@@ -794,6 +794,15 @@ export class BookshelfOperationOwner {
   }
   closeImport(instance: number): void {
     if (!this.isObservedBy(instance)) return;
+    const importState = this.state.importPresentation?.state;
+    if (importState === 'pickerOpening' || importState === 'importing') return;
+    this.clearImportPresentation();
+  }
+  closeImportOnRouteExit(instance: number): void {
+    if (!this.isObservedBy(instance)) return;
+    this.clearImportPresentation();
+  }
+  private clearImportPresentation(): void {
     this.importLease = undefined;
     this.state.importIdentity = ++nextPresentationIdentity;
     this.state.importPresentation = undefined;
@@ -858,8 +867,15 @@ export class BookshelfOperationOwner {
         catch (_) { existedBeforeImport = false; }
         targets.push({ bookId: selection.input.bookId, existedBeforeImport });
       }
+      if (!current()) { await gateway.localImport.releaseUnusedSelections(selections); return undefined; }
       this.pendingImportTargets = targets;
       await this.savePendingImportTargets(targets);
+      if (!current()) {
+        this.pendingImportTargets = [];
+        await this.clearPendingImportTargets();
+        await gateway.localImport.releaseUnusedSelections(selections);
+        return undefined;
+      }
       this.showImport('importing');
       const result = await gateway.importPreparedSelections(selections, (): void => evidence.dispatched(), dropped !== undefined);
       result.receipt.facts.generation = this.state.generation;

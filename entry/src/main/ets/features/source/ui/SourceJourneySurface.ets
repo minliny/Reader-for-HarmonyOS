@@ -1760,6 +1760,7 @@ export struct SourceJourneySurface {
   }
 
   private closeDeleteConfirm(): void {
+    if (this.busy) return;
     this.pendingDelete = undefined;
     this.publishBack();
   }
@@ -1768,6 +1769,7 @@ export struct SourceJourneySurface {
     return (action: string): void => {
       const request = this.pendingDelete;
       if (request === undefined || generation !== this.deleteConfirmationGeneration) return;
+      if (action === 'cancel' && this.busy) return;
       if (action === 'delete' && !this.canConfirmDelete(request)) return;
       this.closeDeleteConfirm();
       if (action === 'delete') {
@@ -1813,7 +1815,7 @@ export struct SourceJourneySurface {
   }
 
   private closeLogin(): void {
-    if (this.login?.submitting === true) return;
+    if (this.busy || this.login?.submitting === true) return;
     this.host()?.cancelLogin();
     this.login = undefined;
     this.publishBack();
@@ -2613,6 +2615,7 @@ export struct SourceJourneySurface {
   }
 
   private closeGroupEditor(): void {
+    if (this.busy) return;
     this.editingGroup = undefined;
     this.grouping.clearGroupEditorDraft();
     this.publishBack();
@@ -2641,6 +2644,7 @@ export struct SourceJourneySurface {
     Column({ space: 6 }) {
       TextInput({ text: this.grouping.groupDraft, placeholder: '请输入分组名称' })
         .id('reader-source-v9-group-name')
+        .enabled(!this.busy)
         .width('100%')
         .height(resolveSourceControlHeight('formInput', this.fontScale))
         .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
@@ -2668,7 +2672,7 @@ export struct SourceJourneySurface {
       closeEnabled: !this.busy,
       onClose: (): void => { if (!this.busy) this.closeGroupEditor(); },
       actions: [
-        new DialogActionView('cancel', '取消', 'default', true, true),
+        new DialogActionView('cancel', '取消', 'default', !this.busy, true),
         new DialogActionView('save', this.editingGroup === '' ? '创建' : '保存', 'primary',
           this.groupDraftState().canSave && !this.busy, false,
           'reader-source-v9-group-save'),
@@ -2799,6 +2803,7 @@ export struct SourceJourneySurface {
   }
 
   private closeQuickGroupCreate(): void {
+    if (this.busy) return;
     this.grouping.closeQuickGroupCreate(this.pane);
     this.publishBack();
   }
@@ -2819,6 +2824,7 @@ export struct SourceJourneySurface {
     Column({ space: 6 }) {
       TextInput({ text: this.grouping.quickGroupDraft, placeholder: '请输入分组名称' })
         .id('reader-source-filter-group-name')
+        .enabled(!this.busy)
         .width('100%')
         .height(resolveSourceControlHeight('formInput', this.fontScale))
         .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
@@ -2846,7 +2852,7 @@ export struct SourceJourneySurface {
       closeEnabled: !this.busy,
       onClose: (): void => { if (!this.busy) this.closeQuickGroupCreate(); },
       actions: [
-        new DialogActionView('cancel', '取消', 'default', true, true),
+        new DialogActionView('cancel', '取消', 'default', !this.busy, true),
         new DialogActionView('save', '创建', 'primary',
           this.quickGroupDraftState().canSave && !this.busy, false,
           'reader-source-filter-group-save'),
@@ -3177,7 +3183,7 @@ export struct SourceJourneySurface {
       title: '删除书源',
       nativeId: 'reader-source-delete-dialog',
       actions: [
-        new DialogActionView('cancel', '取消', 'default', true, true),
+        new DialogActionView('cancel', '取消', 'default', !this.busy, true),
         new DialogActionView('delete', '删除', 'danger', this.canConfirmDelete(this.pendingDelete), false),
       ],
       onAction: this.deleteAction(this.deleteConfirmationGeneration),
@@ -3466,6 +3472,7 @@ export struct SourceJourneySurface {
         ReaderDialogHost({
           host: this.dialogBounds(),
           transitionSubject: 'source-filter-group-create',
+          dismissible: !this.busy,
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-filter-group-create:${this.identity}`,
@@ -3527,6 +3534,7 @@ export struct SourceJourneySurface {
         ReaderDialogHost({
           host: this.dialogBounds(),
           transitionSubject: 'source-delete',
+          dismissible: !this.busy,
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-delete:${this.identity}`,

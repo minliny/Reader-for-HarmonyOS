@@ -561,6 +561,11 @@ export struct ReaderControlTtsContent {
     this.pendingRestoreOrigin = origin;
   }
 
+  private dismissEditor(): void {
+    if (this.busy) return;
+    this.closeEditor();
+  }
+
   private restoreEditorFocus(): void {
     const origin = this.pendingRestoreOrigin;
     this.pendingRestoreOrigin = '';
@@ -1736,7 +1741,7 @@ export struct ReaderControlTtsContent {
       onDismiss: (): void => {
         if (!this.accepts()) return;
         if (this.field === 'manage' && this.deleteCandidate !== undefined) this.cancelDeleteConfirmation();
-        else this.closeEditor();
+        else this.dismissEditor();
       },
       onViewportChange: (_widthVp: number, _heightVp: number): void => {
         if (this.field === 'manage') this.editingHost.refresh();

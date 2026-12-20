@@ -2535,3 +2535,95 @@ test('R5-12/13: SharedDownloadScene unifies icon header action, pins select-all 
   assert.deepEqual(deleteAction.initializer.body.statements.map(s => s.getText()),
     ['this.requestSelectedBooksDelete();']);
 });
+
+test('R5-FB3: async write dialogs block dismiss/cancel/Back during busy and importing states', () => {
+  const dialogsTree = source('features/bookshelf/ui/BookshelfDialogs');
+  const groupCard = findNodes(dialogsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'BookshelfGroupDialogCard')[0];
+  assert.ok(groupCard, 'missing BookshelfGroupDialogCard');
+  assert.equal(method(groupCard, 'canClose').body.statements[0].getText(),
+    'return this.current() && !this.presentation.assigning && !this.presentation.snapshot.busy;');
+
+  const presTree = source('features/bookshelf/presentation/BookshelfPresentations');
+  const groupPres = findNodes(presTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'BookshelfManagementPresentation')[0];
+  assert.ok(groupPres, 'missing BookshelfManagementPresentation');
+  assert.ok(method(groupPres, 'back').getText().includes('!this.assigning && !this.snapshot.busy'));
+  assert.ok(method(groupPres, 'dismiss').getText().includes('!this.assigning && !this.snapshot.busy'));
+
+  const mutPres = findNodes(presTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'BookshelfMutationPresentation')[0];
+  assert.ok(mutPres, 'missing BookshelfMutationPresentation');
+  assert.ok(method(mutPres, 'closeImportOnRouteExit').getText().includes('closeImportOnRouteExit('));
+  assert.ok(!method(mutPres, 'closeImport').getText().includes('forceOnRouteExit'));
+
+  const indexTree = source('pages/Index');
+  assert.ok(method(findNodes(indexTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'Index')[0], 'publishNavigation')
+    .getText().includes('this.shelfMutations.closeImportOnRouteExit()'));
+
+  const srcTree = source('features/source/ui/SourceJourneySurface');
+  const surface = findNodes(srcTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SourceJourneySurface')[0];
+  for (const name of ['closeDeleteConfirm', 'closeGroupEditor', 'closeQuickGroupCreate']) {
+    assert.equal(method(surface, name).body.statements[0].getText(), 'if (this.busy) return;', name);
+  }
+  assert.equal(method(surface, 'closeLogin').body.statements[0].getText(),
+    'if (this.busy || this.login?.submitting === true) return;');
+  assert.ok(method(surface, 'deleteAction').getText().includes("if (action === 'cancel' && this.busy) return;"));
+  for (const name of ['groupEditDialogBody', 'quickGroupDialogBody']) {
+    assert.ok(method(surface, name).getText().includes('.enabled(!this.busy)'), `${name} TextInput must disable while busy`);
+  }
+  for (const name of ['groupEditDialog', 'quickGroupDialog', 'deleteConfirmDialog']) {
+    const cancelNews = findNodes(method(surface, name), node =>
+      ts.isNewExpression(node) && node.expression.getText() === 'DialogActionView' &&
+      node.arguments[0]?.getText() === "'cancel'");
+    assert.equal(cancelNews.length, 1, `${name} cancel action`);
+    assert.equal(cancelNews[0].arguments[3]?.getText(), '!this.busy', `${name} cancel must be disabled while busy`);
+  }
+  const hosts = findNodes(surface, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderDialogHost');
+  for (const subject of ["'source-filter-group-create'", "'source-group-edit'", "'source-delete'"]) {
+    const host = hosts.find(h => nodeProperties(h.arguments[0])['transitionSubject'] === subject);
+    assert.ok(host, `missing ReaderDialogHost for ${subject}`);
+    assert.equal(nodeProperties(host.arguments[0])['dismissible'], '!this.busy', `${subject} dismissible`);
+  }
+
+  const rulesTree = source('features/settings/ui/RulesManagementPage');
+  const rulesPage = findNodes(rulesTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'RulesManagementPage')[0];
+  const rulesHost = findNodes(rulesPage, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderDialogHost')[0];
+  assert.ok(rulesHost, 'missing ReaderDialogHost in RulesManagementPage');
+  assert.equal(nodeProperties(rulesHost.arguments[0])['dismissible'], '!this.snapshot.busy && !this.submitting');
+  assert.ok(method(rulesPage, 'closeDialog').body.statements[0].getText().includes('this.snapshot.busy || this.submitting'));
+  assert.ok(method(rulesPage, 'consumeTemporaryBack').getText().includes('this.snapshot.busy || this.submitting'));
+  const previewStruct = findNodes(rulesTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'RulesPreviewDialog')[0];
+  const previewSurface = findNodes(previewStruct, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderDialogSurface')[0];
+  assert.equal(nodeProperties(previewSurface.arguments[0])['closeEnabled'], '!this.busy');
+  const previewCancel = findNodes(previewStruct, node =>
+    ts.isNewExpression(node) && node.expression.getText() === 'DialogActionView' &&
+    node.arguments[0]?.getText() === "'cancel'")[0];
+  assert.equal(previewCancel.arguments[3]?.getText(), '!this.busy');
+  const previewToggle = findNodes(previewStruct, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderToggle')[0];
+  assert.equal(nodeProperties(previewToggle.arguments[0])['actionEnabled'], '!this.busy');
+  const previewCall = findNodes(method(rulesPage, 'dialog'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'RulesPreviewDialog')[0];
+  assert.equal(nodeProperties(previewCall.arguments[0])['busy'], 'this.snapshot.busy || this.submitting');
+
+  const ttsTree = source('features/reading/ui/ReaderControlTtsContent');
+  const ttsStruct = findNodes(ttsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlTtsContent')[0];
+  assert.equal(method(ttsStruct, 'closeEditor').body.statements[0].getText(), "if (this.field === '') return;",
+    'closeEditor must stay unblocked for chooseEngine completion and lifecycle teardown');
+  assert.equal(method(ttsStruct, 'dismissEditor').body.statements[0].getText(), 'if (this.busy) return;');
+  assert.ok(method(ttsStruct, 'config').getText().includes('else this.dismissEditor();'));
+});

@@ -173,7 +173,7 @@ struct BookshelfGroupDialogCard {
   }
 
   private canClose(): boolean {
-    return this.current() && !this.presentation.assigning;
+    return this.current() && !this.presentation.assigning && !this.presentation.snapshot.busy;
   }
 
   private closeDialog(): void {
