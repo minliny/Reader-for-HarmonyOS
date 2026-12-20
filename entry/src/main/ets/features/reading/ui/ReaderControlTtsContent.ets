@@ -42,6 +42,7 @@ import {
   READER_TTS_TIMER_MAX_MINUTES,
   READER_TTS_TIMER_MAX_SECONDS,
   createReaderTtsState,
+  type ReaderTtsSessionStatus,
   type ReaderTtsState,
   type ReaderTtsTimerMode,
 } from '../application/ReaderTtsState';
@@ -142,7 +143,7 @@ export function readerControlTtsTimerDisplay(
   minutes: number,
   seconds: number,
   timerDeadlineMs: number | undefined,
-  status: ReaderTtsState['status'],
+  status: ReaderTtsSessionStatus,
   nowMs: number = Date.now(),
 ): string {
   if (mode === 'chapterEnd') return '本章结束';
@@ -161,7 +162,7 @@ export function readerControlTtsTimerDisplay(
 export function readerControlTtsTimerSemanticNote(
   mode: ReaderTtsTimerMode,
   timerDeadlineMs: number | undefined,
-  status: ReaderTtsState['status'],
+  status: ReaderTtsSessionStatus,
 ): string {
   if (mode !== 'duration' || timerDeadlineMs === undefined) return '';
   if (status === 'paused' || status === 'interrupted') {
