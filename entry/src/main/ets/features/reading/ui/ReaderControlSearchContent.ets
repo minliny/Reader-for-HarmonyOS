@@ -360,7 +360,7 @@ export struct ReaderControlSearchContent {
           .animation(readerPressAnimation(this.reduceMotion))
           .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'clear', this.editorCurrent()); })
           .accessibilityText('清空正文搜索')
-          .hitTestBehavior(this.editorCurrent() ? HitTestMode.Default : HitTestMode.None)
+          .hitTestBehavior(HitTestMode.Default)
           .onClick((): void => { if (this.editorCurrent()) this.onQueryChange(''); })
       }
       Button('搜索', { type: ButtonType.Normal, stateEffect: false }).id('reader-control-search-submit').accessibilityText('搜索正文')
@@ -375,7 +375,7 @@ export struct ReaderControlSearchContent {
         .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'submit', this.canSubmit()); })
         .responseRegion(readerActionTouchRegion('100%', this.searchHeight()))
         .enabled(this.submitAvailable())
-        .hitTestBehavior(this.canSubmit() ? HitTestMode.Default : HitTestMode.None).onClick((): void => this.submit())
+        .hitTestBehavior(this.submitAvailable() ? HitTestMode.Default : HitTestMode.None).onClick((): void => this.submit())
     }.width('100%').padding(6)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
       .borderRadius(14)

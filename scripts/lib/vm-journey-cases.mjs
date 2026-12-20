@@ -602,6 +602,7 @@ export const journeys = {
     await ui.tap('打开公开本地书的动作', shelfRowLocalMore, { all: [groups, multiSelect], modalOpen: true });
     await ui.tap('打开编辑分组弹窗', groups, {
       route: 'bookshelf', modalOpen: true, all: [{ ...text('编辑分组'), within: groupCard }, defaultGroup, groupClose],
+      // Native ReaderBottomSheet (bindSheet) omits READER_LAYOUT_SURFACE_HINT; R9/R10/R13 stay enforced on BookshelfImportDialogCard below.
       requiredRules: ['R5', 'R8', 'R11', 'R12', 'R13'], screenCapture: true,
     });
     await ui.tap('关闭分组编辑，保留书架条目', groupClose, { ...bookshelfReady, all: [shelfRowLocalMore], none: [groupCard] });
@@ -647,7 +648,10 @@ export const journeys = {
     await ui.tap('切换到 ReaderNovelB 并验证停留在详情页', switchCandidateB, {
       route: 'detail', all: [text(SHELF_NOVEL), sourceB, removeBook, switchSource, readBook,
         currentSourceName('ReaderNovelB'), text('详情已切换至 ReaderNovelB')],
-      forbidObserved: [id(/^reader-source-progress:/)],
+      forbidObserved: [
+        id(/^reader-source-progress:/),
+        { id: /^reader-source-detail-switching:/u, notWithin: { id: /^reader-transition-bounded:\d+$/u } },
+      ],
       none: [switchClose, unavailableSourceName], modalOpen: false, screenCapture: true,
     });
     await ui.tap('点按已换源详情的移除书架并核对待结算提示', removeBook, {
@@ -672,7 +676,10 @@ export const journeys = {
     await reveal(ui, originalSource, switchCandidateList, '原书源候选');
     await ui.tap('切回 ReaderNovelA 并在详情确认换源结果', originalSource, {
       route: 'detail', all: [sourceA, removeBook, text('详情已切换至 ReaderNovelA')],
-      forbidObserved: [id(/^reader-source-progress:/)], none: [switchClose], modalOpen: false,
+      forbidObserved: [
+        id(/^reader-source-progress:/),
+        { id: /^reader-source-detail-switching:/u, notWithin: { id: /^reader-transition-bounded:\d+$/u } },
+      ], none: [switchClose], modalOpen: false,
     });
     const detailDirectory = { ...enabled(/^reader-detail-directory:\[/u), label: '完整目录' };
     const detailScroll = { type: 'Scroll', nearestContaining: id('reader-detail-directory-summary') };
@@ -696,7 +703,8 @@ export const journeys = {
         { id: 'reader-detail-reading-title', text: SECOND_REMOTE_CHAPTER }],
       forbidObserved: repeatedSwitch, modalOpen: false,
     });
-    ui.externalCoverage('换源等待过程逐帧采集', '本旅程核查每次采集的原生可见树');
+    ui.externalCoverage('换源等待过程逐帧采集',
+      '公开夹具切换速度快于 dumpLayout 轮询，J2 在采样帧拦截抽屉外 reader-source-detail-switching 与全屏 reader-source-progress；内联切换瞬态由 Host 单测与专项取证覆盖');
     await ui.key('返回搜索并核对新源仍对应在架书籍', 'Back', {
       route: 'search', all: [{ ...text('已在书架'), within: searchRow(SHELF_NOVEL) }],
     });

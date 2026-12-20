@@ -82,18 +82,22 @@ function buttonLabels(node) {
 
 export function matchingNodes(root, selector) {
   const scopes = [selector.within].flat().filter(scope => scope !== undefined);
+  const excludedScopes = [selector.notWithin].flat().filter(scope => scope !== undefined);
   const nodes = nativeNodes(root);
-  const scopeChecks = scopes.map(scope => {
+  const scopeCheck = scope => {
     if (scope.nearestContaining === undefined) {
       return node => node.parents.some(parent => matchesAttributes(parent, scope));
     }
     const anchors = nodes.filter(node => matchesAttributes(node.attrs, scope.nearestContaining));
     const ancestor = anchors.length === 1 ? anchors[0].parents.findLast(parent => matchesAttributes(parent, scope)) : undefined;
     return node => ancestor !== undefined && node.parents.includes(ancestor);
-  });
+  };
+  const scopeChecks = scopes.map(scopeCheck);
+  const excludedScopeChecks = excludedScopes.map(scopeCheck);
   return nodes.filter(node => matchesAttributes(node.attrs, selector,
     selector.label === undefined ? [] : buttonLabels(node.node)) &&
-    scopeChecks.every(check => check(node)));
+    scopeChecks.every(check => check(node)) &&
+    excludedScopeChecks.every(check => !check(node)));
 }
 
 export function findForbiddenJourneyNodes(root, selectors) {

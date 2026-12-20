@@ -33,6 +33,7 @@ function expectJ2ShelfAction(outcome, action, phase) {
 
 async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = false, forbiddenPhase = '') {
   const routes = [];
+  const externalCoverage = [];
   let switchedToB = false;
   let clearedSearch = false;
   let candidateVisible = !candidateBelowFold;
@@ -44,7 +45,7 @@ async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = 
     scheme: () => 'day',
     assertProfile() {},
     observedReadingMode() {},
-    externalCoverage() {},
+    externalCoverage(step, reason) { externalCoverage.push({ step, reason }); },
     environment: () => ({ nativeChrome: false, widthVp: 390, fontScale: 1 }),
     has: selector => {
       if (isCandidate(selector)) return candidateVisible;
@@ -77,7 +78,26 @@ async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = 
         assert.equal(outcome.route, 'detail');
         expectJ2ShelfAction(outcome, pendingAction, 'before reading');
         if (selector.label.source.includes('ReaderNovelB')) {
-          assert.equal(outcome.requireObserved, undefined, 'J2 must not race on transient detail-switching overlay');
+          assert.ok(outcome.forbidObserved.some(target => target.id instanceof RegExp &&
+            target.id.source === '^reader-source-progress:'), 'J2 must forbid full-screen source progress overlay');
+          assert.ok(outcome.forbidObserved.some(target => target.id instanceof RegExp &&
+            target.id.source === '^reader-source-detail-switching:' &&
+            target.notWithin?.id instanceof RegExp &&
+            target.notWithin.id.source === '^reader-transition-bounded:\\d+$'),
+          'J2 must forbid outside-drawer detail switching overlay');
+          const progress = {
+            attributes: { type: 'Column', id: 'reader-source-detail-switching:1', visible: 'true',
+              bounds: '[100,100][420,180]' },
+          };
+          const drawer = {
+            attributes: { type: 'Column', id: 'reader-transition-bounded:8', visible: 'true',
+              bounds: '[0,90][1280,2832]' },
+            children: forbiddenPhase === 'outside-drawer' ? [] : [progress],
+          };
+          const frame = { attributes: { bounds: '[0,0][1280,2832]' },
+            children: forbiddenPhase === 'outside-drawer' ? [drawer, progress] : [drawer] };
+          assert.deepEqual(findForbiddenJourneyNodes(frame, outcome.forbidObserved), [],
+            'unexpected outside-drawer detail switching overlay');
           assert.ok(outcome.all.some(target => target.text === '详情已切换至 ReaderNovelB'));
           assert.ok(outcome.all.some(target => target.text === 'ReaderNovelB' && target.within?.type === 'Scroll'));
           assert.ok(outcome.none.some(target => target.id instanceof RegExp && target.id.source === '^reader-source-close:'));
@@ -137,6 +157,8 @@ async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = 
   ]);
   assert.equal(clearedSearch, true);
   assert.equal(candidateSwipes, Number(candidateBelowFold));
+  assert.ok(externalCoverage.some(entry => entry.step === '换源等待过程逐帧采集' &&
+    entry.reason.includes('reader-source-detail-switching')), 'J2 must record fast-fixture transient phase as external coverage');
 }
 
 test('J2 verifies the detail removal action remains available before and after first reading', async () => {
@@ -158,6 +180,7 @@ test('J2 reveals the real alternative in the reopened native source list when la
 test('J2 flags a sampled full-screen detail overlay and a repeated reading notification', async () => {
   const finalized = shelfActionNode('移除书架', true);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'detail'), /unexpected full-screen progress in detail/);
+  await assert.rejects(runJ2Switch(finalized, finalized, false, 'outside-drawer'), /unexpected outside-drawer detail switching overlay/);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'reading'), /unexpected 书源已切换 on entering reader/);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'reading-progress'), /unexpected 正在切换书源 on entering reader/);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'directory-reading'), /unexpected source switch on directory entry/);
