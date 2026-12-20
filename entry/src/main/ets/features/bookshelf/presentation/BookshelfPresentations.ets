@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { BookshelfHost } from '../application/BookshelfHost';
 import { EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT, type BookshelfManagementSnapshot, type BookshelfBatchGroupResult,
@@ -26,6 +27,7 @@ import {
 } from '../application/BookshelfFlowGateway';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { bookshelfSourceDisplayName, type BookshelfNamedSource, type BookshelfSourceNameCandidate } from '../../../common/BookshelfSourceNameProjection';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ShelfBookPresentation } from './ShelfBookPresentation';
 import type { BookshelfFileDrop } from '../application/LocalBookImportGateway';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
@@ -289,6 +291,8 @@ let nextBookshelfReadRequest: number = 0;
 @Observed
 export class BookshelfReadPresentation {
   snapshot: BookshelfProjectionSnapshot = new BookshelfProjectionSnapshot(0, ALL_BOOKS, false);
+  groups: BookGroup[] = [];
+  private groupsLoaded: boolean = false;
   catalogSnapshot: BookshelfCatalogSnapshot = { generation: 0, manualRunning: false, automaticRunning: false,
     reconciling: false, done: 0, total: 0, readbackFailed: false };
   anchorKey: string = '';
@@ -319,9 +323,65 @@ export class BookshelfReadPresentation {
   get failed(): boolean { return this.snapshot.facts?.fact === 'failed'; }
   canCheckUpdates(): boolean { return this.snapshot.visualAdmitted && (this.snapshot.hasOnlineBooks ||
     this.snapshot.revision === '' && this.snapshot.books.some((book: ShelfBook): boolean => book.sourceId !== 'local')); }
+  visibleGroups(): BookGroup[] {
+    return this.groups.filter((group: BookGroup): boolean => group.show && group.groupName.trim().length > 0)
+      .slice()
+      .sort((left: BookGroup, right: BookGroup): number => left.order - right.order);
+  }
+  hiddenGroupNames(): string[] {
+    return this.groups.filter((group: BookGroup): boolean => !group.show && group.groupName.trim().length > 0)
+      .map((group: BookGroup): string => group.groupName.trim());
+  }
   filter(): BookshelfFilter {
+    const rawGroup = AppStorage.get<string>('readerBookshelfGroupFilter') ?? 'all';
+    const hidden = this.hiddenGroupNames();
+    let group = rawGroup;
+    if (group !== 'all' && group !== 'default') {
+      const matched = this.groups.find((item: BookGroup): boolean => item.groupName.trim() === group);
+      if (this.groupsLoaded && (matched === undefined || !matched.show)) {
+        group = 'all';
+      }
+    }
     return { readingState: 'all', sourceKind: AppStorage.get<string>('readerBookshelfSourceFilter') ?? 'all',
-      contentKind: AppStorage.get<string>('readerBookshelfContentFilter') ?? 'all' };
+      contentKind: AppStorage.get<string>('readerBookshelfContentFilter') ?? 'all',
+      group, hiddenGroups: hidden.length > 0 ? hidden : undefined };
+  }
+  private async refreshGroups(scene: BookshelfProjectionScene): Promise<void> {
+    if (scene.route !== 'bookshelf') return;
+    try {
+      const response = await scene.owner.request('book-group.list', {});
+      const rawGroups = response?.data?.['groups'];
+      if (!Array.isArray(rawGroups)) return;
+      const loaded: BookGroup[] = [];
+      for (const raw of rawGroups) {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue;
+        const row = raw as Record<string, Object>;
+        const groupId = row['groupId'];
+        const groupName = row['groupName'];
+        const order = row['order'];
+        const enableRefresh = row['enableRefresh'];
+        const show = row['show'];
+        if (typeof groupId === 'number' && Number.isSafeInteger(groupId) &&
+          typeof groupName === 'string' && typeof order === 'number' && Number.isSafeInteger(order) &&
+          typeof enableRefresh === 'boolean' && typeof show === 'boolean') {
+          loaded.push({ groupId, groupName, order, enableRefresh, show });
+        }
+      }
+      if (this.attached === scene && sameBookshelfProjectionScene(scene, this.ports.scene())) {
+        this.groups = loaded;
+        this.groupsLoaded = true;
+        const selected = AppStorage.get<string>('readerBookshelfGroupFilter') ?? 'all';
+        if (selected !== 'all' && selected !== 'default') {
+          const matched = loaded.find((item: BookGroup): boolean => item.groupName.trim() === selected);
+          if (matched === undefined || !matched.show) {
+            AppStorage.setOrCreate<string>('readerBookshelfGroupFilter', 'all');
+          }
+        }
+      }
+    } catch (error) {
+      // Keep the last known groups when Core does not support or temporarily fails book-group.list.
+      hilog.warn(0x5244, 'Reader', 'Bookshelf group list refresh failed: %{private}s', errorMessageOf(error));
+    }
   }
   sourceDisplayName(sourceId: string, persistedName: string, candidate?: BookshelfSourceNameCandidate): string {
     return bookshelfSourceDisplayName(sourceId, persistedName, this.ports.sources(), candidate);
@@ -417,8 +477,10 @@ export class BookshelfReadPresentation {
     this.attach();
     const scene = this.attached, old = this.snapshot;
     if (scene === undefined) return false;
-    const filter = this.filter(), generation = ++nextBookshelfReadRequest;
+    const generation = ++nextBookshelfReadRequest;
     this.request = generation;
+    if (!page) await this.refreshGroups(scene);
+    const filter = this.filter();
     const current = (): boolean => this.current(scene, generation) && sameBookshelfFilter(this.filter(), filter);
     const gateway = new BookshelfFlowGateway(scene.owner, filter);
     const start = page ? -1 : this.ports.beginRead();

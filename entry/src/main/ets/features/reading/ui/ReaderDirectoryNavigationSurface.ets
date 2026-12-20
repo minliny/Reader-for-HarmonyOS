@@ -82,6 +82,22 @@ import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import type { MangaDirectoryNodePlacement } from '../../../ui/patterns/MangaDirectoryLayout';
 import { LengthMetrics } from '@kit.ArkUI';
 
+export function shouldStartDirectoryFilterAtTop(
+  mangaFullCatalog: boolean,
+  locate: boolean,
+  query: string,
+  consumedFilter: string,
+  filter: string,
+): boolean {
+  if (locate || consumedFilter === filter) return false;
+  return mangaFullCatalog || query.trim().length > 0;
+}
+
+interface ReaderDirectoryReadResult {
+  readonly view: ReaderDirectoryNavigationReady;
+  readonly filter: string;
+}
+
 interface MangaCatalogRowPaint {
   readonly node: ReaderDirectoryNavigationNode;
   readonly key: string;
@@ -274,8 +290,8 @@ export struct ReaderDirectoryNavigationSurface {
     const scope = this.scope();
     this.removeScrollCommand = readerDirectoryObserveScrollCommand(scope, (): void => {
       setTimeout((): void => {
-        if (this.mounted && this.scope() === scope && this.view !== undefined) {
-          this.captureViewportAnchor();
+        if (this.mounted && this.scope() === scope) {
+          if (this.view !== undefined) this.captureViewportAnchor();
           this.onScrollSettled();
         }
       }, 0);
@@ -350,8 +366,17 @@ export struct ReaderDirectoryNavigationSurface {
     this.positionPlan = undefined;
     if (this.pending || this.timer >= 0) {
       this.invalidateRead();
-      if (this.view === undefined && !this.rulesPending) this.flat = true;
-      else this.deferred = true;
+      // Keep the flat fallback visible while scrolling without permanently locking
+      // out the volume tree; settle/query/sort/refresh retries the tree open.
+      this.deferred = true;
+      if (this.view === undefined) {
+        const revision = this.generation;
+        this.timer = setTimeout((): void => {
+          if (!this.mounted || revision !== this.generation || this.flat || !this.deferred) return;
+          this.timer = -1;
+          this.open();
+        }, 300);
+      }
     }
     this.onUserScrollIntent();
   }
@@ -370,10 +395,10 @@ export struct ReaderDirectoryNavigationSurface {
   }
 
   private async read(gateway: ReaderDirectoryNavigationPort, bookId: string, sourceId: string,
-    current: () => boolean, retry: boolean): Promise<ReaderDirectoryNavigationReady | undefined> {
+    current: () => boolean, retry: boolean): Promise<ReaderDirectoryReadResult | undefined> {
     const query = this.locate ? '' : this.query;
     const filter = JSON.stringify([query.trim(), this.ascending]);
-    const startAtCatalogTop = this.mangaFullCatalog && !this.locate && this.consumedFilter !== filter;
+    const startAtCatalogTop = shouldStartDirectoryFilterAtTop(this.mangaFullCatalog, this.locate, query, this.consumedFilter, filter);
     const locate = this.locate || this.mangaQuickDisplay && this.view === undefined && this.currentChapterIndex >= 0 && query.trim() === '';
     const anchor = locate || startAtCatalogTop ? undefined : readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent);
     const inputs: ReaderDirectoryNavigationQuery = { sourceId, bookId, query, descending: !this.ascending,
@@ -421,14 +446,13 @@ export struct ReaderDirectoryNavigationSurface {
         opened.preparedPages = [{ offset, page: cacheReaderDirectoryNavigationPage(opened, offset, page) }];
       }
     }
+    opened.startAtCatalogTop = startAtCatalogTop;
     if (this.mangaDisplay) {
-      opened.startAtCatalogTop = startAtCatalogTop;
       opened.currentDisplayInset = this.locate ? 12 : this.mangaCurrentOpenInset;
       opened.currentDisplaySmooth = this.locate;
       opened.currentDisplayCentered = this.locate && this.mangaFullCatalog;
     }
-    this.consumedFilter = filter;
-    return opened;
+    return { view: opened, filter };
   }
 
   private open(retry: boolean = false): void {
@@ -447,18 +471,27 @@ export struct ReaderDirectoryNavigationSurface {
       if (!current()) return;
       if (!ready) throw new Error('目录字体暂不可用');
       this.fontReady = true;
-      const opened = await this.read(gateway, bookId, sourceId, current, retry);
+      const result = await this.read(gateway, bookId, sourceId, current, retry);
       if (!current()) return;
       this.pending = false;
       const rulesWerePending = this.rulesPending;
       this.rulesPending = false;
       this.locate = false;
       this.retriedStale = false;
-      this.flat = opened === undefined || this.view === undefined && this.interacted;
-      if (opened === undefined || this.flat) this.resetTree();
-      else this.adoptView(opened);
+      if (result === undefined) {
+        this.flat = true;
+        this.resetTree();
+      } else if (this.view === undefined && this.interacted) {
+        this.flat = false;
+        this.deferred = true;
+        this.resetTree();
+      } else {
+        this.flat = false;
+        this.consumedFilter = result.filter;
+        this.adoptView(result.view);
+      }
       if (rulesWerePending) this.relayout();
-      this.onTreeStateChange(!this.flat);
+      this.onTreeStateChange(this.view !== undefined && !this.flat);
     }).catch((error: Error): void => {
       if (current()) this.onInvalidated(isReaderDirectoryViewStale(error));
     });
@@ -780,6 +813,9 @@ export struct ReaderDirectoryNavigationSurface {
   private planPosition(adoptingView: boolean = false): DirectoryPositionPlanSpec | undefined {
     const view = this.view;
     if (view === undefined) return undefined;
+    if (adoptingView && view.startAtCatalogTop) {
+      return { viewId: view.viewId, index: 0, rowFraction: 0, alignKind: 'start', startAtCatalogTop: true };
+    }
     const anchor = readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent);
     return resolveDirectoryPositionPlan(adoptingView, this.mangaDisplay, this.mangaQuickDisplay, this.nativeHeaderCount(), view, anchor);
   }
@@ -916,7 +952,7 @@ export struct ReaderDirectoryNavigationSurface {
     if (plan.startAtCatalogTop) {
       if (!this.layoutReady) return;
       try {
-        if (this.nativeHeaderCount() === 0 && this.mangaContentStartOffset() > 0) {
+        if (this.mangaDisplay && this.nativeHeaderCount() === 0 && this.mangaContentStartOffset() > 0) {
           this.scroller.scrollEdge(Edge.Top);
         } else {
           this.scroller.scrollToIndex(0, false, ScrollAlign.START);
@@ -1361,7 +1397,7 @@ export struct ReaderDirectoryNavigationSurface {
       bottom: this.listPaddingBottom >= 0 ? this.listPaddingBottom : this.listPaddingY })
     .contentStartOffset(readerScrollStartOffset(this.scrollLayout))
     .contentEndOffset(readerScrollEndOffset(this.scrollLayout))
-    .scrollBar(BarState.Off).edgeEffect(this.edgeEffectMode)
+    .scrollBar(BarState.Auto).edgeEffect(this.edgeEffectMode)
     .enableScrollInteraction(this.treeInteractive())
     .cachedCount(4)
     .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })

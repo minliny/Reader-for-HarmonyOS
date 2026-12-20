@@ -27,6 +27,7 @@ export struct DiscoverSurface {
       onRetryRead: (expected: number): void => this.presentation.operations(this.identity)?.retryRead(expected),
       onRefresh: (): void => this.presentation.operations(this.identity)?.refresh(),
       onCycleSource: (): void => this.presentation.operations(this.identity)?.cycleSource(),
+      onSelectSource: (index: number): void => this.presentation.operations(this.identity)?.selectSource(index),
       onSelectKind: (index: number): void => this.presentation.operations(this.identity)?.selectKind(index),
       onPreviousPage: (): void => this.presentation.operations(this.identity)?.previousPage(),
       onNextPage: (): void => this.presentation.operations(this.identity)?.nextPage(),

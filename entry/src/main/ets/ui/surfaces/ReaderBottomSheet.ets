@@ -25,6 +25,18 @@ import { applyReaderSheetMaterial, defaultNavigationPreferences, readerCustomSur
 import { ReaderTransientToast } from '../feedback/ReaderTransientToast';
 import { readerNativeSheetSurfacePaint } from './ReaderReadingPanelPaint';
 
+export function shouldDismissSheetPullDown(offsetY: number, velocityY: number): boolean {
+  if (!Number.isFinite(offsetY) || offsetY <= 0) return false;
+  return offsetY >= 80 || (Number.isFinite(velocityY) && velocityY >= 600 && offsetY > 12);
+}
+
+export function clampSheetToastBottomOffset(rawOffset: number, maxSurfaceHeight: number): number {
+  const safeRaw = Number.isFinite(rawOffset) ? Math.max(12, rawOffset) : 12;
+  return Number.isFinite(maxSurfaceHeight) && maxSurfaceHeight > 0
+    ? Math.min(safeRaw, Math.max(12, maxSurfaceHeight - 48))
+    : safeRaw;
+}
+
 /** The cover owns native modal isolation and system Back. The scrim and
  * independently timed sheet are drawn over the live page inside that cover. */
 @Component
@@ -62,6 +74,7 @@ export struct ReaderBottomSheet {
   @State private frameVisible: boolean = false;
   @State private measuredHeaderHeight: number = 0;
   @State private measuredFooterHeight: number = 0;
+  @State private dragOffsetY: number = 0;
   private mounted: boolean = false;
   private readonly layoutOverlay = ReaderLayoutOverlayRoot.diagnostic('bottom-sheet');
   private coverReady: boolean = false;
@@ -90,6 +103,7 @@ export struct ReaderBottomSheet {
   private resetMeasuredBounds(): void {
     this.measuredHeaderHeight = 0;
     this.measuredFooterHeight = 0;
+    this.dragOffsetY = 0;
   }
 
   aboutToDisappear(): void {
@@ -184,6 +198,7 @@ export struct ReaderBottomSheet {
     this.clearCloseTimeout();
     if (this.visible) {
       this.closedReported = false;
+      this.dragOffsetY = 0;
       if (this.activePresentationMode === 'none') this.resetMeasuredBounds();
       if (this.activePresentationMode === 'sheet' || (this.activePresentationMode === 'none' && this.usesNativeSheet())) {
         this.activePresentationMode = 'sheet';
@@ -284,6 +299,7 @@ export struct ReaderBottomSheet {
         this.frameAttached = false;
         this.opened = false;
         this.coverVisible = false;
+        this.dragOffsetY = 0;
         if (this.activePresentationMode === 'cover') this.activePresentationMode = 'none';
         this.reportLayoutModal();
         if (!this.mounted) return;
@@ -366,6 +382,47 @@ export struct ReaderBottomSheet {
     return options;
   }
 
+  private isContentScrollerAtTop(): boolean {
+    if (!this.scrollable) return true;
+    try {
+      const offset = this.contentScroller.currentOffset()?.yOffset ?? 0;
+      return !Number.isFinite(offset) || offset <= 1;
+    } catch (_error) {
+      // Scroller may not yet be attached while the cover sheet opens.
+      return true;
+    }
+  }
+
+  private handleCoverDragUpdate(event: GestureEvent): void {
+    if (!this.mounted || !this.opened || !this.visible || this.activePresentationMode !== 'cover') return;
+    if (event.offsetY <= 0 && this.dragOffsetY <= 0) return;
+    if (!this.hasHeader && this.dragOffsetY <= 0 && !this.isContentScrollerAtTop()) return;
+    this.dragOffsetY = Math.max(0, event.offsetY);
+  }
+
+  private handleCoverDragEnd(event: GestureEvent): void {
+    if (this.dragOffsetY <= 0) return;
+    const distance = this.dragOffsetY;
+    if (this.mounted && this.opened && this.visible && shouldDismissSheetPullDown(distance, event.velocityY)) {
+      this.dragOffsetY = 0;
+      this.onRequestClose();
+      return;
+    }
+    try {
+      this.getUIContext().animateTo(
+        this.reduceMotion ? readerMotionReducedFadeParam() : readerMotionAnimateParam('app.sheet.open', false),
+        (): void => { this.dragOffsetY = 0; },
+      );
+    } catch (_error) {
+      // Fallback immediately if UIContext is detaching during sheet dismissal.
+      this.dragOffsetY = 0;
+    }
+  }
+
+  private handleCoverDragCancel(): void {
+    this.dragOffsetY = 0;
+  }
+
   @Builder
   private sheetBodyContent() {
     if (this.hasHeader) {
@@ -375,10 +432,15 @@ export struct ReaderBottomSheet {
           if (this.mounted && Number.isFinite(h) && h >= 0 && Math.abs(h - this.measuredHeaderHeight) > 0.1) {
             this.measuredHeaderHeight = h;
           }
-        });
+        })
+        .parallelGesture(PanGesture({ fingers: 1, direction: PanDirection.Vertical, distance: 8 })
+          .onActionUpdate((event: GestureEvent): void => this.handleCoverDragUpdate(event))
+          .onActionEnd((event: GestureEvent): void => this.handleCoverDragEnd(event))
+          .onActionCancel((): void => this.handleCoverDragCancel()));
     }
     if (this.scrollable) {
       Scroll(this.contentScroller) { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
         .constraintSize({ maxHeight: this.scrollableMaxHeight() });
     } else if (this.fillSurfaceHeight) {
       Column() { this.content(); }.width('100%').layoutWeight(1)
@@ -486,11 +548,25 @@ export struct ReaderBottomSheet {
   @Builder
   private frame(generation: number) {
     Column() {
-      Column() {
-        this.sheetBodyContent();
+      Stack({ alignContent: Alignment.Top }) {
+        Column() {
+          this.sheetBodyContent();
+        }.width('100%')
+          .height(this.fillSurfaceHeight && this.maxSurfaceCapHeight() > 0 ? this.maxSurfaceCapHeight() : undefined)
+          .padding({ bottom: this.frameBottomPadding() });
+        if (!this.hasHeader) {
+          Column()
+            .width('100%')
+            .height(24)
+            .hitTestBehavior(HitTestMode.Transparent)
+            .accessibilityLevel('no')
+            .parallelGesture(PanGesture({ fingers: 1, direction: PanDirection.Vertical, distance: 8 })
+              .onActionUpdate((event: GestureEvent): void => this.handleCoverDragUpdate(event))
+              .onActionEnd((event: GestureEvent): void => this.handleCoverDragEnd(event))
+              .onActionCancel((): void => this.handleCoverDragCancel()));
+        }
       }.width('100%')
         .height(this.fillSurfaceHeight && this.maxSurfaceCapHeight() > 0 ? this.maxSurfaceCapHeight() : undefined)
-        .padding({ bottom: this.frameBottomPadding() })
         .backgroundColor(this.frameMaterial().frosted ? Color.Transparent :
           readerSurfaceLayerSpec('modalSheet', this.scheme, 'solid').fill)
         .backgroundEffect(this.frameMaterial().frosted ? readerFrostedSheetMaterial(this.scheme) : undefined, READER_EFFECT_SYS_OPTIONS)
@@ -503,6 +579,7 @@ export struct ReaderBottomSheet {
       .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
       .shadow(this.frameShadow())
       .clip(false)
+      .translate({ y: this.dragOffsetY })
       .hitTestBehavior(HitTestMode.Default).focusable(true).focusScopeId(this.transitionNativeId(), true, false)
       .onAppear((): void => {
         if (!this.mounted || generation !== this.frameGeneration) return;
@@ -535,6 +612,7 @@ export struct ReaderBottomSheet {
       this.clearCloseTimeout();
       this.frameAttached = false;
       this.coverVisible = false;
+      this.dragOffsetY = 0;
       this.reportLayoutModal();
     } else if (entering && this.visible && this.coverVisible && this.coverReady && !this.opened) {
       this.opened = true;
@@ -583,7 +661,8 @@ export struct ReaderBottomSheet {
   }
 
   private toastBottomOffset(): number {
-    return (this.hasFooter ? this.measuredFooterHeight : 0) + this.frameBottomPadding() + 12;
+    const raw = (this.hasFooter ? this.measuredFooterHeight : 0) + this.frameBottomPadding() + 12;
+    return clampSheetToastBottomOffset(raw, this.maxSurfaceCapHeight());
   }
 
   private scrollableMaxHeight(): number {

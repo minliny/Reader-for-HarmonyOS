@@ -149,6 +149,37 @@ export function readerAppearanceSnapshotFontFamily(snapshot: ReaderAppearanceSna
   return readerAppearanceFontFamily(snapshot.font);
 }
 
+export type ReaderFontAvailability = 'loaded' | 'fallback' | 'pending';
+
+/** Render with the requested family only when its real font file loaded. */
+export function readerAppearanceRenderFontFamily(family: string, loaded: boolean): string {
+  return loaded ? family : READER_FONT_HARMONYOS_SANS;
+}
+
+/** The import slot is an action button, never a missing font face. */
+export function readerAppearanceFontSlotDisplayStatus(
+  font: ReaderAppearanceFontSlot,
+  availability: ReaderFontAvailability,
+): ReaderFontAvailability | 'action' {
+  return font === 'import' ? 'action' : availability;
+}
+
+/** Honest substitution notice guiding users to the existing custom-font importer. */
+export function readerAppearanceFontFallbackNotice(
+  snapshot: ReaderAppearanceSnapshot,
+  selectedStatus: ReaderFontAvailability,
+  missingSlotCount: number,
+): string {
+  if (selectedStatus === 'fallback') {
+    const label = readerAppearanceFontSlotLabel(snapshot, snapshot.font);
+    return `未检测到「${label}」字体文件，当前由系统字体替代；可导入本地 .ttf/.otf 字体`;
+  }
+  if (missingSlotCount > 0) {
+    return '虚线字体缺少外置文件，选用时将由系统字体替代；可导入本地 .ttf/.otf 字体';
+  }
+  return '';
+}
+
 export function readerAppearanceLineHeight(snapshot: ReaderAppearanceSnapshot): number {
   return snapshot.fontSize * snapshot.lineHeightMultiplier;
 }

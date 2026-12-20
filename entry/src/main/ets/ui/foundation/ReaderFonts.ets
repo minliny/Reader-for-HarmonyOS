@@ -1,7 +1,7 @@
 import { Font } from '@ohos.arkui.UIContext';
 import { fileIo } from '@kit.CoreFileKit';
 import { loadReaderFontChecked, markReaderFontFallbackReady, readerFontLoaded,
-  readerFontLoadReady } from '../platform/ReaderFontLoadHost';
+  readerFontLoadReady, readerFontLoadStatus, type ReaderFontLoadStatus } from '../platform/ReaderFontLoadHost';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   READER_FONT_INTER,
@@ -85,6 +85,8 @@ export function prepareReaderFontFamily(family: string): Promise<void> {
   const bundled = bundledFontSource(family);
   if (bundled !== undefined) return loadReaderFontChecked(family, bundled);
   const externalFile = externalFontFileName(family);
+  // Persisted ReaderCustom_* files are owned by ReaderCustomFontHost and checked
+  // after prepareReaderFontFamily during cold start, so keep them pending here.
   if (externalFile === undefined) return Promise.resolve();
   return resolveSandboxFontUri(externalFile).then((uri: string | undefined): Promise<void> => {
     if (uri === undefined) {
@@ -107,6 +109,11 @@ export function readerFontFamilyLoaded(family: string): boolean {
  * Only the platform default needs no checked file-load receipt. */
 export function readerFontFamilyReady(family: string): boolean {
   return family === READER_FONT_HARMONYOS_SANS || readerFontLoadReady(family);
+}
+
+/** Honest availability state distinguishing loaded, fallback, and pending fonts. */
+export function readerFontFamilyStatus(family: string): ReaderFontLoadStatus {
+  return family === READER_FONT_HARMONYOS_SANS ? 'loaded' : readerFontLoadStatus(family);
 }
 
 const READER_UI_FONT_FAMILIES: string[] = [

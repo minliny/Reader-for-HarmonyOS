@@ -365,7 +365,7 @@ test('structured failure classification distinguishes incomplete, network, auth,
   assert.equal(afterRecheck.passed, 2);
 });
 
-test('single-source flat row projection renders 5-tier steps, fail · network detail, and flat virtualized logs', () => {
+test('single-source flat row projection renders 5-tier steps, plain-Chinese details, and folded technical logs', () => {
   const src = makeSource('https://v9-import.reader-journeys.invalid', 'ReaderJourneyImportV9');
   const outcome = makeOutcome(
     src.sourceId,
@@ -401,10 +401,26 @@ test('single-source flat row projection renders 5-tier steps, fail · network de
     currentStage: '',
   });
   const stepDetails = doneRows.filter((r) => r.kind === 'step').map((r) => r.detail);
-  assert.ok(stepDetails.includes('fail · network'));
-  const logRows = doneRows.filter((r) => r.kind === 'log');
-  assert.equal(logRows.length, 1);
-  assert.match(logRows[0].title, /PUBLIC_FIXTURE_NETWORK_DISABLED$/);
+  assert.ok(stepDetails.includes('失败 · 网络请求失败'));
+  const errorRow = doneRows.find((r) => r.kind === 'error');
+  assert.ok(errorRow);
+  assert.doesNotMatch(errorRow.detail, /^\[Core\]|^L[1-5]:|PUBLIC_FIXTURE_NETWORK_DISABLED/);
+  assert.equal(doneRows.filter((r) => r.kind === 'log').length, 0);
+  const toggleRow = doneRows.find((r) => r.kind === 'log-toggle');
+  assert.ok(toggleRow);
+  assert.match(toggleRow.title, /^展开技术细节 \(\d+\)$/);
+  const expandedRows = buildSourceCheckSheetRows({
+    batch: false,
+    items: [{ source: src, outcome, active: false }],
+    mode: 'search',
+    requestedLevels: ['L1', 'L2'],
+    filter: 'all',
+    expandedId: '',
+    logsExpandedId: src.sourceId,
+    currentStage: '',
+  });
+  const logRows = expandedRows.filter((r) => r.kind === 'log');
+  assert.ok(logRows.some((r) => /PUBLIC_FIXTURE_NETWORK_DISABLED$/.test(r.title)));
   assert.equal(doneRows.some((r) => r.kind === 'actions'), true);
 });
 
@@ -445,7 +461,7 @@ test('batch flat row projection filters results, splices expanded steps/logs, an
   });
   assert.deepEqual(
     failOnly.map((r) => r.kind),
-    ['summary', 'step', 'log-toggle', 'actions'],
+    ['summary', 'step', 'error', 'log-toggle', 'actions'],
   );
 
   const withLogs = buildSourceCheckSheetRows({
@@ -460,10 +476,10 @@ test('batch flat row projection filters results, splices expanded steps/logs, an
   });
   assert.deepEqual(
     withLogs.map((r) => r.kind),
-    ['summary', 'step', 'log-toggle', 'log', 'log', 'actions'],
+    ['summary', 'step', 'error', 'log-toggle', 'log', 'log', 'actions'],
   );
   assert.equal(sourceCheckSheetRowKey(withLogs[0]), 'batch-summary:https://two.example/');
-  assert.equal(sourceCheckSheetRowChanged(failOnly[2], withLogs[2]), true);
+  assert.equal(sourceCheckSheetRowChanged(failOnly[3], withLogs[3]), true);
   assert.deepEqual(sourceCheckLevelsForDepth(Number.NaN), ['L1', 'L2']);
 
   const darkRows = buildSourceCheckSheetRows({
@@ -694,7 +710,7 @@ test('batch disable recommendation is a strict whitelist of enabled, confirmed r
     currentStage: '',
   });
   assert.equal(allRows.some((row) => row.kind === 'summary' && row.title === 'BComic' && row.status === 'notSupported'), true);
-  assert.equal(allRows.find((row) => row.id === `batch-step:${notSupported.sourceId}:L5`)?.detail, 'not_supported');
+  assert.equal(allRows.find((row) => row.id === `batch-step:${notSupported.sourceId}:L5`)?.detail, '暂不支持自动校验');
   assert.equal(allRows.find((row) => row.id === `batch-log:${notSupported.sourceId}:0`)?.status, '');
   // Every failed row keeps its own manual actions (recheck / disable / re-enable) when expanded.
   for (const item of mixedItems) {
@@ -800,8 +816,19 @@ test('two-phase outcome classification closes blocked, log-fallback, and request
       logsExpandedId: '',
       currentStage: '',
     });
-    assert.equal(singleRows.find((r) => r.id.endsWith(':L5'))?.detail, 'not_supported');
-    assert.equal(singleRows.find((r) => r.kind === 'log')?.status, '');
+    assert.equal(singleRows.find((r) => r.id.endsWith(':L5'))?.detail, '暂不支持自动校验');
+    assert.equal(singleRows.find((r) => r.kind === 'log'), undefined);
+    const expandedSingleRows = buildSourceCheckSheetRows({
+      batch: false,
+      items: [{ source: makeSource(`https://${kind}.example/`, kind), outcome: unsupported, active: false }],
+      mode: 'search',
+      requestedLevels: ['L1', 'L2', 'L3', 'L4', 'L5'],
+      filter: 'all',
+      expandedId: '',
+      logsExpandedId: `https://${kind}.example/`,
+      currentStage: '',
+    });
+    assert.equal(expandedSingleRows.find((r) => r.kind === 'log')?.status, '');
   }
 
   // requested=false with not_supported -> not treated as requested not_supported
@@ -828,7 +855,7 @@ test('two-phase outcome classification closes blocked, log-fallback, and request
   const comicL5Step = flatRows.find((r) => r.kind === 'step' && r.text === 'L5' && r.id.includes(sComic.sourceId));
   const cancelReportRow = flatRows.find((r) => r.kind === 'report' && r.text === sCancel.sourceId);
   assert.equal(comicReportRow?.status, 'not_supported');
-  assert.equal(comicL5Step?.detail, 'not_supported');
+  assert.equal(comicL5Step?.detail, '暂不支持自动校验');
   assert.equal(cancelReportRow?.status, 'cancelled');
 });
 
@@ -1956,8 +1983,9 @@ test('batch session consumes synthetic diagnostic outcomes out of order and keep
   assert.equal(snap.items[1].outcome?.traceId, networkOutcome.traceId);
   assert.equal(snap.rows.find((row) => row.id === `batch-summary:${ids[1]}`)?.status, 'network');
   assert.equal(snap.rows.find((row) => row.id === `batch-summary:${ids[1]}`)?.detail, '网络异常');
-  assert.equal(snap.rows.find((row) => row.id === `batch-step:${ids[1]}:L2`)?.detail, 'fail · network');
-  assert.equal(snap.rows.find((row) => row.id === `batch-error:${ids[1]}`)?.detail, 'L2: host HTTP failed: timeout');
+  assert.equal(snap.rows.find((row) => row.id === `batch-step:${ids[1]}:L2`)?.detail, '失败 · 网络请求失败');
+  assert.equal(snap.rows.find((row) => row.id === `batch-error:${ids[1]}`)?.detail, '连接目标站点超时或被拒绝');
+  assert.equal(snap.rows.find((row) => row.id === `batch-log:${ids[1]}:raw`)?.title, '原始信息：L2: host HTTP failed: timeout');
   assert.equal(snap.rows.find((row) => row.id === `batch-log:${ids[1]}:0`)?.status, 'fail');
   const busyActions = snap.rows.find((row) => row.id === `batch-actions:${ids[1]}`);
   assert.ok(busyActions);
@@ -2030,9 +2058,10 @@ test('batch session consumes synthetic diagnostic outcomes out of order and keep
   session.toggleLogsExpanded(ids[2]);
   snap = session.snapshot();
   assert.equal(snap.rows.find((row) => row.id === `batch-summary:${ids[2]}`)?.expanded, true);
-  assert.equal(snap.rows.find((row) => row.id === `batch-step:${ids[2]}:L2`)?.detail, 'fail · missing_rule');
-  assert.equal(snap.rows.find((row) => row.id === `batch-error:${ids[2]}`)?.title, '失败说明');
-  assert.equal(snap.rows.find((row) => row.id === `batch-error:${ids[2]}`)?.detail, 'L2: missing search rule');
+  assert.equal(snap.rows.find((row) => row.id === `batch-step:${ids[2]}:L2`)?.detail, '失败 · 缺少对应规则');
+  assert.equal(snap.rows.find((row) => row.id === `batch-error:${ids[2]}`)?.title, '规则失效');
+  assert.equal(snap.rows.find((row) => row.id === `batch-error:${ids[2]}`)?.detail, '规则缺少必要字段或语法存在问题');
+  assert.equal(snap.rows.find((row) => row.id === `batch-log:${ids[2]}:raw`)?.title, '原始信息：L2: missing search rule');
   assert.equal(snap.rows.find((row) => row.id === `batch-log:${ids[2]}:0`)?.status, 'fail');
   const ruleActions = snap.rows.find((row) => row.id === `batch-actions:${ids[2]}`);
   assert.ok(ruleActions);
@@ -2160,7 +2189,7 @@ test('a source changed during L2 stays incomplete after restoring the same defin
   // though it cannot establish a failure of the restored source.
   const step = flatRows.find(row => row.kind === 'step' && row.text === 'L2')!;
   assert.equal(step.status, 'fail');
-  assert.equal(step.detail, 'fail · source_version_changed');
+  assert.equal(step.detail, '失败 · 检测期间规则已变更');
   assert.equal(snap.rows.find(row => row.kind === 'step' && row.subtitle === 'L2')?.detail, step.detail);
 
   const [changed] = checkCatalog(wire.beforeRestore);
@@ -2292,7 +2321,7 @@ test('real session fences a late receipt after target version update and keeps r
   const expanded = session.snapshot(projection);
   const ruleStep = expanded.rows.find((row) => row.id === `batch-step:${sA.sourceId}:L2`);
   assert.ok(ruleStep);
-  assert.equal(ruleStep.detail, 'fail · rule_syntax');
+  assert.equal(ruleStep.detail, '失败 · 规则语法有误');
   const actions = expanded.rows.find((row) => row.id === `batch-actions:${sA.sourceId}`);
   assert.ok(actions);
   assert.equal(actions.status, 'rule');
@@ -2372,13 +2401,13 @@ test('real session filter, collapsed logs, single retry, and empty-result state 
     `batch-step:${sNet.sourceId}:L1`,
     `batch-step:${sNet.sourceId}:L2`,
     `batch-step:${sNet.sourceId}:L3`,
-    `batch-log-toggle:${sNet.sourceId}`,
     `batch-error:${sNet.sourceId}`,
+    `batch-log-toggle:${sNet.sourceId}`,
     `batch-actions:${sNet.sourceId}`,
   ]);
   const collapsedToggle = snap.rows.find((row) => row.id === `batch-log-toggle:${sNet.sourceId}`);
   assert.ok(collapsedToggle);
-  assert.equal(collapsedToggle.title, '展开日志 (2)');
+  assert.equal(collapsedToggle.title, '展开技术细节 (3)');
   assert.equal(collapsedToggle.expanded, false);
   assert.equal(snap.rows.some((row) => row.kind === 'log'), false);
 
@@ -2386,11 +2415,11 @@ test('real session filter, collapsed logs, single retry, and empty-result state 
   snap = session.snapshot();
   const openToggle = snap.rows.find((row) => row.id === `batch-log-toggle:${sNet.sourceId}`);
   assert.ok(openToggle);
-  assert.equal(openToggle.title, '收起日志');
+  assert.equal(openToggle.title, '收起技术细节');
   assert.equal(openToggle.expanded, true);
   assert.deepEqual(
     snap.rows.filter((row) => row.kind === 'log').map((row) => `${row.id}=${row.status}`),
-    [`batch-log:${sNet.sourceId}:0=`, `batch-log:${sNet.sourceId}:1=fail`],
+    [`batch-log:${sNet.sourceId}:raw=fail`, `batch-log:${sNet.sourceId}:0=`, `batch-log:${sNet.sourceId}:1=fail`],
   );
   assert.equal(snap.rows.find((row) => row.id === `batch-log:${sNet.sourceId}:1`)?.title, 'L2 timeout');
 

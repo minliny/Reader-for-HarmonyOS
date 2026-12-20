@@ -210,14 +210,18 @@ test('session-driven single-sheet rows keep running stages, error/log rows, acti
     `single-step:${source.sourceId}:L2=fail`,
     `single-step:${source.sourceId}:L3=blocked`,
     `single-error:${source.sourceId}=network`,
-    `single-log:${source.sourceId}:0=fail`,
+    `single-log-toggle:${source.sourceId}=`,
     `single-actions:${source.sourceId}=network`,
   ]);
   assert.equal(new Set(done.rows.map((row) => row.id)).size, done.rows.length);
   assert.equal(done.rows.find((row) => row.id === `single-summary:${source.sourceId}`)?.detail, '网络异常');
-  assert.equal(done.rows.find((row) => row.id === `single-step:${source.sourceId}:L2`)?.detail, 'fail · network');
-  assert.equal(done.rows.find((row) => row.id === `single-error:${source.sourceId}`)?.detail, 'L2: host HTTP failed: timeout');
-  assert.equal(done.rows.find((row) => row.id === `single-log:${source.sourceId}:0`)?.title, '[Core] L2 timeout');
+  assert.equal(done.rows.find((row) => row.id === `single-step:${source.sourceId}:L2`)?.detail, '失败 · 网络请求失败');
+  assert.equal(done.rows.find((row) => row.id === `single-error:${source.sourceId}`)?.detail, '连接目标站点超时或被拒绝');
+  assert.equal(done.rows.find((row) => row.id === `single-log-toggle:${source.sourceId}`)?.title, '展开技术细节 (2)');
+  session.toggleLogsExpanded(source.sourceId);
+  const doneWithLogs = session.snapshot();
+  assert.equal(doneWithLogs.rows.find((row) => row.id === `single-log:${source.sourceId}:raw`)?.title, '原始信息：L2: host HTTP failed: timeout');
+  assert.equal(doneWithLogs.rows.find((row) => row.id === `single-log:${source.sourceId}:0`)?.title, '[Core] L2 timeout');
   const actions = done.rows.find((row) => row.id === `single-actions:${source.sourceId}`);
   assert.ok(actions);
   assert.equal(actions.enabled, true);
@@ -299,8 +303,8 @@ test('stateless sheet projection derives summary, rows, footer, and failure brea
       `batch-summary:${source.sourceId}`,
       `batch-step:${source.sourceId}:L1`,
       `batch-step:${source.sourceId}:L2`,
-      `batch-log-toggle:${source.sourceId}`,
       `batch-error:${source.sourceId}`,
+      `batch-log-toggle:${source.sourceId}`,
       `batch-actions:${source.sourceId}`,
     ],
   );

@@ -57,9 +57,13 @@ import {
   TOK_SPACE_SM,
   TOK_SPACE_XS,
 } from '../../../ui/foundation/ReaderTokens';
+import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
+import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
+import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import {
   type DiscoverBook,
   type DiscoverKind,
+  type DiscoverSource,
 } from '../application/DiscoverContracts';
 import {
   EMPTY_DISCOVER_PRESENTATION,
@@ -207,10 +211,12 @@ export struct DiscoverPage {
   onRetryRead: (generation: number) => void = (_generation: number): void => {};
   onRefresh: () => void = (): void => {};
   onCycleSource: () => void = (): void => {};
+  onSelectSource: (index: number) => void = (_index: number): void => {};
   onSelectKind: (index: number) => void = (_index: number): void => {};
   onPreviousPage: () => void = (): void => {};
   onNextPage: () => void = (): void => {};
   onOpenBook: (book: DiscoverBook) => void = (_book: DiscoverBook): void => {};
+  @State private sourcePickerOpen: boolean = false;
   private mounted: boolean = false;
   private lastReadFeedback: string = '';
   @State @Watch('syncBookDataSource') private failedCoverUrls: string[] = BookCoverFailureCache.snapshotUrls();
@@ -243,6 +249,7 @@ export struct DiscoverPage {
     this.failedCoverGeneration = -1;
     this.failedCoverUrls = [];
     this.mounted = false;
+    this.sourcePickerOpen = false;
     this.topFadeProgress = 0;
     this.scrollResetRequest += 1;
     this.measurementKey += 1;
@@ -271,6 +278,9 @@ export struct DiscoverPage {
 
   private onPresentationChanged(): void {
     this.rowPress.cancel();
+    if (this.sourcePickerOpen && this.presentation.sources.length <= 1) {
+      this.sourcePickerOpen = false;
+    }
     this.syncKindRows();
     this.syncBookDataSource();
     if (this.mounted && this.scrollResetGeneration !== this.presentation.scrollResetGeneration) {
@@ -319,17 +329,100 @@ export struct DiscoverPage {
   }
 
   build() {
-    MainTabShell({
-      activeTab: 'discover', headerKind: 'floating',
-      headerVisible: !this.nativeChrome(),
-      sharedBottomNavigationHeight: this.sharedBottomNavigationHeight,
-      headerMeasurementKey: this.measurementKey,
-      onMainTab: (key: string): void => this.onMainTab(key),
-      header: (): void => { this.homeTopBar(); },
-      content: (): void => { this.discoverBody(); },
-      overlayContent: (): void => { this.nativeRefreshOverlay(); },
-      onHeaderHeightChange: (height: number, presentedKey?: number): void =>
-        this.recordHeaderHeight(height, presentedKey ?? -1),
+    Stack() {
+      MainTabShell({
+        activeTab: 'discover', headerKind: 'floating',
+        headerVisible: !this.nativeChrome(),
+        sharedBottomNavigationHeight: this.sharedBottomNavigationHeight,
+        headerMeasurementKey: this.measurementKey,
+        onMainTab: (key: string): void => this.onMainTab(key),
+        header: (): void => { this.homeTopBar(); },
+        content: (): void => { this.discoverBody(); },
+        overlayContent: (): void => { this.nativeRefreshOverlay(); },
+        onHeaderHeightChange: (height: number, presentedKey?: number): void =>
+          this.recordHeaderHeight(height, presentedKey ?? -1),
+      });
+      ReaderBottomSheet({
+        visible: this.sourcePickerOpen && this.presentation.sources.length > 1,
+        specId: 'settings-select',
+        surfaceWidth: resolveSheetSpec('settings-select').maxWidth,
+        hasHeader: true,
+        scheme: this.appThemeScheme,
+        reduceMotion: this.reduceMotion,
+        hostTransientToast: true,
+        nativeId: 'reader-discover-source-picker',
+        onRequestClose: (): void => { this.sourcePickerOpen = false; },
+        header: (): void => { this.sourcePickerHeader(); },
+        content: (): void => { this.sourcePickerList(); },
+      });
+    }.width('100%').height('100%');
+  }
+
+  @Builder
+  private sourcePickerHeader() {
+    ReaderBoundedSurfaceHeader({
+      specId: 'settings-select',
+      title: '选择发现书源',
+      showCloseButton: true,
+      onClose: (): void => { this.sourcePickerOpen = false; },
+    });
+  }
+
+  @Builder
+  private sourcePickerList() {
+    Column({ space: 6 }) {
+      ForEach(this.presentation.sources, (source: DiscoverSource, index: number): void => {
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Row({ space: 10 }) {
+            Column({ space: 2 }) {
+              Text(source.name)
+                .width('100%')
+                .fontFamily(TYPE_APP_SECTION_LABEL.fontFamily)
+                .fontWeight(index === this.presentation.activeSourceIndex ? FontWeight.Medium : FontWeight.Normal)
+                .fontSize(14)
+                .lineHeight('19fp')
+                .fontColor(readerAppColor(index === this.presentation.activeSourceIndex ? 'TOK_PRIMARY_TEXT' : 'TOK_INK', this.appThemeScheme))
+                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+              Text(readerSourceCategoryLabel(source.category))
+                .fontSize(11.5)
+                .lineHeight('15fp')
+                .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+            if (index === this.presentation.activeSourceIndex) {
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol('check'),
+                iconSize: 16,
+                iconColor: readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme),
+              });
+            }
+          }
+          .width('100%')
+          .constraintSize({ minHeight: 48 })
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(12)
+          .backgroundColor(readerAppColor(index === this.presentation.activeSourceIndex ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.appThemeScheme))
+          .border({
+            width: TOK_BORDER_W,
+            color: readerAppColor(index === this.presentation.activeSourceIndex ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.appThemeScheme),
+          });
+        }
+        .width('100%')
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .borderRadius(12)
+        .accessibilitySelected(index === this.presentation.activeSourceIndex)
+        .onClick((): void => {
+          this.sourcePickerOpen = false;
+          if (index !== this.presentation.activeSourceIndex) {
+            this.onSelectSource(index);
+          }
+        });
+      }, (source: DiscoverSource, index: number): string => `${source.sourceId}:${index}`);
+    }.width('100%').padding({
+      left: resolveSheetSpec('settings-select').horizontalInset,
+      right: resolveSheetSpec('settings-select').horizontalInset,
+      bottom: 12,
     });
   }
 
@@ -567,7 +660,7 @@ export struct DiscoverPage {
     .opacity(readerPressOpacity(this.pressed === 'source', this.reduceMotion))
     .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'source', this.canCycle()); })
     .border({ width: TOK_BORDER_W, color: readerAppColor('app.discover.sourceBorder', this.appThemeScheme) })
-    .onClick((): void => { if (this.canCycle()) this.onCycleSource(); });
+    .onClick((): void => { if (this.canCycle()) this.sourcePickerOpen = true; });
   }
 
   private syncKindRows(): void {

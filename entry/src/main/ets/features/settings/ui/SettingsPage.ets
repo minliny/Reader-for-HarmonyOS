@@ -45,8 +45,17 @@ import { createDefaultSettingsSnapshot, type GeneralSettingsKey, type SettingsSn
   type SettingsCacheCleanupSnapshot } from '../application/SettingsGateway';
 import { settingsNavigationGroups, type SettingsNavigationGroup, type SettingsNavigationItem, type SettingsPane } from '../presentation/SettingsNavigationItems';
 import { settingsBackGestureBlocked, settingsBackMustConsume, type SettingsBackBusyState } from '../presentation/SettingsBackPolicy';
-import { copyReaderBuildIdentity, emptyReaderAppBuildInfo, readReaderAppBuildInfo, readerAppBuildCopy,
-  readerAppBuildDisplay, type ReaderAppBuildInfo } from '../presentation/SettingsPresentation';
+import {
+  copyReaderBuildIdentity,
+  emptyReaderAppBuildInfo,
+  readReaderAppBuildInfo,
+  readerAppBuildCopy,
+  readerAppBuildDisplay,
+  resolveSettingsRenderModeRow,
+  resolveSettingsScrollTopRoute,
+  SETTINGS_TTS_HIDE_TITLE_DESCRIPTION,
+  type ReaderAppBuildInfo,
+} from '../presentation/SettingsPresentation';
 
 interface LicenseDocument { label: string; path: string; }
 const LICENSES: LicenseDocument[] = [
@@ -289,7 +298,11 @@ export struct SettingsPage {
       this.onHomeScrollDeparture({ offsetY: y, nativeTitle: this.nativeHomeTitle() });
     }
   }
-  private scrollHome(): void { if (this.mounted && this.activeSection === 'home') this.homeScroller.scrollEdge(Edge.Top); }
+  private scrollHome(): void {
+    if (!this.mounted) return;
+    const target = resolveSettingsScrollTopRoute(this.activeSection, this.subpage);
+    if (target !== undefined) this.routeScroller(target).scrollEdge(Edge.Top);
+  }
   private popSubpage(): boolean {
     if (this.subpage === 'root' || this.saving) return false;
     this.subpage = this.subpage === 'license' ? 'licenses' : 'root';
@@ -471,17 +484,28 @@ export struct SettingsPage {
           void this.saveNavigationAppearance(this.navigationGeneration, change, '原生外观暂未保存');
         } });
       ReaderFormRow({ label: '渲染模式',
-        secondaryText: !isReaderNativeChromeStyle(this.navigation)
-          ? '当前为经典纯色外观，开启系统原生外观后生效'
-          : this.navigation.renderMode === 'performance'
-            ? '性能优先（减少动态模糊开销）'
-            : '效果优先（启用完整纸感与模糊）',
-        disclosure: true,
-        actionEnabled: !this.saving && !this.navigationPending && !this.appearanceSwitching,
+        secondaryText: resolveSettingsRenderModeRow(
+          this.navigation,
+          this.saving || this.navigationPending || this.appearanceSwitching,
+        ).secondaryText,
+        disclosure: resolveSettingsRenderModeRow(
+          this.navigation,
+          this.saving || this.navigationPending || this.appearanceSwitching,
+        ).disclosure,
+        actionEnabled: resolveSettingsRenderModeRow(
+          this.navigation,
+          this.saving || this.navigationPending || this.appearanceSwitching,
+        ).enabled,
         onAction: (): void => {
+          if (!isReaderNativeChromeStyle(this.navigation)) return;
           const next = this.navigation.renderMode === 'performance' ? 'quality' : 'performance';
           const change: ReaderNavigationPreferenceChange = { renderMode: next };
-          void this.saveNavigationAppearance(this.navigationGeneration, change, '渲染模式暂未保存');
+          void this.saveNavigationAppearance(
+            this.navigationGeneration,
+            change,
+            '渲染模式暂未保存',
+            next === 'performance' ? '已切换为性能优先' : '已切换为效果优先',
+          );
         } });
       SettingsSwitchRow({ label: '减少动态效果',
         secondaryText: this.systemMotion ? '已跟随系统减少动态效果' : '减弱过渡动画与微动效',
@@ -545,7 +569,7 @@ export struct SettingsPage {
         }
       }
       SettingsSwitchRow({ label: '锁屏隐藏朗读书名',
-        secondaryText: '在锁屏媒体卡片中仅显示章节与播放进度',
+        secondaryText: SETTINGS_TTS_HIDE_TITLE_DESCRIPTION,
         value: this.hiddenTitle,
         blocked: this.saving, navigationGeneration: this.navigationGeneration,
         isCurrent: (): boolean => this.current(),
@@ -731,6 +755,7 @@ export struct SettingsPage {
     generation: number,
     change: ReaderNavigationPreferenceChange,
     failure: string,
+    successNotice?: string,
   ): Promise<void> {
     if (this.saving || this.appearanceSwitching || this.navigationPending || !this.current(generation, 'general')) return;
     let saved = false;
@@ -738,7 +763,12 @@ export struct SettingsPage {
       await ReaderNavigationAppearancePreferences.save(change);
       saved = true;
     }, failure);
-    if (saved) this.startAppearanceSwitchCooldown();
+    if (saved) {
+      if (successNotice !== undefined && successNotice.length > 0 && this.current(generation, 'general')) {
+        this.notice(successNotice);
+      }
+      this.startAppearanceSwitchCooldown();
+    }
   }
   private async change(generation: number, action: () => Promise<void>, failure: string): Promise<void> {
     const section = this.activeSection;

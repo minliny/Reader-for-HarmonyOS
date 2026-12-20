@@ -41,6 +41,10 @@ import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { SourceActionDock } from './SourceActionDock';
 import { collectSourceExpectedVersions } from '../application/SourceCatalogPolicy';
 import {
+  resolveSourceCheckSheetChrome,
+  type SourceCheckSheetChrome,
+} from '../application/SourceCheckSheetProjection';
+import {
   collectDisableExpectedVersions,
   emptySourceCheckSheetView,
   projectSourceCheckSheetView,
@@ -400,13 +404,21 @@ struct SourceCheckRowView {
 
   @Builder
   private errorView() {
-    Column({ space: 2 }) {
+    Column({ space: 4 }) {
       Text(this.row.detail)
         .width('100%')
-        .fontSize(12)
-        .lineHeight('17fp')
+        .fontSize(12.5)
+        .lineHeight('17.5fp')
+        .fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor(this.errorTextColor(this.row.status), this.row.scheme))
         .textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE);
+      if (this.row.subtitle.length > 0) {
+        Text(this.row.subtitle)
+          .width('100%')
+          .fontSize(11.5)
+          .lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_MUTED', this.row.scheme));
+      }
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
@@ -507,6 +519,7 @@ export struct SourceCheckSheet {
   onClose: () => void = (): void => {};
 
   @State private view: SourceCheckSheetView = emptySourceCheckSheetView();
+  @State private rowItems: SourceCheckSheetRow[] = [];
   @State private toggling: boolean = false;
   @State private toggleError: string = '';
   @State private scrollCancelSeq: number = 0;
@@ -581,6 +594,7 @@ export struct SourceCheckSheet {
     this.items = snap.items;
     this.view = projectSourceCheckSheetView(snap);
     this.rows.syncRows(snap.rows, sourceCheckSheetRowKey, sourceCheckSheetRowChanged);
+    this.rowItems = snap.rows;
     if (snap.retired) {
       this.detachBoundSession();
       this.toggling = false;
@@ -678,10 +692,17 @@ export struct SourceCheckSheet {
     return width > 0 ? Math.min(width, maxW) : Math.min(390, maxW);
   }
 
-  private sheetMaxHeight(): number {
+  private sheetChrome(): SourceCheckSheetChrome {
     this.metricsRevision;
-    const height = ReaderWindowCoordinator.metrics().windowRect.height;
-    return Math.round((height > 0 ? height : 780) * 0.84);
+    return resolveSourceCheckSheetChrome(
+      ReaderWindowCoordinator.metrics(),
+      this.fontScale,
+      this.view.cfgOpen,
+    );
+  }
+
+  private sheetMaxHeight(): number {
+    return this.sheetChrome().maxSurfaceHeight;
   }
 
   private startChecks(): void {
@@ -1190,60 +1211,132 @@ export struct SourceCheckSheet {
 
   @Builder
   private sheetContent() {
-    Column({ space: 0 }) {
-      this.configSection();
-      if (this.isBatchMode()) {
-        this.batchControls();
-      }
-      if (this.effectiveError().length > 0) {
-        Column() {
-          ReaderPageState({ variant: 'inline', message: this.effectiveError(), padded: false });
-        }.width('100%').padding({ left: 20, right: 20, top: 8 });
-      }
-      if (this.view.visibleRowCount === 0) {
-        Column() {
-          ReaderPageState({
-            variant: 'inline',
-            title: this.view.emptyState.title,
-            message: this.view.emptyState.message,
-            padded: false,
-          });
-        }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 24, bottom: 24 });
-      } else {
-        List({ space: 6 }) {
-          LazyForEach(this.rows, (row: SourceCheckSheetRow): void => {
-            ListItem() {
-              SourceCheckRowView({
-                row,
-                scrollCancelSeq: this.scrollCancelSeq,
-                onToggleExpand: (sourceId: string): void => {
-                  this.boundSession?.toggleExpanded(sourceId);
-                },
-                onToggleLogs: (sourceId: string): void => {
-                  this.boundSession?.toggleLogsExpanded(sourceId);
-                },
-                onRecheckOne: (sourceId: string): void => {
-                  if (this.acceptsAction()) {
-                    this.recheckOne(sourceId);
-                  }
-                },
-                onToggleSingle: (sourceId: string, enabled: boolean): void => {
-                  if (this.acceptsAction()) {
-                    void this.toggleSingleSource(sourceId, enabled);
-                  }
-                },
+    if (this.sheetChrome().scrollableConfig) {
+      Scroll() {
+        Column({ space: 0 }) {
+          this.configSection();
+          if (this.isBatchMode()) {
+            this.batchControls();
+          }
+          if (this.effectiveError().length > 0) {
+            Column() {
+              ReaderPageState({ variant: 'inline', message: this.effectiveError(), padded: false });
+            }.width('100%').padding({ left: 20, right: 20, top: 8 });
+          }
+          if (this.view.visibleRowCount === 0) {
+            Column() {
+              ReaderPageState({
+                variant: 'inline',
+                title: this.view.emptyState.title,
+                message: this.view.emptyState.message,
+                padded: false,
               });
-            }.width('100%');
-          }, (row: SourceCheckSheetRow): string => this.rows.renderKey(row));
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .padding({ left: 20, right: 20, top: 8, bottom: 12 })
-        .scrollBar(BarState.Off)
-        .cachedCount(8)
-        .onScrollStart((): void => { this.scrollCancelSeq += 1; });
+            }.width('100%').padding({ left: 20, right: 20, top: 24, bottom: 24 });
+          } else {
+            this.sheetRowsInline();
+          }
+          if (!this.sheetChrome().pinFooter) {
+            this.sheetFooter();
+          }
+        }.width('100%');
       }
-    }.width('100%').layoutWeight(1);
+      .width('100%')
+      .layoutWeight(this.sheetChrome().fillSurfaceHeight ? 1 : 0)
+      .align(Alignment.TopStart)
+      .scrollBar(BarState.Auto)
+      .onScrollStart((): void => { this.scrollCancelSeq += 1; });
+    } else {
+      Column({ space: 0 }) {
+        this.configSection();
+        if (this.isBatchMode()) {
+          this.batchControls();
+        }
+        if (this.effectiveError().length > 0) {
+          Column() {
+            ReaderPageState({ variant: 'inline', message: this.effectiveError(), padded: false });
+          }.width('100%').padding({ left: 20, right: 20, top: 8 });
+        }
+        if (this.view.visibleRowCount === 0) {
+          Column() {
+            ReaderPageState({
+              variant: 'inline',
+              title: this.view.emptyState.title,
+              message: this.view.emptyState.message,
+              padded: false,
+            });
+          }.width('100%').layoutWeight(1).padding({ left: 20, right: 20, top: 24, bottom: 24 });
+        } else {
+          this.sheetRowsList();
+        }
+        if (!this.sheetChrome().pinFooter) {
+          this.sheetFooter();
+        }
+      }.width('100%').layoutWeight(1);
+    }
+  }
+
+  @Builder
+  private sheetRowsInline() {
+    Column({ space: 6 }) {
+      ForEach(this.rowItems, (row: SourceCheckSheetRow): void => {
+        SourceCheckRowView({
+          row,
+          scrollCancelSeq: this.scrollCancelSeq,
+          onToggleExpand: (sourceId: string): void => {
+            this.boundSession?.toggleExpanded(sourceId);
+          },
+          onToggleLogs: (sourceId: string): void => {
+            this.boundSession?.toggleLogsExpanded(sourceId);
+          },
+          onRecheckOne: (sourceId: string): void => {
+            if (this.acceptsAction()) {
+              this.recheckOne(sourceId);
+            }
+          },
+          onToggleSingle: (sourceId: string, enabled: boolean): void => {
+            if (this.acceptsAction()) {
+              void this.toggleSingleSource(sourceId, enabled);
+            }
+          },
+        });
+      }, (row: SourceCheckSheetRow): string => this.rows.renderKey(row));
+    }.width('100%').padding({ left: 20, right: 20, top: 8, bottom: 12 });
+  }
+
+  @Builder
+  private sheetRowsList() {
+    List({ space: 6 }) {
+      LazyForEach(this.rows, (row: SourceCheckSheetRow): void => {
+        ListItem() {
+          SourceCheckRowView({
+            row,
+            scrollCancelSeq: this.scrollCancelSeq,
+            onToggleExpand: (sourceId: string): void => {
+              this.boundSession?.toggleExpanded(sourceId);
+            },
+            onToggleLogs: (sourceId: string): void => {
+              this.boundSession?.toggleLogsExpanded(sourceId);
+            },
+            onRecheckOne: (sourceId: string): void => {
+              if (this.acceptsAction()) {
+                this.recheckOne(sourceId);
+              }
+            },
+            onToggleSingle: (sourceId: string, enabled: boolean): void => {
+              if (this.acceptsAction()) {
+                void this.toggleSingleSource(sourceId, enabled);
+              }
+            },
+          });
+        }.width('100%');
+      }, (row: SourceCheckSheetRow): string => this.rows.renderKey(row));
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .padding({ left: 20, right: 20, top: 8, bottom: 12 })
+    .scrollBar(BarState.Off)
+    .cachedCount(8)
+    .onScrollStart((): void => { this.scrollCancelSeq += 1; });
   }
 
   private footerState(): SourceCheckFooterState {
@@ -1301,8 +1394,8 @@ export struct SourceCheckSheet {
       surfaceWidth: this.sheetWidth(),
       scrollable: false,
       hasHeader: true,
-      hasFooter: true,
-      fillSurfaceHeight: true,
+      hasFooter: this.sheetChrome().pinFooter,
+      fillSurfaceHeight: this.sheetChrome().fillSurfaceHeight,
       maxSurfaceHeight: this.sheetMaxHeight(),
       drainPendingClose: true,
       hostTransientToast: true,

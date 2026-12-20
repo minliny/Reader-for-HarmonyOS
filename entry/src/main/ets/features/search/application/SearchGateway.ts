@@ -247,18 +247,13 @@ export class SearchGateway {
         throw new Error('invalid Core local shelf projection');
       }
       const matches = this.localMatches(raw, query, requestId);
-      if (matches.length >= 32) {
+      if (matches.length > 0) {
+        // Hydrate every matching page in a single list read to avoid N+1 cliffs below 32 hits.
         const full = (await this.core.request('bookshelf.list', { sourceKind: 'local', limit: 128, offset }, options)).data;
         const hydrated = this.localMatches(full['books'], query, requestId);
         if (full['total'] !== total || hydrated.length !== matches.length ||
           hydrated.some((book: SearchBook, index: number): boolean => book.bookId !== matches[index].bookId)) return undefined;
         results.push(...hydrated);
-      } else for (const candidate of matches) {
-        if (!current()) return undefined;
-        const data = (await this.core.request('bookshelf.get', { sourceId: 'local', bookId: candidate.bookId }, options)).data;
-        const exact = this.localMatches([data['book']], query, requestId);
-        if (exact.length !== 1 || exact[0].bookId !== candidate.bookId) return undefined;
-        results.push(exact[0]);
       }
       offset += raw.length;
       if (offset >= total) {

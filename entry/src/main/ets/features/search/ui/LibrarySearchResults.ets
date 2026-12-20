@@ -572,7 +572,7 @@ export struct LibrarySearchResults {
   private retry(): void {
     if (!this.accepting()) return;
     this.coordinator?.beginSearch();
-    this.presentation.retrySearch();
+    this.presentation.retryOrResearch();
   }
 
   private resultsStatus(): SearchResultsStatusProjection {
@@ -760,7 +760,7 @@ export struct LibrarySearchResults {
       }
       Row({ space: 8 }) {
         ReaderButton({ variant: 'primary',
-          label: this.view.running ? '停止' : this.resultsStatus().onlineSourceRetryLabel, layout: 'equal',
+          label: this.view.running ? '停止' : this.resultsStatus().taskActionLabel, layout: 'equal',
           actionEnabled: !this.view.retrying || this.view.running,
           onAction: (): void => {
             if (!this.accepting()) return;
@@ -953,7 +953,7 @@ export struct LibrarySearchResults {
       } else {
         this.resultAction({
           action: 'retry',
-          label: this.resultsStatus().onlineSourcesFailed ? this.resultsStatus().onlineSourceRetryLabel : '重试',
+          label: this.resultsStatus().onlineSourceRetryLabel,
           focusId,
         });
         this.resultAction({ action: 'sources', label: '管理书源', focusId: '' });
@@ -1076,6 +1076,9 @@ export struct LibrarySearchResults {
     if (this.resultsStatus().onlineSourcesFailed && (!this.filtered() || this.sourceFilter === '在线')) {
       return this.resultsStatus().onlineSourceFailureTitle;
     }
+    if (!this.view.sourcesFailed && this.view.total === 0 && !this.filtered()) {
+      return this.view.localFailed ? '无可用在线书源且本地读取失败' : '无可用在线书源';
+    }
     if (this.view.kind === 'error') return '搜索未完成';
     return this.filtered() ? '没有符合筛选条件的结果' : '没有找到相关书籍';
   }
@@ -1083,6 +1086,9 @@ export struct LibrarySearchResults {
     if (this.view.stopped) return '';
     if (this.resultsStatus().onlineSourcesFailed && (!this.filtered() || this.sourceFilter === '在线')) {
       return this.resultsStatus().onlineSourceFailureMessage;
+    }
+    if (!this.view.sourcesFailed && this.view.total === 0 && !this.filtered()) {
+      return '请前往管理书源启用支持搜索的在线书源';
     }
     if (this.view.kind === 'empty' && !this.filtered()) {
       return `已搜索 ${this.view.scanned} 个书源，未找到「${this.view.keyword}」的相关结果`;

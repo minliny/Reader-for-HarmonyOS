@@ -8,7 +8,8 @@ import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayed
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
-import { prepareReaderFontFamily, registerReaderFonts, readerFontFamilyReady } from '../../../ui/foundation/ReaderFonts';
+import { prepareReaderFontFamily, registerReaderFonts, readerFontFamilyLoaded, readerFontFamilyReady,
+  readerFontFamilyStatus } from '../../../ui/foundation/ReaderFonts';
 import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
@@ -29,7 +30,9 @@ import {
   type ReaderAppearanceMetric, type ReaderAppearanceSnapshot, type ReaderAppearanceStepDirection,
   type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
-import { readerAppearanceFontSlotFamily, readerAppearanceFontSlotLabel } from './ReaderAppearanceRenderStyle';
+import { readerAppearanceFontFallbackNotice, readerAppearanceFontSlotDisplayStatus,
+  readerAppearanceFontSlotFamily, readerAppearanceFontSlotLabel,
+  readerAppearanceRenderFontFamily, type ReaderFontAvailability } from './ReaderAppearanceRenderStyle';
 import {
   READER_APPEARANCE_FONT_GRID_GAP,
   resolveReaderAppearanceFontGridLayout,
@@ -209,7 +212,7 @@ export struct ReaderControlAppearanceContent {
   @Prop availableHeight: number = 190;
   @Prop expandedLayout: boolean = false;
   @Prop @Watch('onInteractionEnabledChanged') interactionEnabled: boolean = true;
-  @Prop snapshot: ReaderAppearanceSnapshot = createDefaultReaderAppearanceSnapshot();
+  @Prop @Watch('onSnapshotChanged') snapshot: ReaderAppearanceSnapshot = createDefaultReaderAppearanceSnapshot();
   @Prop chineseConversionMode: ReaderChineseConversionMode = 'none';
   @Prop chineseConversionIdentity: string = '';
   @Prop pageTurnStyle: ReaderPageTurnStyle = 'slide';
@@ -247,6 +250,7 @@ export struct ReaderControlAppearanceContent {
   aboutToAppear(): void {
     registerReaderFonts(this.getUIContext().getFont());
     this.mounted = true;
+    this.prepareFont(this.snapshot.font);
   }
 
   aboutToDisappear(): void {
@@ -307,16 +311,48 @@ export struct ReaderControlAppearanceContent {
     return metricValueText(this.snapshot, metric);
   }
 
+  private onSnapshotChanged(): void {
+    if (this.mounted) this.prepareFont(this.snapshot.font);
+  }
+
+  private fontStatus(font: ReaderAppearanceFontSlot, _revision: number): ReaderFontAvailability | 'action' {
+    const family = readerAppearanceFontSlotFamily(this.snapshot, font);
+    return readerAppearanceFontSlotDisplayStatus(font, readerFontFamilyStatus(family));
+  }
+
+  private selectedFontStatus(revision: number): ReaderFontAvailability {
+    const status = this.fontStatus(this.snapshot.font, revision);
+    return status === 'action' ? 'loaded' : status;
+  }
+
+  private missingVisibleFontCount(revision: number): number {
+    let count = 0;
+    for (const slot of this.visibleFontSlots()) {
+      if (this.fontStatus(slot, revision) === 'fallback') count += 1;
+    }
+    return count;
+  }
+
+  private fontFallbackNotice(revision: number): string {
+    return readerAppearanceFontFallbackNotice(
+      this.snapshot,
+      this.selectedFontStatus(revision),
+      this.missingVisibleFontCount(revision),
+    );
+  }
+
   private fontFamily(font: ReaderAppearanceFontSlot, _revision: number): string {
     const family = readerAppearanceFontSlotFamily(this.snapshot, font);
-    return readerFontFamilyReady(family) ? family : 'HarmonyOS Sans';
+    return readerAppearanceRenderFontFamily(family, readerFontFamilyLoaded(family));
   }
 
   private prepareFont(font: ReaderAppearanceFontSlot): void {
+    if (font === 'import') return;
     const family = readerAppearanceFontSlotFamily(this.snapshot, font);
     if (this.previewRequested.has(family) || readerFontFamilyReady(family)) return;
     this.previewRequested.add(family);
     void prepareReaderFontFamily(family).then((): void => {
+      if (!readerFontFamilyReady(family)) this.previewRequested.delete(family);
       if (this.mounted) this.fontRevision++;
     }).catch((): void => { this.previewRequested.delete(family); });
   }
@@ -483,16 +519,70 @@ export struct ReaderControlAppearanceContent {
       .enabled(this.actionable()).onClick((): void => { if (this.actionable()) this.onThemeChange(theme.id); })
   }
 
+  private fontAccessibilityDescription(font: ReaderAppearanceFontSlot, revision: number): string {
+    if (this.reorderPending) return '正在更新字体排序';
+    const status = this.fontStatus(font, revision);
+    if (status === 'fallback') return '缺少外置字体文件，当前由系统字体替代';
+    if (status === 'pending') return '正在检测字体可用性';
+    return '';
+  }
+
+  @Builder
+  private FontAvailabilityNotice(compact: boolean) {
+    if (compact ? this.selectedFontStatus(this.fontRevision) === 'fallback' :
+      this.fontFallbackNotice(this.fontRevision).length > 0) {
+      Row({ space: 8 }) {
+        Text(this.fontFallbackNotice(this.fontRevision))
+          .fontSize(11.5).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
+          .maxLines(compact ? 2 : 3).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1);
+        Button('导入字体', { type: ButtonType.Normal, stateEffect: false })
+          .id(this.scopedId('reader-control-font-import-hint'))
+          .fontSize(11.5).fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+          .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
+          .borderRadius(8)
+          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+          .constraintSize({ minHeight: 32 })
+          .responseRegion(readerActionTouchRegion('100%', 32))
+          .enabled(this.actionable())
+          .accessibilityText('导入本地字体文件')
+          .onClick((): void => {
+            if (this.actionable()) this.onCustomFontImport();
+          });
+      }.id(this.scopedId('reader-control-font-fallback-notice')).width('100%')
+        .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+        .borderRadius(8)
+        .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme))
+        .alignItems(VerticalAlign.Center);
+    }
+  }
+
   @Builder
   private Font(font: ReaderAppearanceFontSlot) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Text(readerAppearanceFontSlotLabel(this.snapshot, font))
-        .fontFamily(this.fontFamily(font, this.fontRevision))
-        .fontSize(13)
-        .fontColor(readerAppColor(this.snapshot.font === font || this.draggingFont === font ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
-        .textAlign(TextAlign.Center)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis });
+      Row({ space: 2 }) {
+        Text(readerAppearanceFontSlotLabel(this.snapshot, font))
+          .fontFamily(this.fontFamily(font, this.fontRevision))
+          .fontSize(13)
+          .fontColor(readerAppColor(
+            this.snapshot.font === font || this.draggingFont === font ? 'TOK_READ_PRIMARY' :
+              (this.fontStatus(font, this.fontRevision) === 'fallback' ? 'TOK_READ_MUTED' : 'TOK_READ_INK'),
+            this.appScheme,
+          ))
+          .textAlign(TextAlign.Center)
+          .maxLines(1)
+          .flexShrink(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis });
+        if (this.moreSheetMode && this.fontStatus(font, this.fontRevision) === 'fallback' &&
+          this.fontGridLayout().itemWidth >= 78) {
+          Text('替代')
+            .fontSize(9.5).lineHeight('12fp')
+            .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
+            .flexShrink(0);
+        }
+      }.alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center).width('100%');
     }
       .id(this.scopedId('reader-control-font-' + font))
       .width(this.fontGridLayout().itemWidth)
@@ -508,6 +598,7 @@ export struct ReaderControlAppearanceContent {
               this.snapshot.font === font ? 'TOK_READ_PRIMARY' : 'TOK_LINE',
           this.appScheme,
         ),
+        style: this.fontStatus(font, this.fontRevision) === 'fallback' ? BorderStyle.Dashed : BorderStyle.Solid,
       })
       .borderRadius(10)
       .responseRegion(readerActionTouchRegion('100%', this.fontGridLayout().itemHeight))
@@ -535,7 +626,7 @@ export struct ReaderControlAppearanceContent {
         this.rowPress.observe(event, 'font:' + font, this.actionable() && !this.reorderPending);
       })
       .accessibilityText(readerAppearanceFontSlotLabel(this.snapshot, font))
-      .accessibilityDescription(this.reorderPending ? '正在更新字体排序' : '')
+      .accessibilityDescription(this.fontAccessibilityDescription(font, this.fontRevision))
       .accessibilitySelected(this.snapshot.font === font).enabled(this.actionable() && !this.reorderPending)
       .onVisibleAreaChange([0, .25], (visible: boolean, ratio: number): void => { if (visible && ratio >= .25) this.prepareFont(font); })
       .onClick((): void => {
@@ -757,6 +848,7 @@ export struct ReaderControlAppearanceContent {
         }.width('100%')
 
         this.FontGrid()
+        this.FontAvailabilityNotice(true)
       }
         .width('100%').padding({ left: 12, right: 12, top: 7, bottom: 7 })
     }.width('100%').padding(0).clip(false)
@@ -826,6 +918,7 @@ export struct ReaderControlAppearanceContent {
             .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
         }.width('100%')
         this.FontGrid()
+        this.FontAvailabilityNotice(false)
       }
         .width('100%').padding(12)
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })

@@ -18,6 +18,15 @@ export function readerFontLoaded(family: string): boolean {
   return loadedFontFamilies.has(family);
 }
 
+export type ReaderFontLoadStatus = 'loaded' | 'fallback' | 'pending';
+
+/** Distinct native font availability state so UI never reports fallback as loaded. */
+export function readerFontLoadStatus(family: string): ReaderFontLoadStatus {
+  if (loadedFontFamilies.has(family)) return 'loaded';
+  if (fallbackReadyFontFamilies.has(family)) return 'fallback';
+  return 'pending';
+}
+
 /** Mark an optional external font family ready to fall back to the system font
  * when the independent sandbox font pack has not been installed yet. */
 export function markReaderFontFallbackReady(family: string): void {

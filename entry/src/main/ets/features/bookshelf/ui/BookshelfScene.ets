@@ -153,7 +153,7 @@ interface BookshelfPageActionParams {
 }
 
 interface BookshelfFilterAxisParams {
-  readonly axis: 'source' | 'content';
+  readonly axis: 'source' | 'content' | 'group';
   readonly opening: ShelfFilterOpening;
   readonly inline: boolean;
 }
@@ -643,6 +643,10 @@ export struct BookshelfScene {
   private viewSwitchTimer: number = -1;
   @StorageLink('readerBookshelfSourceFilter') private sourceFilter: string = 'all';
   @StorageLink('readerBookshelfContentFilter') private contentFilter: string = 'all';
+  @StorageLink('readerBookshelfGroupFilter') private groupFilter: string = 'all';
+  @StorageProp('readerBookshelfGroupsRevision') @Watch('onGroupsRevisionChanged') private groupsRevision: number = 0;
+  private lastGroupsRevision: number = 0;
+  private autoLoadKey: string = '';
   @State private menuOpen: boolean = false;
   @State private filterOpening: ShelfFilterOpening | undefined = undefined;
   private filterGeneration: number = 0;
@@ -678,6 +682,7 @@ export struct BookshelfScene {
     this.settleViewSwitch(initialMode);
     this.appliedScrollTop = this.read.scrollTopToken;
     this.appliedStartOffset = this.startOffset();
+    this.lastGroupsRevision = this.groupsRevision;
     this.bindNavigation();
     this.updateRows();
   }
@@ -893,8 +898,38 @@ export struct BookshelfScene {
       this.interactive(opening.navigation);
   }
 
+  private onGroupsRevisionChanged(): void {
+    if (!this.mounted || this.groupsRevision === this.lastGroupsRevision) return;
+    this.lastGroupsRevision = this.groupsRevision;
+    this.autoLoadKey = '';
+    this.read.refreshForFilter();
+  }
+
   private hasActiveFilter(): boolean {
-    return this.sourceFilter !== 'all' || this.contentFilter !== 'all';
+    return this.sourceFilter !== 'all' || this.contentFilter !== 'all' || this.groupFilter !== 'all';
+  }
+
+  private groupFilterChoices(): ReaderOptionChoice[] {
+    const choices: ReaderOptionChoice[] = [
+      { id: 'all', label: '全部分组' },
+      { id: 'default', label: '默认' },
+    ];
+    for (const group of this.read.visibleGroups()) {
+      choices.push({ id: group.groupName.trim(), label: group.groupName.trim() });
+    }
+    return choices;
+  }
+
+  private hasMoreBooks(): boolean {
+    return this.read.snapshot.offset + this.read.snapshot.books.length < this.read.snapshot.matchedTotal;
+  }
+
+  private autoLoadNextPage(navigation: number): void {
+    if (!this.current(navigation) || this.read.snapshot.pageLoading || !this.hasMoreBooks() || this.read.failed) return;
+    const key = `${this.read.snapshot.revision}:${this.read.snapshot.offset}:${this.read.snapshot.books.length}`;
+    if (this.autoLoadKey === key) return;
+    this.autoLoadKey = key;
+    this.read.page(false);
   }
 
   private canReset(opening: ShelfFilterOpening): boolean {
@@ -948,7 +983,11 @@ export struct BookshelfScene {
     if (!this.mounted) return;
     if (!this.read.snapshot.visualAdmitted && this.filtersOpen()) this.setFilters(false);
     const books = this.read.snapshot.books, navigation = this.navigation;
-    if (this.rows !== books) { this.rows = books; this.syncBuckets(); }
+    if (this.rows !== books) {
+      this.rows = books;
+      this.autoLoadKey = '';
+      this.syncBuckets();
+    }
     if (!this.current(navigation)) return;
     const startOffset = this.startOffset();
     const startOffsetChanged = this.appliedStartOffset !== startOffset;
@@ -1058,6 +1097,9 @@ export struct BookshelfScene {
       if (first >= preamble && book !== undefined) this.read.anchorKey = bookIdentity(book);
     }
     this.ports?.prepareVisibleBooks(this.read.snapshot.books.slice(bookFirst, bookLast + 1));
+    if (last >= preamble + this.buckets.totalCount() - 2 && this.read.snapshot.books.length > 0) {
+      this.autoLoadNextPage(navigation);
+    }
   }
 
   private recordCoverFailure(coverUrl: string): void {
@@ -1297,12 +1339,17 @@ export struct BookshelfScene {
             if (!this.canReset(opening)) return;
             this.sourceFilter = 'all';
             this.contentFilter = 'all';
+            this.groupFilter = 'all';
+            this.autoLoadKey = '';
             this.read.refreshForFilter();
           });
       }.width('100%').alignItems(VerticalAlign.Center);
 
       this.filterAxisRow({ axis: 'content', opening, inline: this.inlineFilterAxis() });
       this.filterAxisRow({ axis: 'source', opening, inline: this.inlineFilterAxis() });
+      if (this.read.visibleGroups().length > 0) {
+        this.filterAxisRow({ axis: 'group', opening, inline: false });
+      }
     }
     .width('100%')
     .padding(12)
@@ -1338,7 +1385,7 @@ export struct BookshelfScene {
                   .lineHeight(readerLineHeightFp(TYPE_APP_SECTION_LABEL.lineHeightFp, TYPE_APP_SECTION_LABEL.fontSizeFp))
                   .fontColor(readerAppColor('TOK_INK', this.scheme))
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-                Text(`${this.read.snapshot.books.length} 本`)
+                Text(`${this.read.snapshot.matchedTotal} 本`)
                   .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
                   .fontWeight(FontWeight.Regular)
                   .fontSize(12).lineHeight('16fp')
@@ -1364,7 +1411,7 @@ export struct BookshelfScene {
                     y: BOOKSHELF_VIEW_SEGMENT_PADDING + 5,
                   })
                   .backgroundColor(readerAppColor('TOK_ACCENT', this.scheme))
-                  .opacity(this.sourceFilter !== 'all' || this.contentFilter !== 'all' ? 1 : 0)
+                  .opacity(this.hasActiveFilter() ? 1 : 0)
                   .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
               }.width(BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE).height(BOOKSHELF_VIEW_SEGMENT_TARGET_SIZE)
                 .hitTestBehavior(HitTestMode.Transparent);
@@ -1424,6 +1471,8 @@ export struct BookshelfScene {
                 else {
                   this.sourceFilter = 'all';
                   this.contentFilter = 'all';
+                  this.groupFilter = 'all';
+                  this.autoLoadKey = '';
                   this.setFilters(false);
                   this.read.refreshForFilter();
                 }
@@ -1432,12 +1481,18 @@ export struct BookshelfScene {
           }
         }
         if (this.read.snapshot.books.length > 0 &&
-          (this.read.snapshot.offset > 0 ||
-            this.read.snapshot.offset + this.read.snapshot.books.length < this.read.snapshot.matchedTotal)) {
+          (this.read.snapshot.offset > 0 || this.hasMoreBooks())) {
           ListItem() {
-            Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(TOK_SPACE_SM), cross: LengthMetrics.vp(TOK_SPACE_SM) } }) {
-              this.pageAction({ previous: true });
-              this.pageAction({ previous: false });
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+              space: { main: LengthMetrics.vp(TOK_SPACE_SM), cross: LengthMetrics.vp(TOK_SPACE_SM) } }) {
+              if (this.read.snapshot.offset > 0) {
+                this.pageAction({ previous: true });
+              }
+              if (this.read.snapshot.pageLoading) {
+                ReaderPageState({ variant: 'inline', padded: false, loading: true, message: '正在加载更多…' });
+              } else if (this.hasMoreBooks()) {
+                this.pageAction({ previous: false });
+              }
             }.padding({ top: 10 });
           }
         }
@@ -1463,6 +1518,7 @@ export struct BookshelfScene {
         })
         .onScrollStart((): void => this.rowPress.cancel())
         .onScrollIndex((first: number, last: number): void => this.visibleRows(first, last, this.navigation))
+        .onReachEnd((): void => this.autoLoadNextPage(this.navigation))
         .onScrollStop((): void => this.updateHeaderScrolled(this.navigation));
     }.width('100%').height('100%').alignItems(HorizontalAlign.Start)
       .padding({ left: TOK_SPACE_MD, right: TOK_SPACE_MD })
@@ -1496,7 +1552,7 @@ export struct BookshelfScene {
 
   @Builder
   private filterAxisLabel($$: BookshelfFilterAxisParams) {
-    Text($$.axis === 'content' ? '类型' : '来源')
+    Text($$.axis === 'content' ? '类型' : $$.axis === 'group' ? '分组' : '来源')
       .fontFamily(TYPE_SHELF_FILTER_LABEL.fontFamily).fontWeight(FontWeight.Medium)
       .fontSize(TYPE_SHELF_FILTER_LABEL.fontSizeFp)
       .lineHeight(readerLineHeightFp(TYPE_SHELF_FILTER_LABEL.lineHeightFp, TYPE_SHELF_FILTER_LABEL.fontSizeFp))
@@ -1530,15 +1586,17 @@ export struct BookshelfScene {
       actionEnabled: true,
       scrollPress: this.rowPress,
       scrollPressedKey: this.pressed,
-      choices: $$.axis === 'source' ? SOURCE_FILTERS : CONTENT_FILTERS,
-      selectedId: $$.axis === 'source' ? this.sourceFilter : this.contentFilter,
+      choices: $$.axis === 'source' ? SOURCE_FILTERS : $$.axis === 'group' ? this.groupFilterChoices() : CONTENT_FILTERS,
+      selectedId: $$.axis === 'source' ? this.sourceFilter : $$.axis === 'group' ? this.groupFilter : this.contentFilter,
       availableWidth: $$.inline ? this.filterAxisChipsWidth() : this.filterCardContentWidth(),
       idPrefix: `reader-bookshelf-filter-${$$.axis}`,
-      groupAccessibilityLabel: $$.axis === 'source' ? '书籍来源' : '书籍类型',
+      groupAccessibilityLabel: $$.axis === 'source' ? '书籍来源' : $$.axis === 'group' ? '书籍分组' : '书籍类型',
       onSelect: (value: string): void => {
         if (!this.filterCurrent($$.opening)) return;
         if ($$.axis === 'source') this.sourceFilter = value;
+        else if ($$.axis === 'group') this.groupFilter = value;
         else this.contentFilter = value;
+        this.autoLoadKey = '';
         this.read.refreshForFilter();
       },
     });
@@ -1546,9 +1604,8 @@ export struct BookshelfScene {
 
   @Builder
   private pageAction($$: BookshelfPageActionParams) {
-    ReaderButton({ specId: 'source-action', label: $$.previous ? '上一页' : '下一页', scheme: this.scheme,
-      actionEnabled: !this.read.snapshot.pageLoading && ($$.previous ? this.read.snapshot.offset > 0 :
-        this.read.snapshot.offset + this.read.snapshot.books.length < this.read.snapshot.matchedTotal),
+    ReaderButton({ specId: 'source-action', label: $$.previous ? '上一页' : '加载更多', scheme: this.scheme,
+      actionEnabled: !this.read.snapshot.pageLoading && ($$.previous ? this.read.snapshot.offset > 0 : this.hasMoreBooks()),
       onAction: (): void => { if (this.interactive(this.navigation)) this.read.page($$.previous); } });
   }
 

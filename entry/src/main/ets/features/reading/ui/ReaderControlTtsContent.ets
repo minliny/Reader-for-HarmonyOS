@@ -127,11 +127,47 @@ function twoDigits(value: number): string {
   return normalized < 10 ? `0${normalized}` : `${normalized}`;
 }
 
-/** Format TTS timer caption for the timer section header. */
-function readerControlTtsTimerCaption(mode: ReaderTtsTimerMode, minutes: number, seconds: number): string {
+/** Remaining whole seconds until a wall-clock sleep timer expires. */
+export function readerControlTtsRemainingSeconds(
+  timerDeadlineMs: number | undefined,
+  nowMs: number = Date.now(),
+): number | undefined {
+  if (timerDeadlineMs === undefined || !Number.isFinite(timerDeadlineMs)) return undefined;
+  return Math.max(0, Math.ceil((timerDeadlineMs - nowMs) / 1000));
+}
+
+/** Format TTS timer caption using live remaining countdown when armed. */
+export function readerControlTtsTimerDisplay(
+  mode: ReaderTtsTimerMode,
+  minutes: number,
+  seconds: number,
+  timerDeadlineMs: number | undefined,
+  status: ReaderTtsState['status'],
+  nowMs: number = Date.now(),
+): string {
   if (mode === 'chapterEnd') return '本章结束';
   if (mode === 'off' || (minutes === 0 && seconds === 0)) return '不开启';
+  const remaining = readerControlTtsRemainingSeconds(timerDeadlineMs, nowMs);
+  if (remaining !== undefined) {
+    const mins = Math.floor(remaining / 60);
+    const secs = remaining % 60;
+    const countdown = `${twoDigits(mins)}:${twoDigits(secs)}`;
+    return status === 'paused' || status === 'interrupted' ? `剩余 ${countdown} · 继续计时` : `剩余 ${countdown}`;
+  }
   return seconds === 0 ? `${minutes} 分钟` : `${twoDigits(minutes)}:${twoDigits(seconds)}`;
+}
+
+/** Honest semantic note matching ReaderTtsSessionCoordinator's wall-clock timer behavior. */
+export function readerControlTtsTimerSemanticNote(
+  mode: ReaderTtsTimerMode,
+  timerDeadlineMs: number | undefined,
+  status: ReaderTtsState['status'],
+): string {
+  if (mode !== 'duration' || timerDeadlineMs === undefined) return '';
+  if (status === 'paused' || status === 'interrupted') {
+    return '当前已暂停或中断，睡眠定时仍按自然时间继续倒计时，到期后自动停止';
+  }
+  return '暂停或来电期间仍按自然时间倒计时，到期后自动停止';
 }
 
 function readerTtsVoiceId(voice: ReaderTtsVoiceOption): string {
@@ -431,6 +467,8 @@ export struct ReaderControlTtsContent {
   private readonly quickScroller: Scroller = new Scroller();
   @State private message: string = '';
   @State private preview: string = '';
+  @State private timerNowMs: number = Date.now();
+  private timerTickHandle: number = -1;
   @StorageProp('readerWindowAvoidanceRevision') @Watch('onEditingWindowChanged') private avoidanceRevision: number = 0;
   @State private draftId: number = -1;
   @State private draftRevision: number = 0;
@@ -458,9 +496,11 @@ export struct ReaderControlTtsContent {
     if (this.sourceOnly !== 'none') return;
     this.mounted = true;
     this.updateActor();
+    this.syncTimerTicker();
   }
 
   aboutToDisappear(): void {
+    this.clearTimerTicker();
     this.rowPress.cancel();
     this.pressedKey = '';
     this.pressTarget = undefined;
@@ -616,7 +656,7 @@ export struct ReaderControlTtsContent {
     if (action === 'toggle') return this.speech.state.status !== 'probing' && this.speech.state.status !== 'stopping';
     if (action === 'stop') return this.active();
     return this.active() && this.speech.state.sliceIndex !== undefined &&
-      (action === 'previous' ? this.speech.state.sliceIndex > 0 : this.speech.state.totalSlices > 0);
+      (action === 'previous' ? this.speech.state.sliceIndex >= 0 : this.speech.state.totalSlices > 0);
   }
 
   private transport(action: PlaybackAction): void {
@@ -664,8 +704,41 @@ export struct ReaderControlTtsContent {
     });
   }
 
+  private clearTimerTicker(): void {
+    if (this.timerTickHandle >= 0) {
+      clearInterval(this.timerTickHandle);
+      this.timerTickHandle = -1;
+    }
+  }
+
+  private syncTimerTicker(): void {
+    const deadline = this.speech.state.timerDeadlineMs;
+    const now = Date.now();
+    this.timerNowMs = now;
+    const activeTimer = this.mounted && this.sourceOnly === 'none' &&
+      this.speech.timerMode === 'duration' && deadline !== undefined && deadline > now;
+    if (!activeTimer) {
+      this.clearTimerTicker();
+      return;
+    }
+    if (this.timerTickHandle >= 0) return;
+    this.timerTickHandle = setInterval((): void => {
+      const currentNow = Date.now();
+      const currentDeadline = this.speech.state.timerDeadlineMs;
+      if (!this.mounted || this.speech.timerMode !== 'duration' || currentDeadline === undefined) {
+        this.clearTimerTicker();
+        return;
+      }
+      this.timerNowMs = currentNow;
+      if (currentDeadline <= currentNow) {
+        this.clearTimerTicker();
+      }
+    }, 1000);
+  }
+
   private stateChanged(): void {
     this.syncChoices();
+    this.syncTimerTicker();
     if (shouldClearTtsRatePreview(this.pendingRate, this.speech.state.rate)) this.pendingRate = -1;
     if (shouldClearTtsRatePreview(this.ratePreview, this.speech.state.rate)) this.ratePreview = -1;
     if (!this.draggingSeek && (!this.active() || this.speech.state.totalSlices <= 1 || this.seekPreview >= 0)) {
@@ -919,10 +992,31 @@ export struct ReaderControlTtsContent {
         Text('定时停止').fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
           .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
           .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-        Text(readerControlTtsTimerCaption(this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds))
+        Text(readerControlTtsTimerDisplay(
+          this.speech.timerMode,
+          this.speech.timerMinutes,
+          this.speech.timerSeconds,
+          this.speech.state.timerDeadlineMs,
+          this.speech.state.status,
+          this.timerNowMs,
+        ))
           .fontSize(12.5).lineHeight('17fp').fontFeature('"tnum" 1').fontWeight(FontWeight.Medium)
           .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme));
       }.width('100%');
+      if (readerControlTtsTimerSemanticNote(
+        this.speech.timerMode,
+        this.speech.state.timerDeadlineMs,
+        this.speech.state.status,
+      ).length > 0) {
+        Text(readerControlTtsTimerSemanticNote(
+          this.speech.timerMode,
+          this.speech.state.timerDeadlineMs,
+          this.speech.state.status,
+        ))
+          .fontSize(11.5).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
+          .width('100%');
+      }
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(10) } }) {
         ForEach([0, 15, 30, 45, 60, 90] as number[], (minutes: number): void => {
           this.presetChip({
@@ -1813,13 +1907,27 @@ export struct ReaderControlTtsContent {
                 scrollStartRevision: this.scrollStartRevision,
                 scheme: this.appScheme,
                 frosted: this.isFrosted(),
-                timerText: readerControlTtsTimerCaption(this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds),
+                timerText: readerControlTtsTimerDisplay(
+                  this.speech.timerMode,
+                  this.speech.timerMinutes,
+                  this.speech.timerSeconds,
+                  this.speech.state.timerDeadlineMs,
+                  this.speech.state.status,
+                  this.timerNowMs,
+                ),
                 moreText: '音色与更多',
                 enabledInput: this.canControl(),
                 timerEnabledInput: this.canControl(),
                 timerDomainEnabled: true,
                 timerAccessibilityLabel: readerTtsTimerControlAccessibilityText(
-                  readerControlTtsTimerCaption(this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds),
+                  readerControlTtsTimerDisplay(
+                    this.speech.timerMode,
+                    this.speech.timerMinutes,
+                    this.speech.timerSeconds,
+                    this.speech.state.timerDeadlineMs,
+                    this.speech.state.status,
+                    this.timerNowMs,
+                  ),
                   true,
                 ),
                 reduceMotion: this.reduceMotion,

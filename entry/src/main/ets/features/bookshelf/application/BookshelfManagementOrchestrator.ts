@@ -6,6 +6,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type CommitConfirmationKind, type CommitReadbackPhase, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
+import { BOOKSHELF_GROUPS_REVISION_STORAGE_KEY } from './BookshelfFlowGateway';
 import {
   BookshelfManagementGateway,
   isBookshelfRemovalMethod,
@@ -190,6 +191,7 @@ export class BookshelfManagementOrchestrator {
         this.readbackBlocked = true;
         this.writeGeneration += 1;
         this.applyConfirmedBookGroup(state.sourceId, state.bookId, state.group ?? '');
+        this.bumpGroupsRevision();
       }
       this.receipt(state.confirmation, 'reading', state.message || undefined);
     }
@@ -309,6 +311,7 @@ export class BookshelfManagementOrchestrator {
       };
       const groups = existing.concat([created]).sort((left: BookGroup, right: BookGroup): number => left.order - right.order);
       this.snapshot.data = { ...data, groups };
+      this.bumpGroupsRevision();
       return;
     }
     if (change.method === 'book-group.update') {
@@ -324,12 +327,14 @@ export class BookshelfManagementOrchestrator {
         };
       }).sort((left: BookGroup, right: BookGroup): number => left.order - right.order);
       this.snapshot.data = { ...data, groups };
+      this.bumpGroupsRevision();
       return;
     }
     if (change.method === 'book-group.delete') {
       const groupId = params['groupId'];
       const groups = data.groups.filter((item: BookGroup): boolean => item.groupId !== groupId);
       this.snapshot.data = { ...data, groups };
+      this.bumpGroupsRevision();
       return;
     }
     if (change.method === 'bookshelf.group.assign') {
@@ -337,6 +342,17 @@ export class BookshelfManagementOrchestrator {
       const bookId = typeof params['bookId'] === 'string' ? params['bookId'] as string : '';
       const group = typeof params['group'] === 'string' ? (params['group'] as string).trim() : '';
       this.applyConfirmedBookGroup(sourceId, bookId, group, change.book);
+      this.bumpGroupsRevision();
+    }
+  }
+  private bumpGroupsRevision(): void {
+    try {
+      if (typeof AppStorage !== 'undefined') {
+        const current = AppStorage.get<number>(BOOKSHELF_GROUPS_REVISION_STORAGE_KEY) ?? 0;
+        AppStorage.setOrCreate<number>(BOOKSHELF_GROUPS_REVISION_STORAGE_KEY, current + 1);
+      }
+    } catch (error) {
+      hilog.warn(DOMAIN, 'Reader', 'Bookshelf group revision bump failed: %{private}s', (error as Error).message);
     }
   }
   private applyConfirmedBookGroup(sourceId: string, bookId: string, group: string, fallbackBook?: ShelfBook): void {
