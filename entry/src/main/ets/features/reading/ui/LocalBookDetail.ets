@@ -39,6 +39,7 @@ import { type CoverChangeScenePorts } from '../application/CoverChangeSession';
 import {
   COVER_CHANGE_LONG_PRESS_MS,
   exceedsCoverLongPressCancelDrag,
+  isDefaultCoverUrl,
   resolveEffectiveCover,
 } from '../../../common/reading/CoverChangePolicy';
 import { triggerReaderHaptic } from '../../../ui/controls/ReaderTouchHaptic';
@@ -157,7 +158,6 @@ export struct LocalBookDetail {
   private moreRevision: number = 0;
   private moreRestoreFocus: boolean = false;
   private pendingMoreAction: string = '';
-  @State private coverPressed: boolean = false;
   @State private coverSheetVisible: boolean = false;
   @State private coverSheetMounted: boolean = false;
   @State private coverUrlDialogOpen: boolean = false;
@@ -313,7 +313,7 @@ export struct LocalBookDetail {
       Stack() {
         DetailClippedCover({ coverUrl: this.displayCoverUrl(), title: this.book.title, kindLabel: this.coverKind(),
           author: this.coverAuthor(), naturalRatio: this.coverRatio, coverWidth: 88, coverHeight: 122,
-          pressed: this.coverPressed, onCoverRatio: this.coverRatioHandler(), onCoverError: this.coverFailureHandler() });
+          onCoverRatio: this.coverRatioHandler(), onCoverError: this.coverFailureHandler() });
       }
       .width(88).height(122)
       .backgroundColor(Color.Transparent)
@@ -574,7 +574,7 @@ export struct LocalBookDetail {
     DetailCoverHeroStage({
       geometry: this.heroGeometry(), coverUrl: this.displayCoverUrl(), title: this.book.title, kindLabel: this.coverKind(),
       author: this.coverAuthor(), naturalRatio: this.coverRatio, effects: this.heroQuality(), scrollOffset: this.heroScrollOffset,
-      reduceMotion: this.appReduceMotion, coverPressed: this.coverPressed,
+      reduceMotion: this.appReduceMotion,
       onCoverRatio: this.coverRatioHandler(), onCoverError: this.coverFailureHandler(),
       content: (): void => { this.heroDocuments(); },
     });
@@ -853,9 +853,8 @@ export struct LocalBookDetail {
     if (!this.mounted || !this.narrowHero()) return;
     const offset = readReaderScrollerOffsetY(this.heroScroller);
     if (offset === undefined || Math.abs(offset - this.heroScrollOffset) < 0.5) return;
-    if (this.coverPressActive || this.coverPressed) {
+    if (this.coverPressActive) {
       this.coverPressActive = false;
-      this.coverPressed = false;
       this.coverPressDragged = true;
     }
     this.heroScrollOffset = offset;
@@ -1059,7 +1058,6 @@ export struct LocalBookDetail {
     if (!this.acceptsDetailInput() || !this.detailKindConfirmed() || this.removing ||
       this.moreOpen || this.coverSheetVisible || this.coverUrlDialogOpen) {
       this.coverPressActive = false;
-      this.coverPressed = false;
       this.coverPressDragged = true;
       return;
     }
@@ -1069,7 +1067,6 @@ export struct LocalBookDetail {
       this.coverPressStartY = touch.windowY;
       this.coverPressActive = true;
       this.coverPressDragged = false;
-      this.coverPressed = true;
       return;
     }
     if (event.type === TouchType.Move && touch !== undefined && this.coverPressActive) {
@@ -1077,27 +1074,23 @@ export struct LocalBookDetail {
       const dy = touch.windowY - this.coverPressStartY;
       if (exceedsCoverLongPressCancelDrag(dx, dy)) {
         this.coverPressActive = false;
-        this.coverPressed = false;
         this.coverPressDragged = true;
       }
       return;
     }
     if (event.type === TouchType.Up) {
       this.coverPressActive = false;
-      this.coverPressed = false;
       this.coverPressDragged = false;
       return;
     }
     if (event.type === TouchType.Cancel) {
       this.coverPressActive = false;
-      this.coverPressed = false;
     }
   }
 
   private triggerCoverLongPress(): void {
     const dragged = this.coverPressDragged;
     this.coverPressActive = false;
-    this.coverPressed = false;
     this.coverPressDragged = false;
     if (dragged || !this.acceptsDetailInput() || !this.detailKindConfirmed() ||
       this.removing || this.moreOpen || this.coverSheetVisible || this.coverUrlDialogOpen) {
@@ -1162,7 +1155,6 @@ export struct LocalBookDetail {
     const lease = this.coverSheetLease;
     this.coverPressActive = false;
     this.coverPressDragged = false;
-    this.coverPressed = false;
     this.coverUrlDialogOpen = false;
     this.coverUrlApplying = false;
     this.coverSheetVisible = false;
@@ -1250,6 +1242,7 @@ export struct LocalBookDetail {
   private detailBookAvailable(): boolean { return detailBookIsAvailable(this.book.sourceId, this.inBookshelf); }
 
   private displayCoverUrl(): string | undefined {
+    if (isDefaultCoverUrl(this.book.customCoverUrl)) return undefined;
     const effective = resolveEffectiveCover(
       this.book.sourceId,
       this.book.coverUrl,

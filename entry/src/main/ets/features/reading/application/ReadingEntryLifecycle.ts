@@ -33,7 +33,7 @@ import {
   type RemoteReadingPositionContext,
 } from '../../../common/reading/RemoteReadingPositionMigration';
 import { registerReaderSourceActionHandler } from '../../../ui/feedback/ReaderTransientFeedback';
-import { resolveEffectiveCover } from '../../../common/reading/CoverChangePolicy';
+import { isDefaultCoverUrl, resolveEffectiveCover } from '../../../common/reading/CoverChangePolicy';
 import type { CoverCommitReceipt } from './CoverChangeGateway';
 import { ReaderDirectoryHost, type ReaderDirectoryOperation } from './ReaderDirectoryHost';
 import type { ReadingEntrySeed } from './ReadingEntryPreparation';
@@ -1438,6 +1438,10 @@ export class ReadingEntryHost {
   }
 
   private displayDetail(book: ReadingBookDetail, retain: boolean, preferred?: string): ReadingBookDetail {
+    if (isDefaultCoverUrl(book.customCoverUrl)) {
+      this.displayCoverUrl = undefined;
+      return book.displayCoverUrl === undefined ? book : { ...book, displayCoverUrl: undefined };
+    }
     const effective = resolveEffectiveCover(
       book.sourceId, book.coverUrl, book.customCoverUrl, book.customCoverSourceId,
       book.effectiveCoverUrl, book.effectiveCoverSourceId,

@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import {
   COVER_CHANGE_APPLY_SPINNER_DELAY_MS,
   COVER_CHANGE_DECODE_CONCURRENCY_MAX,
+  COVER_CHANGE_DEFAULT_SENTINEL_URL,
   exceedsCoverLongPressCancelDrag,
   extractCoverCandidatesFromSearchBooks,
+  isDefaultCoverUrl,
   mergeCoverCandidates,
   resolveCoverGridColumns,
   resolveEffectiveCover,
@@ -76,6 +78,13 @@ test('resolveEffectiveCover follows Core precedence and clears sourceId for manu
   assert.deepEqual(
     resolveEffectiveCover('src-origin', 'https://orig.test/a.jpg'),
     { effectiveCoverUrl: 'https://orig.test/a.jpg', effectiveCoverSourceId: 'src-origin' },
+  );
+  assert.equal(isDefaultCoverUrl(COVER_CHANGE_DEFAULT_SENTINEL_URL), true);
+  assert.equal(isDefaultCoverUrl('  READER://DEFAULT-COVER  '), true);
+  assert.equal(isDefaultCoverUrl('https://orig.test/a.jpg'), false);
+  assert.deepEqual(
+    resolveEffectiveCover('src-origin', 'https://orig.test/a.jpg', COVER_CHANGE_DEFAULT_SENTINEL_URL, undefined, 'https://orig.test/a.jpg', 'src-origin'),
+    {},
   );
   assert.deepEqual(
     resolveEffectiveCover('src-origin', 'https://orig.test/a.jpg', undefined, undefined, 'https://core.test/d.jpg', 'src-core'),

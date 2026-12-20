@@ -21,9 +21,11 @@ import {
   COVER_CHANGE_ASPECT_HEIGHT,
   COVER_CHANGE_ASPECT_WIDTH,
   COVER_CHANGE_COLUMN_GAP_VP,
+  COVER_CHANGE_DEFAULT_SENTINEL_URL,
   COVER_CHANGE_RADIUS_VP,
   COVER_CHANGE_ROW_GAP_VP,
   COVER_CHANGE_TOAST_BOTTOM_OFFSET_VP,
+  isDefaultCoverUrl,
   resolveCoverCardHeight,
   resolveCoverCardWidth,
   resolveCoverGridColumns,
@@ -32,10 +34,9 @@ import {
 const DRAWER_MAX_WIDTH = 720;
 const DRAWER_SIDE_INSET = 20;
 const DRAWER_TOP_RESERVE = 145;
-const STREAMING_SKELETON_TAIL_COUNT = 2;
 
 interface GridCell {
-  readonly kind: 'original' | 'candidate' | 'skeleton';
+  readonly kind: 'original' | 'default' | 'candidate';
   readonly key: string;
   readonly candidateIndex: number;
 }
@@ -172,6 +173,7 @@ export struct CoverChangeSheet {
   }
 
   private activeEffectiveCoverUrl(): string | undefined {
+    if (isDefaultCoverUrl(this.book.customCoverUrl)) return undefined;
     return bookCoverDisplayUrl(this.book.effectiveCoverUrl) ??
       bookCoverDisplayUrl(this.book.customCoverUrl) ??
       bookCoverDisplayUrl(this.book.coverUrl);
@@ -181,15 +183,21 @@ export struct CoverChangeSheet {
     return (this.book.customCoverUrl ?? '').trim().length === 0;
   }
 
+  private isDefaultCoverActive(): boolean {
+    if (this.originalUrl() !== undefined) {
+      return isDefaultCoverUrl(this.book.customCoverUrl);
+    }
+    return this.isOriginalActive() || isDefaultCoverUrl(this.book.customCoverUrl);
+  }
+
   private gridCells(): GridCell[] {
-    const cells: GridCell[] = [{ kind: 'original', key: '__original__', candidateIndex: -1 }];
+    const cells: GridCell[] = [];
+    if (this.originalUrl() !== undefined) {
+      cells.push({ kind: 'original', key: '__original__', candidateIndex: -1 });
+    }
+    cells.push({ kind: 'default', key: '__default__', candidateIndex: -1 });
     for (let i = 0; i < this.snapshot.candidates.length; i += 1) {
       cells.push({ kind: 'candidate', key: this.snapshot.candidates[i].coverUrl, candidateIndex: i });
-    }
-    if (this.snapshot.phase === 'searching') {
-      for (let s = 0; s < STREAMING_SKELETON_TAIL_COUNT; s += 1) {
-        cells.push({ kind: 'skeleton', key: `__skeleton_${s}`, candidateIndex: -1 });
-      }
     }
     return cells;
   }
@@ -226,6 +234,27 @@ export struct CoverChangeSheet {
       customCoverUrl: null,
       customCoverSourceId: null,
     }, '__original__');
+    if (outcome === 'applied') {
+      // 3B rule: NO success toast.
+      this.onRequestClose();
+    } else if (outcome === 'failed') {
+      this.showSaveErrorToast();
+    }
+  }
+
+  private async selectDefaultCover(): Promise<void> {
+    if (this.session === undefined || this.snapshot.applyingKey.length > 0) return;
+    if (this.isDefaultCoverActive()) {
+      this.onRequestClose();
+      return;
+    }
+    const targetUrl = this.originalUrl() !== undefined ? COVER_CHANGE_DEFAULT_SENTINEL_URL : null;
+    const outcome = await this.session.apply({
+      sourceId: this.book.sourceId,
+      bookId: this.book.bookId,
+      customCoverUrl: targetUrl,
+      customCoverSourceId: null,
+    }, '__default__');
     if (outcome === 'applied') {
       // 3B rule: NO success toast.
       this.onRequestClose();
@@ -377,6 +406,12 @@ export struct CoverChangeSheet {
 
       // Search status bar — never shows per-source skip counts or reasons.
       Row({ space: 8 }) {
+        if (this.snapshot.phase === 'searching') {
+          LoadingProgress()
+            .width(14).height(14)
+            .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+            .accessibilityLevel('no');
+        }
         Text(this.statusText())
           .id('reader-cover-change-status')
           .layoutWeight(1)
@@ -420,10 +455,10 @@ export struct CoverChangeSheet {
           GridItem() {
             if (cell.kind === 'original') {
               this.originalCard();
-            } else if (cell.kind === 'candidate') {
-              this.candidateCard(cell.candidateIndex);
+            } else if (cell.kind === 'default') {
+              this.defaultCoverCard();
             } else {
-              this.skeletonCard();
+              this.candidateCard(cell.candidateIndex);
             }
           }
         }, (cell: GridCell): string => cell.key);
@@ -458,6 +493,10 @@ export struct CoverChangeSheet {
 
   private isOriginalApplying(): boolean {
     return this.snapshot.applyingKey === '__original__' && this.snapshot.showApplySpinner;
+  }
+
+  private isDefaultApplying(): boolean {
+    return this.snapshot.applyingKey === '__default__' && this.snapshot.showApplySpinner;
   }
 
   private candidateCoverUrl(index: number): string {
@@ -531,6 +570,45 @@ export struct CoverChangeSheet {
     .width('100%')
     .opacity(this.snapshot.showApplySpinner && this.snapshot.applyingKey !== '__original__' ? 0.42 : 1)
     .onClick((): void => { void this.selectOriginal(); });
+  }
+
+  @Builder
+  private defaultCoverCard() {
+    Column({ space: 6 }) {
+      Stack({ alignContent: Alignment.TopEnd }) {
+        NoCoverCover({
+          coverWidth: this.cardWidth(),
+          coverHeight: this.cardHeight(),
+          glyph: this.book.title,
+          kindLabel: bookCoverKindLabel(this.book.sourceId, this.book.contentKind, this.book.kind),
+          author: bookAuthorLabel(this.book.author, this.book.authorIdentity, this.book.sourceVersion),
+          cornerRadius: COVER_CHANGE_RADIUS_VP,
+        });
+        if (this.isDefaultCoverActive()) this.activeBadge();
+        if (this.isDefaultApplying()) this.applyingOverlay();
+      }
+      .width('100%')
+      .aspectRatio(COVER_CHANGE_ASPECT_WIDTH / COVER_CHANGE_ASPECT_HEIGHT)
+      .borderRadius(COVER_CHANGE_RADIUS_VP)
+      .border({
+        width: this.isDefaultCoverActive() ? 2 : TOK_BORDER_W,
+        color: readerAppColor(this.isDefaultCoverActive() ? 'TOK_GREEN' : 'TOK_LINE', this.scheme),
+      })
+      .clip(true);
+
+      Text('默认封面')
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+        .fontSize(12)
+        .lineHeight('16.5fp')
+        .fontColor(readerAppColor(this.isDefaultCoverActive() ? 'TOK_INK' : 'TOK_MUTED', this.scheme))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+    }
+    .id('reader-cover-cell-default')
+    .width('100%')
+    .opacity(this.snapshot.showApplySpinner && this.snapshot.applyingKey !== '__default__' ? 0.42 : 1)
+    .onClick((): void => { void this.selectDefaultCover(); });
   }
 
   @Builder
@@ -620,35 +698,6 @@ export struct CoverChangeSheet {
       })
       .onClick((): void => { void this.selectCandidate(index); });
     }
-  }
-
-  @Builder
-  private skeletonCard() {
-    Column({ space: 6 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        Column({ space: 4 }) {
-          LoadingProgress()
-            .width(18).height(18)
-            .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
-          Text('搜索中')
-            .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
-            .fontSize(11)
-            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-        }
-        .accessibilityLevel('no');
-      }
-      .width('100%')
-      .aspectRatio(COVER_CHANGE_ASPECT_WIDTH / COVER_CHANGE_ASPECT_HEIGHT)
-      .borderRadius(COVER_CHANGE_RADIUS_VP)
-      .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
-      .border({
-        width: TOK_BORDER_W,
-        color: readerAppColor('TOK_LINE', this.scheme),
-      });
-      Column()
-        .width('68%').height(12).borderRadius(4)
-        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
-    }.width('100%');
   }
 
   @Builder

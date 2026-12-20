@@ -20,6 +20,7 @@ import {
   type ReaderExitRequest,
   type ReadingDirectoryNavigationPorts,
 } from '../../features/reading/presentation/ReadingEntryPresentation';
+import { isDefaultCoverUrl } from '../../common/reading/CoverChangePolicy';
 import { ReaderShell } from '../../features/reading/ui/ReaderShell';
 import { SourceSwitchPresentation } from '../../features/source/presentation/SourceSwitchPresentation';
 import type { ReaderSourceSwitchActions } from './ReaderSourceSwitchActions';
@@ -75,8 +76,10 @@ export struct RetainedReaderScene {
         contentKind: this.reading.contentKind, inBookshelf: this.reading.inBookshelf,
         bookId: this.reading.book.bookId, bookTitle: this.reading.book.title,
         bookAuthor: this.reading.book.author,
-        bookCoverUrl: this.reading.book.displayCoverUrl ?? this.reading.book.effectiveCoverUrl ??
-          this.reading.book.customCoverUrl ?? this.reading.book.coverUrl ?? '',
+        bookCoverUrl: isDefaultCoverUrl(this.reading.book.customCoverUrl)
+          ? ''
+          : (this.reading.book.displayCoverUrl ?? this.reading.book.effectiveCoverUrl ??
+            this.reading.book.customCoverUrl ?? this.reading.book.coverUrl ?? ''),
         latestChapterTitle: this.reading.book.lastChapter ?? '', sourceId: this.reading.book.sourceId,
         sourceName: this.reading.book.sourceName, bookKind: this.reading.book.kind,
         remoteSession: this.reading.session, remoteBookSeed: this.reading.seed,

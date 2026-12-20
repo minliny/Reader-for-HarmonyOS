@@ -15,6 +15,11 @@ export const COVER_CHANGE_TOAST_BOTTOM_OFFSET_VP = 98;
 export const COVER_CHANGE_DECODE_CONCURRENCY_MAX = 3;
 export const COVER_CHANGE_DISCOVERY_CONCURRENCY = 8;
 export const COVER_CHANGE_SOURCE_TIMEOUT_MS = 10_000;
+export const COVER_CHANGE_DEFAULT_SENTINEL_URL = 'reader://default-cover';
+
+export function isDefaultCoverUrl(value?: string): boolean {
+  return value !== undefined && value.trim().toLowerCase() === COVER_CHANGE_DEFAULT_SENTINEL_URL;
+}
 
 export interface CoverCandidateView {
   readonly sourceId: string;
@@ -39,6 +44,9 @@ export function resolveEffectiveCover(
   coreEffectiveCoverUrl?: string,
   coreEffectiveCoverSourceId?: string,
 ): EffectiveCoverPair {
+  if (isDefaultCoverUrl(customCoverUrl)) {
+    return {};
+  }
   const coreEff = nonBlank(coreEffectiveCoverUrl);
   if (coreEff !== undefined) {
     return {

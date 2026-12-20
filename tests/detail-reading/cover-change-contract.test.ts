@@ -24,6 +24,7 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.equal(sheet.includes('skippedSources'), false, 'cover-change UI must never display skippedSources');
   assert.ok(sheet.includes("Text('封面更换')"));
   assert.ok(sheet.includes("Text('原封面')"));
+  assert.ok(sheet.includes("Text('默认封面')"));
   assert.ok(sheet.includes("Text('输入图片链接')"));
   assert.ok(sheet.includes("'点按封面即可应用'"));
   assert.ok(sheet.includes("message: '封面保存失败，请重试'"));
@@ -31,12 +32,14 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.ok(sheet.includes('struct CoverFailedHatch'), 'failed card must render diagonal hatch');
   assert.ok(sheet.includes('0.42 : 1'), 'delayed apply must dim non-selected cards');
   assert.ok(sheet.includes("Text('加载中')"), 'candidate cards must show visible loading indicator');
-  assert.ok(sheet.includes("Text('搜索中')"), 'skeleton cards must show visible searching indicator');
+  assert.equal(sheet.includes("Text('搜索中')"), false, 'fake searching skeleton cards must be removed');
+  assert.equal(sheet.includes('STREAMING_SKELETON_TAIL_COUNT'), false, 'fake skeleton tail count must be removed');
   assert.equal(sheet.includes("tone: 'success'"), false, '3B rule: no success toast');
 
   const hero = readEts('entry/src/main/ets/features/reading/ui/DetailCoverHeroStage.ets');
   assert.equal((hero.match(/\.hitTestBehavior\(HitTestMode\.BLOCK_DESCENDANTS\)/g) ?? []).length, 2,
     'floatingCover and DetailClippedCover must block descendant hit-testing so long-press reaches target underneath');
+  assert.equal(hero.includes('COVER_CHANGE_PRESS_SCALE'), false, '1A: cover must not scale on touch-down');
 
   const dialog = readEts('entry/src/main/ets/features/reading/ui/CoverUrlInputDialog.ets');
   assert.ok(dialog.includes('.bindContentCover(this.visible,'));
@@ -50,6 +53,7 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
     'schedulePreview must clear previewUrl when entering loading so identical re-entries reload');
 
   const detail = readEts('entry/src/main/ets/features/reading/ui/LocalBookDetail.ets');
+  assert.equal(detail.includes('coverPressed'), false, '1A: detail cover must stay silent until long-press fires');
   const paperIdx = detail.indexOf(".id('reader-detail-paper')");
   const longPressIdx = detail.indexOf(".id('reader-detail-cover-longpress-target')");
   assert.ok(paperIdx >= 0 && longPressIdx > paperIdx,
