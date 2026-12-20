@@ -23,6 +23,8 @@ const hilogWarnings: string[] = [];
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@kit.PerformanceAnalysisKit': createStrictPerformanceKitStub({ warnSpyGlobal: '__webdavPanelHilogWarn' }),
+    '@ohos.url': STRICT_OHOS_URL_STUB,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
   },
 });
 const { WebDavLibraryPanelController } = await import(

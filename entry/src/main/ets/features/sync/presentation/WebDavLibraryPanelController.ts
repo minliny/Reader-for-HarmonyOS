@@ -3,11 +3,15 @@ import { HISTORICAL_RECOVERY_MESSAGE } from '../../../common/LocalRecoveryFormat
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { LocalRecoveryGateway as LocalRecoveryClient } from '../../bookshelf/application/LocalRecoveryGateway';
 import type { SyncGateway } from '../application/SyncGateway';
-import type {
-  SyncLibraryArchiveRow,
-  SyncLibraryBackupConfiguration,
-  SyncLibraryBackupResult,
-  SyncLibraryBackupState,
+import {
+  WEBDAV_INSUFFICIENT_STORAGE,
+  WEBDAV_PASSPHRASE_ERROR,
+  WEBDAV_TLS_FAILED,
+  WEBDAV_TLS_HANDSHAKE_FAILED,
+  type SyncLibraryArchiveRow,
+  type SyncLibraryBackupConfiguration,
+  type SyncLibraryBackupResult,
+  type SyncLibraryBackupState,
 } from '../application/SyncWebDavCodec';
 import { formatWebDavBackupDisplayTime, type WebDavAutoBackupFrequency } from '../application/WebDavAutoBackupPolicy';
 
@@ -43,10 +47,60 @@ const MESSAGES: ReadonlyMap<SyncLibraryBackupState, string> = new Map<SyncLibrar
   ['providerChanged', 'WebDAV 配置已变更，请重新选择备份'],
   ['conflict', '远端内容与本次操作冲突，已有文件已保留'],
   ['unconfirmed', '远端写入尚未确认，请核对此次备份'],
-  ['tooLarge', '元数据压缩包超过 1 MB 上限'],
+  ['insufficientStorage', WEBDAV_INSUFFICIENT_STORAGE],
+  ['passphraseError', WEBDAV_PASSPHRASE_ERROR],
+  ['tlsError', WEBDAV_TLS_FAILED],
+  ['tooLarge', '备份内容超过大小上限（元数据 1 MB / 总计 512 MiB）'],
   ['rejected', '备份校验未通过，请核对密码和文件完整性'],
   ['interrupted', '请在本地备份中核对未完成的恢复'],
 ]);
+
+const SCOPE_UNVERIFIED_MESSAGE = '无法核对备份范围，请重试刷新后再操作';
+const MAX_MISSING_LIST_PREVIEW = 5;
+
+function formatLibraryOutcomeNotice(outcome: SyncLibraryBackupResult): string {
+  if (outcome.state === 'tooLarge') {
+    return outcome.tooLargeScope === 'meta'
+      ? '元数据压缩包超过 1 MB 上限'
+      : '备份总大小超过 512 MiB 上限，请关闭“包含本地原书”后备份或减少原书';
+  }
+  if (outcome.state === 'tlsError') {
+    return outcome.tlsInsecureAllowed === true ? WEBDAV_TLS_HANDSHAKE_FAILED : WEBDAV_TLS_FAILED;
+  }
+  if (outcome.state === 'exported') {
+    const missingCount = outcome.missing ?? 0;
+    const includedCount = outcome.included ?? 0;
+    const hasMissing = missingCount > 0;
+    const reusedCount = outcome.reusedOriginals ?? 0;
+    const hasReused = outcome.originalVerification === 'metadataReused' && reusedCount > 0;
+    const cleanupFailedCount = outcome.cleanupFailedCount ?? 0;
+    const hasCleanupFailure = outcome.cleanupFailed === true && cleanupFailedCount > 0;
+    if (!hasMissing && !hasReused && !hasCleanupFailure) {
+      return MESSAGES.get('exported') ?? '新备份已上传并完成校验，旧备份已保留';
+    }
+    const parts: string[] = [];
+    if (hasMissing) {
+      const total = outcome.expectedOriginals ?? (includedCount + missingCount);
+      const list = outcome.missingOriginals ?? [];
+      const shown = list.slice(0, MAX_MISSING_LIST_PREVIEW).join('、');
+      const extra = list.length > MAX_MISSING_LIST_PREVIEW ? ` 等 ${list.length} 项` : '';
+      const detail = shown.length > 0 ? `（缺项：${shown}${extra}）` : '';
+      parts.push(`部分完成：元数据已备份，原书已包含 ${includedCount}/${total} 本，缺少 ${missingCount} 本${detail}`);
+    } else if (hasReused) {
+      parts.push(`新备份已上传；${reusedCount} 本原书按元数据/长度复用（未重读分块内容校验），旧备份已保留`);
+    } else {
+      parts.push('新备份已上传并完成校验');
+    }
+    if (hasMissing && hasReused) {
+      parts.push(`${reusedCount} 本原书按元数据/长度复用（未重读分块内容校验）`);
+    }
+    if (hasCleanupFailure) {
+      parts.push(`旧备份清理未完成（${cleanupFailedCount} 项未清理，未重复发布）`);
+    }
+    return parts.join('；');
+  }
+  return MESSAGES.get(outcome.state) ?? 'WebDAV 操作未完成，请重试';
+}
 
 export class WebDavLibraryPanelController {
   config: SyncLibraryBackupConfiguration | undefined = undefined;
@@ -63,6 +117,7 @@ export class WebDavLibraryPanelController {
   confirmation: boolean = false;
   previewTime: string = '';
   configReadError: boolean = false;
+  preferencesReadError: boolean = false;
   archiveRefreshError: boolean = false;
   mounted: boolean = false;
   formBusy: boolean = false;
@@ -98,7 +153,9 @@ export class WebDavLibraryPanelController {
     this.readOnly = false;
     this.deletionUnavailable = false;
     this.configReadError = false;
+    this.preferencesReadError = false;
     this.archiveRefreshError = false;
+    this.confirmedIncludeOriginals = undefined;
     this.ports.gateway.library.cancelLibraryPreview(this.ports.recovery);
     this.ports.onSyncState();
   }
@@ -127,7 +184,8 @@ export class WebDavLibraryPanelController {
         this.stagingPending = false;
       }
       this.config = config;
-      this.confirmedIncludeOriginals = config.includeOriginals === true;
+      this.preferencesReadError = config.preferencesReadError === true;
+      this.confirmedIncludeOriginals = this.preferencesReadError ? undefined : config.includeOriginals === true;
       this.configReadError = false;
       loaded = true;
     } catch (error) {
@@ -159,6 +217,10 @@ export class WebDavLibraryPanelController {
 
   async setAutoBackup(value: WebDavAutoBackupFrequency | boolean): Promise<void> {
     if (!this.canAct()) return;
+    if (this.preferencesReadError) {
+      this.ports.onNotice(SCOPE_UNVERIFIED_MESSAGE);
+      return;
+    }
     const opening = this.opening;
     this.action = 'preferences';
     this.sheetVisible = false;
@@ -203,6 +265,10 @@ export class WebDavLibraryPanelController {
 
   openSheet(sheet: WebDavLibrarySheet): void {
     if (!this.canUseServer()) return;
+    if (sheet === 'schedule' && this.preferencesReadError) {
+      this.ports.onNotice(SCOPE_UNVERIFIED_MESSAGE);
+      return;
+    }
     this.sheet = sheet;
     this.sheetVisible = true;
     if (sheet === 'archives') this.archiveRefreshError = false;
@@ -212,6 +278,10 @@ export class WebDavLibraryPanelController {
 
   async run(action: WebDavLibraryAction, row?: SyncLibraryArchiveRow): Promise<void> {
     if (!this.canUseServer() || (this.preview !== undefined) !== (action === 'apply')) return;
+    if (action === 'export' && (this.preferencesReadError || this.confirmedIncludeOriginals === undefined)) {
+      this.ports.onNotice(SCOPE_UNVERIFIED_MESSAGE);
+      return;
+    }
     if (action === 'remove' && (row?.canDelete !== true || this.readOnly || this.deletionUnavailable)) return;
     const opening = this.opening;
     this.action = action;
@@ -267,7 +337,7 @@ export class WebDavLibraryPanelController {
       if (outcome.state === 'readOnly' && action === 'remove') {
         this.deletionUnavailable = true;
       }
-      if (outcome.state !== 'listed') this.ports.onNotice(MESSAGES.get(outcome.state) ?? 'WebDAV 操作未完成，请重试');
+      if (outcome.state !== 'listed') this.ports.onNotice(formatLibraryOutcomeNotice(outcome));
       shouldReloadConfig = (action === 'export' && outcome.state === 'exported') ||
         (action === 'remove' && outcome.state === 'retirementCompleted');
       shouldRefreshArchives = action === 'remove' && outcome.state === 'retirementCompleted';

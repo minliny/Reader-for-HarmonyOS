@@ -71,7 +71,10 @@ struct BookRemovalDialogItem {
 
   @Builder
   private dialogBody() {
-    Text(this.opening.message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
+    Text(this.opening.message)
+      .width('100%')
+      .textAlign(TextAlign.Start)
+      .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
   }
 
   @Builder

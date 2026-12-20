@@ -714,7 +714,7 @@ test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway rest
   const putObs = new SyncWriteObservation();
   const putOutcome = await gatewayOnly.triggerBackup(putObs, () => true);
   assert.equal(putOutcome.ok, false);
-  assert.equal(putOutcome.error, '操作未完成，请核对当前配置或已有恢复记录');
+  assert.equal(putOutcome.error, '远端 WebDAV 存储空间不足或文件超出服务端限制（HTTP 507/413），请清理远端空间后重试');
   const publication = fixture.httpExchanges.filter(({ method }) => method === 'PUT' || method === 'GET');
   const upload = publication[0];
   assert.ok(upload);

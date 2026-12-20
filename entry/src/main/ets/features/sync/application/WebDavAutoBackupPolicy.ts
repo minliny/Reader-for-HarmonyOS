@@ -4,7 +4,7 @@ export const WEBDAV_AUTO_BACKUP_RETENTION_LIMIT = 10;
 export const WEBDAV_AUTO_BACKUP_DEBOUNCE_MS = 10 * 60 * 1000;
 export const WEBDAV_AUTO_BACKUP_DAILY_MS = 24 * 60 * 60 * 1000;
 
-const WEBDAV_BACKUP_NAME_TIME_PATTERN =
+export const WEBDAV_BACKUP_NAME_TIME_PATTERN =
   /^reader-backup-([0-9]{4})-([0-9]{2})-([0-9]{2})_([0-9]{2})-([0-9]{2})-([0-9]{2})(?:_([0-9]{1,3}))?(Z)?\.zip$/;
 
 export interface WebDavAutoBackupState {
@@ -15,6 +15,28 @@ export interface WebDavAutoBackupState {
   lastProviderIdentity?: string;
   lastBusinessDigest?: string;
   lastIncludeOriginals?: boolean;
+  lastRemoteArchiveName?: string;
+  lastCleanupFailedCount?: number;
+  lastMissingOriginalsCount?: number;
+  lastMissingOriginals?: string[];
+  lastOriginalVerification?: 'contentVerified' | 'metadataReused';
+}
+
+export interface WebDavAutoBackupOwner {
+  libraryId: string;
+  writerInstanceId: string;
+  protectFileName?: string;
+}
+
+export interface WebDavAutoBackupRetentionEntry {
+  fileName: string;
+  libraryId?: string;
+  writerInstanceId?: string;
+  backupKind?: string;
+}
+
+export function isWebDavBackupFileName(fileName: string): boolean {
+  return WEBDAV_BACKUP_NAME_TIME_PATTERN.test(fileName);
 }
 
 export function normalizeWebDavAutoBackupFrequency(raw: unknown): WebDavAutoBackupFrequency {
@@ -71,10 +93,30 @@ export function shouldRunWebDavAutoBackup(
 }
 
 export function selectWebDavAutoBackupPruneTargets(
-  fileNamesNewestFirst: string[],
+  entriesNewestFirst: WebDavAutoBackupRetentionEntry[],
+  owner: WebDavAutoBackupOwner,
   keepCount: number = WEBDAV_AUTO_BACKUP_RETENTION_LIMIT,
 ): string[] {
+  if (owner.libraryId.length === 0 || owner.writerInstanceId.length === 0) return [];
   const safeKeep = Math.max(1, Math.floor(keepCount));
-  if (fileNamesNewestFirst.length <= safeKeep) return [];
-  return fileNamesNewestFirst.slice(safeKeep);
+  const owned = entriesNewestFirst.filter((entry: WebDavAutoBackupRetentionEntry): boolean =>
+    entry.libraryId === owner.libraryId &&
+    entry.writerInstanceId === owner.writerInstanceId &&
+    entry.backupKind === 'auto');
+  if (owned.length <= safeKeep) return [];
+  const protectName = owner.protectFileName;
+  const protectedInOwned = protectName !== undefined &&
+    owned.some((entry: WebDavAutoBackupRetentionEntry): boolean => entry.fileName === protectName);
+  const maxOtherKept = protectedInOwned ? safeKeep - 1 : safeKeep;
+  let keptOthers = 0;
+  const targets: string[] = [];
+  for (const entry of owned) {
+    if (protectName !== undefined && entry.fileName === protectName) continue;
+    if (keptOthers < maxOtherKept) {
+      keptOthers += 1;
+    } else {
+      targets.push(entry.fileName);
+    }
+  }
+  return targets;
 }

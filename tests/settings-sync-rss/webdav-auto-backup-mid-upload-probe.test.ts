@@ -249,6 +249,20 @@ async function createSyntheticFixture(prefix: string): Promise<SyntheticFixture>
           const resp = args['response'] as { body: string };
           return { data: { resources: JSON.parse(resp.body) } };
         }
+        if (cmd === 'library.package.inspect') {
+          const parsed = typeof args['content'] === 'string'
+            ? JSON.parse(args['content']) as { books?: string[] }
+            : undefined;
+          const books = Array.isArray(parsed?.books) ? parsed.books : [];
+          return {
+            data: {
+              localOriginals: books.map((sha) => ({
+                bookId: `local:${sha}`,
+                original: { sha256: sha, byteLength: 24, sourceFormat: 'epub' },
+              })),
+            },
+          };
+        }
         throw new Error(`Unexpected runtime RPC: ${cmd}`);
       },
     }),
@@ -264,7 +278,7 @@ async function createSyntheticFixture(prefix: string): Promise<SyntheticFixture>
           path: b.path,
           byteLength: b.byteLength,
         })),
-        content: { libraryId, books: books.map((b) => b.sha256) },
+        content: JSON.stringify({ libraryId, books: books.map((b) => b.sha256) }),
       }),
     }),
     defaultState: () => ({

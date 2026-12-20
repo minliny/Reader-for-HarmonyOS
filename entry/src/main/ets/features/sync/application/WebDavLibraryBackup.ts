@@ -2,6 +2,13 @@ import fileIo from '@ohos.file.fs';
 import url from '@ohos.url';
 import type { JsonObject } from '@reader/core-harmony';
 import { safeDecodePathname } from './SyncOperationProjection';
+import {
+  isWebDavStorageLimitStatus,
+  isWebDavTlsError,
+  type WebDavBookVerificationMode,
+  type WebDavMetaDocument,
+} from './SyncWebDavCodec';
+import { isWebDavBackupFileName, WEBDAV_BACKUP_NAME_TIME_PATTERN } from './WebDavAutoBackupPolicy';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   compressToZip, decompressFromZip, LOCAL_RECOVERY_MAX_BYTES, openRecoveryFile, recoveryDigest, recoveryOutput,
@@ -13,17 +20,30 @@ import { HttpExecuteHost, type HttpBytesResponse } from '../../../platform/netwo
 export const WEBDAV_META_ARCHIVE_MAX_BYTES = 1 * 1024 * 1024;
 export const WEBDAV_BOOK_CHUNK_BYTES = 1 * 1024 * 1024;
 
-const META_FILE_PATTERN = /^reader-backup-([0-9]{4})-([0-9]{2})-([0-9]{2})_([0-9]{2})-([0-9]{2})-([0-9]{2})(?:_([0-9]{1,3}))?(Z)?\.zip$/;
 const BOOK_MANIFEST_FORMAT = 'reader.webdav.book';
 const SHA256 = /^[0-9a-f]{64}$/;
 const MAX_BOOK_MANIFEST_BYTES = 512 * 1024;
 const MAX_LIST_BYTES = 2 * 1024 * 1024;
+const MAX_META_JSON_BYTES = 20 * 1024 * 1024;
 const BACKUPS_DIR = 'backups';
 const BOOKS_DIR = 'books';
 const SKIP_COMPRESSION_FORMATS = new Set(['epub', 'mobi', 'azw', 'azw3', 'cbz', 'zip']);
 
 export type WebDavLibraryBackupFailure = 'authentication' | 'readOnly' | 'missing' | 'corrupt' |
-  'conflict' | 'unconfirmed' | 'cleanupFailed' | 'failed' | 'tooLarge';
+  'conflict' | 'unconfirmed' | 'cleanupFailed' | 'failed' | 'tooLarge' |
+  'insufficientStorage' | 'passphraseError' | 'tlsError';
+
+export interface WebDavArchiveMetaProbe {
+  status: 'ok' | 'missing' | 'unreadable';
+  fileName: string;
+  libraryId?: string;
+  writerInstanceId?: string;
+  backupKind?: 'auto' | 'manual';
+  packageSha256?: string;
+  includeOriginals?: boolean;
+  version?: number;
+  createdAt?: number;
+}
 
 export class WebDavLibraryBackupError extends Error {
   readonly reason: WebDavLibraryBackupFailure;
@@ -156,7 +176,7 @@ function parseLastModified(value: unknown): number {
 }
 
 function parseBackupFileTimestamp(name: string): number | undefined {
-  const match = META_FILE_PATTERN.exec(name);
+  const match = WEBDAV_BACKUP_NAME_TIME_PATTERN.exec(name);
   if (match === null) return undefined;
   const year = Number(match[1]);
   const month = Number(match[2]);
@@ -182,6 +202,12 @@ function parseBackupFileTimestamp(name: string): number | undefined {
   }
   const ts = date.getTime();
   return admittedTimestamp(ts) ? ts : undefined;
+}
+
+function isLocalRecoveryAuthTagError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const candidate = error as { name?: unknown; authTagFailed?: unknown };
+  return candidate.name === 'LocalRecoveryFileError' && candidate.authTagFailed === true;
 }
 
 /**
@@ -251,7 +277,8 @@ export class WebDavLibraryBackup {
 
   /** Compress, encrypt, and upload one local original book in 1 MB binary chunks, deduplicating by SHA-256. */
   async publishBookArchive(bookSha256: string, sourceFormat: string, originalPath: string, originalBytes: number,
-    backupPassword: string, workDir: string): Promise<string> {
+    backupPassword: string, workDir: string,
+    onVerification?: (mode: WebDavBookVerificationMode) => void): Promise<string> {
     if (!SHA256.test(bookSha256) || !Number.isSafeInteger(originalBytes) || originalBytes <= 0 ||
       originalBytes > LOCAL_RECOVERY_MAX_BYTES) {
       throw new WebDavLibraryBackupError('corrupt');
@@ -305,17 +332,22 @@ export class WebDavLibraryBackup {
             complete = false;
             break;
           }
-          const rawLen = head.headers['content-length'] ?? head.headers['Content-Length'];
+          const contentLengthKey = Object.keys(head.headers)
+            .find((key: string): boolean => key.toLowerCase() === 'content-length');
+          const rawLen = contentLengthKey === undefined ? undefined : head.headers[contentLengthKey];
           if (typeof rawLen === 'string' && /^\d+$/.test(rawLen.trim())) {
             remoteSize = Number(rawLen.trim());
           }
         }
-        if (remoteSize !== undefined && remoteSize !== chunk.bytes) {
+        if (remoteSize !== chunk.bytes) {
           complete = false;
           break;
         }
       }
-      if (complete) return match[1];
+      if (complete) {
+        onVerification?.('metadataReused');
+        return match[1];
+      }
     }
 
     const verifiedSha = await recoveryVisitFile(originalPath, async (): Promise<void> => {},
@@ -388,6 +420,7 @@ export class WebDavLibraryBackup {
       const manifestBytes = recoveryUtf8(JSON.stringify(manifest));
       const manifestSha = await recoveryDigest(manifestBytes);
       await this.publishBinaryImmutable(`${versions}/${encryptedSha256}.json`, manifestBytes, manifestSha, MAX_BOOK_MANIFEST_BYTES);
+      onVerification?.('contentVerified');
       return encryptedSha256;
     } finally {
       await this.unlinkQuietly(zipPath);
@@ -410,7 +443,12 @@ export class WebDavLibraryBackup {
     });
     if (await recoveryVisitFile(encrypted, async (): Promise<void> => {}, (): boolean => !this.isCancelled(),
       manifest.encryptedBytes) !== manifest.encryptedSha256) throw new WebDavLibraryBackupError('corrupt');
-    await openRecoveryFile(encrypted, plain, backupPassword, (): boolean => !this.isCancelled());
+    try {
+      await openRecoveryFile(encrypted, plain, backupPassword, (): boolean => !this.isCancelled());
+    } catch (error) {
+      if (isLocalRecoveryAuthTagError(error)) throw new WebDavLibraryBackupError('passphraseError');
+      throw error;
+    }
   }
 
   private async readSealBytes(path: string): Promise<Uint8Array> {
@@ -473,9 +511,72 @@ export class WebDavLibraryBackup {
       ({ fileName: entry.name, canDelete: index > 0 }));
   }
 
+  /** Read ownership and integrity header from a remote metadata archive without deleting anything. */
+  async readArchiveMeta(fileName: string, workDir: string): Promise<WebDavArchiveMetaProbe> {
+    if (!isWebDavBackupFileName(fileName)) return { status: 'unreadable', fileName };
+    let remote: RemoteObject | undefined;
+    try {
+      remote = await this.getBinary(`${BACKUPS_DIR}/${fileName}`, WEBDAV_META_ARCHIVE_MAX_BYTES);
+    } catch (error) {
+      if (error instanceof WebDavLibraryBackupError && error.reason === 'corrupt') {
+        return { status: 'unreadable', fileName };
+      }
+      throw error;
+    }
+    if (remote === undefined) return { status: 'missing', fileName };
+    if (remote.bytes.length < 4 || remote.bytes.length > WEBDAV_META_ARCHIVE_MAX_BYTES ||
+      remote.bytes[0] !== 0x50 || remote.bytes[1] !== 0x4b || remote.bytes[2] !== 0x03 || remote.bytes[3] !== 0x04) {
+      return { status: 'unreadable', fileName };
+    }
+    const tag = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const zipPath = `${workDir}/probe-${tag}.zip`;
+    const unzipDir = `${workDir}/probe-${tag}`;
+    try {
+      await recoveryReserve(workDir, remote.bytes.length);
+      await recoveryOutput(zipPath, async (emit): Promise<void> => {
+        await emit(remote!.bytes);
+      });
+      const origSize = await zipOriginalSize(zipPath);
+      if (!Number.isSafeInteger(origSize) || origSize <= 0 || origSize > MAX_META_JSON_BYTES) {
+        return { status: 'unreadable', fileName };
+      }
+      await fileIo.mkdir(unzipDir, true);
+      await decompressFromZip(zipPath, unzipDir);
+      const files = await fileIo.listFile(unzipDir);
+      const jsonName = files.find((name: string): boolean => name.endsWith('.json'));
+      if (jsonName === undefined) return { status: 'unreadable', fileName };
+      const meta = JSON.parse(await fileIo.readText(`${unzipDir}/${jsonName}`)) as WebDavMetaDocument;
+      if (meta.format !== 'reader.webdav.meta' || (meta.version !== 3 && meta.version !== 4) ||
+        typeof meta.content !== 'string' || typeof meta.packageSha256 !== 'string' ||
+        !SHA256.test(meta.packageSha256) ||
+        (meta.version === 4 && !Array.isArray(meta.originalArchives))) {
+        return { status: 'unreadable', fileName };
+      }
+      return {
+        status: 'ok',
+        fileName,
+        libraryId: admittedIdentity(meta.libraryId) ? meta.libraryId : undefined,
+        writerInstanceId: admittedIdentity(meta.writerInstanceId) ? meta.writerInstanceId : undefined,
+        backupKind: meta.backupKind === 'auto' || meta.backupKind === 'manual' ? meta.backupKind : undefined,
+        packageSha256: meta.packageSha256,
+        includeOriginals: typeof meta.includeOriginals === 'boolean' ? meta.includeOriginals : undefined,
+        version: meta.version,
+        createdAt: admittedTimestamp(meta.createdAt) ? meta.createdAt : undefined,
+      };
+    } catch (_) {
+      if (this.isCancelled()) throw new WebDavLibraryBackupError('failed');
+      // Corrupt or unparseable archive headers are preserved and surfaced as unreadable rather than deleted.
+      return { status: 'unreadable', fileName };
+    } finally {
+      await this.unlinkQuietly(zipPath);
+      await this.unlinkDirEntriesQuietly(unzipDir);
+      await this.rmdirQuietly(unzipDir);
+    }
+  }
+
   /** Download the selected (or latest) metadata zip (`<= 1 MB`) and verify its ZIP container signature. */
   async downloadLatest(destination: string, selectedFileName?: string): Promise<'downloaded' | 'empty'> {
-    if (selectedFileName !== undefined && !META_FILE_PATTERN.test(selectedFileName)) {
+    if (selectedFileName !== undefined && !isWebDavBackupFileName(selectedFileName)) {
       throw new WebDavLibraryBackupError('corrupt');
     }
     const archives = await this.listArchives();
@@ -551,7 +652,7 @@ export class WebDavLibraryBackup {
 
   /** Delete an older metadata archive from `backups/` without touching shared `books/`. */
   async deleteBackupArchive(fileName: string): Promise<void> {
-    if (!META_FILE_PATTERN.test(fileName)) throw new WebDavLibraryBackupError('cleanupFailed');
+    if (!isWebDavBackupFileName(fileName)) throw new WebDavLibraryBackupError('cleanupFailed');
     const archives = await this.listArchives();
     const target = archives.find((row: WebDavArchiveRow): boolean => row.fileName === fileName);
     if (target === undefined) throw new WebDavLibraryBackupError('missing');
@@ -647,6 +748,7 @@ export class WebDavLibraryBackup {
       if (!(error instanceof WebDavLibraryBackupError) || error.reason !== 'failed') throw error;
     }
     if (status === 405 || status === 501) throw new WebDavLibraryBackupError('readOnly');
+    if (isWebDavStorageLimitStatus(status)) throw new WebDavLibraryBackupError('insufficientStorage');
     const readbackFailure = status === 409 || status === 412 ? 'conflict' : 'unconfirmed';
     let readback: RemoteObject | undefined;
     try {
@@ -777,7 +879,10 @@ export class WebDavLibraryBackup {
       await this.assertCurrent();
       const bodyless = error instanceof Error ?
         /^http\.execute: source returned HTTP ([45][0-9]{2}) without response content$/.exec(error.message) : null;
-      if (bodyless === null) throw new WebDavLibraryBackupError('failed');
+      if (bodyless === null) {
+        if (isWebDavTlsError(error)) throw new WebDavLibraryBackupError('tlsError');
+        throw new WebDavLibraryBackupError('failed');
+      }
       response = { status: Number(bodyless[1]), bytes: new Uint8Array(0), headers: {}, finalUrl: '' };
     }
     await this.assertCurrent();
@@ -787,12 +892,21 @@ export class WebDavLibraryBackup {
       const method = descriptor['method'];
       throw new WebDavLibraryBackupError(method === 'GET' || method === 'PROPFIND' ? 'authentication' : 'readOnly');
     }
+    if (isWebDavStorageLimitStatus(status)) throw new WebDavLibraryBackupError('insufficientStorage');
     if (typeof status !== 'number' || !Number.isInteger(status)) throw new WebDavLibraryBackupError('failed');
     return response;
   }
 
   private async unlinkQuietly(path: string): Promise<void> {
     try { await fileIo.unlink(path); } catch (_) { /* Temp file may already be absent; quiet cleanup by contract. */ }
+  }
+
+  private async unlinkDirEntriesQuietly(dirPath: string): Promise<void> {
+    try {
+      for (const name of await fileIo.listFile(dirPath)) {
+        await this.unlinkQuietly(`${dirPath}/${name}`);
+      }
+    } catch (_) { /* Temp directory may not exist yet; quiet cleanup by contract. */ }
   }
 
   private async rmdirQuietly(path: string): Promise<void> {

@@ -33,6 +33,62 @@ export const WEBDAV_STORAGE_APPLY_NOT_CONFIRMED: string = '本机配置写入尚
 export const WEBDAV_BUSY: string = '同步服务正忙，请稍后重试';
 export const WEBDAV_TIMEOUT: string = '同步请求超时，请检查网络后重试';
 export const WEBDAV_RESOURCE_EXHAUSTED: string = '当前资源占用过高，请稍后重试';
+export const WEBDAV_INSUFFICIENT_STORAGE: string = '远端 WebDAV 存储空间不足或文件超出服务端限制（HTTP 507/413），请清理远端空间后重试';
+export const WEBDAV_PASSPHRASE_ERROR: string = '恢复加密口令不正确或备份密文未通过校验，请核对备份密码后重试';
+export const WEBDAV_TLS_FAILED: string = 'HTTPS 证书校验失败；若为局域网自签证书，请在服务器配置中开启「信任自签证书」';
+export const WEBDAV_TLS_HANDSHAKE_FAILED: string = 'HTTPS 安全连接建立失败，请检查服务器证书与地址';
+export const WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES: number = 70;
+
+const WEBDAV_TLS_ERROR_CODES: ReadonlySet<number> = new Set<number>([2300035, 2300051, 2300060, 2300077, 2300083]);
+const WEBDAV_TLS_MESSAGE_PATTERN =
+  /(?:ssl|tls|cert(?:ificate)?|handshake|x509|peer verification|certificate verify|2300035|2300051|2300060|2300077|2300083)/i;
+
+export function isWebDavStorageLimitStatus(status: number): boolean {
+  return status === 507 || status === 413;
+}
+
+export function isWebDavTlsError(error: unknown): boolean {
+  if (error === null || error === undefined) return false;
+  if (error instanceof Error && WEBDAV_TLS_MESSAGE_PATTERN.test(error.message)) return true;
+  if (typeof error !== 'object') return false;
+  const candidate = error as { code?: unknown; message?: unknown; details?: { platformCode?: unknown } };
+  if (typeof candidate.message === 'string' && WEBDAV_TLS_MESSAGE_PATTERN.test(candidate.message)) return true;
+  if (typeof candidate.code === 'number' && WEBDAV_TLS_ERROR_CODES.has(candidate.code)) return true;
+  const platformCode = candidate.details?.platformCode;
+  if (typeof platformCode === 'number' && WEBDAV_TLS_ERROR_CODES.has(platformCode)) return true;
+  return false;
+}
+
+export function isPackageRejectedError(error: unknown): boolean {
+  if (error === null || error === undefined || typeof error !== 'object') return false;
+  const event = (error as WebDavHttpEventEnvelope).event;
+  const failure = event?.error ?? (error as WebDavHttpEventError);
+  if (failure?.details?.reason === 'packageRejected') return true;
+  if (typeof failure?.message === 'string' &&
+    /library package authentication/i.test(failure.message)) {
+    return true;
+  }
+  return error instanceof Error && /packageRejected|library package authentication/i.test(error.message);
+}
+
+export interface WebDavBackupOriginalSizeEntry {
+  sha256: string;
+  byteLength: number;
+}
+
+export function computeWebDavBackupTotalBytes(
+  metadataBytes: number,
+  originals: ReadonlyArray<WebDavBackupOriginalSizeEntry>,
+): number {
+  const seen = new Set<string>();
+  let total = metadataBytes;
+  for (const entry of originals) {
+    if (seen.has(entry.sha256)) continue;
+    seen.add(entry.sha256);
+    total += entry.byteLength;
+  }
+  return total;
+}
 
 export interface WebDavHttpEventErrorDetails {
   reason?: string;
@@ -62,11 +118,15 @@ export interface WebDavBookArchiveRef {
   encryptedSha256: string;
 }
 
+export type WebDavBookVerificationMode = 'contentVerified' | 'metadataReused';
+
 export interface WebDavMetaDocument {
   format?: string;
   version?: number;
   libraryId?: string;
   writerInstanceId?: string;
+  backupKind?: 'auto' | 'manual';
+  originalVerification?: WebDavBookVerificationMode;
   createdAt?: number;
   packageSha256?: string;
   includeOriginals?: boolean;
@@ -173,12 +233,21 @@ export type SyncRecoveryOutcomeState = LocalRecoveryOutcomeState;
 
 export type SyncLibraryBackupState = SyncRecoveryOutcomeState | 'notConfigured' | 'authentication' | 'unchanged' |
   'readOnly' | 'empty' | 'missingDirectory' | 'providerChanged' | 'conflict' | 'unconfirmed' |
-  'listed' | 'retirementCompleted' | 'cleanupFailed';
+  'listed' | 'retirementCompleted' | 'cleanupFailed' | 'insufficientStorage' | 'passphraseError' | 'tlsError';
 
 export interface SyncLibraryBackupResult {
   state: SyncLibraryBackupState;
+  fileName?: string;
   included?: number;
   missing?: number;
+  expectedOriginals?: number;
+  missingOriginals?: string[];
+  reusedOriginals?: number;
+  originalVerification?: WebDavBookVerificationMode;
+  cleanupFailed?: boolean;
+  cleanupFailedCount?: number;
+  tooLargeScope?: 'meta' | 'total';
+  tlsInsecureAllowed?: boolean;
   archives?: SyncLibraryArchiveRow[];
 }
 
@@ -193,6 +262,11 @@ export interface SyncLibraryBackupConfiguration {
   allowInsecureTls: boolean;
   autoBackupFrequency: WebDavAutoBackupFrequency;
   includeOriginals: boolean;
+  preferencesReadError?: boolean;
+  cleanupFailedCount?: number;
+  lastMissingOriginalsCount?: number;
+  lastMissingOriginals?: string[];
+  lastOriginalVerification?: WebDavBookVerificationMode;
   configured: boolean;
   backupPasswordMissing?: boolean;
   providerIdentity?: string;
@@ -247,17 +321,26 @@ function webDavDiagnosticMessage(code: string | undefined, text: string | undefi
   if (upper.includes('RESOURCE_EXHAUSTED')) return WEBDAV_RESOURCE_EXHAUSTED;
   if (upper.includes('TIMEOUT')) return WEBDAV_TIMEOUT;
   if (/\bBUSY\b/.test(upper)) return WEBDAV_BUSY;
+  if (/\bHTTP\s*(?:507|413)\b/.test(upper) || upper.includes('INSUFFICIENT_STORAGE')) {
+    return WEBDAV_INSUFFICIENT_STORAGE;
+  }
+  if (upper.includes('PACKAGEREJECTED') || upper.includes('LIBRARY PACKAGE AUTHENTICATION')) {
+    return WEBDAV_PASSPHRASE_ERROR;
+  }
   return undefined;
 }
 
 /** Project only finite messages. Raw native and HTTP errors can contain secrets. */
-export function syncFailureMessage(error: unknown): string {
+export function syncFailureMessage(error: unknown, allowInsecureTls: boolean = false): string {
+  if (isPackageRejectedError(error)) return WEBDAV_PASSPHRASE_ERROR;
+  if (isWebDavTlsError(error)) return allowInsecureTls ? WEBDAV_TLS_HANDSHAKE_FAILED : WEBDAV_TLS_FAILED;
   if (error instanceof Error) {
     const diagnostic = webDavDiagnosticMessage(undefined, error.message);
     if (diagnostic !== undefined) return diagnostic;
     if ([
       WEBDAV_AUTH_FAILED, WEBDAV_READBACK_FAILED, WEBDAV_RETENTION_UNOWNED, WEBDAV_PROVIDER_CHANGED, WEBDAV_NOT_CONFIGURED,
       WEBDAV_EMPTY, WEBDAV_INVALID_BACKUP, WEBDAV_RESTORE_PENDING, WEBDAV_CANCELLED,
+      WEBDAV_INSUFFICIENT_STORAGE, WEBDAV_PASSPHRASE_ERROR, WEBDAV_TLS_FAILED, WEBDAV_TLS_HANDSHAKE_FAILED,
       '请设置独立的备份加密密码', '安全配置中没有备份加密密码',
     ].includes(error.message)) return error.message;
   }

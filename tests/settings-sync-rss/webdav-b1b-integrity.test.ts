@@ -1,0 +1,1031 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import {
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_OHOS_URL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_HARMONY_PREFERENCES_STUB,
+  resetStrictHarmonyPreferences,
+} from '../helpers/strict-harmony-preferences-stub.ts';
+
+const coreWireFixture = JSON.parse(
+  readFileSync(new URL('./fixtures/webdav-b1b-core-wire.json', import.meta.url), 'utf8'),
+) as {
+  directoryListPlan: { request: Record<string, unknown> };
+  inspectWrongPasswordError: { event: { error: { code: string; message: string; details: { reason: string } } }; name: string };
+};
+
+interface B1bRemoteState {
+  files: Map<string, Uint8Array>;
+  etags: Map<string, string>;
+  putPaths: string[];
+  getPaths: string[];
+  deletePaths: string[];
+  omitContentLength?: boolean;
+  mixedCaseHeadContentLength?: boolean;
+  putStatus?: (pathname: string) => number | undefined;
+  deleteStatus?: (pathname: string) => number | undefined;
+  getError?: (pathname: string) => Error | undefined;
+  getStatus?: (pathname: string) => number | undefined;
+  propfindError?: (pathname: string) => Error | undefined;
+}
+
+const remote: B1bRemoteState = {
+  files: new Map<string, Uint8Array>(),
+  etags: new Map<string, string>(),
+  putPaths: [],
+  getPaths: [],
+  deletePaths: [],
+};
+
+(globalThis as Record<string, unknown>).__b1bRemote = remote;
+
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
+    '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
+    '@ohos.url': STRICT_OHOS_URL_STUB,
+    '@ohos.app.ability.common': 'export default {};',
+    '@ohos.file.picker': 'export default {};',
+    '@ohos.file.statvfs': 'export default {};',
+    '@ohos.security.cryptoFramework': 'export default {};',
+    '@ohos.zlib': 'export default {};',
+    '../../../app/ReaderRuntimeOwner':
+      'export class ReaderRuntimeOwner { static isCurrent(owner) { return owner.live; } }',
+    '../../../platform/backup/LocalRecoveryFile': `
+      import { createHash } from 'node:crypto';
+      import { mkdir, readFile, writeFile } from 'node:fs/promises';
+      import { join } from 'node:path';
+      export const LOCAL_RECOVERY_MAX_BYTES = 512 * 1024 * 1024;
+      export class LocalRecoveryFileError extends Error {
+        constructor(reason, authTagFailed = false) {
+          super(reason);
+          this.name = 'LocalRecoveryFileError';
+          this.reason = reason;
+          this.authTagFailed = authTagFailed;
+        }
+      }
+      export function recoveryUtf8(text) { return new TextEncoder().encode(text); }
+      export function recoveryText(bytes) { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+      export async function recoveryReserve() {}
+      export async function recoveryDigest(bytes) { return createHash('sha256').update(bytes).digest('hex'); }
+      export async function recoveryHashFile(path) {
+        return createHash('sha256').update(await readFile(path)).digest('hex');
+      }
+      export async function recoveryOutput(path, output) {
+        const parts = [];
+        await output(async (chunk) => { parts.push(Uint8Array.from(chunk)); });
+        await writeFile(path, Buffer.concat(parts));
+      }
+      export async function recoveryWithFile(path, _mode, action) {
+        const bytes = await readFile(path);
+        return await action({ fd: { bytes, offset: 0 } });
+      }
+      export async function recoveryRead(fd, length) {
+        const slice = fd.bytes.subarray(fd.offset, fd.offset + length);
+        fd.offset += slice.length;
+        return Uint8Array.from(slice);
+      }
+      export async function recoveryVisitFile(path, emit) {
+        const bytes = Uint8Array.from(await readFile(path));
+        await emit(bytes);
+        return createHash('sha256').update(bytes).digest('hex');
+      }
+      export async function compressToZip(srcPath, destPath) {
+        const raw = await readFile(srcPath);
+        const len = Buffer.alloc(4);
+        len.writeUInt32BE(raw.length, 0);
+        await writeFile(destPath, Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), len, raw]));
+      }
+      export async function zipOriginalSize(zipPath) {
+        const buf = await readFile(zipPath);
+        if (buf.length < 8 || buf[0] !== 0x50 || buf[1] !== 0x4b || buf[2] !== 0x03 || buf[3] !== 0x04) {
+          throw new Error('INVALID_ZIP');
+        }
+        return buf.readUInt32BE(4);
+      }
+      export async function decompressFromZip(zipPath, targetDir) {
+        const buf = await readFile(zipPath);
+        if (buf.length < 8 || buf[0] !== 0x50 || buf[1] !== 0x4b || buf[2] !== 0x03 || buf[3] !== 0x04) {
+          throw new Error('INVALID_ZIP');
+        }
+        const size = buf.readUInt32BE(4);
+        const body = buf.subarray(8);
+        if (body.length !== size) throw new Error('CORRUPT_ZIP');
+        await mkdir(targetDir, { recursive: true });
+        await writeFile(join(targetDir, 'meta.json'), body);
+      }
+      export async function sealRecoveryFile(path, passphrase, contents) {
+        const parts = [];
+        await contents(async (chunk) => { parts.push(Uint8Array.from(chunk)); });
+        const envelope = JSON.stringify({ nonce: crypto.randomUUID(), passphrase, body: Buffer.concat(parts).toString('base64') });
+        await writeFile(path, envelope, 'utf8');
+      }
+      export async function openRecoveryFile(encPath, plainPath, passphrase) {
+        const envelope = JSON.parse(await readFile(encPath, 'utf8'));
+        if (envelope.passphrase !== passphrase) throw new LocalRecoveryFileError('rejected', true);
+        await writeFile(plainPath, Buffer.from(envelope.body, 'base64'));
+      }
+    `,
+    '../../../platform/network/HttpExecuteHost': `
+      export class HttpExecuteHost {
+        static instance = {
+          async executeWebDav(_baseUrl, descriptor, _limit, _cancelled, _tls, binaryBody) {
+            const state = globalThis.__b1bRemote;
+            const method = descriptor.method;
+            const pathname = new URL(descriptor.url).pathname;
+            if (method === 'PROPFIND') {
+              const err = state.propfindError?.(pathname);
+              if (err) throw err;
+              const children = [...state.files.keys()]
+                .filter((k) => k.startsWith(pathname) && !k.slice(pathname.length).includes('/'))
+                .map((href) => state.omitContentLength
+                  ? { href }
+                  : { href, contentLength: state.files.get(href)?.length });
+              return {
+                status: 207,
+                bytes: new TextEncoder().encode(JSON.stringify(children)),
+                headers: {},
+                finalUrl: descriptor.url,
+              };
+            }
+            if (method === 'HEAD') {
+              const existing = state.files.get(pathname);
+              if (existing === undefined) {
+                return { status: 404, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+              }
+              const headers = state.omitContentLength
+                ? {}
+                : state.mixedCaseHeadContentLength
+                  ? { 'Content-length': String(existing.length) }
+                  : { 'content-length': String(existing.length) };
+              return { status: 200, bytes: new Uint8Array(0), headers, finalUrl: descriptor.url };
+            }
+            if (method === 'MKCOL') {
+              return { status: 201, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+            }
+            if (method === 'GET') {
+              state.getPaths.push(pathname);
+              const err = state.getError?.(pathname);
+              if (err) throw err;
+              const override = state.getStatus?.(pathname);
+              if (override !== undefined) {
+                return { status: override, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+              }
+              const existing = state.files.get(pathname);
+              if (existing === undefined) {
+                return { status: 404, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+              }
+              const etag = state.etags.get(pathname);
+              return { status: 200, bytes: existing, headers: etag ? { ETag: etag } : {}, finalUrl: descriptor.url };
+            }
+            if (method === 'PUT') {
+              state.putPaths.push(pathname);
+              const override = state.putStatus?.(pathname);
+              if (override !== undefined) {
+                return { status: override, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+              }
+              const data = Uint8Array.from(binaryBody ?? []);
+              state.files.set(pathname, data);
+              state.etags.set(pathname, '"etag-' + state.putPaths.length + '"');
+              return { status: 201, bytes: new Uint8Array(0), headers: { ETag: state.etags.get(pathname) }, finalUrl: descriptor.url };
+            }
+            if (method === 'DELETE') {
+              state.deletePaths.push(pathname);
+              const override = state.deleteStatus?.(pathname);
+              if (override !== undefined) {
+                return { status: override, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+              }
+              const expected = descriptor.headers?.['If-Match'];
+              if (expected && state.etags.get(pathname) !== expected) {
+                return { status: 412, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+              }
+              state.files.delete(pathname);
+              state.etags.delete(pathname);
+              return { status: 204, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+            }
+            return { status: 500, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+          },
+        };
+      }
+    `,
+  },
+});
+
+const { SyncLibraryBackupCoordinator } = await import(
+  '../../entry/src/main/ets/features/sync/application/SyncLibraryBackupCoordinator.ts'
+);
+const { WebDavLibraryBackup } = await import(
+  '../../entry/src/main/ets/features/sync/application/WebDavLibraryBackup.ts'
+);
+const { WebDavLibraryPanelController } = await import(
+  '../../entry/src/main/ets/features/sync/presentation/WebDavLibraryPanelController.ts'
+);
+const {
+  readWebDavAutoBackupState,
+  setWebDavAutoBackupFrequency,
+  setWebDavIncludeOriginals,
+} = await import('../../entry/src/main/ets/features/sync/application/WebDavAutoBackupPreferences.ts');
+const { syncFailureMessage, WEBDAV_TLS_HANDSHAKE_FAILED } = await import(
+  '../../entry/src/main/ets/features/sync/application/SyncWebDavCodec.ts'
+);
+hooks.deregister();
+
+function sha256(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function resetRemote(): void {
+  remote.files.clear();
+  remote.etags.clear();
+  remote.putPaths.length = 0;
+  remote.getPaths.length = 0;
+  remote.deletePaths.length = 0;
+  remote.omitContentLength = false;
+  remote.mixedCaseHeadContentLength = false;
+  remote.putStatus = undefined;
+  remote.deleteStatus = undefined;
+  remote.getError = undefined;
+  remote.getStatus = undefined;
+  remote.propfindError = undefined;
+}
+
+function encodeSyntheticZip(doc: Record<string, unknown>): Uint8Array {
+  const raw = Buffer.from(JSON.stringify(doc), 'utf8');
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(raw.length, 0);
+  return Uint8Array.from(Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), len, raw]));
+}
+
+function defaultCredState() {
+  return {
+    config: {
+      url: 'https://dav.invalid',
+      directory: '/ReaderBackup',
+      user: 'reader',
+      password: 'pw',
+      backupPassword: 'secret-passphrase',
+      allowInsecureTls: false,
+    },
+    saveOperationId: '11111111-1111-4111-8111-111111111111',
+    savePayloadHash: 'a'.repeat(64),
+  };
+}
+
+function makeOwner(
+  filesDir: string,
+  libraryId: string,
+  writerInstanceId: string,
+  options?: {
+    localOriginals?: Array<{ bookId: string; original: { sha256: string; byteLength: number; sourceFormat: string } | null }>;
+    inspectError?: Error;
+  },
+) {
+  const appContext = { filesDir } as never;
+  return {
+    live: true,
+    appContext,
+    getUIAbilityContext: () => ({ filesDir, getApplicationContext: () => appContext }),
+    readLibraryBackupIdentity: async () => ({ libraryId, writerInstanceId }),
+    request: async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd === 'sync.webdav.directory.list.plan') {
+        const baseUrl = String(args['baseUrl'] ?? 'https://dav.invalid');
+        const dir = String(args['directory'] ?? '');
+        return {
+          data: {
+            ...coreWireFixture.directoryListPlan,
+            request: {
+              ...coreWireFixture.directoryListPlan.request,
+              url: `${baseUrl}${dir === '/' ? '' : dir}/`,
+            },
+          },
+        };
+      }
+      if (cmd === 'sync.webdav.multistatus.parse') {
+        const resp = args['response'] as { body: string };
+        return { data: { resources: JSON.parse(resp.body) } };
+      }
+      if (cmd === 'library.package.inspect') {
+        if (options?.inspectError) throw options.inspectError;
+        return { data: { localOriginals: options?.localOriginals ?? [] } };
+      }
+      throw new Error(`Unexpected RPC: ${cmd}`);
+    },
+  };
+}
+
+function makeCredentials(state = defaultCredState()) {
+  return {
+    async requireConfigSettled() {},
+    async loadSerializedState() { return state; },
+    async reconcileConfigIntent() { return undefined; },
+  };
+}
+
+test('S03: shared directory retention protects library A, other writers, manual and legacy backups, and surfaces delete failures without republishing', async (t) => {
+  resetStrictHarmonyPreferences();
+  resetRemote();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-b1b-s03-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const owner = makeOwner(filesDir, 'lib-b', 'writer-b-1');
+  await setWebDavAutoBackupFrequency(owner.appContext, 'onBackground');
+  await setWebDavIncludeOriginals(owner.appContext, false);
+
+  const seed = (fileName: string, doc: Record<string, unknown>, etag: string) => {
+    const key = `/ReaderBackup/backups/${fileName}`;
+    remote.files.set(key, encodeSyntheticZip({
+      format: 'reader.webdav.meta',
+      version: 4,
+      packageSha256: 'c'.repeat(64),
+      includeOriginals: false,
+      originalArchives: [],
+      content: 'pkg',
+      ...doc,
+    }));
+    remote.etags.set(key, etag);
+  };
+
+  // Oldest archive belongs to library A; next 10 belong to library B (auto); plus 1 other writer, 1 manual, 1 legacy.
+  const libAName = 'reader-backup-2026-12-01_00-00-01Z.zip';
+  const otherWriterName = 'reader-backup-2026-12-01_00-00-02Z.zip';
+  const manualName = 'reader-backup-2026-12-01_00-00-03Z.zip';
+  const legacyName = 'reader-backup-2026-12-01_00-00-04Z.zip';
+  seed(libAName, { libraryId: 'lib-a', writerInstanceId: 'writer-a-1', backupKind: 'auto' }, '"a-1"');
+  seed(otherWriterName, { libraryId: 'lib-b', writerInstanceId: 'writer-b-2', backupKind: 'auto' }, '"b-w2"');
+  seed(manualName, { libraryId: 'lib-b', writerInstanceId: 'writer-b-1', backupKind: 'manual' }, '"b-man"');
+  seed(legacyName, { libraryId: 'lib-b', writerInstanceId: 'writer-b-1' }, '"b-leg"');
+  for (let i = 1; i <= 10; i += 1) {
+    const name = `reader-backup-2026-12-02_00-${String(i).padStart(2, '0')}-00Z.zip`;
+    seed(name, { libraryId: 'lib-b', writerInstanceId: 'writer-b-1', backupKind: 'auto' }, `"b-${i}"`);
+  }
+
+  const coordinator = new SyncLibraryBackupCoordinator(owner as never, makeCredentials() as never);
+  const recovery = {
+    captureForWebDav: async () => ({
+      kind: 'captured',
+      libraryId: 'lib-b',
+      packageSha256: sha256(Buffer.from('pkg-b-11')),
+      businessSha256: sha256(Buffer.from('biz-b-11')),
+      content: 'pkg-b-11',
+      books: [],
+    }),
+  };
+
+  // First auto backup adds B11: only B1 (oldest owned auto backup) should be deleted.
+  const run1 = await coordinator.runAutoLibraryBackup('background', recovery as never, () => true);
+  assert.equal(run1, 'exported');
+  assert.ok(remote.files.has(`/ReaderBackup/backups/${libAName}`), 'library A sole backup must be preserved');
+  assert.ok(remote.files.has(`/ReaderBackup/backups/${otherWriterName}`), 'other writer backup must be preserved');
+  assert.ok(remote.files.has(`/ReaderBackup/backups/${manualName}`), 'manual backup must be preserved');
+  assert.ok(remote.files.has(`/ReaderBackup/backups/${legacyName}`), 'unattributed legacy backup must be preserved');
+  assert.deepEqual(remote.deletePaths, ['/ReaderBackup/backups/reader-backup-2026-12-02_00-01-00Z.zip']);
+
+  // Second run triggers a delete failure (HTTP 500): must NOT republish and must persist cleanup failure separately.
+  remote.putPaths.length = 0;
+  remote.deletePaths.length = 0;
+  remote.deleteStatus = () => 500;
+  await setWebDavAutoBackupFrequency(owner.appContext, 'daily');
+  const s03Prefs = (await import('../helpers/strict-harmony-preferences-stub.ts')).persistedPreferenceMap(
+    filesDir, 'reader_webdav_auto_backup_v1',
+  );
+  s03Prefs.set('last_attempt_at', Date.now() - 2 * 24 * 3600 * 1000);
+  s03Prefs.set('last_success_at', Date.now() - 2 * 24 * 3600 * 1000);
+  // Adding B12 makes 11 owned auto backups (B2..B12), so exactly 1 prune target (B2) fails deletion.
+  const recovery2 = {
+    captureForWebDav: async () => ({
+      kind: 'captured',
+      libraryId: 'lib-b',
+      packageSha256: sha256(Buffer.from('pkg-b-12')),
+      businessSha256: sha256(Buffer.from('biz-b-12')),
+      content: 'pkg-b-12',
+      books: [],
+    }),
+  };
+  const run2 = await coordinator.runAutoLibraryBackup('foreground', recovery2 as never, () => true);
+  assert.equal(run2, 'exported');
+  assert.equal(remote.putPaths.filter((p) => p.includes('/backups/')).length, 1, 'cleanup failure must not cause duplicate publish');
+  assert.ok(remote.files.has(`/ReaderBackup/backups/${libAName}`), 'library A must still exist after cleanup error');
+  const cfg = await coordinator.libraryBackupConfiguration();
+  assert.equal((cfg as { cleanupFailedCount?: number }).cleanupFailedCount, 1, 'cleanup failure must be surfaced separately');
+
+  // Manual removeLibraryArchive must also refuse deleting library A's archive from library B.
+  remote.deletePaths.length = 0;
+  remote.deleteStatus = undefined;
+  const refused = await coordinator.removeLibraryArchive(
+    { fileName: libAName, canDelete: true, providerIdentity: defaultCredState().saveOperationId },
+    () => true,
+  );
+  assert.equal(refused.state, 'conflict');
+  assert.equal(remote.deletePaths.length, 0);
+  assert.ok(remote.files.has(`/ReaderBackup/backups/${libAName}`));
+});
+
+test('S04: missing or unreadable remote recovery point forces re-upload and only refreshes lastSuccessAt after confirmation', async (t) => {
+  resetStrictHarmonyPreferences();
+  resetRemote();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-b1b-s04-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const owner = makeOwner(filesDir, 'lib-s04', 'writer-s04');
+  await setWebDavAutoBackupFrequency(owner.appContext, 'daily');
+  await setWebDavIncludeOriginals(owner.appContext, false);
+  const coordinator = new SyncLibraryBackupCoordinator(owner as never, makeCredentials() as never);
+  const biz = sha256(Buffer.from('biz-same'));
+  let seq = 0;
+  const recovery = {
+    captureForWebDav: async () => {
+      seq += 1;
+      return {
+        kind: 'captured',
+        libraryId: 'lib-s04',
+        packageSha256: sha256(Buffer.from(`pkg-${seq}`)),
+        businessSha256: biz,
+        content: `content-${seq}`,
+        books: [],
+      };
+    },
+  };
+
+  // Run 1 publishes backup #1.
+  assert.equal(await coordinator.runAutoLibraryBackup('foreground', recovery as never, () => true), 'exported');
+  assert.equal(remote.putPaths.length, 1);
+  const firstArchive = remote.putPaths[0];
+  const firstSuccessAt = (await readWebDavAutoBackupState(owner.appContext)).lastSuccessAt;
+  assert.ok(firstSuccessAt > 0);
+
+  // Backdate lastAttemptAt/lastSuccessAt so daily schedule runs again.
+  const prefs = (await import('../helpers/strict-harmony-preferences-stub.ts')).persistedPreferenceMap(
+    filesDir, 'reader_webdav_auto_backup_v1',
+  );
+  prefs.set('last_attempt_at', firstSuccessAt - 2 * 24 * 3600 * 1000);
+  prefs.set('last_success_at', firstSuccessAt - 2 * 24 * 3600 * 1000);
+
+  // Run 2 with remote present returns unchanged with 0 PUTs.
+  remote.putPaths.length = 0;
+  assert.equal(await coordinator.runAutoLibraryBackup('foreground', recovery as never, () => true), 'unchanged');
+  assert.equal(remote.putPaths.length, 0);
+
+  // Delete the remote recovery point!
+  remote.files.delete(firstArchive);
+  const afterPresentSuccessAt = (await readWebDavAutoBackupState(owner.appContext)).lastSuccessAt;
+  prefs.set('last_attempt_at', afterPresentSuccessAt - 2 * 24 * 3600 * 1000);
+  prefs.set('last_success_at', afterPresentSuccessAt - 2 * 24 * 3600 * 1000);
+
+  // Run 3 with remote missing MUST force re-upload and NOT skip as unchanged!
+  remote.putPaths.length = 0;
+  assert.equal(await coordinator.runAutoLibraryBackup('foreground', recovery as never, () => true), 'exported');
+  assert.equal(remote.putPaths.length, 1, 'missing remote archive must trigger re-upload');
+
+  // Run 4 with remote GET returning HTTP 500 must fail and NOT advance lastSuccessAt!
+  const beforeFailSuccess = (await readWebDavAutoBackupState(owner.appContext)).lastSuccessAt;
+  prefs.set('last_attempt_at', beforeFailSuccess - 2 * 24 * 3600 * 1000);
+  prefs.set('last_success_at', beforeFailSuccess - 2 * 24 * 3600 * 1000);
+  remote.getStatus = () => 500;
+  remote.putPaths.length = 0;
+  assert.equal(await coordinator.runAutoLibraryBackup('foreground', recovery as never, () => true), 'failed');
+  assert.equal(remote.putPaths.length, 0);
+  assert.equal((await readWebDavAutoBackupState(owner.appContext)).lastSuccessAt,
+    beforeFailSuccess - 2 * 24 * 3600 * 1000, 'failed remote probe must not refresh lastSuccessAt');
+});
+
+test('S05: initial preference read failure surfaces unverified backup scope and blocks submit with zero original uploads', async (t) => {
+  resetStrictHarmonyPreferences();
+  resetRemote();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-b1b-s05-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const owner = makeOwner(filesDir, 'lib-s05', 'writer-s05');
+  await setWebDavIncludeOriginals(owner.appContext, true);
+
+  // Simulate preference read failure on initial panel load.
+  (globalThis as Record<string, unknown>).__strictPrefsTest = {
+    storeOverride: () => ({
+      async has() { throw new Error('PREF_INIT_READ_ERROR'); },
+      async get() { throw new Error('PREF_INIT_READ_ERROR'); },
+      async put() { throw new Error('PREF_INIT_READ_ERROR'); },
+      async delete() { throw new Error('PREF_INIT_READ_ERROR'); },
+      async flush() { throw new Error('PREF_INIT_READ_ERROR'); },
+    }),
+  };
+
+  const coordinator = new SyncLibraryBackupCoordinator(owner as never, makeCredentials() as never);
+  const config = await coordinator.libraryBackupConfiguration();
+  assert.equal((config as { preferencesReadError?: boolean }).preferencesReadError, true,
+    'initial preference read failure must not silently fall back to valid includeOriginals=false');
+
+  const notices: string[] = [];
+  let backupCalls = 0;
+  const controller = new WebDavLibraryPanelController({
+    gateway: {
+      library: {
+        libraryBackupConfiguration: async () => config,
+        setLibraryIncludeOriginals: async () => { throw new Error('should not be called'); },
+        setLibraryAutoBackupFrequency: async () => { throw new Error('should not be called'); },
+        backupLibrary: async () => {
+          backupCalls += 1;
+          return { state: 'exported' };
+        },
+        sweepLibraryPayloads: async () => 'done',
+        cancelLibraryPreview: () => {},
+      },
+    } as never,
+    recovery: {} as never,
+    isInputAllowed: () => true,
+    isExternalBusy: () => false,
+    onNotice: (m: string) => notices.push(m),
+    onResetFeedback: () => {},
+    onRetireAlert: () => {},
+    onRestoreStateChanged: () => {},
+    onConfigurationChanged: () => {},
+    onSyncState: () => {},
+  });
+  controller.mounted = true;
+  await controller.load(controller.opening);
+  assert.equal((controller as { preferencesReadError?: boolean }).preferencesReadError, true);
+
+  await controller.run('export');
+  assert.equal(backupCalls, 0, 'export must be blocked when backup scope cannot be verified');
+  assert.ok(notices.some((m) => m.includes('无法核对备份范围')), `expected unverified scope notice, got ${JSON.stringify(notices)}`);
+
+  notices.length = 0;
+  await controller.setAutoBackup(false);
+  assert.ok(notices.some((m) => m.includes('无法核对备份范围')));
+
+  // Recovery: once preference read succeeds, true persisted includeOriginals is shown and export can run.
+  delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+  const recoveredConfig = await coordinator.libraryBackupConfiguration();
+  assert.equal(recoveredConfig.includeOriginals, true);
+  assert.equal(Boolean((recoveredConfig as { preferencesReadError?: boolean }).preferencesReadError), false);
+});
+
+test('S06: 9 distinct 60 MiB originals are rejected before upload and before restore download with total-size message', async (t) => {
+  resetStrictHarmonyPreferences();
+  resetRemote();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-b1b-s06-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const sixtyMiB = 60 * 1024 * 1024;
+  const nineBooks = Array.from({ length: 9 }, (_, i) => ({
+    bookId: `local:${String(i).repeat(64)}`,
+    original: { sha256: String(i).repeat(64), byteLength: sixtyMiB, sourceFormat: 'epub' },
+  }));
+
+  const owner = makeOwner(filesDir, 'lib-s06', 'writer-s06', { localOriginals: nineBooks });
+  await setWebDavIncludeOriginals(owner.appContext, true);
+  const coordinator = new SyncLibraryBackupCoordinator(owner as never, makeCredentials() as never);
+
+  const recovery = {
+    captureForWebDav: async () => ({
+      kind: 'captured',
+      libraryId: 'lib-s06',
+      packageSha256: sha256(Buffer.from('pkg-s06')),
+      businessSha256: sha256(Buffer.from('biz-s06')),
+      content: 'small-meta-content',
+      books: nineBooks.map((b) => ({
+        sha256: b.original.sha256,
+        byteLength: b.original.byteLength,
+        sourceFormat: b.original.sourceFormat,
+        path: join(filesDir, 'missing-never-uploaded.epub'),
+      })),
+    }),
+    clearPreview: () => {},
+  };
+
+  const uploadOutcome = await coordinator.backupLibrary(recovery as never, true, () => true);
+  assert.equal(uploadOutcome.state, 'tooLarge');
+  assert.equal((uploadOutcome as { tooLargeScope?: string }).tooLargeScope, 'total');
+  assert.equal(remote.putPaths.length, 0, 'preflight must block upload before any PUT');
+
+  // Seed a v4 remote backup referencing the same 9 distinct 60 MiB originals and verify restore preflight blocks before GETting books.
+  const metaName = 'reader-backup-2026-12-10_12-00-00Z.zip';
+  remote.files.set(`/ReaderBackup/backups/${metaName}`, encodeSyntheticZip({
+    format: 'reader.webdav.meta',
+    version: 4,
+    libraryId: 'lib-s06',
+    writerInstanceId: 'writer-s06',
+    createdAt: Date.parse('2026-12-10T12:00:00Z'),
+    packageSha256: 'd'.repeat(64),
+    includeOriginals: true,
+    originalArchives: nineBooks.map((b) => ({ bookSha256: b.original.sha256, encryptedSha256: 'e'.repeat(64) })),
+    content: 'small-meta-content',
+  }));
+  remote.getPaths.length = 0;
+  const previewOutcome = await coordinator.previewLibraryBackup(recovery as never, () => true);
+  assert.equal(previewOutcome.state, 'tooLarge');
+  assert.equal((previewOutcome as { tooLargeScope?: string }).tooLargeScope, 'total');
+  assert.equal(remote.getPaths.filter((p) => p.includes('/books/')).length, 0, 'restore preflight must block before downloading books');
+
+  // Panel controller must show 512 MiB total limit message, NOT 1 MB metadata message.
+  const notices: string[] = [];
+  const controller = new WebDavLibraryPanelController({
+    gateway: {
+      library: {
+        libraryBackupConfiguration: async () => ({
+          url: 'https://dav.invalid', user: 'u', directory: '/ReaderBackup', allowInsecureTls: false,
+          autoBackupFrequency: 'off', includeOriginals: true, configured: true, providerIdentity: 'p1',
+        }),
+        backupLibrary: async () => uploadOutcome,
+        sweepLibraryPayloads: async () => 'done',
+        cancelLibraryPreview: () => {},
+      },
+    } as never,
+    recovery: {} as never,
+    isInputAllowed: () => true,
+    isExternalBusy: () => false,
+    onNotice: (m: string) => notices.push(m),
+    onResetFeedback: () => {},
+    onRetireAlert: () => {},
+    onRestoreStateChanged: () => {},
+    onConfigurationChanged: () => {},
+    onSyncState: () => {},
+  });
+  controller.mounted = true;
+  await controller.load(controller.opening);
+  await controller.run('export');
+  assert.ok(notices.some((m) => m.includes('512 MiB')), `expected 512 MiB message, got ${JSON.stringify(notices)}`);
+  assert.ok(notices.every((m) => !m.includes('1 MB')), `must not mislead with 1 MB message, got ${JSON.stringify(notices)}`);
+
+  // Distinct-digest accounting: 8 distinct 60 MiB (480 MiB) and 9 refs to the same 60 MiB sha256 both stay under 512 MiB.
+  const { computeWebDavBackupTotalBytes, WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES } = await import(
+    '../../entry/src/main/ets/features/sync/application/SyncWebDavCodec.ts'
+  );
+  const eightTotal = computeWebDavBackupTotalBytes(
+    1024,
+    nineBooks.slice(0, 8).map((b) => ({ sha256: b.original.sha256, byteLength: b.original.byteLength })),
+  );
+  assert.ok(eightTotal <= 512 * 1024 * 1024);
+  const duplicateTotal = computeWebDavBackupTotalBytes(
+    1024,
+    Array.from({ length: 9 }, () => ({ sha256: '1'.repeat(64), byteLength: sixtyMiB })),
+  );
+  assert.equal(duplicateTotal, 1024 + sixtyMiB);
+
+  // Near-512 MiB framing overhead check: content + book summing to 512 MiB - 10 bytes still exceeds total limit with framing.
+  const exactNearLimit = await coordinator.backupLibrary({
+    captureForWebDav: async () => ({
+      kind: 'captured',
+      libraryId: 'lib-s06',
+      packageSha256: sha256(Buffer.from('pkg-near')),
+      businessSha256: sha256(Buffer.from('biz-near')),
+      content: 'x'.repeat(1024),
+      books: [{
+        sha256: 'f'.repeat(64),
+        byteLength: 512 * 1024 * 1024 - 1024 - WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES + 1,
+        sourceFormat: 'epub',
+        path: join(filesDir, 'never.epub'),
+      }],
+    }),
+  } as never, true, () => true);
+  assert.equal(exactNearLimit.state, 'tooLarge');
+  assert.equal(exactNearLimit.tooLargeScope, 'total');
+
+  // Pre-fix oversized auto backup matching local business digest must NOT return unchanged.
+  await setWebDavAutoBackupFrequency(owner.appContext, 'daily');
+  const originalDigests = nineBooks.map((b) => b.original.sha256).sort();
+  const biz = sha256(Buffer.from('biz-s06'));
+  const digest = sha256(Buffer.from(JSON.stringify([biz, true, originalDigests])));
+  const s06Prefs = (await import('../helpers/strict-harmony-preferences-stub.ts')).persistedPreferenceMap(
+    filesDir, 'reader_webdav_auto_backup_v1',
+  );
+  s06Prefs.set('last_business_digest', digest);
+  s06Prefs.set('last_provider_identity', defaultCredState().saveOperationId);
+  s06Prefs.set('last_include_originals', true);
+  s06Prefs.set('last_attempt_at', 0);
+  s06Prefs.set('last_success_at', 0);
+  assert.equal(await coordinator.runAutoLibraryBackup('foreground', recovery as never, () => true), 'failed');
+  assert.equal(s06Prefs.get('last_success_at'), 0);
+
+  // Oversized metadata zip (> 1 MB) must keep tooLargeScope === 'meta'.
+  const bigMeta = await coordinator.backupLibrary({
+    captureForWebDav: async () => ({
+      kind: 'captured',
+      libraryId: 'lib-s06',
+      packageSha256: sha256(Buffer.from('pkg-big-meta')),
+      content: 'm'.repeat(1024 * 1024 + 128),
+      books: [],
+    }),
+  } as never, false, () => true);
+  assert.equal(bigMeta.state, 'tooLarge');
+  assert.equal(bigMeta.tooLargeScope, 'meta');
+});
+
+test('S07: equal-length chunk tampering distinguishes metadata/length reuse from content verification and rejects corrupt download', async (t) => {
+  resetStrictHarmonyPreferences();
+  resetRemote();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-b1b-s07-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const bookPath = join(filesDir, 'big.epub');
+  const bookBytes = new Uint8Array(1100 * 1024);
+  for (let i = 0; i < bookBytes.length; i += 1) bookBytes[i] = i % 247;
+  await writeFile(bookPath, bookBytes);
+  const bookSha = sha256(bookBytes);
+
+  const owner = makeOwner(filesDir, 'lib-s07', 'writer-s07', {
+    localOriginals: [{ bookId: `local:${bookSha}`, original: { sha256: bookSha, byteLength: bookBytes.length, sourceFormat: 'epub' } }],
+  });
+  await setWebDavIncludeOriginals(owner.appContext, true);
+  const coordinator = new SyncLibraryBackupCoordinator(owner as never, makeCredentials() as never);
+  const recovery = {
+    captureForWebDav: async () => ({
+      kind: 'captured',
+      libraryId: 'lib-s07',
+      packageSha256: sha256(Buffer.from('pkg-s07')),
+      content: 'meta-s07',
+      books: [{ sha256: bookSha, byteLength: bookBytes.length, sourceFormat: 'epub', path: bookPath }],
+    }),
+  };
+
+  // Backup 1 uploads fresh chunks and readback-verifies them.
+  const first = await coordinator.backupLibrary(recovery as never, true, () => true);
+  assert.equal(first.state, 'exported');
+  assert.equal((first as { originalVerification?: string }).originalVerification, 'contentVerified');
+  assert.equal((first as { reusedOriginals?: number }).reusedOriginals ?? 0, 0);
+
+  // Tamper 1 byte in part-000.bin keeping EXACT same byte length!
+  const part0Key = [...remote.files.keys()].find((k) => k.endsWith('/part-000.bin'));
+  assert.ok(part0Key);
+  const tampered = Uint8Array.from(remote.files.get(part0Key)!);
+  tampered[0] ^= 0xff;
+  remote.files.set(part0Key, tampered);
+
+  // Backup 2 keeps dedup bandwidth (0 GETs on /part-*.bin), MUST report metadataReused (never silently contentVerified).
+  remote.getPaths.length = 0;
+  remote.putPaths.length = 0;
+  const second = await coordinator.backupLibrary(recovery as never, true, () => true);
+  assert.equal(second.state, 'exported');
+  assert.ok(!remote.getPaths.some((p) => p.includes('/part-')), 'dedup must preserve zero chunk GETs');
+  assert.equal((second as { originalVerification?: string }).originalVerification, 'metadataReused');
+  assert.equal((second as { reusedOriginals?: number }).reusedOriginals, 1);
+
+  const notices: string[] = [];
+  const controller = new WebDavLibraryPanelController({
+    gateway: {
+      library: {
+        libraryBackupConfiguration: async () => ({
+          url: 'https://dav.invalid', user: 'u', directory: '/ReaderBackup', allowInsecureTls: false,
+          autoBackupFrequency: 'off', includeOriginals: true, configured: true, providerIdentity: 'p1',
+        }),
+        backupLibrary: async () => second,
+        sweepLibraryPayloads: async () => 'done',
+        cancelLibraryPreview: () => {},
+      },
+    } as never,
+    recovery: {} as never,
+    isInputAllowed: () => true,
+    isExternalBusy: () => false,
+    onNotice: (m: string) => notices.push(m),
+    onResetFeedback: () => {},
+    onRetireAlert: () => {},
+    onRestoreStateChanged: () => {},
+    onConfigurationChanged: () => {},
+    onSyncState: () => {},
+  });
+  controller.mounted = true;
+  await controller.load(controller.opening);
+  await controller.run('export');
+  assert.ok(notices.some((m) => m.includes('元数据/长度复用')), `expected reuse notice, got ${JSON.stringify(notices)}`);
+  assert.ok(notices.every((m) => !m.includes('完成校验')), `must not claim full verification, got ${JSON.stringify(notices)}`);
+
+  // Restore download MUST catch the equal-length tampered chunk as corrupt.
+  const versionMatch = /\/versions\/([a-f0-9]{64})\/part-000\.bin$/.exec(part0Key);
+  assert.ok(versionMatch);
+  const client = new WebDavLibraryBackup(owner as never, { url: 'https://dav.invalid', directory: '/ReaderBackup' },
+    undefined, async () => {});
+  await assert.rejects(
+    () => client.downloadBookArchive(bookSha, join(filesDir, 'out.epub'), bookBytes.length, 'secret-passphrase', filesDir, versionMatch[1]),
+    { reason: 'corrupt' },
+  );
+
+  // When server omits content-length in both PROPFIND and HEAD, reuse must NOT happen blindly.
+  remote.omitContentLength = true;
+  remote.putPaths.length = 0;
+  const third = await coordinator.backupLibrary(recovery as never, true, () => true);
+  assert.equal(third.state, 'exported');
+  assert.ok(remote.putPaths.some((p) => p.includes(`/books/${bookSha}/`)),
+    'missing content-length must not silently reuse remote chunk');
+
+  // Auto-backup must persist lastOriginalVerification = 'metadataReused' when reusing via mixed-case HEAD header.
+  remote.omitContentLength = false;
+  remote.mixedCaseHeadContentLength = true;
+  await setWebDavAutoBackupFrequency(owner.appContext, 'onBackground');
+  const s07Prefs = (await import('../helpers/strict-harmony-preferences-stub.ts')).persistedPreferenceMap(
+    filesDir, 'reader_webdav_auto_backup_v1',
+  );
+  s07Prefs.set('last_attempt_at', 0);
+  s07Prefs.set('last_success_at', 0);
+  const autoReuse = await coordinator.runAutoLibraryBackup('background', {
+    captureForWebDav: async () => ({
+      kind: 'captured',
+      libraryId: 'lib-s07',
+      packageSha256: sha256(Buffer.from('pkg-s07-auto-reuse')),
+      content: 'meta-s07-auto-reuse',
+      books: [{ sha256: bookSha, byteLength: bookBytes.length, sourceFormat: 'epub', path: bookPath }],
+    }),
+  } as never, () => true);
+  assert.equal(autoReuse, 'exported');
+  const s07Cfg = await coordinator.libraryBackupConfiguration();
+  assert.equal(s07Cfg.lastOriginalVerification, 'metadataReused');
+});
+
+test('S08: mixed readable/missing/unreadable local originals report partial completion with missing list', async (t) => {
+  resetStrictHarmonyPreferences();
+  resetRemote();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-b1b-s08-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const okPath = join(filesDir, 'ok.epub');
+  const okBytes = Buffer.from('valid-original-book');
+  await writeFile(okPath, okBytes);
+  const okSha = sha256(okBytes);
+  const missingSha = 'b'.repeat(64);
+  const unreadableSha = 'c'.repeat(64);
+
+  const owner = makeOwner(filesDir, 'lib-s08', 'writer-s08', {
+    localOriginals: [
+      { bookId: `local:${okSha}`, original: { sha256: okSha, byteLength: okBytes.length, sourceFormat: 'epub' } },
+      { bookId: `local:${missingSha}`, original: { sha256: missingSha, byteLength: 100, sourceFormat: 'txt' } },
+      { bookId: `local:${unreadableSha}`, original: { sha256: unreadableSha, byteLength: 200, sourceFormat: 'pdf' } },
+    ],
+  });
+  await setWebDavIncludeOriginals(owner.appContext, true);
+  const coordinator = new SyncLibraryBackupCoordinator(owner as never, makeCredentials() as never);
+  const recovery = {
+    captureForWebDav: async () => ({
+      kind: 'captured',
+      libraryId: 'lib-s08',
+      packageSha256: sha256(Buffer.from('pkg-s08')),
+      content: 'meta-s08',
+      books: [{ sha256: okSha, byteLength: okBytes.length, sourceFormat: 'epub', path: okPath }],
+    }),
+  };
+
+  const outcome = await coordinator.backupLibrary(recovery as never, true, () => true);
+  assert.equal(outcome.state, 'exported');
+  assert.equal(outcome.included, 1);
+  assert.equal(outcome.missing, 2);
+  const missingList = (outcome as { missingOriginals?: string[] }).missingOriginals ?? [];
+  assert.equal(missingList.length, 2);
+  assert.ok(missingList.some((item) => item.includes(missingSha.slice(0, 8))));
+  assert.ok(missingList.some((item) => item.includes(unreadableSha.slice(0, 8))));
+
+  const notices: string[] = [];
+  const controller = new WebDavLibraryPanelController({
+    gateway: {
+      library: {
+        libraryBackupConfiguration: async () => ({
+          url: 'https://dav.invalid', user: 'u', directory: '/ReaderBackup', allowInsecureTls: false,
+          autoBackupFrequency: 'off', includeOriginals: true, configured: true, providerIdentity: 'p1',
+        }),
+        backupLibrary: async () => outcome,
+        sweepLibraryPayloads: async () => 'done',
+        cancelLibraryPreview: () => {},
+      },
+    } as never,
+    recovery: {} as never,
+    isInputAllowed: () => true,
+    isExternalBusy: () => false,
+    onNotice: (m: string) => notices.push(m),
+    onResetFeedback: () => {},
+    onRetireAlert: () => {},
+    onRestoreStateChanged: () => {},
+    onConfigurationChanged: () => {},
+    onSyncState: () => {},
+  });
+  controller.mounted = true;
+  await controller.load(controller.opening);
+  await controller.run('export');
+  assert.ok(notices.some((m) => m.includes('部分完成') && m.includes(missingSha.slice(0, 8)) && m.includes(unreadableSha.slice(0, 8))),
+    `expected partial completion with missing items, got ${JSON.stringify(notices)}`);
+  assert.ok(notices.every((m) => !m.includes('新备份已上传并完成校验')),
+    `must not reuse full success wording, got ${JSON.stringify(notices)}`);
+
+  // Turning includeOriginals off and running a metadata-only backup must clear stale missing-originals state.
+  await setWebDavIncludeOriginals(owner.appContext, false);
+  const metaOnly = await coordinator.backupLibrary(recovery as never, false, () => true);
+  assert.equal(metaOnly.state, 'exported');
+  const afterClear = await coordinator.libraryBackupConfiguration();
+  assert.equal(afterClear.lastMissingOriginalsCount, 0);
+  assert.deepEqual(afterClear.lastMissingOriginals, []);
+});
+
+test('L-P1-3: distinguishes HTTP 507/413 insufficient storage, wrong encryption passphrase, and self-signed TLS failure', async (t) => {
+  resetStrictHarmonyPreferences();
+  resetRemote();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-b1b-lp13-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const owner = makeOwner(filesDir, 'lib-lp13', 'writer-lp13');
+  const client = new WebDavLibraryBackup(owner as never, { url: 'https://dav.invalid', directory: '/ReaderBackup' },
+    undefined, async () => {});
+
+  // 1. HTTP 507 & 413 on PUT must throw insufficientStorage instead of unconfirmed.
+  const zipPath = join(filesDir, 'meta.zip');
+  const zipBytes = encodeSyntheticZip({ format: 'reader.webdav.meta', version: 4 });
+  await writeFile(zipPath, zipBytes);
+  const zipSha = sha256(zipBytes);
+  for (const status of [507, 413]) {
+    remote.putStatus = () => status;
+    await assert.rejects(
+      () => client.publishMetadataZip(zipPath, zipSha, zipBytes.length, { createdAt: Date.now() }),
+      { reason: 'insufficientStorage' },
+      `HTTP ${status} must report insufficientStorage`,
+    );
+  }
+  remote.putStatus = undefined;
+
+  // 2. Wrong encryption passphrase on inspect (Core packageRejected) and on book GCM decrypt.
+  const metaName = 'reader-backup-2026-12-10_13-00-00Z.zip';
+  remote.files.set(`/ReaderBackup/backups/${metaName}`, encodeSyntheticZip({
+    format: 'reader.webdav.meta',
+    version: 4,
+    libraryId: 'lib-lp13',
+    writerInstanceId: 'writer-lp13',
+    createdAt: Date.parse('2026-12-10T13:00:00Z'),
+    packageSha256: 'd'.repeat(64),
+    includeOriginals: false,
+    originalArchives: [],
+    content: 'encrypted-pkg',
+  }));
+  const badPassOwner = makeOwner(filesDir, 'lib-lp13', 'writer-lp13', {
+    inspectError: Object.assign(
+      new Error(coreWireFixture.inspectWrongPasswordError.event.error.message),
+      coreWireFixture.inspectWrongPasswordError,
+    ),
+  });
+  const badPassCoordinator = new SyncLibraryBackupCoordinator(badPassOwner as never, makeCredentials() as never);
+  const inspectBadPass = await badPassCoordinator.previewLibraryBackup({ clearPreview: () => {} } as never, () => true);
+  assert.equal(inspectBadPass.state, 'passphraseError');
+
+  // Book GCM auth tag mismatch via LocalRecoveryFileError('rejected', true).
+  const bookPath = join(filesDir, 'book.epub');
+  const bookBytes = Buffer.from('secret-book-bytes');
+  await writeFile(bookPath, bookBytes);
+  const bookSha = sha256(bookBytes);
+  const versionSha = await client.publishBookArchive(bookSha, 'epub', bookPath, bookBytes.length, 'right-pass', filesDir);
+  await assert.rejects(
+    () => client.downloadBookArchive(bookSha, join(filesDir, 'dec.epub'), bookBytes.length, 'wrong-pass', filesDir, versionSha),
+    { reason: 'passphraseError' },
+  );
+
+  // 3. Self-signed TLS failure via platformCode 2300060 (even without SSL text in message).
+  remote.propfindError = () => Object.assign(new Error('transport failed'), { details: { platformCode: 2300060 } });
+  const tlsCoordinator = new SyncLibraryBackupCoordinator(owner as never, makeCredentials() as never);
+  const tlsResult = await tlsCoordinator.listLibraryArchives(() => true);
+  assert.equal(tlsResult.state, 'tlsError');
+  assert.equal(tlsResult.tlsInsecureAllowed, false);
+  const insecureState = defaultCredState();
+  insecureState.config.allowInsecureTls = true;
+  const insecureTlsCoordinator = new SyncLibraryBackupCoordinator(owner as never, makeCredentials(insecureState) as never);
+  const insecureTlsResult = await insecureTlsCoordinator.listLibraryArchives(() => true);
+  assert.equal(insecureTlsResult.state, 'tlsError');
+  assert.equal(insecureTlsResult.tlsInsecureAllowed, true);
+  assert.match(syncFailureMessage(new Error('WebDAV 上传失败 (HTTP 507)')), /507|空间不足/);
+  assert.match(syncFailureMessage(new Error('WebDAV 上传失败 (HTTP 413)')), /413|空间不足/);
+  assert.match(syncFailureMessage({ details: { platformCode: 2300060 } }), /证书/);
+  assert.equal(syncFailureMessage({ details: { platformCode: 2300060 } }, true), WEBDAV_TLS_HANDSHAKE_FAILED);
+  assert.match(syncFailureMessage(coreWireFixture.inspectWrongPasswordError), /口令|密码/);
+
+  // Verify no temporary probe/work directories leaked under filesDir.
+  const entries = await readdir(filesDir);
+  assert.deepEqual(
+    entries.filter((name) => name.startsWith('work-') || name.startsWith('probe-')),
+    [],
+    `unexpected leaked temp entries: ${JSON.stringify(entries)}`,
+  );
+});

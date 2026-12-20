@@ -28,6 +28,8 @@ import {
   decodeWebDavTransaction,
   DEFAULT_SYNC_SNAPSHOT,
   isAlreadyClosedWebDavTransactionError,
+  isWebDavStorageLimitStatus,
+  isWebDavTlsError,
   MAX_TRANSACTION_STEPS,
   requireSyncJsonObject,
   requireWebDavBaseUrl,
@@ -37,11 +39,14 @@ import {
   syncFailureMessage,
   validateStoredWebDavConfig,
   WEBDAV_AUTH_FAILED,
+  WEBDAV_INSUFFICIENT_STORAGE,
   WEBDAV_NOT_CONFIGURED,
   WEBDAV_PROVIDER_CHANGED,
   WEBDAV_READBACK_FAILED,
   WEBDAV_RESTORE_PENDING,
   WEBDAV_RETENTION_UNOWNED,
+  WEBDAV_TLS_FAILED,
+  WEBDAV_TLS_HANDSHAKE_FAILED,
   type CoreWebDavTransaction,
   type SyncBackupQuery,
   type SyncBackupReceipt,
@@ -419,9 +424,8 @@ export class SyncGateway {
       }
       return { ok: false, error: `WebDAV 连接失败（HTTP ${status}）` };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (!usedInsecureTls && /ssl|tls|cert|handshake|verify|2300060|2300051/i.test(msg)) {
-        return { ok: false, error: 'HTTPS 证书校验失败；若为局域网自签证书，请开启「信任当前服务器证书」' };
+      if (isWebDavTlsError(error)) {
+        return { ok: false, error: usedInsecureTls ? WEBDAV_TLS_HANDSHAKE_FAILED : WEBDAV_TLS_FAILED };
       }
       return { ok: false, error: syncFailureMessage(error) };
     }
@@ -804,20 +808,24 @@ export class SyncGateway {
           const responseStatus = typeof response['status'] === 'number' ? response['status'] as number : 0;
           if (typeof method === 'string' && method.toUpperCase() === 'MKCOL' &&
             ![200, 201, 204, 405].includes(responseStatus)) {
+            if (isWebDavStorageLimitStatus(responseStatus)) throw new Error(WEBDAV_INSUFFICIENT_STORAGE);
             throw new Error(`WebDAV 目录创建失败 (HTTP ${String(response['status'])})`);
           }
           if (uploads && publication !== undefined) {
             const checked = await this.queryBackupReceipt(publication, true, admitted);
             if (!checked.receipt.uploadQualified || !checked.receipt.durable) {
+              const storageRejected = isWebDavStorageLimitStatus(responseStatus);
               if (responseStatus >= 400 && checked.response?.['status'] === 404 && !checked.receipt.uploadQualified) {
                 const aborted = await this.abortBestEffort(current.transactionId, true);
+                const msg = storageRejected ? WEBDAV_INSUFFICIENT_STORAGE : `WebDAV 上传失败 (HTTP ${responseStatus})`;
                 if (aborted) {
                   await this.credentials.clearBackupJournal(current.transactionId);
                   observation?.write.rejectedBeforeExecution();
-                  throw new WebDavPutUndispatchedError(`WebDAV 上传失败 (HTTP ${responseStatus})`);
+                  throw new WebDavPutUndispatchedError(msg);
                 }
-                throw new Error(`WebDAV 上传失败 (HTTP ${responseStatus})`);
+                throw new Error(msg);
               }
+              if (storageRejected) throw new Error(WEBDAV_INSUFFICIENT_STORAGE);
               throw new Error(WEBDAV_READBACK_FAILED);
             }
           }
