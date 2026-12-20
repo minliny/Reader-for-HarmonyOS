@@ -25,6 +25,7 @@ type SourceFixture = {
   sizeReady: Promise<void>;
   mimeType?: string;
   scaleDelta?: number;
+  rawRowPadding?: number;
   onCreatePixelMap?: () => Promise<void>;
 };
 
@@ -64,12 +65,13 @@ const imageModule = `
             let size = { width: target.width, height: target.height };
             return {
               async getImageInfo() { return { ...info, size, pixelFormat: 3 }; },
+              getBytesNumberPerRow() { return size.width * 4 + (fixture.rawRowPadding ?? 0); },
+              getPixelBytesNumber() { return (size.width * 4 + (fixture.rawRowPadding ?? 0)) * size.height; },
               async scale(x, y) {
                 const delta = fixture.scaleDelta ?? 0;
                 size = { width: Math.round(size.width * x) + delta, height: Math.round(size.height * y) + delta };
+                fixture.rawRowPadding = 0;
               },
-              getBytesNumberPerRow() { return size.width * 4; },
-              getPixelBytesNumber() { return size.width * 4 * size.height; },
               async release() { globalThis.b2cActivePixelMaps--; },
             };
           } catch (error) {
@@ -474,6 +476,40 @@ test('U-P0-6: 4097px wide spread is downsampled cleanly to <=4096px while >16384
   assert.equal(await checkSpreadWidth(4096), 'ok');
   assert.equal(await checkSpreadWidth(4093), 'budget');
   assert.equal(await checkSpreadWidth(4097), 'budget');
+
+  // Wide 4097x1024 WebP raw strip (4097x255) with 256-byte DMA row stride alignment (16640 B/row = 4,243,200 B > 4 MiB)
+  // must be admitted before downscaling, while >256B margin and logical overflow stay rejected.
+  platform.b2cBodyFixture = {
+    width: 4097, height: 1024, frames: 1, sizeReady: Promise.resolve(), mimeType: 'image/webp',
+    rawRowPadding: 252, // 4097*4 = 16388 -> 16640 (256-byte aligned)
+  };
+  host.setMangaMetadataInspector(async (bytes, sha256) => ({
+    bytes: bytes.length, sha256, status: 'absent', orientation: null,
+    decodeProfile: { format: 'webp', encodedWidth: 4097, encodedHeight: 1024, allocationClass: 'fullFrame' },
+  }));
+  const wideDmaAligned = await host.loadMangaBytes(Uint8Array.of(0x52, 0x49, 0x46, 0x46, 12), owner, undefined, 0);
+  assert.ok(wideDmaAligned.width <= 4096);
+  assert.equal(wideDmaAligned.intrinsicWidth, 4097);
+  assert.equal(wideDmaAligned.intrinsicHeight, 1024);
+  host.release(wideDmaAligned.fileUri);
+
+  // Excessive row stride (>256B padding per row) stays rejected.
+  platform.b2cBodyFixture = {
+    width: 4097, height: 1024, frames: 1, sizeReady: Promise.resolve(), mimeType: 'image/webp',
+    rawRowPadding: 257,
+  };
+  await assert.rejects(host.loadMangaBytes(Uint8Array.of(0x52, 0x49, 0x46, 0x46, 13), owner, undefined, 0), /MANGA_REGION_MEMORY_BUDGET/);
+
+  // Non-wide 4096x256 WebP with even +8B padding stays rejected (no DMA margin outside wide pre-scale strips).
+  platform.b2cBodyFixture = {
+    width: 4096, height: 256, frames: 1, sizeReady: Promise.resolve(), mimeType: 'image/webp',
+    rawRowPadding: 8,
+  };
+  host.setMangaMetadataInspector(async (bytes, sha256) => ({
+    bytes: bytes.length, sha256, status: 'absent', orientation: null,
+    decodeProfile: { format: 'webp', encodedWidth: 4096, encodedHeight: 256, allocationClass: 'fullFrame' },
+  }));
+  await assert.rejects(host.loadMangaBytes(Uint8Array.of(0x52, 0x49, 0x46, 0x46, 14), owner, undefined, 0), /MANGA_REGION_MEMORY_BUDGET/);
 });
 
 test('M02: 3-page chapter with failed first page lets user turn to page 2 and locally retry page 1 without faking completion', async () => {
@@ -523,8 +559,10 @@ test('M02: 3-page chapter with failed first page lets user turn to page 2 and lo
 
   // Static shell pre-check only: native ArkUI rendering, touch gestures, and sheet interaction remain UNVERIFIED.
   const surface = await readFile(new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets', import.meta.url), 'utf8');
-  const elseStart = surface.indexOf("if (this.geometry(this.revision) !== undefined) {");
-  const elseEnd = surface.indexOf("if (this.controls && !this.directory && !this.isFatalOpenError()) {", elseStart);
+  const buildStart = surface.indexOf('  build() {');
+  assert.ok(buildStart >= 0, 'build() must exist');
+  const elseStart = surface.indexOf('if (this.hasViewportGeometry(this.revision)) {', buildStart);
+  const elseEnd = surface.indexOf('if (this.controls && !this.directory && !this.isFatalOpenError()) {', elseStart);
   assert.ok(elseStart >= 0 && elseEnd > elseStart);
   const noGeometryBranch = surface.slice(elseStart, elseEnd);
   assert.match(noGeometryBranch, /\.onClick\(\(\):\s*void\s*=>\s*\{\s*this\.toggleControls\(\);\s*\}\)/,

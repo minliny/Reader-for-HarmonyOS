@@ -394,6 +394,114 @@ export function resolveMangaContinuousTileWindow(
   return ordered;
 }
 
+export interface MangaContinuousRowIdentity {
+  readonly page: number;
+  readonly region: number;
+}
+
+export interface MangaContinuousRelayoutRangeInput {
+  readonly previousRows: readonly MangaContinuousRowIdentity[];
+  readonly nextRows: readonly MangaContinuousRowIdentity[];
+  readonly firstVisibleRowIndex: number;
+  readonly lastVisibleRowIndex: number;
+  readonly fallbackPage: number;
+  readonly pendingRestorePage?: number;
+  readonly pendingRestoreRowIndex?: number;
+}
+
+export interface MangaContinuousRelayoutRange {
+  readonly firstRow: number;
+  readonly lastRow: number;
+}
+
+function findContinuousRowIndex(
+  rows: readonly MangaContinuousRowIdentity[],
+  page: number,
+  region: number,
+): number {
+  const exact = rows.findIndex((row: MangaContinuousRowIdentity): boolean =>
+    row.page === page && row.region === region);
+  if (exact >= 0) return exact;
+  const pageMatch = rows.findIndex((row: MangaContinuousRowIdentity): boolean => row.page >= page);
+  return pageMatch >= 0 ? pageMatch : Math.max(0, rows.length - 1);
+}
+
+/**
+ * Re-maps the currently visible continuous row range after async geometry arrives.
+ * Preserves the real visible rows instead of snapping back to an old painted anchor,
+ * and only anchors to `pendingRestoreRowIndex` while an explicit restore is active.
+ */
+export function resolveMangaContinuousRelayoutRange(
+  input: MangaContinuousRelayoutRangeInput,
+): MangaContinuousRelayoutRange {
+  if (input.nextRows.length === 0) return { firstRow: 0, lastRow: 0 };
+  const maxIndex = input.nextRows.length - 1;
+  const clampedPrevFirst = Math.max(0, Math.min(Math.max(0, input.previousRows.length - 1), input.firstVisibleRowIndex));
+  const clampedPrevLast = Math.max(clampedPrevFirst, Math.min(Math.max(0, input.previousRows.length - 1), input.lastVisibleRowIndex));
+  const span = Math.max(0, clampedPrevLast - clampedPrevFirst);
+  if (input.pendingRestorePage !== undefined) {
+    const restored = input.pendingRestoreRowIndex !== undefined
+      ? Math.max(0, Math.min(maxIndex, input.pendingRestoreRowIndex))
+      : findContinuousRowIndex(input.nextRows, input.pendingRestorePage, 0);
+    return { firstRow: restored, lastRow: Math.min(maxIndex, restored + span) };
+  }
+  const prevFirst = input.previousRows[clampedPrevFirst];
+  const prevLast = input.previousRows[clampedPrevLast];
+  if (prevFirst === undefined) {
+    const fallback = findContinuousRowIndex(input.nextRows, input.fallbackPage, 0);
+    return { firstRow: fallback, lastRow: Math.min(maxIndex, fallback + span) };
+  }
+  const firstRow = findContinuousRowIndex(input.nextRows, prevFirst.page, prevFirst.region);
+  const lastRow = prevLast === undefined
+    ? firstRow
+    : Math.max(firstRow, findContinuousRowIndex(input.nextRows, prevLast.page, prevLast.region));
+  return { firstRow, lastRow: Math.min(maxIndex, lastRow) };
+}
+
+export interface MangaBoundaryPageIndexInput {
+  readonly continuous: boolean;
+  readonly ordinal: number;
+  readonly firstVisiblePage: number;
+  readonly lastVisiblePage: number;
+  readonly isPullDown: boolean;
+}
+
+/**
+ * Selects the boundary page for pan gestures: top pull-down uses `firstVisiblePage`
+ * (preventing co-visible pages 0 and 1 from arming previous chapter), while bottom
+ * pull-up uses `lastVisiblePage` (allowing chapter-end switch even when ordinal is N-2).
+ */
+export function resolveMangaBoundaryPageIndex(input: MangaBoundaryPageIndexInput): number {
+  if (!input.continuous) return input.ordinal;
+  return input.isPullDown ? input.firstVisiblePage : input.lastVisiblePage;
+}
+
+export interface MangaContinuousActivePageInput {
+  readonly firstVisiblePage: number;
+  readonly lastVisiblePage: number;
+  readonly isAtEnd: boolean;
+  readonly yOffset: number;
+  readonly explicitPage?: number;
+  readonly pendingRestorePage?: number;
+}
+
+/**
+ * Resolves the active ordinal shown in badges/controls and persisted on stop during
+ * vertical continuous flow without bouncing short tail pages back to `firstVisiblePage`.
+ */
+export function resolveMangaContinuousActivePage(input: MangaContinuousActivePageInput): number {
+  if (input.pendingRestorePage !== undefined) return input.pendingRestorePage;
+  const first = Math.min(input.firstVisiblePage, input.lastVisiblePage);
+  const last = Math.max(input.firstVisiblePage, input.lastVisiblePage);
+  if (input.explicitPage !== undefined && input.explicitPage >= first && input.explicitPage <= last) {
+    return input.explicitPage;
+  }
+  if (input.isAtEnd && Number.isFinite(input.yOffset) && input.yOffset > 1) {
+    return last;
+  }
+  return first;
+}
+
 export function resolveMangaContinuousAnchorY(
   scrollY: number,
   rowStartY: number,
