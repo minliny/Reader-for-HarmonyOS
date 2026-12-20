@@ -276,7 +276,7 @@ test('manga cache clear reports physical deletions for the authorized book', asy
       async classify() { return 'cache'; },
       async candidates() { return [target, other]; },
       async claim(chapter) { return { ...chapter, grantToken: chapter.chapterId }; },
-      async complete(_grant, removed) { assert.equal(removed, true); },
+      async complete(_grant, removed) { assert.equal(removed, true); return removed; },
       async pending() { return []; },
     });
     const scope = { sourceId: target.sourceId, bookId: target.bookId, manga: true };
@@ -336,7 +336,7 @@ test('manga incremental ledger avoids O(N^2) scans and repeated classify RPCs ac
       async classifyBatch(chapters) { batchCalls++; return chapters.map(() => 'cache' as const); },
       async candidates() { return []; },
       async claim(chapter) { return { ...chapter, grantToken: chapter.chapterId }; },
-      async complete() {},
+      async complete(_grant, removed) { return removed; },
       async pending() { return []; },
     });
     const chapter = { sourceId: 'source', bookId: 'book', chapterId: 'c1', chapterIndex: 0,
@@ -361,7 +361,7 @@ test('novel cache remains usable when manga restore pending() fails and retries 
       async classify() { return 'cache'; },
       async candidates() { return []; },
       async claim(item) { return { ...item, grantToken: 'g1' }; },
-      async complete() {},
+      async complete(_grant, removed) { return removed; },
       async pending() {
         if (failPending) throw new Error('CORE_PENDING_FAILED');
         return [];
@@ -403,7 +403,7 @@ test('v1-to-v2 migration returns migrated bytes even when v2 store hits storage_
   }
 });
 
-test('orphan eviction cleans unowned .bin/.bin.sha256/.tmp-* outside .manga while preserving .clear and novel files, and clears pending on removed=false', async () => {
+test('orphan eviction cleans unowned .bin/.bin.sha256/.tmp-* outside .manga while preserving .clear and novel files, and keeps pending on removed=false', async () => {
   await withNovelChapter(async (cache, chapter, imageUrl, _manifestPath, payloadPath, expected) => {
     const filesDir = payloadPath.slice(0, payloadPath.indexOf('/reader-offline'));
     const rootV2 = join(filesDir, 'reader-offline', 'images-v2');
@@ -425,7 +425,7 @@ test('orphan eviction cleans unowned .bin/.bin.sha256/.tmp-* outside .manga whil
       async classify() { return 'cache'; },
       async candidates() { return []; },
       async claim(item) { return { ...item, grantToken: 'grant-1' }; },
-      async complete(_grant, removed) { completedWithRemoved = removed; },
+      async complete(_grant, removed) { completedWithRemoved = removed; return removed; },
       async pending() { return []; },
     });
     // Force removed === false via rejecting external remove on display storage.
@@ -439,11 +439,17 @@ test('orphan eviction cleans unowned .bin/.bin.sha256/.tmp-* outside .manga whil
     });
     assert.equal(await cache.deleteMangaVersion(mangaChapter), false);
     assert.equal(completedWithRemoved, false);
-    // Pending grant must be cleared even when removed === false, so subsequent writes are not blocked.
+    // L-P0-4: pending grant must remain fenced when removed === false / completed === false,
+    // until a subsequent sweep finishes deletion and Core settles the grant.
+    await assert.rejects(
+      cache.storeResource({ ...mangaChapter, resourceRef: 'manga:mp1:' + '8'.repeat(64) }, Uint8Array.of(7, 8, 9)),
+      /MANGA_CACHE_EVICTING/,
+    );
     cache.setMangaExternalStorage({ isLive() { return false; }, async inventory() { return []; }, async remove() { return true; } });
-    await cache.storeResource({ ...mangaChapter, resourceRef: 'manga:mp1:' + '8'.repeat(64) }, Uint8Array.of(7, 8, 9));
 
     await cache.maintainMangaStorage('clear');
+    assert.equal(completedWithRemoved, true);
+    await cache.storeResource({ ...mangaChapter, resourceRef: 'manga:mp1:' + '8'.repeat(64) }, Uint8Array.of(7, 8, 9));
     await assert.rejects(readFile(orphanBin), { code: 'ENOENT' });
     await assert.rejects(readFile(orphanSha), { code: 'ENOENT' });
     await assert.rejects(readFile(orphanTmp), { code: 'ENOENT' });
@@ -487,7 +493,7 @@ test('an expiry sweep waiting for candidates leaves reads and normal foreground 
       async classify() { return 'cache'; },
       async candidates() { enumerating.resolve(); await release.promise; return []; },
       async claim() { return undefined; },
-      async complete() {},
+      async complete(_grant, removed) { return removed; },
       async pending() { return []; },
     });
     const sweep = cache.maintainMangaStorage('expiry');
@@ -550,7 +556,7 @@ test('a reservation that spans another commit resamples the free-space floor aft
   });
   cache.setMangaStorageAuthority({
     async pending() { return []; }, async classify() { return 'download'; }, async candidates() { return []; },
-    async claim() { return undefined; }, async complete() {},
+    async claim() { return undefined; }, async complete(_grant, removed) { return removed; },
   });
   const owner = { sourceId: 's', bookId: 'b', chapterId: 'c1', contentVersion: 'v' };
   const pending = cache.reserveExternalWrite(owner, 150);
@@ -695,7 +701,7 @@ test('capacity eviction resamples when an admitted reservation is released durin
   cache.setMangaStorageAuthority({
     async classify() { return 'cache'; }, async pending() { return []; },
     async candidates() { pauseSample = true; return [candidate]; },
-    async claim(owner) { claims++; return { ...owner, grantToken: 'eviction' }; }, async complete() {},
+    async claim(owner) { claims++; return { ...owner, grantToken: 'eviction' }; }, async complete(_grant, removed) { return removed; },
   });
   const bytes = Uint8Array.of(1, 2, 3);
   await cache.storeResource(identity, bytes);
@@ -796,7 +802,7 @@ test('eviction rechecks the reservation revision after removing derived files an
     async classify() { return 'cache'; }, async pending() { return []; },
     async candidates() { return [candidate]; },
     async claim(owner) { return { ...owner, grantToken: 'eviction' }; },
-    async complete(_grant, removed) { completions.push(removed); },
+    async complete(_grant, removed) { completions.push(removed); return removed; },
   });
   const bytes = Uint8Array.of(1, 2, 3);
   await cache.storeResource(identity, bytes);
@@ -942,7 +948,7 @@ test('a stale display inventory cannot confirm deletion of a newly published ori
   cache.setMangaStorageAuthority({
     async classify() { return 'cache'; }, async pending() { return []; }, async candidates() { return []; },
     async claim(chapter) { return { ...chapter, grantToken: 'delete' }; },
-    async complete(_grant, removed) { results.push(removed); },
+    async complete(_grant, removed) { results.push(removed); return removed; },
   });
   cache.setMangaExternalStorage({
     isLive() { return false; }, async remove() { return true; },

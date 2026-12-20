@@ -1058,7 +1058,7 @@ test('capacity recovered during derived-file inventory preserves the tile and it
   const { runtime, body } = await runtimeImages(t, Promise.resolve(), (method, params) => {
     if (method === 'manga.cache.evict') return { candidates: [selector] };
     if (method === 'manga.cache.eviction.claim') { claimed = true; return { grant: { ...selector, token: 'grant' } }; }
-    if (method === 'manga.cache.eviction.complete') { completed.push(params?.removed); return {}; }
+    if (method === 'manga.cache.eviction.complete') { completed.push(params?.removed); return { completed: params?.removed === true }; }
     throw new Error(`unexpected method ${method}`);
   });
   const tile = await body.loadMangaBytes(Uint8Array.of(137, 80, 78, 71), owner);
@@ -1280,7 +1280,7 @@ test('releasing the last manga tile lease permits eviction from the same cached 
   const settled: unknown[] = [];
   const { runtime, body } = await runtimeImages(t, Promise.resolve(), (method, params) => {
     if (method === 'manga.cache.eviction.claim') { claims.push(params); return { grant: { ...selector, token: 'released' } }; }
-    if (method === 'manga.cache.eviction.complete') { settled.push(params?.removed); return {}; }
+    if (method === 'manga.cache.eviction.complete') { settled.push(params?.removed); return { completed: params?.removed === true }; }
     throw new Error(`unexpected method ${method}`);
   });
   const page = await body.loadMangaBytes(Uint8Array.of(137, 80, 78, 71), owner);
@@ -1315,7 +1315,7 @@ test('derived eviction updates the ledger after unlinking one tile before it che
   const { runtime, body } = await runtimeImages(t, Promise.resolve(), (method, params) => {
     if (method === 'manga.cache.evict') return { candidates: [selector] };
     if (method === 'manga.cache.eviction.claim') return { grant: { ...selector, token: 'partial-grant' } };
-    if (method === 'manga.cache.eviction.complete') { settlements.push(params?.removed); return {}; }
+    if (method === 'manga.cache.eviction.complete') { settlements.push(params?.removed); return { completed: params?.removed === true }; }
     throw new Error(`unexpected method ${method}`);
   });
   const bytes = Uint8Array.of(137, 80, 78, 71);

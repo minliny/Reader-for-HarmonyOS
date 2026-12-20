@@ -66,7 +66,7 @@ test('pre-restore readPending() resolving after withMangaStorageRestore advances
     async classify() { return 'cache'; },
     async candidates() { return []; },
     async claim(item) { return { ...item, grantToken: 'g1' }; },
-    async complete() {},
+    async complete(_grant, removed) { return removed; },
     async pending() {
       pendingCall += 1;
       if (pendingCall === 1) {
@@ -138,7 +138,7 @@ test('pre-restore readPending() resolving after withMangaStorageRestore advances
     async classify() { return 'cache'; },
     async candidates() { return []; },
     async claim(item) { return { ...item, grantToken: 'g2' }; },
-    async complete() {},
+    async complete(_grant, removed) { return removed; },
     async pending() {
       phase2Call += 1;
       if (phase2Call === 1) {
@@ -211,7 +211,7 @@ test('late post-restore readPending() returning [] after finally readPending() i
     async classify() { return 'cache'; },
     async candidates() { return []; },
     async claim(item) { return { ...item, grantToken: 'g-target' }; },
-    async complete() {},
+    async complete(_grant, removed) { return removed; },
     async pending() {
       pendingCall += 1;
       if (pendingCall === 1) {
@@ -301,7 +301,7 @@ test('late post-restore readPending() returning [] when finally readPending() #3
     async classify() { return 'cache'; },
     async candidates() { return []; },
     async claim(item) { return { ...item, grantToken: 'g-reject' }; },
-    async complete() {},
+    async complete(_grant, removed) { return removed; },
     async pending() {
       pendingCall += 1;
       if (pendingCall === 1) {
@@ -388,7 +388,7 @@ test('library switch via setMangaStorageAuthority supersedes in-flight pending()
     async classify() { return 'cache' as const; },
     async candidates() { return []; },
     async claim(item: typeof chapter) { return { ...item, grantToken: 'old' }; },
-    async complete() {},
+    async complete(_grant: unknown, removed: boolean) { return removed; },
     async pending() {
       oldEntered.resolve();
       await oldReject.promise;
@@ -399,7 +399,7 @@ test('library switch via setMangaStorageAuthority supersedes in-flight pending()
     async classify() { return 'cache' as const; },
     async candidates() { return []; },
     async claim(item: typeof chapter) { return { ...item, grantToken: 'new' }; },
-    async complete() {},
+    async complete(_grant: unknown, removed: boolean) { return removed; },
     async pending() {
       newPendingCount += 1;
       return [];
@@ -427,7 +427,7 @@ test('library switch via setMangaStorageAuthority supersedes in-flight pending()
     async classify() { return 'cache' as const; },
     async candidates() { return []; },
     async claim(item: typeof chapter) { return { ...item, grantToken: 'reused' }; },
-    async complete() {},
+    async complete(_grant: unknown, removed: boolean) { return removed; },
     async pending() {
       switchedCalls += 1;
       if (switchedCalls === 1) {
@@ -488,7 +488,7 @@ test('close() during in-flight readPending() fails closed with MANGA_CACHE_EVICT
       async classify() { return 'cache'; },
       async candidates() { return []; },
       async claim(item) { return { ...item, grantToken: 'g-close' }; },
-      async complete() {},
+      async complete(_grant, removed) { return removed; },
       async pending() {
         pendingCalls += 1;
         entered.resolve();
@@ -551,7 +551,7 @@ test('close() during in-flight readPending() fails closed with MANGA_CACHE_EVICT
       async classify() { return 'cache'; },
       async candidates() { return []; },
       async claim(item) { return { ...item, grantToken: 'g-close-reject' }; },
-      async complete() {},
+      async complete(_grant, removed) { return removed; },
       async pending() {
         pendingCalls += 1;
         entered.resolve();

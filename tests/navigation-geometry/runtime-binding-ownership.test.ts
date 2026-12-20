@@ -213,7 +213,7 @@ const hooks = registerStrictHarmonyHooks({
             classify: async () => 'cache',
             candidates: async () => [],
             claim: async () => undefined,
-            complete: async () => {},
+            complete: async (_grant, removed) => removed,
             pending: async () => await deps.spy.pendingMangaGrants?.() ?? [],
           });
           this.storage.maintainMangaStorage = async () => { deps.spy.mangaExpiryStarts += 1; };
