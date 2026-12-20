@@ -4,8 +4,9 @@ import lazy { createReaderSystemMigrationArchive } from './ReaderSystemMigration
 import { readerSystemMigrationIncludesOriginals } from '../app/ReaderSystemMigrationPreferences';
 import { readSystemMigrationManifest, stageSystemMigration, systemMigrationPayload, systemMigrationPendingDirectory } from
   './ReaderSystemMigrationFiles';
+import { applicationSystemMigrationExportDirectory } from '../platform/storage/ReaderSandboxTopology';
 import { READER_SYSTEM_MIGRATION_DIRECTORY, READER_SYSTEM_MIGRATION_EXPORT_WORK_DIRECTORY,
-  READER_SYSTEM_MIGRATION_MANIFEST } from './ReaderSystemMigrationPolicy';
+  READER_SYSTEM_MIGRATION_MANIFEST, READER_SYSTEM_MIGRATION_OUTBOUND_STAGE_PATTERN } from './ReaderSystemMigrationPolicy';
 
 interface MigrationResult {
   type: string;
@@ -78,11 +79,11 @@ export default class ReaderBackupExtensionAbility extends BackupExtensionAbility
       if ((await fileIo.lstat(work)).isDirectory() && generation === this.generation) await fileIo.rmdir(work);
     } catch (_) { /* Export work directory may be absent or non-empty; released-archive cleanup is best-effort. */ }
     if (generation !== this.generation) return;
-    const directory = `${this.context.getApplicationContext().filesDir}/${READER_SYSTEM_MIGRATION_DIRECTORY}`;
+    const directory = applicationSystemMigrationExportDirectory(this.context.getApplicationContext().filesDir);
     try { if (!(await fileIo.lstat(directory)).isDirectory()) return; }
     catch (_) { return; }
     let stages: string[] = [];
-    try { stages = (await fileIo.listFile(directory)).filter((name: string): boolean => /^library-[a-zA-Z0-9-]{1,64}\.stage$/.test(name)); }
+    try { stages = (await fileIo.listFile(directory)).filter((name: string): boolean => READER_SYSTEM_MIGRATION_OUTBOUND_STAGE_PATTERN.test(name)); }
     catch (_) { /* Unlistable migration directory leaves no stage files to clean; manifest/payload paths still tried. */ }
     const paths = [`${directory}/${READER_SYSTEM_MIGRATION_MANIFEST}`, systemMigrationPayload(directory),
       ...stages.map((name: string): string => `${directory}/${name}`)];

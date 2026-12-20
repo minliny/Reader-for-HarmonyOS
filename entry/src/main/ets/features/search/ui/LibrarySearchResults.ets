@@ -62,7 +62,39 @@ interface PaintedResult {
   sourceCount: number;
   intro: string;
   renderKey: string;
+  renderRevision: number;
   cover: string | undefined;
+}
+
+function countUniqueSearchSources(variants: readonly SearchBook[]): number {
+  if (variants.length <= 1) return variants.length;
+  const first = variants[0].sourceId;
+  let seenDistinct = false;
+  for (let i = 1; i < variants.length; i += 1) {
+    if (variants[i].sourceId !== first) {
+      seenDistinct = true;
+      break;
+    }
+  }
+  if (!seenDistinct) return 1;
+  const unique = new Set<string>();
+  for (const book of variants) unique.add(book.sourceId);
+  return unique.size;
+}
+
+function samePaintedResult(prev: PaintedResult, row: SearchResultRow, sourceCount: number, intro: string,
+  cover: string | undefined): boolean {
+  return prev.row.inBookshelf === row.inBookshelf &&
+    prev.row.book.category === row.book.category &&
+    prev.row.book.kind === row.book.kind &&
+    prev.intro === intro &&
+    prev.row.book.sourceId === row.book.sourceId &&
+    prev.row.book.sourceName === row.book.sourceName &&
+    prev.sourceCount === sourceCount &&
+    prev.row.book.latestChapterTitle === row.book.latestChapterTitle &&
+    prev.row.book.title === row.book.title &&
+    prev.row.book.author === row.book.author &&
+    prev.cover === cover;
 }
 
 interface FilterEvidence {
@@ -437,19 +469,24 @@ export struct LibrarySearchResults {
       .filter((row: SearchResultRow): boolean =>
         counts.include(row.book.sourceId, row.book.category === 'comic', this.sourceFilter, this.mediaFilter));
     own.updateShownKeys(rows.map((row: SearchResultRow): string => row.key));
+    const previousRows = new Map<string, PaintedResult>(this.latestRows);
     this.latestRows.clear();
     const failedCovers = new Set<string>(BookCoverFailureCache.snapshotUrls());
     const items = rows.map((row: SearchResultRow): PaintedResult => {
       const cover = resolveSearchRowCoverUrl(row, failedCovers);
-      const sourceCount = new Set<string>(row.variants.map((book: SearchBook): string => book.sourceId)).size;
+      const sourceCount = countUniqueSearchSources(row.variants);
+      const intro = (row.book.intro ?? '').trim();
+      const prev = previousRows.get(row.key);
+      const unchanged = prev !== undefined && samePaintedResult(prev, row, sourceCount, intro, cover);
+      const renderRevision = prev === undefined ? 1 : (unchanged ? prev.renderRevision : prev.renderRevision + 1);
+      const renderKey = unchanged ? prev.renderKey : `${row.key}#${renderRevision}`;
       const painted: PaintedResult = {
         row,
         cover,
         sourceCount,
-        intro: (row.book.intro ?? '').trim(),
-        renderKey: JSON.stringify([row.key, row.inBookshelf, row.book.category, row.book.kind, row.book.intro,
-          row.book.sourceId, row.book.sourceName,
-          sourceCount, row.book.latestChapterTitle, row.book.title, row.book.author, cover]),
+        intro,
+        renderKey,
+        renderRevision,
       };
       this.latestRows.set(row.key, painted);
       return painted;
@@ -457,11 +494,13 @@ export struct LibrarySearchResults {
     const lines: ResultLine[] = [];
     for (let at = 0; at < items.length; at += this.layout.columns) {
       const cells = items.slice(at, at + this.layout.columns);
-      lines.push({
-        items: cells,
-        rowKeys: cells.map((cell: PaintedResult): string => cell.row.key).join('\u0000'),
-        key: JSON.stringify(cells.map((cell: PaintedResult): string => cell.renderKey)),
-      });
+      let rowKeys = cells[0].row.key;
+      let key = cells[0].renderKey;
+      for (let i = 1; i < cells.length; i += 1) {
+        rowKeys += '\u0000' + cells[i].row.key;
+        key += '\u0000' + cells[i].renderKey;
+      }
+      lines.push({ items: cells, rowKeys, key });
     }
     this.data.syncRows(lines, (line: ResultLine): string => line.rowKeys,
       (prev: ResultLine, next: ResultLine): boolean => prev.key !== next.key);

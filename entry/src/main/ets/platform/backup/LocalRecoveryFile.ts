@@ -8,8 +8,9 @@ import zlib from '@ohos.zlib';
 import { ReaderDocumentPickerActivity } from '../ReaderDocumentPickerActivity';
 import { readerVmJourneyDocumentsEnabled, readerVmJourneyRecoveryDocument } from '../../common/diagnostics/ReaderVmJourneyDocuments';
 import {
-  classifyRecoveryFileHeader, LOCAL_RECOVERY_ENCRYPTED_MAGIC, LOCAL_RECOVERY_PLAIN_MAGIC,
-  classifyRecoveryFileHeaderBytes,
+  classifyRecoveryFileHeader, LOCAL_RECOVERY_ENCRYPTED_MAGIC, LOCAL_RECOVERY_IV_BYTES,
+  LOCAL_RECOVERY_PLAIN_DIGEST_BYTES, LOCAL_RECOVERY_PLAIN_MAGIC, LOCAL_RECOVERY_SALT_BYTES,
+  LOCAL_RECOVERY_TAG_BYTES, classifyRecoveryFileHeaderBytes,
   type LocalRecoveryFileFormat,
 } from '../../common/LocalRecoveryFormat';
 import { openAndStatReadOnly } from '../storage/ReaderSandboxTopology';
@@ -18,10 +19,10 @@ export const LOCAL_RECOVERY_MAX_BYTES = 512 * 1024 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
 const MAGIC = LOCAL_RECOVERY_ENCRYPTED_MAGIC;
 const PLAIN_MAGIC = LOCAL_RECOVERY_PLAIN_MAGIC;
-const SALT_BYTES = 16;
-const IV_BYTES = 12;
-const TAG_BYTES = 16;
-const PLAIN_DIGEST_BYTES = 32;
+const SALT_BYTES = LOCAL_RECOVERY_SALT_BYTES;
+const IV_BYTES = LOCAL_RECOVERY_IV_BYTES;
+const TAG_BYTES = LOCAL_RECOVERY_TAG_BYTES;
+const PLAIN_DIGEST_BYTES = LOCAL_RECOVERY_PLAIN_DIGEST_BYTES;
 const FILTER = 'Reader 本地恢复包|.readerbackup';
 
 type ChunkSink = (bytes: Uint8Array) => Promise<void>;

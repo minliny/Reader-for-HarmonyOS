@@ -213,7 +213,7 @@ export class LibrarySearchPresentation {
     this.detailCurrent = detailCurrent;
     this.host = new SearchHost((): SearchCore => ReaderRuntimeOwner.current(), this.visible,
       (): void => this.onPublication(), (event: string, facts: SearchFacts): void => this.observe(event, facts),
-      (): boolean => this.model.verification?.enabled() === true);
+      (): boolean => this.model.verification?.enabled() === true, this.detailCurrent);
   }
 
   private observe(event: string, facts: SearchFacts): void {

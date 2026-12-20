@@ -1,8 +1,14 @@
-export const READER_SYSTEM_MIGRATION_DIRECTORY = 'reader-system-migration-v1';
+import {
+  READER_SYSTEM_MIGRATION_EXPORT_DIR,
+  READER_SYSTEM_MIGRATION_PENDING_DIR,
+} from '../platform/storage/ReaderSandboxTopology';
+
+export const READER_SYSTEM_MIGRATION_DIRECTORY = READER_SYSTEM_MIGRATION_EXPORT_DIR;
 export const READER_SYSTEM_MIGRATION_EXPORT_WORK_DIRECTORY = 'reader-system-migration-export-work';
-export const READER_SYSTEM_MIGRATION_PENDING_DIRECTORY = 'reader-system-migration-pending-v1';
+export const READER_SYSTEM_MIGRATION_PENDING_DIRECTORY = READER_SYSTEM_MIGRATION_PENDING_DIR;
 export const READER_SYSTEM_MIGRATION_PAYLOAD = 'library.readerbackup';
 export const READER_SYSTEM_MIGRATION_MANIFEST = 'manifest.json';
+export const READER_SYSTEM_MIGRATION_OUTBOUND_STAGE_PATTERN = /^library-[a-zA-Z0-9-]{1,64}\.stage$/;
 export const READER_SYSTEM_MIGRATION_MAX_BYTES = 512 * 1024 * 1024;
 
 export interface ReaderSystemMigrationManifest {

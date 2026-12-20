@@ -1,7 +1,10 @@
 import type { JsonObject } from '@reader/core-harmony';
 import util from '@ohos.util';
 import url from '@ohos.url';
-import type { LocalRecoveryOutcomeState } from '../../../common/LocalRecoveryFormat';
+import {
+  LOCAL_RECOVERY_ENCRYPTED_ENVELOPE_BYTES,
+  type LocalRecoveryOutcomeState,
+} from '../../../common/LocalRecoveryFormat';
 import type { SyncHostConfigurationGateway } from './SyncHostConfiguration';
 import type { SyncPresentationFacts } from './SyncOperationProjection';
 import type { WebDavArchiveRow, WebDavLibraryBackup } from './WebDavLibraryBackup';
@@ -37,7 +40,7 @@ export const WEBDAV_INSUFFICIENT_STORAGE: string = '远端 WebDAV 存储空间�
 export const WEBDAV_PASSPHRASE_ERROR: string = '恢复加密口令不正确或备份密文未通过校验，请核对备份密码后重试';
 export const WEBDAV_TLS_FAILED: string = 'HTTPS 证书校验失败；若为局域网自签证书，请在服务器配置中开启「信任自签证书」';
 export const WEBDAV_TLS_HANDSHAKE_FAILED: string = 'HTTPS 安全连接建立失败，请检查服务器证书与地址';
-export const WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES: number = 70;
+export const WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES: number = LOCAL_RECOVERY_ENCRYPTED_ENVELOPE_BYTES;
 
 const WEBDAV_TLS_ERROR_CODES: ReadonlySet<number> = new Set<number>([2300035, 2300051, 2300060, 2300077, 2300083]);
 const WEBDAV_TLS_MESSAGE_PATTERN =
@@ -76,6 +79,13 @@ export interface WebDavBackupOriginalSizeEntry {
   byteLength: number;
 }
 
+/**
+ * Total bytes for WebDAV cloud upload (`books/<sha256>/`), where identical
+ * original digests are uploaded and stored once.
+ * Note: `.readerbackup` sequential streams produced by `LocalRecoveryGateway.writeArchive()`
+ * emit one payload per `row.included === true` row without SHA-256 deduplication;
+ * use `computeSequentialRecoveryTotalBytes()` when pre-checking `.readerbackup` size.
+ */
 export function computeWebDavBackupTotalBytes(
   metadataBytes: number,
   originals: ReadonlyArray<WebDavBackupOriginalSizeEntry>,
@@ -85,6 +95,22 @@ export function computeWebDavBackupTotalBytes(
   for (const entry of originals) {
     if (seen.has(entry.sha256)) continue;
     seen.add(entry.sha256);
+    total += entry.byteLength;
+  }
+  return total;
+}
+
+/**
+ * Total bytes for a sequential `.readerbackup` stream that emits one original
+ * payload per row (matching `LocalRecoveryGateway.writeArchive()` and `open()`).
+ */
+export function computeSequentialRecoveryTotalBytes(
+  headerBytes: number,
+  originals: ReadonlyArray<WebDavBackupOriginalSizeEntry>,
+  envelopeOverheadBytes: number = LOCAL_RECOVERY_ENCRYPTED_ENVELOPE_BYTES,
+): number {
+  let total = headerBytes + envelopeOverheadBytes;
+  for (const entry of originals) {
     total += entry.byteLength;
   }
   return total;

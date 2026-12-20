@@ -276,7 +276,7 @@ const hooks = registerStrictHarmonyHooks({
     '/ReadingRecordGateway': 'export class ReadingRecordSuccessorHandoff {} export class ReadingRecordGateway { stopBackground() {} recover() { return Promise.resolve(); } }',
     '/ReaderMangaProbeRegistry': 'export class ReaderMangaProbeRegistry { network = undefined; bindReadingBody() {} beginRequest() { return undefined; } }',
     '/ReaderRuntimeDownloadsBridge': `export class ReaderRuntimeDownloadsBridge {
-      getDownloadStorageGateway() { return {}; }
+      getDownloadStorageGateway() { return { maintainRoutineMangaExpiry: (run) => run() }; }
       currentStorageGateway() { return undefined; }
       closeCoordinator() {
         globalThis.__rtOwnershipDeps.spy.ownershipEvents?.push('download-close');

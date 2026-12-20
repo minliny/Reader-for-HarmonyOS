@@ -653,9 +653,18 @@ test('offline manga seal and verification share the background slot while a visi
   let readCount = 0;
   readAtomic = async (path, _, __, current, metadata, background) => {
     if (background && !metadata && path.endsWith('.bin')) {
-      readCount++;
-      if (readCount === 1) { sealing.resolve(); await sealRelease.promise; }
-      else if (readCount === 2) { verifying.resolve(); await verifyRelease.promise; }
+      assert.fail(`M09: offline seal/verification must not read full payload ${path}`);
+    }
+    if (background && metadata && (path.endsWith('.bin.sha256') || path.endsWith('manifest.json'))) {
+      if (readCount === 0 && path.endsWith('.bin.sha256')) {
+        readCount = 1;
+        sealing.resolve();
+        await sealRelease.promise;
+      } else if (readCount === 1 && path.endsWith('manifest.json')) {
+        readCount = 2;
+        verifying.resolve();
+        await verifyRelease.promise;
+      }
     }
     assert.equal(current(), true);
     return readFile(path);

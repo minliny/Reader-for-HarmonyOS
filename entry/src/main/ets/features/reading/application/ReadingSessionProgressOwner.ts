@@ -80,7 +80,8 @@ export class ReadingSessionProgressOwner {
   private readonly runtime: ReadingGatewayRuntime;
   private readonly identity: RemoteReadingIdentity;
   private readonly position: ReadingPositionGateway;
-  private readonly unregister: () => void;
+  private unregister: () => void;
+  private registered: boolean = true;
   private readonly serialize: (operation: () => Promise<void>) => Promise<void>;
   private retired: boolean = false;
   private acceptingNew: boolean = true;
@@ -112,13 +113,49 @@ export class ReadingSessionProgressOwner {
     this.active = undefined;
     this.tail = undefined;
     this.clearBackgroundTimer();
+    this.releaseRegistry();
+  }
+
+  private isIdle(): boolean {
+    return this.active === undefined && this.tail === undefined && this.work === undefined &&
+      this.serialBoundaries === 0 && this.backgroundTimer === -1;
+  }
+
+  private releaseRegistry(): void {
     const key = JSON.stringify([this.identity.sourceId, this.identity.bookId]);
     const books = owners.get(this.runtime)?.books;
     if (books?.get(key) === this) books.delete(key);
     this.unregister();
+    this.registered = false;
+  }
+
+  releaseIfIdle(): void {
+    if (!this.retired && this.registered && this.isIdle()) {
+      this.releaseRegistry();
+    }
+  }
+
+  private ensureRegistered(): void {
+    if (this.retired || this.registered) return;
+    const progress = runtimeProgressOwners(this.runtime);
+    if (!progress.acceptingNew) {
+      this.retire();
+      return;
+    }
+    const key = JSON.stringify([this.identity.sourceId, this.identity.bookId]);
+    const existing = progress.books.get(key);
+    if (existing !== undefined && existing !== this) {
+      this.retire();
+      return;
+    }
+    if (existing === undefined) progress.books.set(key, this);
+    this.unregister = registerLibraryActivationCacheReset((): void => this.retire(), this.runtime);
+    this.registered = true;
   }
 
   async runSerial(operation: () => Promise<void>): Promise<void> {
+    this.assertCurrent();
+    this.ensureRegistered();
     this.assertCurrent();
     this.serialBoundaries += 1;
     try {
@@ -129,6 +166,7 @@ export class ReadingSessionProgressOwner {
       });
     } finally {
       this.serialBoundaries -= 1;
+      this.releaseIfIdle();
     }
   }
 
@@ -151,6 +189,8 @@ export class ReadingSessionProgressOwner {
       new BookRequestNotDispatchedError('READING_RETAINED_RECENCY_NOT_DISPATCHED') :
       new Error('READING_PRESENTED_PROGRESS_TRANSACTION_PENDING'));
     if (!admitted()) return Promise.reject(new Error('READING_PRESENTED_PROGRESS_SUPERSEDED'));
+    this.ensureRegistered();
+    if (this.retired || !this.acceptingNew) return Promise.reject(new Error('READING_PRESENTED_PROGRESS_INVALIDATED'));
     const valid = this.runtime.readingEntryPreparations?.().captureContentValidity(
       this.identity.sourceId, this.identity.bookId, true) ?? ((): boolean => true);
     const intent = new PresentedProgressIntent(title, anchor, layout, valid, sourceSwitch, admitted, baseline, transferOnHandoff);
@@ -196,10 +236,14 @@ export class ReadingSessionProgressOwner {
       this.clearBackgroundTimer();
       // A producer can enqueue in the gap between drain completion and lane release.
       if (!this.retired && this.tail !== undefined && this.serialBoundaries === 0) this.startDrain();
+      else this.releaseIfIdle();
     }, (): void => {
       this.work = undefined;
       if (!this.retired && this.tail !== undefined && !this.tail.rejected && this.serialBoundaries === 0) this.startDrain();
-      else this.scheduleBackground();
+      else {
+        this.scheduleBackground();
+        this.releaseIfIdle();
+      }
     });
     return operation;
   }
@@ -466,9 +510,12 @@ export function freezeReadingSessionProgress(runtime: ReadingGatewayRuntime): vo
 export async function flushReadingSessionProgress(runtime: ReadingGatewayRuntime, retire = false): Promise<void> {
   const books = owners.get(runtime)?.books;
   if (books === undefined) return;
-  const results = await Promise.allSettled(Array.from(books.values()).map(owner => owner.awaitPersistence()));
+  const snapshot = Array.from(books.values());
+  const results = await Promise.allSettled(snapshot.map(owner => owner.awaitPersistence()));
   if (retire) {
     for (const owner of Array.from(books.values())) owner.retire();
+  } else {
+    for (const owner of snapshot) owner.releaseIfIdle();
   }
   for (const result of results) {
     if (result.status === 'rejected') throw result.reason as Error;

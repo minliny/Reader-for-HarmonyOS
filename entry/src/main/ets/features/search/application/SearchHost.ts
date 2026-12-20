@@ -170,14 +170,17 @@ export class SearchHost {
   private publishedHits = false;
   private readonly observe: SearchObserver | undefined;
   private readonly canObserve: () => boolean;
+  private readonly inDetail: () => boolean;
 
   constructor(core: () => SearchCore, visible: () => boolean, changed: () => void,
-    observe?: SearchObserver, canObserve: () => boolean = (): boolean => false) {
+    observe?: SearchObserver, canObserve: () => boolean = (): boolean => false,
+    inDetail: () => boolean = (): boolean => false) {
     this.core = core;
     this.isVisible = visible;
     this.publish = changed;
     this.observe = observe;
     this.canObserve = canObserve;
+    this.inDetail = inDetail;
   }
 
   prepareEntry(): void { this.viewState.reset(); }
@@ -751,12 +754,16 @@ export class SearchHost {
         const event = continued && sweep !== 'retry' ? 'search-continuation-page' : 'search-online-attempt';
         facts.stage = event === 'search-continuation-page' ? 'admitted' : 'started';
         if (this.canObserve()) this.observe?.(event, facts);
-        const sourceCurrent = (): boolean =>
-          current() &&
-          !run.sourcesFailed &&
-          this.sourceState !== 'failed' &&
-          this.ownsCursor(run, cursor, expectedSource) &&
-          (run.sourcesStale || this.sourceRead !== undefined || this.sourceState === 'ready');
+        let suspendedForDetail = false;
+        const sourceCurrent = (): boolean => {
+          if (this.inDetail()) suspendedForDetail = true;
+          return !suspendedForDetail &&
+            current() &&
+            !run.sourcesFailed &&
+            this.sourceState !== 'failed' &&
+            this.ownsCursor(run, cursor, expectedSource) &&
+            (run.sourcesStale || this.sourceRead !== undefined || this.sourceState === 'ready');
+        };
         const canDispatch = (): boolean =>
           this.isVisible() && current() && this.isCursorActive(run, cursor, expectedSource);
         const requestSource: SearchSource = cursor.observedVersion === undefined ? expectedSource :
@@ -767,6 +774,18 @@ export class SearchHost {
             generation: lease.generation, session: lease.session, currentGeneration: this.generation, currentSession: this.session,
             completion: outcome.obsoleteCompletion,
           });
+          return;
+        }
+        if ((suspendedForDetail || this.inDetail()) && !outcome.ok) {
+          // Navigating to detail cancelled the slow in-flight request to free scheduler slots.
+          // Keep the cursor ready, rewind the scan cursor so the pass stays alive and retries it
+          // on return from detail, and never drop ok results.
+          attempted.delete(cursor);
+          const activeList: SourceCursor[] = run.cursors ?? [];
+          if (observedCursors === activeList) {
+            const idx = activeList.indexOf(cursor);
+            if (idx >= 0 && idx < nextScanIndex) nextScanIndex = idx;
+          }
           return;
         }
         if (run.sourcesStale || this.sourceRead !== undefined) {

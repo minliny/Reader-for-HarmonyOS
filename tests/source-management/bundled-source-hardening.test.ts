@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { verifyBundledSourceArchive, legacyDuplicateBundledSourceEntry } from '../../scripts/hap-pipeline/signing-and-verify.mjs';
 
 const RAW_ROOT = fileURLToPath(new URL('../../entry/src/main/resources/rawfile/', import.meta.url));
 const APP_ROOT = fileURLToPath(new URL('../../entry/src/main/ets/app/', import.meta.url));
+const COLLECTION_PATH = fileURLToPath(new URL('../../tools/fixtures/reader-tested-book-source-collection.json', import.meta.url));
 
 const RULE_PAYLOAD_FIELDS = [
   'bookSourceType', 'bookSourceUrl', 'enabledCookieJar', 'header',
@@ -43,7 +45,9 @@ function createJavaShim(baseUrl: string, initialVars: Record<string, string>, on
 }
 
 test('bundled book sources collection, index, fingerprints, and identity constants are lockstep-verified', () => {
-  const collectionText = readFileSync(`${RAW_ROOT}reader-tested-book-source-collection.json`, 'utf8');
+  assert.equal(existsSync(`${RAW_ROOT}reader-tested-book-source-collection.json`), false,
+    'duplicate 1.7 MB collection must not be packaged in rawfile/');
+  const collectionText = readFileSync(COLLECTION_PATH, 'utf8');
   const indexText = readFileSync(`${RAW_ROOT}bundled-sources/index.json`, 'utf8');
   const idText = readFileSync(`${APP_ROOT}BundledSourceIndexIdentity.ts`, 'utf8');
   const ownerText = readFileSync(`${APP_ROOT}ReaderRuntimeOwner.ts`, 'utf8');
@@ -82,7 +86,7 @@ test('bundled book sources collection, index, fingerprints, and identity constan
 
 test('all 5 wtzw built-in sources self-heal missing headers and bid without throwing', () => {
   const sources = JSON.parse(
-    readFileSync(`${RAW_ROOT}reader-tested-book-source-collection.json`, 'utf8'),
+    readFileSync(COLLECTION_PATH, 'utf8'),
   ) as Array<Record<string, unknown>>;
   const wtzwIds = [
     'https://api-bc.wtzw.com',
@@ -150,7 +154,7 @@ test('all 5 wtzw built-in sources self-heal missing headers and bid without thro
 
 test('idejian sources with js ruleToc.chapterUrl fall back to toc baseUrl bid when java.get(bid) is empty', () => {
   const sources = JSON.parse(
-    readFileSync(`${RAW_ROOT}reader-tested-book-source-collection.json`, 'utf8'),
+    readFileSync(COLLECTION_PATH, 'utf8'),
   ) as Array<Record<string, unknown>>;
   for (const id of ['https://m.idejian.com/', 'https://www.idejian.com/nansheng']) {
     const source = sources.find((entry) => entry['bookSourceUrl'] === id)!;
@@ -162,4 +166,49 @@ test('idejian sources with js ruleToc.chapterUrl fall back to toc baseUrl bid wh
     };
     assert.equal(vm.runInNewContext(js, ctx), 'https://m.idejian.com/book/987654/42.html');
   }
+});
+
+test('verifyBundledSourceArchive accepts clean split archive and rejects legacy duplicate, missing, or tampered entries', () => {
+  const indexBuf = readFileSync(`${RAW_ROOT}bundled-sources/index.json`);
+  const index = JSON.parse(indexBuf.toString('utf8')) as {
+    items: Array<{ file: string; itemDigest: string }>;
+  };
+  const entries = new Map<string, Buffer>([['resources/rawfile/bundled-sources/index.json', indexBuf]]);
+  for (const item of index.items) {
+    entries.set(`resources/rawfile/${item.file}`, readFileSync(`${RAW_ROOT}${item.file}`));
+  }
+  const makeZip = (names: string[], map: Map<string, Buffer>) => ({
+    names,
+    read: (name: string) => {
+      const value = map.get(name);
+      if (!value) throw new Error(`missing entry: ${name}`);
+      return value;
+    },
+  });
+  const expected = { bytes: indexBuf.length, sha256: sha256Hex(indexBuf.toString('utf8')) };
+  assert.deepEqual(verifyBundledSourceArchive(makeZip([...entries.keys()], entries), expected, 'ok.hap'), {
+    indexBytes: indexBuf.length,
+    itemCount: index.items.length,
+  });
+
+  // Legacy duplicate 1.7 MB collection must fail verification.
+  assert.throws(
+    () => verifyBundledSourceArchive(makeZip([...entries.keys(), legacyDuplicateBundledSourceEntry], entries), expected, 'dup.hap'),
+    /must not bundle duplicate full collection/,
+  );
+
+  // Missing split item must fail verification.
+  const firstItemEntry = `resources/rawfile/${index.items[0].file}`;
+  assert.throws(
+    () => verifyBundledSourceArchive(makeZip([...entries.keys()].filter((name) => name !== firstItemEntry), entries), expected, 'miss.hap'),
+    /missing or duplicated/,
+  );
+
+  // Tampered split item must fail digest check.
+  const tampered = new Map(entries);
+  tampered.set(firstItemEntry, Buffer.from('{}', 'utf8'));
+  assert.throws(
+    () => verifyBundledSourceArchive(makeZip([...tampered.keys()], tampered), expected, 'tamper.hap'),
+    /digest mismatch/,
+  );
 });

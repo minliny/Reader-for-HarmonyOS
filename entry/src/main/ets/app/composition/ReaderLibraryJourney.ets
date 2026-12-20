@@ -315,6 +315,10 @@ export class ReaderLibraryJourney {
     const verification = search.model.verification;
     const previousOwner = search.model.currentOwner(), route = this.navigation.snapshot();
     const accepted = this.navigation.admitDetailFrom('search', open);
+    if (accepted) {
+      this.ports.acquisition().visibilityChanged(false);
+      search.host.visibilityChanged();
+    }
     if (accepted && verification?.enabled() === true) {
       const detail = this.navigation.snapshot();
       const facts: LibrarySearchEvidence = { identity: search.identity, navigation: detail.generation,

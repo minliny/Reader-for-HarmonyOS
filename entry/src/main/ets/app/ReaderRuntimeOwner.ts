@@ -507,7 +507,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         maintainMangaExpiry: (): void => {
           if (!this.postRecoveryBackgroundTasksStarted) return;
           this.backgroundScheduler.runSingleFlight('mangaExpiry',
-            (): Promise<void> => this.imageResources.storage.maintainMangaStorage('expiry'),
+            (): Promise<void> => this.downloads.getDownloadStorageGateway().maintainRoutineMangaExpiry(
+              (): Promise<void> => this.imageResources.storage.maintainMangaStorage('expiry')),
             (error: Error): void => hilog.warn(LOG_DOMAIN, 'Reader', 'Manga cache maintenance: %{private}s', error.message));
         },
         networkChanged: (): void => {

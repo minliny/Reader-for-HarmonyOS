@@ -291,6 +291,14 @@ interface MangaCapacitySnapshot {
   forCache: boolean;
 }
 
+interface CachedMangaManifest {
+  physicalKey: string;
+  size: number;
+  mtime: string;
+  record: Manifest;
+  hashes: Set<string>;
+}
+
 /** Book mutations serialize. Readers verify atomically published paths and pin manga editions against eviction. */
 export class ReadingImageDiskCache {
   private readonly root: string;
@@ -326,6 +334,7 @@ export class ReadingImageDiskCache {
   private cachedInventory: Map<string, ReadingInventoryFile> | undefined;
   private externalInventoryDirty: boolean = true;
   private readonly cachedClasses: Map<string, MangaStorageClass> = new Map<string, MangaStorageClass>();
+  private readonly mangaManifestCache: Map<string, CachedMangaManifest> = new Map<string, CachedMangaManifest>();
   private readonly usable = (): boolean => !this.closed && this.restoring === 0;
   private readonly mangaUsable = (): boolean => this.usable() && !this.restoreBlocked;
 
@@ -338,6 +347,7 @@ export class ReadingImageDiskCache {
     this.revision++;
     this.cachedInventory = undefined;
     this.externalInventoryDirty = true;
+    this.mangaManifestCache.clear();
     if (clearClasses) this.cachedClasses.clear();
   }
   invalidateMangaClassifications(scope?: MangaStorageScope & { chapterId?: string }): void {
@@ -463,6 +473,7 @@ export class ReadingImageDiskCache {
     try {
       await ensureDirectory(path.slice(0, path.lastIndexOf('/')));
       await publishBytes(path, `${path}.tmp-${++this.serial}`, data, current);
+      this.mangaManifestCache.delete(path);
       await this.recordWrittenFile(path, meta);
     } finally { this.revision++; }
   }
@@ -515,10 +526,37 @@ export class ReadingImageDiskCache {
     return bytes;
   }
 
+  private async mangaManifest(path: string, current: () => boolean, background: boolean): Promise<{ record: Manifest; hashes: Set<string> } | undefined> {
+    const stat = await statIfPresent(path);
+    if (stat?.isFile() !== true) {
+      this.mangaManifestCache.delete(path);
+      return undefined;
+    }
+    const physicalKey = this.physicalKey(stat);
+    const mtime = String(stat.mtimeNs);
+    const cached = this.mangaManifestCache.get(path);
+    if (cached !== undefined && cached.physicalKey === physicalKey && cached.size === stat.size && cached.mtime === mtime) {
+      return { record: cached.record, hashes: cached.hashes };
+    }
+    const record = await this.manifest(path, current, false, background);
+    if (record === undefined) {
+      this.mangaManifestCache.delete(path);
+      return undefined;
+    }
+    const hashes = new Set<string>(record.resourceHashes);
+    if (this.mangaManifestCache.size >= 16) {
+      const oldest = this.mangaManifestCache.keys().next().value;
+      if (oldest !== undefined) this.mangaManifestCache.delete(oldest);
+    }
+    this.mangaManifestCache.set(path, { physicalKey, size: stat.size, mtime, record, hashes });
+    return { record, hashes };
+  }
+
   private async readMangaResource(identity: ReadingImageCacheIdentity, folder: string, canonical: boolean,
     hash: string, current: () => boolean, background: boolean): Promise<Uint8Array | undefined> {
-    const record = await this.manifest(`${folder}/${manifestFile(identity.mangaDecodeRevision)}`, current, false, background);
-    const admitted = record?.manga === true && matches(record, identity) && record.resourceHashes.includes(hash);
+    const entry = await this.mangaManifest(`${folder}/${manifestFile(identity.mangaDecodeRevision)}`, current, background);
+    const record = entry?.record;
+    const admitted = record?.manga === true && matches(record, identity) && entry?.hashes.has(hash) === true;
     if (!canonical && !admitted) return undefined;
     const path = `${folder}/${hash}.bin`;
     const sidecar = admitted ? undefined : await readBounded(`${path}.sha256`, 64, current, true, background);
@@ -733,9 +771,19 @@ export class ReadingImageDiskCache {
             (owner === undefined) !== (resource.resourceRef === undefined)) throw new Error('READING_IMAGE_IDENTITY_INVALID');
           const hash = await resourceHash(resource), path = `${address.folder}/${hash}.bin`;
           if (owner !== undefined) {
-            const bytes = await readBounded(path, MAX_READING_IMAGE_BYTES, current, false, identity.priority === 'background');
-            if (bytes === undefined) throw new Error('READING_IMAGE_MISSING');
-            digests[hash] = await sha256Bytes(bytes);
+            if (!usablePayload(await statIfPresent(path))) throw new Error('READING_IMAGE_MISSING');
+            // Reuse the write-time .sha256 sidecar instead of re-reading and hashing .bin:
+            // this preserves the original good digest so pre-seal .bin bit-flips fail closed
+            // in loadResource() (MANGA_CACHE_RESOURCE_CORRUPT) rather than blessing corrupt bytes.
+            const sidecar = await readBounded(`${path}.sha256`, 64, current, true, identity.priority === 'background');
+            const sidecarDigest = sidecar === undefined ? undefined : util.TextDecoder.create('utf-8').decodeToString(sidecar);
+            if (sidecarDigest !== undefined && SHA.test(sidecarDigest)) {
+              digests[hash] = sidecarDigest;
+            } else {
+              const bytes = await readBounded(path, MAX_READING_IMAGE_BYTES, current, false, identity.priority === 'background');
+              if (bytes === undefined) throw new Error('READING_IMAGE_MISSING');
+              digests[hash] = await sha256Bytes(bytes);
+            }
           } else if (!usablePayload(await statIfPresent(path))) throw new Error('READING_IMAGE_MISSING');
           hashes.add(hash);
         }
@@ -756,24 +804,23 @@ export class ReadingImageDiskCache {
       for (const folder of manga ? [address.folder, address.ordinal] : [address.folder]) {
         const manifest = await this.manifest(`${folder}/${manifestFile(identity.mangaDecodeRevision)}`, current, !manga, background);
         if (manifest?.formatVersion !== 2 || !matches(manifest, identity) || (manifest.manga === true) !== manga) continue;
-        if (await this.completeFiles(folder, manifest, current, background)) return true;
+        if (await this.completeFiles(folder, manifest)) return true;
       }
       return false;
     });
   }
 
-  private async completeFiles(folder: string, manifest: Manifest, current: () => boolean, background: boolean): Promise<boolean> {
-    try {
-      for (const key of manifest.resourceHashes) {
-        const path = `${folder}/${key}.bin`;
-        if (manifest.manga === true ? await this.verified(path, manifest.resourceDigests?.[key], current, background) === undefined :
-          !usablePayload(await statIfPresent(path))) return false;
+  private async completeFiles(folder: string, manifest: Manifest): Promise<boolean> {
+    for (const key of manifest.resourceHashes) {
+      const path = `${folder}/${key}.bin`;
+      if (manifest.manga === true) {
+        const digest = manifest.resourceDigests?.[key];
+        if (digest === undefined || !SHA.test(digest) || !usablePayload(await statIfPresent(path))) return false;
+      } else if (!usablePayload(await statIfPresent(path))) {
+        return false;
       }
-      return true;
-    } catch (error) {
-      if ((error as Error).message !== 'MANGA_CACHE_RESOURCE_CORRUPT') throw error;
-      return false;
     }
+    return true;
   }
 
   async clearBook(sourceId: string, bookId: string, manga: boolean = false): Promise<void> {
