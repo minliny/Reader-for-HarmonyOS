@@ -213,6 +213,11 @@ export class LocalRecoveryGateway {
     return cleared;
   }
 
+  async canKeepCurrentLibrary(): Promise<boolean> {
+    const journal = await this.readJournal();
+    return journal !== undefined && this.allowsKeepCurrentLibrary(journal) && journal.rollbackCompleted !== true;
+  }
+
   async hasQuarantinedRecoveryJournal(): Promise<boolean> {
     if (await this.pending()) return false;
     return this.hasQuarantinedJournal();
@@ -220,22 +225,23 @@ export class LocalRecoveryGateway {
 
   async discardQuarantinedRecoveryJournal(): Promise<void> {
     if (await this.pending()) return;
-    let removed = false;
+    const corruptEntries: string[] = [];
     try {
       for (const entry of await fileIo.listFile(this.directory)) {
-        if (!entry.startsWith('restore.json.corrupt-')) continue;
-        await this.unlink(`${this.directory}/${entry}`);
-        removed = true;
+        if (entry.startsWith('restore.json.corrupt-')) corruptEntries.push(entry);
       }
     } catch (error) {
       if (!this.isMissingFile(error)) throw error;
     }
-    if (removed) {
-      await this.unlink(this.candidatePath());
-      await this.unlink(this.packagePath());
-      await this.unlink(this.rollbackPath());
-      await this.syncDirectory();
+    if (corruptEntries.length === 0) return;
+    // Remove unaccepted staging bytes before the corrupt marker so partial failures remain retryable.
+    await this.unlink(this.candidatePath());
+    await this.unlink(this.packagePath());
+    await this.unlink(this.rollbackPath());
+    for (const entry of corruptEntries) {
+      await this.unlink(`${this.directory}/${entry}`);
     }
+    await this.syncDirectory();
   }
 
   private pending(): Promise<boolean> { return fileIo.access(this.journalPath()); }
@@ -518,7 +524,7 @@ export class LocalRecoveryGateway {
   }
 
   preparePhysicalRollbackConfirmation(passphrase: string, admit?: Admission): Promise<LocalRecoveryOutcome> {
-    return this.runDispatchedPhysicalDecision(passphrase, admit, (): Promise<LocalRecoveryOutcome> =>
+    return this.runPhysicalRollbackDecision(passphrase, admit, false, (): Promise<LocalRecoveryOutcome> =>
       this.reobserveLiveProofOutcome());
   }
 
@@ -533,21 +539,31 @@ export class LocalRecoveryGateway {
   }
 
   keepCurrentLibrary(passphrase: string, admit?: Admission): Promise<LocalRecoveryOutcome> {
-    return this.runDispatchedPhysicalDecision(passphrase, admit, async (): Promise<LocalRecoveryOutcome> => {
+    return this.runPhysicalRollbackDecision(passphrase, admit, true, async (): Promise<LocalRecoveryOutcome> => {
       await this.finishJournal();
       return { state: 'cancelled', rollbackKeptCurrent: true };
     });
   }
 
-  private runDispatchedPhysicalDecision(
+  private allowsKeepCurrentLibrary(journal: Journal): boolean {
+    return !isSystemRecovery(journal) &&
+      journal.rollbackKind === 'physical' &&
+      (journal.rollbackDispatched === true || journal.rollbackRequested === true);
+  }
+
+  private runPhysicalRollbackDecision(
     passphrase: string,
     admit: Admission | undefined,
+    allowRequestedOnly: boolean,
     action: () => Promise<LocalRecoveryOutcome>,
   ): Promise<LocalRecoveryOutcome> {
     return this.perform(passphrase, async (work): Promise<LocalRecoveryOutcome> => {
       const journal = await this.readJournal();
       if (journal === undefined) return { state: 'cancelled' };
-      if (isSystemRecovery(journal) || journal.rollbackKind !== 'physical' || journal.rollbackDispatched !== true) {
+      const eligible = allowRequestedOnly
+        ? this.allowsKeepCurrentLibrary(journal)
+        : !isSystemRecovery(journal) && journal.rollbackKind === 'physical' && journal.rollbackDispatched === true;
+      if (!eligible) {
         return { state: 'interrupted' };
       }
       if ((journal.unprotected === true) !== (passphrase.length === 0)) this.reject();
@@ -581,8 +597,10 @@ export class LocalRecoveryGateway {
         const portable = journal.rollbackKind === 'portable' ? await this.loadPortableRollback(journal, passphrase) : undefined;
         if (portable === undefined) await this.openPending(work, passphrase, journal);
         await admit?.();
-        journal.rollbackRequested = true;
-        await this.saveJournal(journal);
+        if (journal.rollbackKind === 'portable') {
+          journal.rollbackRequested = true;
+          await this.saveJournal(journal);
+        }
         return this.rollback(work, journal, passphrase, admit, portable, options);
       }
       if (journal.rollbackKind === 'portable' && await recoveryHashFile(this.rollbackPath()) !== journal.rollbackSha256)
@@ -637,6 +655,8 @@ export class LocalRecoveryGateway {
       if (!this.validRollbackOperationId(operationId)) {
         return { state: 'interrupted' };
       }
+      const priorRollbackRequested = journal.rollbackRequested;
+      journal.rollbackRequested = true;
       journal.rollbackOperationId = operationId;
       journal.rollbackDispatchLiveDb = expectedLiveProof;
       journal.rollbackDispatched = true;
@@ -651,6 +671,8 @@ export class LocalRecoveryGateway {
         });
       } catch (error) {
         if (isPhysicalRestoreLiveProofStaleError(error)) {
+          // Keep rollbackOperationId reusable because Core rejected before writing a receipt.
+          journal.rollbackRequested = priorRollbackRequested;
           journal.rollbackDispatched = undefined;
           journal.rollbackDispatchLiveDb = undefined;
           await this.saveJournal(journal);
@@ -1191,9 +1213,10 @@ export class LocalRecoveryGateway {
   > {
     const status = await this.parentStatus(journal.operationId, journal.packageSha256);
     if (status === 'committedCurrent' && this.validLiveDatabaseProof(journal.postApplyLiveDb)) {
+      // Cross-library apply legitimately transitions libraryId while preserving databaseIdentity;
+      // Core validates the full 4-tuple live proof atomically under its write lock (ADR-0007).
       if (this.validLiveDatabaseProof(journal.rollbackLiveDb) &&
-        (journal.postApplyLiveDb.databaseIdentity !== journal.rollbackLiveDb.databaseIdentity ||
-          journal.postApplyLiveDb.libraryId !== journal.rollbackLiveDb.libraryId)) {
+        journal.postApplyLiveDb.databaseIdentity !== journal.rollbackLiveDb.databaseIdentity) {
         return { kind: 'interrupted' };
       }
       return { kind: 'ready', expectedLiveProof: journal.postApplyLiveDb };

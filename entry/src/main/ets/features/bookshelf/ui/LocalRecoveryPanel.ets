@@ -1,6 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import {
   LocalRecoveryGateway as LocalRecoveryClient,
+  LocalRecoveryJournalCorruptError,
   type LocalRecoveryLiveDatabaseProof,
   type LocalRecoveryOutcome,
 } from '../application/LocalRecoveryGateway';
@@ -8,6 +9,7 @@ import {
   formatLocalRecoveryOutcomeMessage,
   isLocalRecoveryDialogReady,
   localRecoveryConfirmationText,
+  type LocalRecoveryConfirmationText,
   type LocalRecoveryDialogKind,
   type LocalRecoveryRollbackDecision,
 } from '../../../common/LocalRecoveryFormat';
@@ -15,6 +17,7 @@ import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import { ReaderRecoveryGroup } from '../../../ui/feedback/ReaderRecoveryGroup';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { READER_FEEDBACK_ACTION_MS, ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -24,7 +27,41 @@ import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/ReaderDialogSurface';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 
-type Action = LocalRecoveryDialogKind | 'inspect' | 'resume';
+type PanelDialogKind = LocalRecoveryDialogKind | 'discardJournalCorrupt' | 'keepCurrentLibrary';
+type Action = PanelDialogKind | 'inspect' | 'resume';
+
+const JOURNAL_CORRUPT_NOTICE_MESSAGE =
+  '检测到已隔离的损坏恢复记录，当前书库与本地原书已保留，损坏证据仍留存待确认。清除后可继续使用本地备份与恢复。';
+const DISCARD_JOURNAL_CORRUPT_CONFIRMATION: LocalRecoveryConfirmationText = {
+  title: '清除损坏恢复记录',
+  action: '确认清除',
+  message: '将清除已隔离的损坏恢复记录及未完成的临时恢复文件；当前阅读库与本地原书不会被删除。清除后可继续使用本地备份与恢复。',
+};
+const KEEP_CURRENT_LIBRARY_CONFIRMATION: LocalRecoveryConfirmationText = {
+  title: '保留当前书库',
+  action: '确认保留',
+  message: '将放弃未完成的物理回退并保留当前阅读库与本地原书。',
+};
+
+function panelDialogText(
+  dialog?: PanelDialogKind,
+  decision?: LocalRecoveryRollbackDecision,
+): LocalRecoveryConfirmationText {
+  if (dialog === 'discardJournalCorrupt') return DISCARD_JOURNAL_CORRUPT_CONFIRMATION;
+  if (dialog === 'keepCurrentLibrary') return KEEP_CURRENT_LIBRARY_CONFIRMATION;
+  return localRecoveryConfirmationText(dialog, decision);
+}
+
+function isPanelDialogReady(
+  kind: PanelDialogKind,
+  passphrase: string,
+  confirmation: string,
+  pendingNeedsPassphrase: boolean,
+): boolean {
+  if (kind === 'discardJournalCorrupt') return true;
+  if (kind === 'keepCurrentLibrary') return !pendingNeedsPassphrase || passphrase.length > 0;
+  return isLocalRecoveryDialogReady(kind, passphrase, confirmation, pendingNeedsPassphrase);
+}
 type GatewayAction =
   | 'inspect'
   | 'export'
@@ -65,10 +102,12 @@ export struct LocalRecoveryPanel {
 
   @State private phase: Phase = 'loading';
   @State private pending?: Pending = undefined;
+  @State private journalCorrupt: boolean = false;
   @State private systemCorrupt: boolean = false;
+  @State private canKeepCurrent: boolean = false;
   @State private needsPassword: boolean = false;
   @State private preview: boolean = false;
-  @State private dialog?: LocalRecoveryDialogKind = undefined;
+  @State private dialog?: PanelDialogKind = undefined;
   @State private dialogVisible: boolean = false;
   @State private password: string = '';
   @State private repeat: string = '';
@@ -106,28 +145,58 @@ export struct LocalRecoveryPanel {
     return this.current(generation) && this.foreground && !this.externalBusy && !this.running && this.isInputAllowed();
   }
 
+  private failPendingRead(generation: number): boolean {
+    if (this.current(generation)) {
+      this.journalCorrupt = false;
+      this.canKeepCurrent = false;
+      this.phase = 'failed';
+    }
+    return false;
+  }
+
   private async readPending(generation: number): Promise<boolean> {
     this.phase = 'loading';
     try {
       const status = await this.gateway.pendingRecovery();
       const pending = status?.action ?? (this.migration === 'interrupted' ? 'system' : undefined);
       const systemCorrupt = pending === 'system' ? await this.gateway.hasQuarantinedSystemMigration() : false;
+      const canKeepCurrent = pending === 'rollback' ? await this.gateway.canKeepCurrentLibrary() : false;
       if (this.current(generation)) {
         this.pending = pending;
+        this.journalCorrupt = false;
         this.systemCorrupt = systemCorrupt;
+        this.canKeepCurrent = canKeepCurrent;
         this.needsPassword = status?.needsPassphrase === true;
         this.phase = 'ready';
         return true;
       }
       return false;
-    } catch (_) {
-      if (this.current(generation)) this.phase = 'failed';
-      return false;
+    } catch (error) {
+      if (error instanceof LocalRecoveryJournalCorruptError) {
+        try {
+          const hasQuarantined = await this.gateway.hasQuarantinedRecoveryJournal();
+          const systemCorrupt = this.migration === 'interrupted' ? await this.gateway.hasQuarantinedSystemMigration() : false;
+          if (this.current(generation) && hasQuarantined) {
+            this.pending = this.migration === 'interrupted' ? 'system' : undefined;
+            this.journalCorrupt = true;
+            this.systemCorrupt = systemCorrupt;
+            this.canKeepCurrent = false;
+            this.needsPassword = false;
+            this.phase = 'ready';
+            return true;
+          }
+          return this.failPendingRead(generation);
+        } catch (_) {
+          return this.failPendingRead(generation);
+        }
+      }
+      return this.failPendingRead(generation);
     }
   }
 
-  private async discardSystemCorrupt(opening: number): Promise<void> {
-    if (!this.input(opening) || !this.systemCorrupt) return;
+  private async discardQuarantined(opening: number, kind: 'system' | 'journal'): Promise<void> {
+    const allowed = kind === 'system' ? this.systemCorrupt : this.journalCorrupt;
+    if (!this.input(opening) || !allowed) return;
     const generation = ++this.generation, navigation = this.navigationGeneration;
     const current = (): boolean => this.current(generation) && this.navigationGeneration === navigation;
     this.running = true;
@@ -135,7 +204,8 @@ export struct LocalRecoveryPanel {
     this.onBusyChange(true);
     this.feedback.reset();
     try {
-      await this.gateway.discardQuarantinedSystemMigration();
+      if (kind === 'system') await this.gateway.discardQuarantinedSystemMigration();
+      else await this.gateway.discardQuarantinedRecoveryJournal();
       if (!current()) return;
       await this.readPending(generation);
     } catch (_) {
@@ -158,7 +228,7 @@ export struct LocalRecoveryPanel {
       void this.run(action, generation);
       return;
     }
-    const targetDialog: LocalRecoveryDialogKind = action === 'resume' ? 'rollback' : action;
+    const targetDialog: PanelDialogKind = action === 'resume' ? 'rollback' : action;
     if (targetDialog === 'export' || targetDialog === 'unlock') this.password = '';
     this.generation += 1;
     this.dialog = targetDialog;
@@ -169,7 +239,7 @@ export struct LocalRecoveryPanel {
   private dismissAction(action: DialogActionChoice, generation: number): void {
     if (!this.current(generation) || !this.dialogVisible || this.dialog === undefined) return;
     if (action === 'confirm' && this.input(generation) &&
-      isLocalRecoveryDialogReady(this.dialog, this.password, this.repeat, this.needsPassword)) {
+      isPanelDialogReady(this.dialog, this.password, this.repeat, this.needsPassword)) {
       this.dialogActionChoice = 'confirm';
     } else if (this.dialog === 'rollbackDecision' && (action === 'keep' || action === 'rerollback') &&
       this.input(generation)) {
@@ -189,7 +259,9 @@ export struct LocalRecoveryPanel {
     this.repeat = '';
     if (choice === 'confirm' && this.input(generation)) {
       if (dialog === 'discardSystemCorrupt') {
-        void this.discardSystemCorrupt(generation);
+        void this.discardQuarantined(generation, 'system');
+      } else if (dialog === 'discardJournalCorrupt') {
+        void this.discardQuarantined(generation, 'journal');
       } else if (dialog === 'confirmDiscardRollback') {
         this.password = this.pendingDecision?.password ?? '';
         void this.run('confirmDiscardRollback', generation);
@@ -341,21 +413,46 @@ export struct LocalRecoveryPanel {
     });
   }
 
+  private pendingNoticeMessage(): string {
+    if (this.preview) return '恢复包校验完成';
+    if (this.pending === 'system') {
+      return this.systemCorrupt ? '检测到已隔离的损坏系统迁移记录。清除后可恢复本地备份。' : '系统迁移将在下次启动继续。';
+    }
+    return this.pending === 'restore' ? '本地恢复未完成。' : '本地回退未完成。';
+  }
+
   @Builder private actions() {
-    if (this.preview || this.pending !== undefined) {
-      ReaderRecoveryNotice({ view: { visible: true, canRetry: false, generation: this.generation,
-        message: this.preview ? '恢复包校验完成' : this.pending === 'system' ?
-          (this.systemCorrupt ? '检测到已隔离的损坏系统迁移记录。清除后可恢复本地备份。' : '系统迁移将在下次启动继续。') :
-          this.pending === 'restore' ? '本地恢复未完成。' : '本地回退未完成。' } });
-      if (!this.preview && this.pending === 'system' && this.systemCorrupt) {
-        ReaderButton({
-          label: '清除损坏迁移记录',
-          scheme: this.scheme,
-          variant: 'danger',
-          actionEnabled: this.input(this.generation),
-          onAction: (): void => this.request('discardSystemCorrupt', this.generation),
-        });
+    if (!this.preview && this.journalCorrupt && this.pending !== undefined) {
+      ReaderRecoveryGroup() {
+        ReaderRecoveryNotice({ grouped: true, view: { visible: true, canRetry: false, generation: this.generation,
+          message: JOURNAL_CORRUPT_NOTICE_MESSAGE } });
+        ReaderRecoveryNotice({ grouped: true, follows: true, view: { visible: true, canRetry: false, generation: this.generation,
+          message: this.pendingNoticeMessage() } });
       }
+    } else if (!this.preview && this.journalCorrupt) {
+      ReaderRecoveryNotice({ view: { visible: true, canRetry: false, generation: this.generation,
+        message: JOURNAL_CORRUPT_NOTICE_MESSAGE } });
+    } else if (this.preview || this.pending !== undefined) {
+      ReaderRecoveryNotice({ view: { visible: true, canRetry: false, generation: this.generation,
+        message: this.pendingNoticeMessage() } });
+    }
+    if (!this.preview && this.journalCorrupt) {
+      ReaderButton({
+        label: '清除损坏恢复记录',
+        scheme: this.scheme,
+        variant: 'danger',
+        actionEnabled: this.input(this.generation),
+        onAction: (): void => this.request('discardJournalCorrupt', this.generation),
+      });
+    }
+    if (!this.preview && this.pending === 'system' && this.systemCorrupt) {
+      ReaderButton({
+        label: '清除损坏迁移记录',
+        scheme: this.scheme,
+        variant: 'danger',
+        actionEnabled: this.input(this.generation),
+        onAction: (): void => this.request('discardSystemCorrupt', this.generation),
+      });
     }
     if (!this.preview && this.pending !== undefined && this.pending !== 'system' && this.needsPassword) {
       this.primaryCredentialField();
@@ -391,9 +488,17 @@ export struct LocalRecoveryPanel {
             actionEnabled: this.input(this.generation) && (!this.needsPassword || this.password !== ''),
             onAction: (): void => this.request('rollback', this.generation),
           });
+        } else if (this.canKeepCurrent) {
+          ReaderButton({
+            label: '保留当前书库',
+            scheme: this.scheme,
+            variant: 'subtle',
+            actionEnabled: this.input(this.generation) && (!this.needsPassword || this.password !== ''),
+            onAction: (): void => this.request('keepCurrentLibrary', this.generation),
+          });
         }
       }.width('100%');
-    } else {
+    } else if (!this.journalCorrupt) {
       Column() {
         ReaderFormRow({
           label: '立即备份',
@@ -425,8 +530,8 @@ export struct LocalRecoveryPanel {
       if (this.dialog === 'export' && this.password !== '') {
         this.repeatCredentialField();
       }
-      if (this.dialog !== undefined && localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).message !== '') {
-        Text(localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
+      if (this.dialog !== undefined && panelDialogText(this.dialog, this.pendingDecision?.decision).message !== '') {
+        Text(panelDialogText(this.dialog, this.pendingDecision?.decision).message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
       }
     }.width('100%').alignItems(HorizontalAlign.Start);
   }
@@ -436,7 +541,7 @@ export struct LocalRecoveryPanel {
       ReaderDialogSurface({
         specId: 'json-import',
         containerWidthVp: $$.width,
-        title: localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).title,
+        title: panelDialogText(this.dialog, this.pendingDecision?.decision).title,
         showCloseButton: this.dialog === 'rollbackDecision',
         closeEnabled: this.input(this.generation),
         onClose: (): void => this.dismissAction('cancel', this.generation),
@@ -445,11 +550,12 @@ export struct LocalRecoveryPanel {
           new DialogActionView('rerollback', '重新回滚', 'danger', this.input(this.generation)),
         ] : [
           new DialogActionView('cancel', '取消', 'default', true, true),
-          new DialogActionView('confirm', localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).action,
+          new DialogActionView('confirm', panelDialogText(this.dialog, this.pendingDecision?.decision).action,
             this.dialog === 'apply' || this.dialog === 'rollback' ||
-              this.dialog === 'confirmDiscardRollback' || this.dialog === 'discardSystemCorrupt' ? 'danger' : 'primary',
+              this.dialog === 'confirmDiscardRollback' || this.dialog === 'discardSystemCorrupt' ||
+              this.dialog === 'discardJournalCorrupt' || this.dialog === 'keepCurrentLibrary' ? 'danger' : 'primary',
             this.dialog !== undefined && this.input(this.generation) &&
-              isLocalRecoveryDialogReady(this.dialog, this.password, this.repeat, this.needsPassword)),
+              isPanelDialogReady(this.dialog, this.password, this.repeat, this.needsPassword)),
         ],
         onAction: (action: string): void => this.dismissAction(action as DialogActionChoice, this.generation),
         body: (): void => { this.dialogBody(); },
