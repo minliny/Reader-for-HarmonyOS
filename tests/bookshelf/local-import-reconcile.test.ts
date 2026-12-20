@@ -583,10 +583,10 @@ test('S-P0-2 (real Core): undispatched local-import reconcile verifies local_boo
     assert.deepEqual(pendingRt.released, []);
     assert.equal(existsSync(pendingPath), true);
 
-    // After import.rollback on Reader-Core 3ced03322, the retired alias tombstone has active=0
-    // (bookId-only verify returns reclaimable=true), while sha256 verify falsely hits
-    // local_original_reclaim.rs:487 (missing `active != 0` guard on payload instr match).
-    // The Host MUST keep passing { bookId, sha256 } and fail closed when Core says reclaimable=false.
+    // After import.rollback, retired alias tombstones (`active = 0`) remain for
+    // identity history and embed `book_id`/`sha256` in `payload`; both
+    // `{ bookId }` and `{ bookId, sha256 }` must return reclaimable=true and
+    // let the Host safely delete the unreferenced `.source` file.
     await activeCli.request('import.rollback', { rollbackToken: persistedPending.data['rollbackToken'] });
     const bookIdOnlyAfterRollback = await activeCli.request('local_book.original.reclaim.verify', { bookId: pendingBookId });
     assert.equal(bookIdOnlyAfterRollback.data['reclaimable'], true);
@@ -594,19 +594,15 @@ test('S-P0-2 (real Core): undispatched local-import reconcile verifies local_boo
       bookId: pendingBookId,
       sha256: pendingSha,
     });
-    assert.equal(bothAfterRollback.data['reclaimable'], false);
-    assert.deepEqual(bothAfterRollback.data['blockers'], [{
-      category: 'library_local_alias_bindings',
-      source: 'library_local_alias_bindings',
-      reason: 'alias_binding_present',
-    }]);
+    assert.equal(bothAfterRollback.data['reclaimable'], true);
+    assert.deepEqual(bothAfterRollback.data['blockers'], []);
     const afterRollbackRt = makeRuntime();
     const afterRollbackGw = new LocalBookImportGateway(afterRollbackRt as unknown as ReaderRuntimeOwner);
     const afterRollbackResult = await afterRollbackGw.reconcilePendingImportDetailed([{ bookId: pendingBookId, existedBeforeImport: false }]);
     assert.equal(afterRollbackResult.confirmation, 'undispatched');
     assert.deepEqual(afterRollbackRt.verifyCalls, [{ bookId: pendingBookId, sha256: pendingSha }]);
-    assert.deepEqual(afterRollbackRt.released, []);
-    assert.equal(existsSync(pendingPath), true);
+    assert.deepEqual(afterRollbackRt.released, [pendingBookId]);
+    assert.equal(existsSync(pendingPath), false);
 
     // 4. Restored-archive / malformed response / RPC error -> fail-closed keep!
     const guardedSha = shaOf('guarded by archive or error');
