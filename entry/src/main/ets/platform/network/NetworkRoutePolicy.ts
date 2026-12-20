@@ -261,7 +261,11 @@ async function cachedDefaultHttpProxy(bypassCache: boolean = false): Promise<con
   if (!bypassCache && cachedDefaultHttpProxyEntry !== undefined && cachedDefaultHttpProxyEntry.expiresAt > now) {
     return cachedDefaultHttpProxyEntry.value;
   }
+  const generation = networkMetadataGeneration;
   const proxy = await connection.getDefaultHttpProxy();
+  if (generation !== networkMetadataGeneration) {
+    throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试', 'networkSwitch');
+  }
   if (proxy === null || typeof proxy !== 'object' || typeof proxy.host !== 'string' ||
     typeof proxy.port !== 'number' || !Number.isInteger(proxy.port) || proxy.port < 0 || proxy.port > 65535 ||
     !Array.isArray(proxy.exclusionList) || proxy.exclusionList.some((item: string): boolean => typeof item !== 'string')) {
@@ -299,7 +303,11 @@ async function cachedConnectionProperties(network: connection.NetHandle): Promis
   if (cached !== undefined && cached.expiresAt > now) {
     return cached.value;
   }
+  const generation = networkMetadataGeneration;
   const properties = await connection.getConnectionProperties(network);
+  if (generation !== networkMetadataGeneration) {
+    throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试', 'networkSwitch');
+  }
   if (cachedConnectionPropertiesByNetId.size >= 16) {
     cachedConnectionPropertiesByNetId.clear();
   }
@@ -310,8 +318,7 @@ async function cachedConnectionProperties(network: connection.NetHandle): Promis
   return properties;
 }
 
-async function hasSyntheticSystemRoute(network: connection.NetHandle, addresses: string[]): Promise<boolean> {
-  const properties = await cachedConnectionProperties(network);
+function propertiesOwnSyntheticAddresses(properties: connection.ConnectionProperties, addresses: string[]): boolean {
   return addresses.every((address: string): boolean => {
     const excluded = properties.routes.some((route: connection.RouteInfo): boolean =>
       route.interface === properties.interfaceName && route.isExcludedRoute === true &&
@@ -319,6 +326,36 @@ async function hasSyntheticSystemRoute(network: connection.NetHandle, addresses:
     return !excluded && properties.routes.some((route: connection.RouteInfo): boolean =>
       route.interface === properties.interfaceName && ownsSyntheticAddress(route, address));
   });
+}
+
+async function hasSyntheticSystemRoute(network: SelectedNetwork, addresses: string[]): Promise<boolean> {
+  const properties = await cachedConnectionProperties(network.handle);
+  if (propertiesOwnSyntheticAddresses(properties, addresses)) return true;
+  if (network.appBound || typeof connection.getAllNets !== 'function' || connection.NetBearType.BEARER_VPN === undefined) {
+    return false;
+  }
+  const generation = networkMetadataGeneration;
+  const allNets = await connection.getAllNets();
+  if (generation !== networkMetadataGeneration) {
+    throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试', 'networkSwitch');
+  }
+  for (const candidate of allNets) {
+    if (candidate.netId <= 0 || candidate.netId === network.handle.netId) continue;
+    try {
+      const capabilities = await connection.getNetCapabilities(candidate);
+      if (generation !== networkMetadataGeneration) {
+        throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试', 'networkSwitch');
+      }
+      if (capabilities.bearerTypes?.includes(connection.NetBearType.BEARER_VPN) !== true) continue;
+      const vpnProperties = await cachedConnectionProperties(candidate);
+      if (propertiesOwnSyntheticAddresses(vpnProperties, addresses)) return true;
+    } catch (error) {
+      if (error instanceof NetworkEnvironmentError && error.details.operation === 'networkSwitch') throw error;
+      hilog.warn(0x5244, 'Reader', 'VPN candidate route probe failed: %{private}s',
+        error instanceof Error ? error.message : String(error));
+    }
+  }
+  return false;
 }
 
 /** System proxy configuration is a user-owned transport trust boundary.
@@ -387,6 +424,7 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
     if (error instanceof NetworkEnvironmentError) throw error;
     throw new NetworkEnvironmentError('route', '无法确定当前系统网络，请检查代理或网络连接后重试');
   }
+  const metadataGeneration = networkMetadataGeneration;
   let dnsFetched = false;
   let addresses: string[];
   const dnsKey = `${network.handle.netId}:${network.appBound ? 1 : 0}:${host.toLowerCase()}`;
@@ -410,6 +448,9 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
     throw NetworkEnvironmentError.fromPlatform('dns', '当前网络无法解析书源域名，请检查代理或网络连接后重试',
       'getAddressesByName', error);
   }
+  if (metadataGeneration !== networkMetadataGeneration) {
+    throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试', 'networkSwitch');
+  }
   if (addresses.length === 0) throw new NetworkEnvironmentError('dns', '当前网络未返回书源地址，请稍后重试', 'getAddressesByName');
   const synthetic = addresses.filter((address: string): boolean => isSyntheticDnsAddress(address));
   for (const address of addresses) {
@@ -421,14 +462,21 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
   }
   if (synthetic.length > 0) {
     let ownsRoute = false;
-    try { ownsRoute = await hasSyntheticSystemRoute(network.handle, synthetic); } catch (error) { hilog.warn(0x5244, 'Reader', 'Synthetic system route probe failed: %{private}s', error instanceof Error ? error.message : String(error)); }
+    try { ownsRoute = await hasSyntheticSystemRoute(network, synthetic); } catch (error) {
+      if (error instanceof NetworkEnvironmentError && error.details.operation === 'networkSwitch') throw error;
+      hilog.warn(0x5244, 'Reader', 'Synthetic system route probe failed: %{private}s', error instanceof Error ? error.message : String(error));
+    }
+    if (metadataGeneration !== networkMetadataGeneration) {
+      throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试', 'networkSwitch');
+    }
     if (!ownsRoute) throw new NetworkEnvironmentError('route', '代理合成地址缺少可用的系统网络路由，请检查代理连接后重试');
   }
   // Do not admit DNS from a network that was replaced while it was resolving.
   if (dnsFetched) {
     try {
       const current = await selectedNetwork(true);
-      if (current.handle.netId !== network.handle.netId || current.appBound !== network.appBound) {
+      if (metadataGeneration !== networkMetadataGeneration ||
+        current.handle.netId !== network.handle.netId || current.appBound !== network.appBound) {
         invalidateNetworkMetadataCache();
         cachedSelectedNetworkEntry = { value: current, expiresAt: Date.now() + NETWORK_METADATA_CACHE_TTL_MS };
         throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试', 'networkSwitch');

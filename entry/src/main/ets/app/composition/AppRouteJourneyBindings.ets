@@ -28,6 +28,7 @@ import { AppRouteCoordinator } from '../AppRouteCoordinator';
 import { ReaderUIVerificationProbe, type ReaderUIVerificationChannel } from '../diagnostics/ReaderUIVerificationProbe';
 import { ReaderEntryStartupTrace, ReaderStartupTrace, type ReaderShelfEntryPhase } from '../../common/ReaderStartupTrace';
 import { ReaderExitActions } from './ReaderExitActions';
+import { ReaderCoreRequestError } from '@reader/core-harmony';
 import { errorMessageOf } from '../../common/ErrorMessage';
 import { ReaderCoreGateway } from '../ReaderCoreGateway';
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
@@ -201,6 +202,10 @@ export class AppRouteJourneyBindings {
   private lastAutoCheckUpdateEnabled: boolean | undefined = undefined;
   private lastForeground: boolean = true;
   private sourcePrewarmTimer: number | undefined = undefined;
+  private inPlaceShelfAddKey: string = '';
+  private inPlaceShelfMembershipIdentity: string = '';
+  private inPlaceShelfMembershipBaseGeneration: number | string = '';
+  private inPlaceShelfMembershipRevision: number = 0;
   readonly libraryJourney: ReaderLibraryJourney;
   readonly settingsNavigation: ReaderSettingsJourney;
   readonly sourceJourney: SourceJourneyPresentation;
@@ -611,8 +616,17 @@ export class AppRouteJourneyBindings {
       requestReaderBookInfo: (afterOpen?: () => void): void => this.readingExitActions.requestBookInfo(afterOpen),
       resolveReaderSourceSwitchTransaction: (sourceId: string, bookId: string): Promise<string | undefined> =>
         this.sourceSwitchPresentation.resolveReaderTransaction({ sourceId, bookId }, this.sourceSwitchJourney.workflow()),
-      requestShelfMutation: (): void =>
-        this.readingExitActions.requestShelfMutation((): void => this.detailShelf.request(this.detailShelf.identity())),
+      requestShelfMutation: (): void => {
+        const book = this.readingEntry.book;
+        if (this.readingEntry.sessionActive && !this.readingEntry.inBookshelf &&
+          book !== undefined && book.sourceId !== 'local') {
+          this.addCurrentReadingBookToShelfInPlace();
+          return;
+        }
+        this.inPlaceShelfMembershipIdentity = '';
+        this.inPlaceShelfMembershipBaseGeneration = '';
+        this.readingExitActions.requestShelfMutation((): void => this.detailShelf.request(this.detailShelf.identity()));
+      },
       openCurrentReaderGroup: (focusId?: string): Promise<void> =>
         openAppCurrentReaderGroup(this.overlayHost, focusId),
       attachReadingExitRequest: (request, identity, current, mangaGeneration): (() => void) | undefined =>
@@ -1032,7 +1046,23 @@ export class AppRouteJourneyBindings {
       current: (): boolean => !this.shelfReceiptRetired && this.libraryAcquisition.currentOwner() === owner &&
         generation === this.navigationGeneration && mounting === this.detailShelfAdmissionMount,
       projectionVisible: (): boolean => this.route === 'detail' && !this.readingEntry.sessionActive && !this.sourceSwitchPresentation.isSurfacePresented(),
-      membership: () => this.detailShelf.readingMembership(),
+      membership: () => {
+        const base = this.detailShelf.readingMembership();
+        if (this.inPlaceShelfMembershipIdentity.length === 0) return base;
+        if (!this.readingEntry.sessionActive ||
+          this.inPlaceShelfMembershipIdentity !== this.readingEntry.readerPresentationIdentity() ||
+          base.generation !== this.inPlaceShelfMembershipBaseGeneration) {
+          this.inPlaceShelfMembershipIdentity = '';
+          this.inPlaceShelfMembershipBaseGeneration = '';
+          return base;
+        }
+        if (base.blocked) return base;
+        return {
+          generation: `${base.generation}:inPlace:${this.inPlaceShelfMembershipRevision}`,
+          blocked: base.blocked,
+          value: true,
+        };
+      },
       confirmChapterPay: (title, kind, current): Promise<boolean> => this.confirmChapterPay(title, kind, current),
       cacheDecision: (error: RemoteChapterCacheRefreshError, current: () => boolean): Promise<boolean> =>
         chooseAppCachedChapterRefresh({
@@ -1049,9 +1079,113 @@ export class AppRouteJourneyBindings {
     };
   }
 
+  private refreshBookshelfAfterAdd(owner: ReaderRuntimeOwner): void {
+    if (!this.isCurrentRuntime(owner)) return;
+    this.shelfRead.refresh();
+    this.shelfRead.refreshMembership();
+  }
+
+  private markInPlaceShelfAdded(identity: string): void {
+    this.inPlaceShelfMembershipBaseGeneration = this.detailShelf.readingMembership().generation;
+    this.inPlaceShelfMembershipIdentity = identity;
+    this.inPlaceShelfMembershipRevision += 1;
+    this.readingEntry.inBookshelf = true;
+  }
+
+  private addCurrentReadingBookToShelfInPlace(): void {
+    const owner = this.currentReadingRuntime();
+    const book = this.readingEntry.book;
+    if (owner === undefined || book === undefined || book.sourceId === 'local' ||
+      !this.readingEntry.sessionActive || this.readingEntry.inBookshelf) return;
+    const key = `${book.sourceId}\u0000${book.bookId}`;
+    if (this.inPlaceShelfAddKey === key) return;
+    this.inPlaceShelfAddKey = key;
+    const sourceId = book.sourceId;
+    const bookId = book.bookId;
+    const identity = this.readingEntry.readerPresentationIdentity();
+    const session = this.readingEntry.session?.identity.sourceId === sourceId &&
+      this.readingEntry.session.identity.bookId === bookId ? this.readingEntry.session : undefined;
+    const metadata = session?.book ?? book;
+    const current = (): boolean => this.isCurrentRuntime(owner) && !this.shelfReceiptRetired &&
+      this.readingEntry.sessionActive &&
+      this.readingEntry.readerPresentationIdentity() === identity &&
+      this.readingEntry.book?.sourceId === sourceId && this.readingEntry.book?.bookId === bookId;
+    void new ReaderCoreGateway(owner).upsertBook({
+      sourceId,
+      bookId,
+      title: metadata.title,
+      author: metadata.author,
+      coverUrl: metadata.coverUrl,
+      intro: metadata.intro,
+      kind: metadata.kind,
+      lastChapter: metadata.lastChapter,
+    }).then((): void => {
+      this.refreshBookshelfAfterAdd(owner);
+      if (!current()) return;
+      this.markInPlaceShelfAdded(identity);
+      this.transientFeedback.show((): Object => this.getUIContext(),
+        { message: '已加入书架', key: 'reader-shelf-add' },
+        (): boolean => this.searchAppForeground && current());
+    }).catch((error: unknown): void => {
+      const duplicate = error instanceof ReaderCoreRequestError && error.event.error.code === 'BOOK_ALREADY_ON_SHELF';
+      if (duplicate) this.refreshBookshelfAfterAdd(owner);
+      if (!current()) return;
+      if (duplicate) {
+        this.markInPlaceShelfAdded(identity);
+        this.transientFeedback.show((): Object => this.getUIContext(),
+          { message: '这本书已在书架中', key: 'reader-shelf-add' },
+          (): boolean => this.searchAppForeground && current());
+        return;
+      }
+      this.transientFeedback.show((): Object => this.getUIContext(),
+        { message: `加入书架未完成：${errorMessageOf(error)}`, tone: 'error', key: 'reader-shelf-add' },
+        (): boolean => this.searchAppForeground && current());
+    }).finally((): void => {
+      if (this.inPlaceShelfAddKey === key) this.inPlaceShelfAddKey = '';
+    });
+  }
+
   private bindReadingEntryReader(): void {
     const owner = this.currentReadingRuntime();
-    if (owner !== undefined) this.readingEntry.bindReader(owner, this.readingEntryPorts(owner));
+    if (owner === undefined) return;
+    const book = this.readingEntry.book;
+    const pendingPreview = this.readingEntry.requestedChapterIndex === undefined && book !== undefined
+      ? this.sourceSwitchJourney.host()?.consumePendingPreviewTarget(book.sourceId, book.bookId)
+      : undefined;
+    // ReadingEntryLifecycle.openRemote clears toc synchronously while awaiting
+    // validatedSession; SourceSwitchHost already matched chapterIndex against
+    // that exact session's entries, so do not gate on isKnownChapter here.
+    const matchedChapterIndex = pendingPreview?.kind === 'matched' &&
+      pendingPreview.chapterIndex !== undefined &&
+      Number.isSafeInteger(pendingPreview.chapterIndex) && pendingPreview.chapterIndex >= 0
+      ? pendingPreview.chapterIndex
+      : undefined;
+    if (matchedChapterIndex !== undefined) {
+      if (this.readingEntry.contentKind === 'manga') {
+        this.readingEntry.requestMangaChapterBeginning(matchedChapterIndex);
+      } else {
+        this.readingEntry.requestedChapterIndex = matchedChapterIndex;
+      }
+    }
+    this.readingEntry.bindReader(owner, this.readingEntryPorts(owner));
+    if (matchedChapterIndex !== undefined &&
+      this.readingEntry.requestedChapterIndex === matchedChapterIndex) {
+      const identity = this.readingEntry.readerPresentationIdentity();
+      this.transientFeedback.show((): Object => this.getUIContext(),
+        { message: '已从目标书源的本章开头继续', key: 'preview-switch-chapter' },
+        (): boolean => this.searchAppForeground && this.readingEntry.readerPresentationIdentity() === identity);
+    } else if (pendingPreview?.kind === 'ambiguous' || pendingPreview?.kind === 'unmatched') {
+      const identity = this.readingEntry.readerPresentationIdentity();
+      this.transientFeedback.show((): Object => this.getUIContext(),
+        {
+          message: pendingPreview.kind === 'ambiguous'
+            ? '目标书源存在多个同名章节，请在目录中选择'
+            : '未找到对应章节，请在目录中选择',
+          key: 'preview-switch-chapter',
+        },
+        (): boolean => this.searchAppForeground && this.readingEntry.readerPresentationIdentity() === identity);
+      this.directoryJourney.open('readerControl');
+    }
   }
 
   private readingShelfPreparationScene(): ReadingShelfPreparationScene {

@@ -12,7 +12,7 @@ import type { MangaSwitchProposal } from '../../manga/application/MangaSourceSwi
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReadingPositionGateway } from '../../reading/application/ReadingPositionGateway';
 import type { LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
-import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import type { RemoteReadingBookSeed, RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import {
   remoteReadingPublicationFailureOf, remoteReadingRecoveryHintOf, type RemoteReadingIdentity,
@@ -57,8 +57,69 @@ export interface SourceSwitchSnapshot {
   rollbackInFlight: boolean;
   write?: SourceSwitchWriteFact;
 }
+export interface PreviewChapterMatch {
+  kind: 'matched' | 'ambiguous' | 'unmatched' | 'none';
+  chapterIndex?: number;
+}
+
+const SOURCE_SWITCH_PUBLISH_THROTTLE_MS = 150;
+
+/** Keeps existing visible candidate keys anchored while the user is pressing, scrolling, or inspecting. */
+export function stabilizeSourceSwitchOrder(
+  sortedKeys: readonly string[],
+  frozenKeys: readonly string[],
+  frozen: boolean,
+): string[] {
+  if (!frozen || frozenKeys.length === 0) return [...sortedKeys];
+  const present = new Set<string>(sortedKeys);
+  const result: string[] = [];
+  const emitted = new Set<string>();
+  for (const key of frozenKeys) {
+    if (present.has(key) && !emitted.has(key)) {
+      result.push(key);
+      emitted.add(key);
+    }
+  }
+  for (const key of sortedKeys) {
+    if (!emitted.has(key)) {
+      result.push(key);
+      emitted.add(key);
+    }
+  }
+  return result;
+}
+
+function normalizeChapterTitle(title: string): string {
+  return title.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** Matches an unshelved preview switch strictly by unique normalized chapter title; never guesses index 0. */
+export function matchPreviewChapter(
+  entries: readonly RemoteReadingTocEntry[],
+  currentChapterTitle: string,
+): PreviewChapterMatch {
+  const target = normalizeChapterTitle(currentChapterTitle);
+  if (target.length === 0) return { kind: 'none' };
+  const matches: number[] = [];
+  for (const entry of entries) {
+    if (entry.navigable === false || entry.resumeOnly === true) continue;
+    if (normalizeChapterTitle(entry.title) === target) matches.push(entry.index);
+  }
+  if (matches.length === 1) return { kind: 'matched', chapterIndex: matches[0] };
+  if (matches.length > 1) return { kind: 'ambiguous' };
+  return { kind: 'unmatched' };
+}
+
 export type SourceSwitchEffect =
-  | { kind: 'previewReady'; seed: RemoteReadingBookSeed; session: RemoteReadingSession; candidate: SourceSwitchCandidate; shelfSnapshot: ShelfBook | undefined }
+  | {
+    kind: 'previewReady';
+    seed: RemoteReadingBookSeed;
+    session: RemoteReadingSession;
+    candidate: SourceSwitchCandidate;
+    shelfSnapshot: ShelfBook | undefined;
+    chapterMatch?: PreviewChapterMatch['kind'];
+    chapterIndex?: number;
+  }
   | { kind: 'targetReady'; book: ShelfBook; session: RemoteReadingSession; chapterIndex: number }
   | { kind: 'restoredForNextChoice'; book: ShelfBook }
   | { kind: 'rollbackReady'; book: ShelfBook }
@@ -98,6 +159,8 @@ export class SourceSwitchHost {
   private mangaIntents: MangaSwitchOperations | undefined;
   private previewPreparation: { generation: number; scopeId: number } | undefined;
   private pickQualification: { generation: number; scopeId: number } | undefined;
+  private activePreviewTarget: { sourceId: string; bookId: string; match: PreviewChapterMatch } | undefined;
+  private discoveryPublishTimer: number | undefined;
   private snapshot: SourceSwitchSnapshot = { scopeId: 0, visible: false, state: { kind: 'discovering' },
     failureMessage: '', rollbackInFlight: false };
 
@@ -406,7 +469,22 @@ export class SourceSwitchHost {
         this.gateway.assertAcquiredBook(candidate, session, context.query);
         const shelfSnapshot = await this.readPreviewShelf(session, admitted);
         if (!admitted()) return;
-        this.hide(); this.deliver({ kind: 'previewReady', seed, session, candidate, shelfSnapshot });
+        const chapterMatch = matchPreviewChapter(session.entries, context.query.currentChapterTitle);
+        this.hide();
+        this.activePreviewTarget = { sourceId: seed.sourceId, bookId: seed.bookId, match: chapterMatch };
+        try {
+          this.deliver({
+            kind: 'previewReady',
+            seed,
+            session,
+            candidate,
+            shelfSnapshot,
+            chapterMatch: chapterMatch.kind,
+            chapterIndex: chapterMatch.chapterIndex,
+          });
+        } finally {
+          this.activePreviewTarget = undefined;
+        }
       } catch (error) { if (admitted()) this.acquisitionFailed(candidate, this.publicFailure(error)); }
       finally {
         if (this.previewPreparation === preparation) {
@@ -703,6 +781,44 @@ export class SourceSwitchHost {
       this.publish();
     };
     publish(immediate, force || immediate.length === 0);
+    let lastPublishedAt = Date.now();
+    let publishedCount = immediate.length;
+    let pendingPublish: {
+      rows: SourceSwitchCandidate[];
+      refreshing: boolean;
+      sweep?: SourceSwitchSweepProgress;
+      allowCachedLatency: boolean;
+      skippedSources: DiscoverySkippedSource[];
+    } | undefined = undefined;
+    const flushPendingPublish = (): void => {
+      this.clearDiscoveryPublishTimer();
+      const pending = pendingPublish;
+      pendingPublish = undefined;
+      if (pending === undefined || !current()) return;
+      lastPublishedAt = Date.now();
+      publishedCount = pending.rows.length;
+      publish(pending.rows, pending.refreshing, pending.sweep, undefined, pending.allowCachedLatency, pending.skippedSources);
+    };
+    const publishCoalesced = (rows: SourceSwitchCandidate[], refreshing: boolean, sweep?: SourceSwitchSweepProgress,
+      allowLatency: boolean = false, skipped: DiscoverySkippedSource[] = []): void => {
+      if (!current()) return;
+      const now = Date.now();
+      const firstHit = publishedCount === 0 && rows.length > 0;
+      const isFinalSweep = sweep !== undefined && sweep.checked >= sweep.total;
+      if (firstHit || isFinalSweep || now - lastPublishedAt >= SOURCE_SWITCH_PUBLISH_THROTTLE_MS) {
+        this.clearDiscoveryPublishTimer();
+        pendingPublish = undefined;
+        lastPublishedAt = now;
+        publishedCount = rows.length;
+        publish(rows, refreshing, sweep, undefined, allowLatency, skipped);
+        return;
+      }
+      pendingPublish = { rows, refreshing, sweep, allowCachedLatency: allowLatency, skippedSources: skipped };
+      if (this.discoveryPublishTimer === undefined) {
+        const waitMs = Math.max(0, SOURCE_SWITCH_PUBLISH_THROTTLE_MS - (now - lastPublishedAt));
+        this.discoveryPublishTimer = setTimeout(flushPendingPublish, waitMs);
+      }
+    };
     let admittedQuery: SourceSwitchProbeQuery | undefined;
     try {
       const query = await this.gateway.resolveProbeQueryIdentity(context.query, current);
@@ -716,14 +832,18 @@ export class SourceSwitchHost {
       let allowCachedLatency = !force && cached.some(sourceSwitchIsAlternative);
       if (!allowCachedLatency) {
         const progress = (values: SourceSwitchCandidate[], sweep?: SourceSwitchSweepProgress): void =>
-          publish(values, true, sweep, undefined, false, skippedSources);
+          publishCoalesced(values, true, sweep, false, skippedSources);
         const outcome = await this.gateway.refreshCandidates(query, current, progress, cached, force);
         if (!current()) return;
+        this.clearDiscoveryPublishTimer();
+        pendingPublish = undefined;
         if (outcome.kind === 'sources') {
           rows = outcome.candidates;
           skippedSources = outcome.skippedSources ?? [];
         }
       }
+      publishedCount = rows.length;
+      lastPublishedAt = Date.now();
       publish(rows, false, undefined, undefined, allowCachedLatency, skippedSources);
       // Each acquisition publication can upgrade a visible result to current
       // directory or readable evidence. Coalesce work until the current read ends.
@@ -738,7 +858,7 @@ export class SourceSwitchHost {
           const state = this.snapshot.state;
           if (state.kind === 'candidates') for (const row of state.candidates) merged.set(sourceSwitchCandidateKey(row.sourceId, row.bookUrl), row);
           for (const row of latest) merged.set(sourceSwitchCandidateKey(row.sourceId, row.bookUrl), row);
-          publish(Array.from(merged.values()), false, undefined, undefined, allowCachedLatency, skippedSources);
+          publishCoalesced(Array.from(merged.values()), false, undefined, allowCachedLatency, skippedSources);
         }).catch((): void => { /* The admitted sweep remains actionable until another publication. */ }).finally((): void => {
           reading = false;
           if (dirty) { dirty = false; refresh(); }
@@ -746,6 +866,8 @@ export class SourceSwitchHost {
       };
       this.unsubscribe = this.runtime.bookAcquisitions().subscribe(refresh);
     } catch (error) {
+      this.clearDiscoveryPublishTimer();
+      pendingPublish = undefined;
       const retained = this.snapshot.state;
       publish(admittedQuery !== undefined && retained.kind === 'candidates' ? retained.candidates : [],
         false, undefined, this.publicFailure(error));
@@ -1074,7 +1196,23 @@ export class SourceSwitchHost {
       title: candidate.bookName, author: candidate.author ?? '', sourceVersion: candidate.sourceVersion,
       authorIdentity: candidate.authorIdentity, coverUrl: candidate.coverUrl, searchVariables: candidate.searchVariables };
   }
+  /** Read-once chapter match exposed only during synchronous previewReady delivery. */
+  consumePendingPreviewTarget(sourceId: string, bookId: string): PreviewChapterMatch | undefined {
+    const target = this.activePreviewTarget;
+    if (target === undefined || target.sourceId !== sourceId || target.bookId !== bookId) return undefined;
+    this.activePreviewTarget = undefined;
+    return target.match;
+  }
+
+  private clearDiscoveryPublishTimer(): void {
+    if (this.discoveryPublishTimer !== undefined) {
+      clearTimeout(this.discoveryPublishTimer);
+      this.discoveryPublishTimer = undefined;
+    }
+  }
+
   private stopDiscovery(): void {
+    this.clearDiscoveryPublishTimer();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
   }
