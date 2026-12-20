@@ -13,12 +13,24 @@ import { canSelectDownloadBook, compareDownloadBookViews, isSharedDownloadAction
 import {
   freezeDownloadDispatchTargets,
   recheckLiveDownloadDispatchTarget,
+  recheckLiveRetentionReleaseTarget,
   type FrozenDownloadDispatchTarget,
 } from './SharedDownloadChapterSelection';
 import {
   SHARED_DOWNLOAD_SCROLL_TOP, type SharedDownloadOpeningIntent, type SharedDownloadViewState,
   type SharedDownloadReturnState, type SharedDownloadReadingFocus, type SharedDownloadReadingControl,
 } from './SharedDownloadUiContract';
+
+function sameNumberList(left: readonly number[], right: readonly number[]): boolean {
+  if (left.length !== right.length) return false;
+  const leftSet = new Set<number>(left);
+  const rightSet = new Set<number>(right);
+  if (leftSet.size !== rightSet.size) return false;
+  for (const item of leftSet) {
+    if (!rightSet.has(item)) return false;
+  }
+  return true;
+}
 
 function copyUnconfirmedVisualState(target: DownloadBookView, prior: DownloadBookView): void {
   if (target.book.addedAt !== prior.book.addedAt || target.book.contentKind !== prior.book.contentKind) return;
@@ -63,6 +75,7 @@ export interface DownloadPolicy { capacityBytes: number; expiryDays: number; }
 export interface SharedDownloadOperateOptions {
   readonly targets?: readonly FrozenDownloadDispatchTarget[];
   readonly recheckBook?: (target: FrozenDownloadDispatchTarget, action: SharedDownloadAction) => boolean;
+  readonly recheckRetention?: (target: FrozenDownloadDispatchTarget) => boolean;
   readonly checkLiveView?: boolean;
 }
 interface PendingQualificationEntry { seq: number; row: DownloadBookView; }
@@ -272,16 +285,23 @@ export class SharedDownloadPresentation {
       if (!this.isSubscribeCurrent(opening, identity)) return;
       this.updateRecovery(snapshot.error);
       const previous = new Map(this.paint.jobs.map(job => [job.key, job]));
+      const nextKeys = new Set(snapshot.jobs.map(job => job.key));
       const changes = new Map<string, ShelfBook>();
       for (const job of snapshot.jobs) {
         const old = previous.get(job.key);
         const newBook = old === undefined && !this.paint.rows.some(row => row.key === job.key);
-        const mangaChanged = job.book.contentKind === 'manga' &&
-          (old?.status !== job.status || old?.completedChapters !== job.completedChapters);
-        if (newBook || mangaChanged) {
+        const jobChanged = old === undefined
+          ? (job.status === 'completed' || job.status === 'failed' || job.status === 'paused' ||
+            job.status === 'cancelled' || job.completedChapters > 0)
+          : (old.status !== job.status || old.completedChapters !== job.completedChapters ||
+            !sameNumberList(old.pausedIndexes, job.pausedIndexes));
+        if (newBook || jobChanged) {
           changes.set(job.key, job.book);
         }
       }
+      previous.forEach((oldJob: SharedDownloadJob, key: string): void => {
+        if (!nextKeys.has(key)) changes.set(key, oldJob.book);
+      });
       const changedBook = snapshot.changedBook;
       if (changedBook !== undefined) changes.set(downloadKey(changedBook.sourceId, changedBook.bookId), changedBook);
       this.paint = { rows: this.paint.rows, jobs: snapshot.jobs, loading: this.paint.loading,
@@ -737,6 +757,70 @@ export class SharedDownloadPresentation {
     }
     if (!current()) return;
     if (failed > 0) feedback(accepted === 0 ? lastFailure : `已处理 ${accepted} 本，${failed} 本需要重试`);
+  }
+
+  async releaseRetention(
+    identity: string,
+    rows: DownloadBookView[],
+    selected: DownloadChapter[] | undefined,
+    feedback: (message: string) => void,
+    options?: SharedDownloadOperateOptions,
+  ): Promise<void> {
+    const opening = this.opening;
+    if (opening === undefined || !this.isCurrent(identity)) return;
+    const current = this.openingCurrent(opening, identity);
+    if (!current()) return;
+    const coordinator = opening.owner.downloads.getDownloadCoordinator();
+    const initiatedDetailKey = this.view.detailKey;
+    const fallbackTargets = freezeDownloadDispatchTargets(rows, this.paint.jobs, selected);
+    const explicitTargetMap = new Map<string, FrozenDownloadDispatchTarget>(
+      (options?.targets ?? []).map((target: FrozenDownloadDispatchTarget): [string, FrozenDownloadDispatchTarget] => [target.bookKey, target]),
+    );
+    const isTargetAdmitted = (target: FrozenDownloadDispatchTarget): boolean => {
+      if (!current()) return false;
+      if (options?.recheckRetention !== undefined) return options.recheckRetention(target);
+      if (options?.checkLiveView !== true && options?.targets === undefined) return true;
+      if (this.view.detailKey !== initiatedDetailKey) return false;
+      const liveFilter = initiatedDetailKey.length === 0 ? this.view : undefined;
+      return recheckLiveRetentionReleaseTarget(target, this.paint.rows, this.paint.jobs, liveFilter) !== undefined;
+    };
+    let released = 0;
+    let failed = 0;
+    let lastFailure = '';
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      const target = explicitTargetMap.get(row.key) ?? fallbackTargets[index];
+      if (!current()) return;
+      if (!row.confirmed || row.kind !== 'manga' || !canSelectDownloadBook(row) || !isTargetAdmitted(target)) {
+        failed += 1;
+        lastFailure = '书籍状态已变化，已跳过未操作项';
+        continue;
+      }
+      try {
+        const expected = selected ?? row.chapters.filter(chapter => chapter.navigable);
+        await coordinator.releaseRetention({
+          book: row.book,
+          chapterIndexes: selected?.map(chapter => chapter.index),
+          expectedCatalogVersion: target.catalogVersion,
+          expectedAddedAt: target.addedAt,
+          admitBeforeDispatch: (): boolean => isTargetAdmitted(target),
+          expectedChapters: expected.map((chapter: DownloadChapter): SharedDownloadExpectedChapter => ({
+            chapterIndex: chapter.index,
+            chapterId: chapter.chapterId,
+            manifestVersion: chapter.manifestVersion ?? null,
+          })),
+        });
+        if (!current()) return;
+        released += 1;
+        await this.refreshBook(identity, row.book);
+      } catch (error) {
+        failed += 1;
+        lastFailure = readingOfflineFailureHint(error as Error) || '解除长期保留失败';
+      }
+    }
+    if (!current()) return;
+    if (failed > 0) feedback(released === 0 ? lastFailure : `已解除 ${released} 本，${failed} 本需要重试`);
+    else if (released > 0) feedback('已解除长期保留，现有阅读缓存仍可使用');
   }
 
   async reconcile(identity: string, generation: number): Promise<void> {

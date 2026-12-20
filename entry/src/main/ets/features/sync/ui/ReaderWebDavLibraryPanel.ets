@@ -203,9 +203,80 @@ export struct ReaderWebDavLibraryPanel {
     this.controller.cancelPreview();
   }
 
+  private isAbortableOperation(): boolean {
+    return this.action === 'export' || this.action === 'inspect';
+  }
+
+  private isNonAbortableMutation(): boolean {
+    return this.formBusy || this.action === 'apply' || this.action === 'remove' ||
+      this.action === 'preferences' || this.action === 'configure';
+  }
+
+  private activeOperationTitle(): string {
+    if (this.loading) return '正在读取 WebDAV 配置…';
+    switch (this.action) {
+      case 'list': return '正在读取备份列表…';
+      case 'export': return '正在上传备份到 WebDAV…';
+      case 'inspect': return '正在下载并校验备份…';
+      case 'remove': return '正在删除远端备份…';
+      case 'apply': return '正在恢复阅读库…';
+      case 'configure': return '正在保存服务器配置…';
+      case 'preferences': return '正在保存备份设置…';
+      default: return '正在处理 WebDAV 操作…';
+    }
+  }
+
+  private activeOperationHint(): string {
+    if (this.isAbortableOperation()) return '正在与服务器传输数据，可取消并刷新状态';
+    if (this.action === 'list') return '正在等待备份列表响应，可随时返回';
+    if (this.loading) return '正在读取当前配置与备份范围，可随时返回';
+    return '正在提交更改，完成前请勿退出';
+  }
+
+  private nonAbortableNoticeMessage(): string {
+    if (this.action === 'apply') return '正在恢复阅读库，请等待完成';
+    if (this.action === 'remove') return '正在删除远端备份，请等待完成';
+    if (this.formBusy || this.action === 'configure') return '正在保存服务器配置，请等待完成';
+    return '正在保存备份设置，请等待完成';
+  }
+
+  private cancelActiveOperation(): void {
+    if (!this.mounted) return;
+    if (this.isNonAbortableMutation()) {
+      this.notice(this.nonAbortableNoticeMessage());
+      return;
+    }
+    if (this.isAbortableOperation()) {
+      this.controller.refresh();
+      this.syncFromController();
+      this.notice('已取消当前 WebDAV 操作，正在刷新配置');
+      return;
+    }
+    if (this.action === 'list') {
+      this.controller.refresh();
+      this.syncFromController();
+      this.notice('已停止等待备份列表，正在刷新配置');
+    } else if (this.loading) {
+      this.controller.retire();
+      this.syncFromController();
+    }
+  }
+
   private consumeBack(): boolean {
     if (!this.mounted) return false;
-    if (this.requestInFlight()) return true;
+    if (this.isNonAbortableMutation()) {
+      this.notice(this.nonAbortableNoticeMessage());
+      return true;
+    }
+    if (this.isAbortableOperation() || this.action === 'list') {
+      this.cancelActiveOperation();
+      return true;
+    }
+    if (this.loading) {
+      this.controller.retire();
+      this.syncFromController();
+      return false;
+    }
     if (this.confirmation) {
       this.alert.retire();
       this.confirmation = false;
@@ -291,7 +362,13 @@ export struct ReaderWebDavLibraryPanel {
       if (this.sheet === 'archives') {
         List() {
           if (this.action === 'list') {
-            ListItem() { ReaderPageState({ variant: 'inline', padded: true, loading: true, title: '正在读取备份…' }); }
+            ListItem() {
+              Column({ space: TOK_SPACE_SM }) {
+                ReaderPageState({ variant: 'inline', padded: true, loading: true, title: this.activeOperationTitle() });
+                ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '取消',
+                  actionEnabled: this.admitted(this.opening), onAction: (): void => this.cancelActiveOperation() });
+              }.width('100%').padding({ bottom: TOK_SPACE_SM });
+            }
           } else {
             if (this.archiveRefreshError) {
               ListItem() {
@@ -400,10 +477,10 @@ export struct ReaderWebDavLibraryPanel {
       ReaderFormRow({ label: '服务端不支持安全删除', secondaryText: '现有备份仍可读取和恢复' });
     }
     ReaderFormRow({ label: '自动备份',
-      secondaryText: this.preferencesReadError ? '无法核对' : webDavAutoBackupLabel(this.config?.autoBackupFrequency ?? 'off'),
-      disclosure: true, actionEnabled: this.canAct() && !this.preferencesReadError,
+      secondaryText: this.preferencesReadError || this.configReadError ? '无法核对' : webDavAutoBackupLabel(this.config?.autoBackupFrequency ?? 'off'),
+      disclosure: true, actionEnabled: this.canAct() && !this.preferencesReadError && !this.configReadError,
       onAction: (): void => this.openSheet('schedule') });
-    if (this.preferencesReadError) {
+    if (this.preferencesReadError || this.configReadError) {
       ReaderFormRow({ label: '包含本地原书', secondaryText: '无法核对' });
     } else {
       ReaderFormRow({ label: '包含本地原书', actionEnabled: this.canAct(),
@@ -418,7 +495,7 @@ export struct ReaderWebDavLibraryPanel {
       Blank().width('100%').height(1).backgroundColor(readerAppColor('TOK_LINE', this.scheme));
       Row({ space: TOK_SPACE_SM }) {
         ReaderButton({ scheme: this.scheme, variant: 'tonal', visualSize: 'medium', controlHeight: 36,
-          label: '立即备份', layout: 'equal', actionEnabled: !this.readOnly && !this.preferencesReadError && this.canAct(),
+          label: '立即备份', layout: 'equal', actionEnabled: !this.readOnly && !this.preferencesReadError && !this.configReadError && this.canAct(),
           onAction: (): void => { void this.run('export'); } });
         ReaderButton({ scheme: this.scheme, variant: 'subtle', visualSize: 'medium', controlHeight: 36,
           label: '恢复备份', layout: 'equal', actionEnabled: this.canAct(),
@@ -430,8 +507,18 @@ export struct ReaderWebDavLibraryPanel {
   @Builder
   private body() {
     if (this.loading || (this.action !== undefined && this.action !== 'list')) {
-      ReaderPageState({ variant: 'inline', padded: true, loading: true,
-        title: this.loading ? '正在读取…' : '正在处理 WebDAV 操作…' });
+      Column({ space: TOK_SPACE_SM }) {
+        ReaderPageState({ variant: 'inline', padded: true, loading: true, title: this.activeOperationTitle() });
+        Text(this.activeOperationHint())
+          .width('100%')
+          .padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM })
+          .fontSize(12)
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+        if (this.isAbortableOperation() || (this.loading && this.config === undefined)) {
+          ReaderButton({ scheme: this.scheme, variant: 'subtle', label: this.loading ? '停止等待' : '取消',
+            actionEnabled: this.admitted(this.opening), onAction: (): void => this.cancelActiveOperation() });
+        }
+      }.width('100%').padding({ bottom: TOK_SPACE_SM });
     } else if (this.editing) {
       WebDavConfigurationForm({ inline: true, formActive: this.admitted(this.opening), editingHost: this.editingHost,
         onBusy: (busy: boolean): void => { this.controller.formBusy = busy; this.syncFromController(); },

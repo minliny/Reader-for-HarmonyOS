@@ -163,3 +163,33 @@ test('W7-H2 #6: local downloads skip cache status and cold-start hydration uses 
   assert.match(bookRow, /enableSmoothEffect:\s*!this\.reduceMotion && this\.smoothProgress/,
     'First false -> true hydration must disable Progress smoothing to avoid a 0% -> 100% jump');
 });
+
+test('B3-B: download row primary button executes directly, more icon opens sheet, retention dialog is distinct, and detail uses navigable total()', () => {
+  const scene = readEts('features/downloads/ui/SharedDownloadScene.ets');
+  assert.match(scene, /onPrimaryAction:\s*\(\):\s*void\s*=>\s*this\.performBookRowPrimaryAction\(row\.key\)/,
+    'clicking trailing pause/resume/retry button must execute the labeled action directly');
+  assert.match(scene, /确认解除长期保留/);
+  assert.match(scene, /确认删除内容/);
+  assert.match(scene, /转为普通阅读缓存/);
+  assert.match(scene, /recheckRetention:/);
+  assert.doesNotMatch(scene, /book\.chapters\.length/,
+    'detailSavedSummary must use book.total() instead of book.chapters.length');
+
+  const bookRowFile = readEts('features/downloads/ui/SharedDownloadBookRow.ets');
+  const rowStart = bookRowFile.indexOf('export struct SharedDownloadBookRow');
+  assert.ok(rowStart > 0);
+  const coverStruct = bookRowFile.slice(0, rowStart);
+  const bookRow = bookRowFile.slice(rowStart);
+  assert.doesNotMatch(coverStruct, /trailingActionRow|showsStackedActions|showsInlineActions/,
+    'SharedDownloadBookCover must not contain row action builders');
+  assert.match(bookRow, /reader-download:book-more:/, 'book row must expose an explicit more icon button');
+  assert.match(bookRow, /reader-download:book-action:/, 'direct primary action must use a distinct focusId from book-menu');
+  assert.match(bookRow, /this\.systemFontScale >= 1\.3/, 'book row must stack trailing actions at enlarged font scales to prevent 320vp squeeze');
+  assert.match(bookRow, /resolveDownloadBookRowStatusLine\(/, 'book row must use the split queued/inProgress status helper');
+  assert.match(bookRow, /resolveDownloadBookRowTrailingAction\(/, 'book row must use the WYSIWYG trailing action helper');
+  assert.doesNotMatch(bookRow, /variant:\s*this\.model\.jobStatus === 'failed' \? 'danger'/);
+
+  const sheet = readEts('features/downloads/ui/SharedDownloadSheetContent.ets');
+  assert.match(sheet, /'releaseRetention'[\s\S]*?'解除长期保留'/);
+  assert.match(sheet, /'deleteLocal'[\s\S]*?'删除下载内容'/);
+});

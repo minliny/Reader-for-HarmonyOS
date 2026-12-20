@@ -32,6 +32,8 @@ import {
   type SourceSwitchTransactionProjection,
   type DiscoverySkippedSource,
 } from '../../../common/SourceSwitchContracts';
+
+const SOURCE_SWITCH_PROGRESS_THROTTLE_MS = 150;
 /**
  * Display-only provider family normalization for source switching.
  *
@@ -363,6 +365,8 @@ export class SourceSwitchGateway {
     let pending = sources.filter((source: SourceSwitchRegistryEntry): boolean => progress(source).state === 'ready');
     const failed = new Set<string>();
     let done = sources.length - pending.length;
+    let lastProgressAt = Date.now();
+    let emittedCandidateHit = candidates.size > 0;
     onProgress?.(sortCandidates(Array.from(candidates.values())), { checked: done, total: sources.length });
     while (pending.length > 0 && active()) {
       await runBookSourceWorkers(pending, SOURCE_SWITCH_DISCOVERY_CONCURRENCY, async (source: SourceSwitchRegistryEntry): Promise<void> => {
@@ -398,7 +402,15 @@ export class SourceSwitchGateway {
           recordSkipped(source.sourceId, details.reason, details.category);
         } finally {
           if (active() && (page.state !== 'ready' || failed.has(source.sourceId))) {
-            onProgress?.(sortCandidates(Array.from(candidates.values())), { checked: ++done, total: sources.length });
+            done += 1;
+            const now = Date.now();
+            const firstHit = !emittedCandidateHit && candidates.size > 0;
+            const isFinal = done >= sources.length;
+            if (firstHit || isFinal || now - lastProgressAt >= SOURCE_SWITCH_PROGRESS_THROTTLE_MS) {
+              lastProgressAt = now;
+              if (candidates.size > 0) emittedCandidateHit = true;
+              onProgress?.(sortCandidates(Array.from(candidates.values())), { checked: done, total: sources.length });
+            }
           }
         }
       }, async (): Promise<boolean> => active());

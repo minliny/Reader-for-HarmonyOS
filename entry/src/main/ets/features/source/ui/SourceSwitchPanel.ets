@@ -44,6 +44,7 @@ import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { SOURCE_SWITCH_VISUAL } from '../../../ui/patterns/SourceSwitchVisual';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { sourceSwitchCandidateKey } from '../../../common/SourceSwitchContracts';
+import { stabilizeSourceSwitchOrder } from '../application/SourceSwitchHost';
 import { SourceSwitchProgress } from './SourceSwitchProgress';
 import { sourceSwitchCandidateMatches, sourceSwitchNovelChapter, sourceSwitchNovelDrawerHeight, sourceSwitchNovelLatency,
   sourceSwitchNovelFilterRowHeight, sourceSwitchNovelToolbarHeight, sourceSwitchNovelRowHeight, sourceSwitchOrderByChapter, sourceSwitchOrderByLatency } from './SourceSwitchNovelPresentation';
@@ -52,6 +53,7 @@ import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
 
 // Book metadata and the filter/status block stay in the same two list slots.
 const CANDIDATE_START = 2;
+const INSPECT_ORDER_FREEZE_MS = 800;
 
 class SourceSwitchSurfaceFrame extends FrameCallback {
   private readonly action: () => void;
@@ -88,6 +90,11 @@ export struct SourceSwitchPanel {
   private readonly listScroller = new Scroller();
   private firstVisible: number = 0;
   private scrolling: boolean = false;
+  private touching: boolean = false;
+  private inspectFreezeUntil: number = 0;
+  private inspectFlushTimer: number | undefined = undefined;
+  private frozenOrderKeys: string[] = [];
+  private pendingReorder: boolean = false;
   private anchorRevision: number = 0;
   private scheduledAnchor: number = -1;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
@@ -140,6 +147,7 @@ export struct SourceSwitchPanel {
   aboutToDisappear(): void {
     this.mounted = false;
     ++this.anchorRevision;
+    this.resetOrderFreeze();
     this.resetPress();
     this.surfaceRevision += 1;
     const surface = this.attachedSurface, attachment = this.attachment, scope = this.attachedScope;
@@ -305,6 +313,59 @@ export struct SourceSwitchPanel {
     ++this.anchorRevision;
     this.firstVisible = 0;
     this.scrolling = false;
+    this.resetOrderFreeze();
+  }
+
+  private clearInspectFlushTimer(): void {
+    if (this.inspectFlushTimer !== undefined) {
+      clearTimeout(this.inspectFlushTimer);
+      this.inspectFlushTimer = undefined;
+    }
+  }
+
+  private resetOrderFreeze(): void {
+    this.clearInspectFlushTimer();
+    this.touching = false;
+    this.inspectFreezeUntil = 0;
+    this.frozenOrderKeys = [];
+    this.pendingReorder = false;
+  }
+
+  private isOrderFrozen(): boolean {
+    return this.touching || this.scrolling || Date.now() < this.inspectFreezeUntil;
+  }
+
+  private beginTouchFreeze(): void {
+    this.clearInspectFlushTimer();
+    this.touching = true;
+  }
+
+  private beginScrollFreeze(): void {
+    this.clearInspectFlushTimer();
+    this.scrolling = true;
+  }
+
+  private scheduleInspectFlush(): void {
+    this.clearInspectFlushTimer();
+    this.inspectFreezeUntil = Date.now() + INSPECT_ORDER_FREEZE_MS;
+    this.inspectFlushTimer = setTimeout((): void => {
+      this.inspectFlushTimer = undefined;
+      if (!this.mounted || !this.showing || this.state.kind !== 'candidates' || this.isOrderFrozen()) return;
+      if (this.pendingReorder) {
+        this.pendingReorder = false;
+        this.refreshRows();
+      }
+    }, INSPECT_ORDER_FREEZE_MS);
+  }
+
+  private endTouchFreeze(): void {
+    this.touching = false;
+    if (!this.scrolling) this.scheduleInspectFlush();
+  }
+
+  private endScrollFreeze(): void {
+    this.scrolling = false;
+    if (!this.touching) this.scheduleInspectFlush();
   }
 
   // A stable prefix keeps the filter mounted. Preserve the actual candidate
@@ -438,10 +499,25 @@ export struct SourceSwitchPanel {
     if (this.state.kind === 'switching') this.retireDrawer();
     else if (this.state.kind !== 'candidates') this.resetViewport();
     const allowCachedLatency = this.state.kind === 'candidates' && this.state.allowCachedLatency === true;
-    const rows = this.candidateRows().filter((source: SourceSwitchCandidate): boolean => source.isCurrent !== true)
-      .map((source: SourceSwitchCandidate): SourceSwitchRow => ({
-        source, latency: sourceSwitchSearchLatency(source, allowCachedLatency),
-      }));
+    const sorted = this.candidateRows().filter((source: SourceSwitchCandidate): boolean => source.isCurrent !== true);
+    const sortedKeys = sorted.map((source: SourceSwitchCandidate): string =>
+      sourceSwitchCandidateKey(source.sourceId, source.bookUrl));
+    const frozen = this.mounted && this.attachment !== 0 && this.showing &&
+      this.state.kind === 'candidates' && this.isOrderFrozen();
+    const orderedKeys = stabilizeSourceSwitchOrder(sortedKeys, this.frozenOrderKeys, frozen);
+    this.frozenOrderKeys = orderedKeys;
+    this.pendingReorder = frozen && orderedKeys.some((key: string, index: number): boolean => key !== sortedKeys[index]);
+    const byKey = new Map<string, SourceSwitchCandidate>();
+    for (const source of sorted) {
+      byKey.set(sourceSwitchCandidateKey(source.sourceId, source.bookUrl), source);
+    }
+    const rows: SourceSwitchRow[] = [];
+    for (const key of orderedKeys) {
+      const source = byKey.get(key);
+      if (source !== undefined) {
+        rows.push({ source, latency: sourceSwitchSearchLatency(source, allowCachedLatency) });
+      }
+    }
     const applySync = (): void => {
       this.rows.syncRows(rows, (row: SourceSwitchRow): string =>
         sourceSwitchCandidateKey(row.source.sourceId, row.source.bookUrl),
@@ -517,7 +593,12 @@ export struct SourceSwitchPanel {
       this.press = readerPressTarget(event, this.press, $$.label, this.isCurrent($$.scope.scopeId));
     })
     .onClick((): void => {
-      if (this.isCurrent($$.scope.scopeId)) { ++this.anchorRevision; this.latestFirst = $$.latest; this.refreshRows(); }
+      if (this.isCurrent($$.scope.scopeId)) {
+        ++this.anchorRevision;
+        this.resetOrderFreeze();
+        this.latestFirst = $$.latest;
+        this.refreshRows();
+      }
     });
   }
 
@@ -568,7 +649,10 @@ export struct SourceSwitchPanel {
       .onClick((): void => {
         if (!this.isCurrent($$.scopeId)) return;
         if (this.isSweeping()) this.onStop($$.scopeId);
-        else if (sourceSwitchCanRefreshDiscovery(this.state)) this.onRefresh($$.scopeId);
+        else if (sourceSwitchCanRefreshDiscovery(this.state)) {
+          this.resetOrderFreeze();
+          this.onRefresh($$.scopeId);
+        }
       });
 
       Button({ type: ButtonType.Circle, stateEffect: false }) {
@@ -618,7 +702,12 @@ export struct SourceSwitchPanel {
         .fontSize(12).fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
         .onChange((value: string): void => {
-          if (this.isCurrent($$.scopeId)) { ++this.anchorRevision; this.query = value; this.refreshRows(); }
+          if (this.isCurrent($$.scopeId)) {
+            ++this.anchorRevision;
+            this.resetOrderFreeze();
+            this.query = value;
+            this.refreshRows();
+          }
         });
       if (this.query.length > 0) {
         Button({ type: ButtonType.Circle, stateEffect: false }) {
@@ -639,7 +728,14 @@ export struct SourceSwitchPanel {
           .onTouch((event: TouchEvent): void => {
             this.press = readerPressTarget(event, this.press, 'clear', this.isCurrent($$.scopeId));
           })
-          .onClick((): void => { if (this.isCurrent($$.scopeId)) { ++this.anchorRevision; this.query = ''; this.refreshRows(); } });
+          .onClick((): void => {
+            if (this.isCurrent($$.scopeId)) {
+              ++this.anchorRevision;
+              this.resetOrderFreeze();
+              this.query = '';
+              this.refreshRows();
+            }
+          });
       }
     }
     .width('100%').height(this.filterHeight() + 2 * TOK_BORDER_W).padding({ left: 10, right: 2 })
@@ -873,6 +969,10 @@ export struct SourceSwitchPanel {
               .scale(readerPressScale(this.pressed === sourceSwitchCandidateKey(item.source.sourceId, item.source.bookUrl), this.reduceMotion))
               .opacity(readerPressOpacity(this.pressed === sourceSwitchCandidateKey(item.source.sourceId, item.source.bookUrl), this.reduceMotion))
               .onTouch((event: TouchEvent): void => {
+                if ($$.attachment === this.attachment) {
+                  if (event.type === TouchType.Down) this.beginTouchFreeze();
+                  else if (event.type === TouchType.Up || event.type === TouchType.Cancel) this.endTouchFreeze();
+                }
                 this.rowPress.observe(event, sourceSwitchCandidateKey(item.source.sourceId, item.source.bookUrl), this.isCurrent($$.scopeId));
               })
               .onClick((): void => {
@@ -914,15 +1014,21 @@ export struct SourceSwitchPanel {
         .maintainVisibleContentPosition(true)
         .onScrollIndex((first: number): void => { if ($$.attachment === this.attachment) this.firstVisible = first; })
         .onTouch((event: TouchEvent): void => {
-          if (event.type === TouchType.Down && $$.attachment === this.attachment) ++this.anchorRevision;
+          if ($$.attachment !== this.attachment) return;
+          if (event.type === TouchType.Down) {
+            ++this.anchorRevision;
+            this.beginTouchFreeze();
+          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            this.endTouchFreeze();
+          }
         })
         .onScrollStart((): void => {
           if ($$.attachment !== this.attachment) return;
           ++this.anchorRevision;
-          this.scrolling = true;
+          this.beginScrollFreeze();
           this.rowPress.cancel();
         })
-        .onScrollStop((): void => { if ($$.attachment === this.attachment) this.scrolling = false; });
+        .onScrollStop((): void => { if ($$.attachment === this.attachment) this.endScrollFreeze(); });
     }.width('100%').height('100%').alignItems(HorizontalAlign.Center)
       .padding({
         left: this.sideDrawer() ? 16 : Math.max(16, readerInteractiveSafeLeft(ReaderWindowCoordinator.metrics())),

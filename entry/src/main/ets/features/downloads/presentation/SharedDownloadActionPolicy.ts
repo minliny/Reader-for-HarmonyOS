@@ -75,7 +75,10 @@ export function filterDownloadBookViews(
   return rows.filter((book: DownloadBookView): boolean => {
     if (view.type !== 'all' && view.type !== book.kind) return false;
     if (query.length > 0 && !`${book.book.title} ${book.book.author ?? ''}`.toLowerCase().includes(query)) return false;
-    if (view.state === 'active') return downloadJobForBook(book, jobMap.get(book.key))?.status === 'downloading' || book.running();
+    if (view.state === 'active') {
+      const jobStatus = downloadJobForBook(book, jobMap.get(book.key))?.status;
+      return jobStatus === 'queued' || jobStatus === 'downloading' || book.running();
+    }
     if (view.state === 'saved') return book.saved() > 0;
     if (view.state === 'missing') return book.ready && book.saved() < book.total();
     return view.state === 'all';
@@ -214,6 +217,7 @@ function bookCapabilities(book: DownloadBookView, candidate: SharedDownloadJob |
     const jobCancelable = jobActive || job?.status === 'paused' || job?.status === 'failed';
     const canResume = targets.some((chapter: DownloadChapter): boolean =>
       chapter.state === 'paused' ||
+      (job === undefined && (chapter.state === 'queued' || chapter.state === 'failed')) ||
       (job?.status === 'failed' && !chapter.saved && (chapter.state === 'failed' || job.requestedIndexes.includes(chapter.index))));
     const canPause = targets.some((chapter: DownloadChapter): boolean =>
       chapter.state === 'queued' || chapter.state === 'inProgress' || chapter.state === 'failed' ||
@@ -228,7 +232,8 @@ function bookCapabilities(book: DownloadBookView, candidate: SharedDownloadJob |
   }
   const jobCaps = liveJobActionCapabilities(job, navigable);
   const canResume = jobCaps.canResume ||
-    (book.ready && navigable.some((chapter: DownloadChapter): boolean => chapter.state === 'paused'));
+    (book.ready && navigable.some((chapter: DownloadChapter): boolean =>
+      chapter.state === 'paused' || (job === undefined && chapter.state === 'queued')));
   const canPause = jobCaps.canPause ||
     navigable.some((chapter: DownloadChapter): boolean =>
       chapter.state === 'queued' || chapter.state === 'inProgress' || chapter.state === 'failed');
@@ -339,6 +344,79 @@ export function isSharedDownloadActionAllowed(action: SharedDownloadAction, capa
     case 'cancel': return capabilities.canCancel;
     case 'delete': return capabilities.canDelete;
   }
+}
+
+export function canReleaseDownloadRetention(
+  books: readonly DownloadBookView[],
+  chapters?: readonly DownloadChapter[],
+): boolean {
+  for (const book of books) {
+    if (!book.confirmed || !canSelectDownloadBook(book) || book.kind !== 'manga') continue;
+    const scoped = books.length === 1 && chapters !== undefined ? chapters : book.chapters;
+    if (scoped.some((chapter: DownloadChapter): boolean => chapter.navigable && chapter.retained)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export type SharedDownloadRowPrimaryActionKind = 'pause' | 'resume' | 'retry' | 'manage';
+
+export interface SharedDownloadRowPrimaryActionInput {
+  readonly selectable: boolean;
+  readonly manageable: boolean;
+  readonly jobStatus: SharedDownloadJob['status'] | undefined;
+  readonly hasQueued: boolean;
+  readonly hasInProgress: boolean;
+  readonly hasPaused: boolean;
+  readonly hasFailed: boolean;
+  readonly canPause: boolean;
+  readonly canResume: boolean;
+  readonly canDownload: boolean;
+}
+
+export interface SharedDownloadRowPrimaryAction {
+  readonly kind: SharedDownloadRowPrimaryActionKind;
+  readonly label: '暂停' | '继续' | '重试' | '管理';
+  readonly variant: 'primary' | 'tonal';
+  readonly enabled: boolean;
+  readonly showMore: boolean;
+}
+
+export function resolveDownloadBookRowTrailingAction(
+  input: SharedDownloadRowPrimaryActionInput,
+): SharedDownloadRowPrimaryAction {
+  if (!input.manageable) {
+    return { kind: 'manage', label: '管理', variant: 'tonal', enabled: false, showMore: false };
+  }
+  if (!input.selectable) {
+    if (input.canPause) {
+      return { kind: 'pause', label: '暂停', variant: 'primary', enabled: true, showMore: true };
+    }
+    return { kind: 'manage', label: '管理', variant: 'tonal', enabled: true, showMore: false };
+  }
+  if (input.jobStatus === 'failed' || (input.jobStatus === undefined && input.hasFailed && (input.canResume || input.canDownload))) {
+    const canRetry = input.canResume || input.canDownload;
+    return canRetry
+      ? { kind: 'retry', label: '重试', variant: 'tonal', enabled: true, showMore: true }
+      : { kind: 'manage', label: '管理', variant: 'tonal', enabled: true, showMore: false };
+  }
+  if (input.jobStatus === 'downloading' || input.jobStatus === 'queued' ||
+    (input.jobStatus === undefined && (input.hasInProgress || input.hasQueued))) {
+    if (input.canPause) {
+      return { kind: 'pause', label: '暂停', variant: 'primary', enabled: true, showMore: true };
+    }
+    if (input.canResume) {
+      return { kind: 'resume', label: '继续', variant: 'tonal', enabled: true, showMore: true };
+    }
+    return { kind: 'manage', label: '管理', variant: 'tonal', enabled: true, showMore: false };
+  }
+  if (input.jobStatus === 'paused' || (input.jobStatus === undefined && input.hasPaused)) {
+    if (input.canResume) {
+      return { kind: 'resume', label: '继续', variant: 'tonal', enabled: true, showMore: true };
+    }
+  }
+  return { kind: 'manage', label: '管理', variant: 'tonal', enabled: true, showMore: false };
 }
 
 export function areSharedDownloadActionCapabilitiesEqual(

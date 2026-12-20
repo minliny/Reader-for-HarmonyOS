@@ -618,7 +618,7 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
-  onDestroy(): void {
+  async onDestroy(): Promise<void> {
     if (this.fixtureAdmissionRejected) return;
     this.mangaPlatformDiagnostic?.stop(); this.mangaPlatformDiagnostic = undefined;
     this.startupContent?.close();
@@ -639,11 +639,6 @@ export default class EntryAbility extends UIAbility {
     } else {
       this.updateAbilityForeground(false);
     }
-    ReaderSmartGesturePreferences.detach(this.context);
-    ReaderTtsPrivacyPreferences.detach(this.context);
-    ReaderControlPlacementPreferences.detach(this.context);
-    BookshelfViewModePreferences.instance.detachContext(this.context);
-    WebDavConfiguration.instance.detachContext(this.context);
     if (this.systemFileOpenHost !== undefined) {
       if (owner?.systemFileOpenHost === this.systemFileOpenHost) {
         owner.systemFileOpenHost = undefined;
@@ -652,9 +647,17 @@ export default class EntryAbility extends UIAbility {
       this.systemFileOpenHost = undefined;
     }
     this.runtimeOwner = undefined;
-    owner?.release(this.foregroundLease).catch((error: Error): void => {
-      hilog.error(DOMAIN, 'Reader', 'Core close failed: %{private}s', error.message);
-    });
+    try {
+      await owner?.release(this.foregroundLease);
+    } catch (error) {
+      hilog.error(DOMAIN, 'Reader', 'Core close failed: %{private}s', errorMessageOf(error));
+    } finally {
+      ReaderSmartGesturePreferences.detach(this.context);
+      ReaderTtsPrivacyPreferences.detach(this.context);
+      ReaderControlPlacementPreferences.detach(this.context);
+      BookshelfViewModePreferences.instance.detachContext(this.context);
+      WebDavConfiguration.instance.detachContext(this.context);
+    }
   }
 
   private loadMainContent(windowStage: window.WindowStage, done?: (code: number) => void): void {

@@ -3,18 +3,28 @@ import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/Bo
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { NoCoverCover, noCoverGlyph } from '../../../ui/patterns/NoCoverCover';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import {
+  resolveDownloadBookRowTrailingAction,
+  type SharedDownloadRowPrimaryAction,
+} from '../presentation/SharedDownloadActionPolicy';
 import { DownloadBookRowModel } from '../presentation/SharedDownloadRowModels';
 import {
   DOWNLOAD_BOOK_ROW_TRACK_HEIGHT_VP,
   downloadBookRowHasTrack,
+  resolveDownloadBookRowStatusLine,
   resolveDownloadBookRowTrackState,
+  type SharedDownloadBookRowStatusLine,
   type SharedDownloadBookRowTrackPhase,
   type SharedDownloadBookRowTrackState,
 } from '../presentation/SharedDownloadUiContract';
@@ -76,6 +86,8 @@ export struct SharedDownloadBookCover {
 export struct SharedDownloadBookRow {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences')
+  private appearance: ReaderNavigationPreferences = defaultNavigationPreferences();
   @ObjectLink @Watch('syncReadyReveal') model: DownloadBookRowModel;
   @Prop selecting: boolean = false;
   @Prop selected: boolean = false;
@@ -91,6 +103,7 @@ export struct SharedDownloadBookRow {
   });
   isCurrent: () => boolean = (): boolean => true;
   onOpen: () => void = (): void => {};
+  onPrimaryAction: () => void = (): void => {};
   onActions: () => void = (): void => {};
 
   aboutToAppear(): void {
@@ -139,13 +152,38 @@ export struct SharedDownloadBookRow {
     return `已下载 ${this.model.savedCount} / ${this.model.totalCount} 章`;
   }
 
-  private actionLabel(): string {
-    if (!this.model.selectable) return '管理';
-    if (this.model.jobStatus === 'failed') return '重试';
-    if (this.model.jobStatus === 'downloading') return '暂停';
-    if (this.model.jobStatus === 'paused') return '继续';
-    if (this.model.ready && this.model.totalCount > 0 && this.model.savedCount >= this.model.totalCount) return '管理';
-    return '操作';
+  private trailingAction(): SharedDownloadRowPrimaryAction {
+    return resolveDownloadBookRowTrailingAction({
+      selectable: this.model.selectable,
+      manageable: this.model.manageable,
+      jobStatus: this.model.jobStatus,
+      hasQueued: this.model.hasQueued,
+      hasInProgress: this.model.hasInProgress,
+      hasPaused: this.model.hasPaused,
+      hasFailed: this.model.hasFailed,
+      canPause: this.model.canPause,
+      canResume: this.model.canResume,
+      canDownload: this.model.canDownload,
+    });
+  }
+
+  private statusLine(): SharedDownloadBookRowStatusLine | undefined {
+    return resolveDownloadBookRowStatusLine({
+      jobStatus: this.model.jobStatus,
+      jobProcessedChapters: this.model.jobProcessedChapters,
+      jobTotalChapters: this.model.jobTotalChapters,
+      jobError: this.model.jobError,
+      hasQueued: this.model.hasQueued,
+      hasInProgress: this.model.hasInProgress,
+      hasPaused: this.model.hasPaused,
+      hasFailed: this.model.hasFailed,
+    });
+  }
+
+  private statusLineColor(tone: 'good' | 'muted' | 'danger'): string {
+    if (tone === 'good') return 'app.status.good';
+    if (tone === 'danger') return 'app.action.destructive';
+    return 'app.text.secondary';
   }
 
   private trackState(): SharedDownloadBookRowTrackState {
@@ -170,6 +208,52 @@ export struct SharedDownloadBookRow {
 
   private trackTotal(): number {
     return this.trackState().total;
+  }
+
+  private showsStackedActions(): boolean {
+    return !this.selecting && this.model.manageable && this.trailingAction().showMore && this.systemFontScale >= 1.3;
+  }
+
+  private showsInlineActions(): boolean {
+    return !this.selecting && this.model.manageable && !this.showsStackedActions();
+  }
+
+  @Builder
+  private trailingActionRow() {
+    Row({ space: 6 }) {
+      ReaderButton({
+        label: this.trailingAction().label,
+        focusId: (this.trailingAction().kind === 'manage' ? 'reader-download:book-menu:' : 'reader-download:book-action:') + this.model.key,
+        variant: this.trailingAction().variant,
+        visualSize: 'small',
+        scheme: this.scheme,
+        actionEnabled: this.trailingAction().enabled,
+        onAction: (): void => {
+          if (!this.isCurrent()) return;
+          if (this.trailingAction().kind === 'manage') this.onActions();
+          else this.onPrimaryAction();
+        },
+      });
+      if (this.trailingAction().showMore) {
+        ReaderIconButton({
+          specId: 'toolbar-compact',
+          symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.appearance)),
+          presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
+          symbolColor: readerAppColor('TOK_MUTED', this.scheme),
+          focusId: 'reader-download:book-more:' + this.model.key,
+          accessibilityLabel: `${this.model.title}更多操作`,
+          actionEnabled: true,
+          scheme: this.scheme,
+          onTap: (): void => { if (this.isCurrent()) this.onActions(); },
+        });
+      }
+    }
+    .alignItems(VerticalAlign.Center)
+    .flexShrink(0)
+    // Isolate touch events so pressing the trailing action never triggers row press motion.
+    .onTouch((event: TouchEvent): void => {
+      event.stopPropagation();
+    });
   }
 
   build() {
@@ -240,38 +324,23 @@ export struct SharedDownloadBookRow {
               .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
           }
         }
-        if (this.model.jobStatus === 'downloading') {
-          Text(`下载中 · 已处理 ${this.model.jobProcessedChapters} / ${this.model.jobTotalChapters} 章`)
+        if (this.statusLine() !== undefined) {
+          Text(this.statusLine()!.text)
             .fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1')
             .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(readerAppColor('app.status.good', this.scheme));
-        } else if (this.model.jobStatus === 'failed') {
-          Text(this.model.jobError.length > 0 ? this.model.jobError : '下载失败')
-            .fontSize(12).lineHeight('16fp')
-            .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(readerAppColor('app.action.destructive', this.scheme));
+            .fontColor(readerAppColor(this.statusLineColor(this.statusLine()!.tone), this.scheme));
+        }
+        if (this.showsStackedActions()) {
+          Row() {
+            this.trailingActionRow();
+          }
+          .margin({ top: 4 });
         }
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start);
-      if (!this.selecting && this.model.manageable) {
-        Row() {
-          ReaderButton({
-            label: this.actionLabel(),
-            focusId: 'reader-download:book-menu:' + this.model.key,
-            variant: this.model.jobStatus === 'failed' ? 'danger' :
-              this.model.jobStatus === 'downloading' ? 'primary' : 'tonal',
-            visualSize: 'small',
-            scheme: this.scheme,
-            actionEnabled: true,
-            onAction: (): void => { if (this.isCurrent()) this.onActions(); },
-          });
-        }
-        .flexShrink(0)
-        // Isolate touch events so pressing the trailing action never triggers row press motion.
-        .onTouch((event: TouchEvent): void => {
-          event.stopPropagation();
-        });
+      if (this.showsInlineActions()) {
+        this.trailingActionRow();
       }
     }
     .id('reader-download:book-title:' + this.model.key)

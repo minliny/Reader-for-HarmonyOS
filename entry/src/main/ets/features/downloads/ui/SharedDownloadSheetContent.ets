@@ -17,7 +17,7 @@ import type { DownloadPolicy } from '../presentation/SharedDownloadPresentation'
 import type { SharedDownloadFilterState, SharedDownloadFilterType } from '../presentation/SharedDownloadUiContract';
 
 const MIB = 1024 * 1024;
-type DownloadSheetMenuActionId = 'download' | 'pause' | 'resume' | 'cancel' | 'deleteLocal';
+type DownloadSheetMenuActionId = 'download' | 'pause' | 'resume' | 'cancel' | 'releaseRetention' | 'deleteLocal';
 
 const FILTER_STATE_CHOICES: ReaderOptionChoice[] = [
   { id: 'all', label: '全部状态', controlId: 'reader-download:filter-all' },
@@ -134,6 +134,8 @@ export struct SharedDownloadSheetContent {
   @Prop capabilities: SharedDownloadActionCapabilities = {
     canDownload: false, canPause: false, canResume: false, canCancel: false, canDelete: false,
   };
+  @Prop canReleaseRetention: boolean = false;
+  @Prop hasMangaSelection: boolean = false;
   isCurrent: () => boolean = (): boolean => true;
   onClose: () => void = (): void => {};
   onSelectState: (state: SharedDownloadFilterState) => void = (_state): void => {};
@@ -142,6 +144,7 @@ export struct SharedDownloadSheetContent {
   onConfigurePolicy: (policy: DownloadPolicy) => void = (_policy): void => {};
   onRequestCleanup: () => void = (): void => {};
   onPerformAction: (action: SharedDownloadAction) => void = (_action): void => {};
+  onRequestReleaseRetention: () => void = (): void => {};
   onRequestDelete: () => void = (): void => {};
   onChangeRangeFirst: (value: string) => void = (_value): void => {};
   onChangeRangeLast: (value: string) => void = (_value): void => {};
@@ -182,10 +185,15 @@ export struct SharedDownloadSheetContent {
     ];
   }
 
-  private destructiveMenuActions(): ReaderMenuActionView[] {
+  private storageMenuActions(): ReaderMenuActionView[] {
+    const retentionHint = this.canReleaseRetention
+      ? '转为普通缓存，不删文件'
+      : (this.hasMangaSelection ? '暂无长期保留的下载' : '小说保留策略不受此项控制');
     return [
-      new ReaderMenuActionView('deleteLocal', '删除本地内容', this.capabilities.canDelete, readerUiSymbol('trash'),
-        '删除本地内容', '', this.capabilities.canDelete ? '' : '暂无本地缓存', '', 'danger'),
+      new ReaderMenuActionView('releaseRetention', '解除长期保留', this.canReleaseRetention, readerUiSymbol('storage'),
+        '解除长期保留', '', retentionHint, '', 'default'),
+      new ReaderMenuActionView('deleteLocal', '删除下载内容', this.capabilities.canDelete, readerUiSymbol('trash'),
+        '删除下载内容', '', this.capabilities.canDelete ? '' : '暂无本地缓存', '', 'danger'),
     ];
   }
 
@@ -195,6 +203,7 @@ export struct SharedDownloadSheetContent {
       case 'pause':
       case 'resume':
       case 'cancel':
+      case 'releaseRetention':
       case 'deleteLocal':
         return id;
       default:
@@ -206,6 +215,10 @@ export struct SharedDownloadSheetContent {
     if (!this.isCurrent()) return;
     const actionId = this.parseSheetMenuAction(rawId);
     if (actionId === undefined) return;
+    if (actionId === 'releaseRetention') {
+      this.onRequestReleaseRetention();
+      return;
+    }
     if (actionId === 'deleteLocal') {
       this.onRequestDelete();
       return;
@@ -342,7 +355,7 @@ export struct SharedDownloadSheetContent {
           SharedDownloadMenuGroup({
             title: '本地内容',
             scheme: this.scheme,
-            actions: this.destructiveMenuActions(),
+            actions: this.storageMenuActions(),
             onAction: (id: string): void => this.dispatchSheetAction(id),
           });
         }.width('100%').alignItems(HorizontalAlign.Start);

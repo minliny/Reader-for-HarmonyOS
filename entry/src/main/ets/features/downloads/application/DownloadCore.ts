@@ -17,6 +17,7 @@ export interface PrefetchRecoveryOptions {
   replayPending?: boolean;
   settlingWithdrawal?: boolean;
   onInvalidated?: (start: number, end: number) => Promise<void>;
+  onReceiptResolved?: () => void;
 }
 export interface DownloadIdentity { sourceId: string; bookId: string; }
 export interface DownloadChapterIdentity extends DownloadIdentity { chapterIndex: number; }
@@ -292,7 +293,10 @@ export class DownloadCore {
     current: () => boolean = (): boolean => true, options: PrefetchRecoveryOptions = {}): Promise<boolean> {
     const background = options.background !== false;
     const replayPending = options.replayPending !== false;
-    if (await this.finishWithdrawnPrefetch(book, background)) return true;
+    if (await this.finishWithdrawnPrefetch(book, background)) {
+      options.onReceiptResolved?.();
+      return true;
+    }
     const request = background ? this.request : this.requestDirect;
     const scope: OperationScope = { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' };
     const head = (await this.query(scope, undefined, undefined, request)).head;
@@ -311,6 +315,7 @@ export class DownloadCore {
           exact.binding.payloadFingerprint !== head.payloadFingerprint || !Array.isArray(range) ||
           typeof range[0] !== 'number' || typeof range[1] !== 'number') throw new DownloadReceiptPending();
         await options.onInvalidated?.(range[0], range[1]);
+        options.onReceiptResolved?.();
       }
       this.inFlight.delete(key);
       return true;
@@ -356,6 +361,7 @@ export class DownloadCore {
         this.inFlight.delete(this.receiptKey(scope));
         this.completedPrefetch.delete(this.receiptKey(scope));
         this.materialized.delete(downloadKey(book.sourceId, book.bookId));
+        options.onReceiptResolved?.();
         return true;
       }
       const foreground = readerForegroundWork(this.runtime);
@@ -393,6 +399,7 @@ export class DownloadCore {
       }
       await materialize(result.data, legacySingle);
       await this.finishTextPrefetch(book, background);
+      options.onReceiptResolved?.();
       return true;
     }
     await materialize(prior.data, legacySingle);
@@ -402,6 +409,7 @@ export class DownloadCore {
     await this.confirm(scope, prior, request);
     this.completedPrefetch.delete(this.receiptKey(scope));
     this.materialized.delete(downloadKey(book.sourceId, book.bookId));
+    options.onReceiptResolved?.();
     return true;
   }
 
@@ -432,6 +440,10 @@ export class DownloadCore {
       }
     }
     return covered !== end - start;
+  }
+
+  async isSourceEnabled(sourceId: string, current: () => boolean, background: boolean = true): Promise<boolean> {
+    return this.sourceEnabled(sourceId, current, background ? this.request : this.requestDirect);
   }
 
   // Disabling a source temporarily invalidates the frozen plan. Settling
@@ -666,6 +678,32 @@ export class DownloadCore {
         cachedText && row.state === 'completed', cachedText, row.mangaManifestVersion);
     });
     if (manga) {
+      const request = background ? this.request : this.requestDirect;
+      const shouldQueryRetention = this.runtime.supportsCoreCapability?.('manga.offline.v1') !== false &&
+        status.chapters.some(row => row.mangaManifestVersion !== undefined &&
+          (row.state === 'completed' || row.state === 'cached' || row.state === 'paused' ||
+            row.state === 'failed' || row.state === 'cancelled'));
+      if (shouldQueryRetention) {
+        const retData = (await request('manga.retention.list', { sourceId: book.sourceId, bookId: book.bookId },
+          { canDispatch: current, shouldCancel: (): boolean => !current() })).data;
+        if (!current()) throw new BookRequestNotDispatchedError('书籍请求已取消');
+        const rawRetentions = retData['retentions'];
+        if (Array.isArray(rawRetentions)) {
+          const retainedIds = new Set<string>();
+          for (const rawRow of rawRetentions) {
+            const row = record(rawRow);
+            const chapterIdentity = record(row?.['chapter']);
+            const id = chapterIdentity?.['chapterId'];
+            if (chapterIdentity?.['sourceId'] === book.sourceId && chapterIdentity?.['bookId'] === book.bookId &&
+              typeof id === 'string' && id.length > 0) {
+              retainedIds.add(id);
+            }
+          }
+          for (const chapter of result.chapters) {
+            chapter.retained = retainedIds.has(chapter.chapterId);
+          }
+        }
+      }
       const client = new MangaSessionClient(this.runtime);
       const candidates = status.chapters.filter(row => row.mangaManifestVersion !== undefined &&
         (row.state === 'completed' || row.state === 'cached'));
@@ -700,17 +738,19 @@ export class DownloadChapter {
   readonly navigable: boolean;
   readonly state: LocalReadingDownloadState;
   saved: boolean;
+  retained: boolean;
   private readonly cachedText: boolean;
   readonly manifestVersion?: string;
 
   constructor(index: number, title: string, chapterId: string, navigable: boolean, state: LocalReadingDownloadState,
-    saved: boolean, cachedText: boolean = false, manifestVersion?: string) {
+    saved: boolean, cachedText: boolean = false, manifestVersion?: string, retained?: boolean) {
     this.index = index;
     this.title = title;
     this.chapterId = chapterId;
     this.navigable = navigable;
     this.state = state;
     this.saved = saved;
+    this.retained = retained ?? (manifestVersion === undefined ? saved : false);
     this.cachedText = cachedText;
     this.manifestVersion = manifestVersion;
   }
@@ -718,8 +758,9 @@ export class DownloadChapter {
   readable(): boolean { return this.saved || this.cachedText; }
 
   label(): string {
-    if (this.saved) return '已下载';
-    if (this.state === 'queued' || this.state === 'inProgress') return '下载中';
+    if (this.saved) return this.manifestVersion !== undefined && !this.retained ? '普通缓存' : '已下载';
+    if (this.state === 'queued') return '等待中';
+    if (this.state === 'inProgress') return '下载中';
     if (this.state === 'paused') return '已暂停';
     if (this.state === 'failed') return this.cachedText ? '正文可读，下载待修复' : '下载失败';
     if (this.state === 'cached') return '待修复';
@@ -745,9 +786,14 @@ export class DownloadBookView {
     this.kind = book.sourceId === 'local' ? book.contentKind ?? 'text' : book.contentKind;
   }
 
-  saved(): number { return this.chapters.filter(chapter => chapter.saved).length; }
+  saved(): number { return this.chapters.filter(chapter => chapter.navigable && chapter.saved).length; }
   total(): number { return this.chapters.filter(chapter => chapter.navigable).length; }
-  running(): boolean { return this.chapters.some(chapter => chapter.state === 'queued' || chapter.state === 'inProgress'); }
+  running(): boolean { return this.chapters.some(chapter => chapter.navigable && (chapter.state === 'queued' || chapter.state === 'inProgress')); }
+  hasQueued(): boolean { return this.chapters.some(chapter => chapter.navigable && chapter.state === 'queued'); }
+  hasInProgress(): boolean { return this.chapters.some(chapter => chapter.navigable && chapter.state === 'inProgress'); }
+  hasPaused(): boolean { return this.chapters.some(chapter => chapter.navigable && chapter.state === 'paused'); }
+  hasFailed(): boolean { return this.chapters.some(chapter => chapter.navigable && chapter.state === 'failed'); }
+  hasRetained(): boolean { return this.chapters.some(chapter => chapter.navigable && chapter.retained); }
 }
 
 export function formatDownloadStorageBytes(bytes: number | undefined): string {

@@ -40,6 +40,28 @@
   ],
   "entries": [
     {
+      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.addCurrentReadingBookToShelfInPlace::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
+      "owner": "AppRouteJourneyBindings",
+      "member": "addCurrentReadingBookToShelfInPlace",
+      "family": "shared.transient",
+      "category": "试读阅读器内原地加入书架的结果与失败短反馈（已加入书架、已在书架中、加入未完成）",
+      "effectiveHost": "当前 AppRouteJourneyBindings 的前台公共短反馈宿主，绑定当前阅读会话与 runtime 身份。",
+      "retireRule": "离开当前阅读会话、切换书籍、runtime 退役、library 切换或切后台时，旧回调拒绝更新 inBookshelf 与发布反馈。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.bindReadingEntryReader::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
+      "owner": "AppRouteJourneyBindings",
+      "member": "bindReadingEntryReader",
+      "family": "shared.transient",
+      "category": "未入架试读换源的章节匹配短反馈（已从目标书源的本章开头继续、同名多章/未找到章节提示选目录）",
+      "effectiveHost": "当前 AppRouteJourneyBindings 的前台公共短反馈宿主，仅在同步消费 previewReady 匹配结果时触发。",
+      "retireRule": "绑定当前 readerPresentationIdentity 与 searchAppForeground；离开或替换当前阅读会话后拒绝展示旧提示。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.currentShelfCatalog::shared.transient",
       "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
       "owner": "AppRouteJourneyBindings",

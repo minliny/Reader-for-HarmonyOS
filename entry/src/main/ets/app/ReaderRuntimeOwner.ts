@@ -407,7 +407,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     if (lease !== undefined) {
       const work = readerForegroundWork(this);
       if (!work.hasAbility(lease)) return;
-      if (this.abilityLeases === 1) this.autoBackup?.close();
+      if (this.abilityLeases === 1) this.autoBackup?.beginDrain();
       const wasForeground = work.isForeground();
       work.releaseAbility(lease);
       if (this.abilityLeases > 1 && wasForeground !== work.isForeground() &&
@@ -435,12 +435,19 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.bookCoordinator;
   }
 
+  private shouldTrackLocalRequest(method: string): boolean {
+    return method === 'reading.progress.update' ||
+      method === 'read-record.accumulate' ||
+      method === 'runtime.storage.flush';
+  }
+
   async request(method: string, params: JsonObject = {}, options: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
     if (this.state === 'closing' && this.runtime !== undefined &&
       (method === 'manga.cache.materialization.abort' || method === 'manga.session.release')) {
       return this.runtime.request(method, params, { ...options, timeoutMs: options.timeoutMs ?? readerCoreRequestTimeoutMs(method) });
     }
-    return this.bookAcquisitions().request(method, params, options);
+    const dispatch = (): Promise<ReaderCoreResultEvent> => this.bookAcquisitions().request(method, params, options);
+    return this.shouldTrackLocalRequest(method) ? readerForegroundWork(this).trackLocal(dispatch) : dispatch();
   }
 
   async requestBook(method: string, params: JsonObject = {}, options: RequestOptions = {},
@@ -449,7 +456,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       (method === 'manga.cache.materialization.abort' || method === 'manga.session.release')) {
       return this.runtime.request(method, params, { ...options, timeoutMs: options.timeoutMs ?? readerCoreRequestTimeoutMs(method) });
     }
-    return this.bookAcquisitions().request(method, params, options, priority);
+    const dispatch = (): Promise<ReaderCoreResultEvent> => this.bookAcquisitions().request(method, params, options, priority);
+    return this.shouldTrackLocalRequest(method) ? readerForegroundWork(this).trackLocal(dispatch) : dispatch();
   }
 
   async readPreparedEntryAsync(params: JsonObject): Promise<JsonObject> {
@@ -549,37 +557,39 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   async flush(): Promise<void> {
-    const previousFlush = this.flushTail;
-    let releaseFlush: (() => void) | undefined = undefined;
-    this.flushTail = new Promise<void>((resolve: () => void): void => {
-      releaseFlush = resolve;
-    });
-    try {
-      // A failed earlier flush must not strand this queue (and teardown) behind
-      // an unresolved successor. Preserve that earlier caller's rejection but
-      // always release this slot in `finally`.
-      await previousFlush;
+    return readerForegroundWork(this).trackLocal(async (): Promise<void> => {
+      const previousFlush = this.flushTail;
+      let releaseFlush: (() => void) | undefined = undefined;
+      this.flushTail = new Promise<void>((resolve: () => void): void => {
+        releaseFlush = resolve;
+      });
       try {
-        const runtime = this.runtime;
-        if (runtime !== undefined && this.acceptsReadyWork()) {
+        // A failed earlier flush must not strand this queue (and teardown) behind
+        // an unresolved successor. Preserve that earlier caller's rejection but
+        // always release this slot in `finally`.
+        await previousFlush;
+        try {
+          const runtime = this.runtime;
+          if (runtime !== undefined && this.acceptsReadyWork()) {
+            try {
+              await Promise.all([flushReadingSessionProgress(this), this.background.flushReadingRecord()]);
+            } finally {
+              await runtime.request('runtime.storage.flush', {}, { timeoutMs: readerCoreRequestTimeoutMs('runtime.storage.flush') });
+            }
+          }
+        } finally {
           try {
-            await Promise.all([flushReadingSessionProgress(this), this.background.flushReadingRecord()]);
+            if (this.appearanceStore !== undefined) await this.appearanceStore.flush();
           } finally {
-            await runtime.request('runtime.storage.flush', {}, { timeoutMs: readerCoreRequestTimeoutMs('runtime.storage.flush') });
+            await CookieSessionStore.instance.flushPendingPersist();
           }
         }
       } finally {
-        try {
-          if (this.appearanceStore !== undefined) await this.appearanceStore.flush();
-        } finally {
-          await CookieSessionStore.instance.flushPendingPersist();
+        if (releaseFlush !== undefined) {
+          releaseFlush();
         }
       }
-    } finally {
-      if (releaseFlush !== undefined) {
-        releaseFlush();
-      }
-    }
+    });
   }
 
   /**
@@ -748,14 +758,21 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     if (this.state === 'closed') return;
     MangaImageTransferHost.instance.releaseAllCoverPending();
     const autoBackup = this.autoBackup;
-    autoBackup?.close();
-    this.autoBackup = undefined;
+    autoBackup?.beginDrain();
     this.closingAutoBackup = autoBackup?.waitForIdle().catch((error: unknown): void => {
       hilog.warn(LOG_DOMAIN, 'Reader', 'Auto backup teardown drain failed: %{private}s', errorMessageOf(error));
     });
     freezeReadingSessionProgress(this);
     this.drainingReadingProgress = this.state === 'ready';
-    this.closeTask = this.closeAfterReadingProgress();
+    this.closeTask = readerForegroundWork(this).trackLocal(async (): Promise<void> => {
+      try {
+        await this.closeAfterReadingProgress();
+      } finally {
+        const autoBackup = this.autoBackup;
+        this.autoBackup = undefined;
+        autoBackup?.close();
+      }
+    });
     return this.closeTask;
   }
 

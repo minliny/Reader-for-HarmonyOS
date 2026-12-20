@@ -2,6 +2,7 @@ import type { DownloadBookView, DownloadChapter } from '../application/DownloadC
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import {
   areSharedDownloadActionCapabilitiesEqual,
+  canReleaseDownloadRetention,
   canSelectDownloadBook,
   downloadBookFilterSignature,
   downloadDeleteIdentity,
@@ -14,7 +15,7 @@ import {
   type SharedDownloadBookFilter,
 } from './SharedDownloadActionPolicy';
 
-export type DownloadSheetKind = '' | 'filter' | 'storage' | 'actions' | 'range' | 'delete' | 'cleanup';
+export type DownloadSheetKind = '' | 'filter' | 'storage' | 'actions' | 'range' | 'delete' | 'releaseRetention' | 'cleanup';
 
 export interface FrozenDownloadChapterSnapshot {
   readonly index: number;
@@ -523,7 +524,7 @@ export function reconcileFrozenChapterMenu(
     }
     return { state, stale: false };
   }
-  if (state.sheet !== 'actions' && state.sheet !== 'delete') {
+  if (state.sheet !== 'actions' && state.sheet !== 'delete' && state.sheet !== 'releaseRetention') {
     return { state, stale: false };
   }
   if (state.frozenChapters !== undefined) {
@@ -545,6 +546,13 @@ export function reconcileFrozenChapterMenu(
         isSharedDownloadActionAllowed('delete', resolveEligibleBookCapabilities(book, jobMap.get(book.key))),
       );
       if (deleteBooks.length === 0 || state.deleteIdentity !== downloadDeleteIdentity(deleteBooks)) {
+        return { state: clearFrozenChapterMenu(), stale: true };
+      }
+    } else if (state.sheet === 'releaseRetention') {
+      const releaseBooks = matchedBooks.filter((book: DownloadBookView): boolean =>
+        canReleaseDownloadRetention([book]),
+      );
+      if (releaseBooks.length === 0 || state.deleteIdentity !== downloadDeleteIdentity(releaseBooks)) {
         return { state: clearFrozenChapterMenu(), stale: true };
       }
     }
@@ -729,6 +737,112 @@ export function confirmFrozenChapterDelete(
     chapters: gated.chapters,
     targets: freezeDownloadDispatchTargets(gated.books, jobs, gated.chapters),
   };
+}
+
+export function requestFrozenRetentionRelease(
+  state: DownloadChapterMenuState,
+  openingIdentity: string,
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  fallbackBooks: readonly DownloadBookView[],
+  view?: SharedDownloadBookFilter,
+): { readonly accepted: boolean; readonly stale: boolean; readonly nextState: DownloadChapterMenuState } {
+  const resolved = resolveActionSelection(state, openingIdentity, rows, jobs, fallbackBooks, view);
+  if (resolved.stale) {
+    return { accepted: false, stale: true, nextState: clearFrozenChapterMenu() };
+  }
+  const books = resolved.books.filter((book: DownloadBookView): boolean =>
+    canReleaseDownloadRetention([book], resolved.books.length === 1 ? resolved.chapters : undefined),
+  );
+  if (books.length === 0) {
+    return { accepted: false, stale: false, nextState: state };
+  }
+  const frozenBooks = state.frozenBooks ?? (
+    state.frozenChapters === undefined
+      ? freezeDownloadBookSelection(openingIdentity, resolved.books, jobs, view)
+      : undefined
+  );
+  return {
+    accepted: true,
+    stale: false,
+    nextState: {
+      sheet: 'releaseRetention',
+      targetBook: state.targetBook,
+      selected: state.selected,
+      frozenChapters: state.frozenChapters,
+      frozenBooks,
+      rangeFrozenBook: state.rangeFrozenBook,
+      deleteIdentity: downloadDeleteIdentity(books, resolved.chapters),
+      deleteBookCount: resolved.chapters === undefined ? books.length : undefined,
+    },
+  };
+}
+
+export function confirmFrozenRetentionRelease(
+  state: DownloadChapterMenuState,
+  openingIdentity: string,
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  fallbackBooks: readonly DownloadBookView[],
+  view?: SharedDownloadBookFilter,
+): {
+  readonly accepted: boolean;
+  readonly stale: boolean;
+  readonly nextState: DownloadChapterMenuState;
+  readonly books: DownloadBookView[];
+  readonly chapters?: DownloadChapter[];
+  readonly targets: FrozenDownloadDispatchTarget[];
+} {
+  const resolved = resolveActionSelection(state, openingIdentity, rows, jobs, fallbackBooks, view);
+  const books = resolved.books.filter((book: DownloadBookView): boolean =>
+    canReleaseDownloadRetention([book], resolved.books.length === 1 ? resolved.chapters : undefined),
+  );
+  if (
+    resolved.stale ||
+    state.deleteIdentity.length === 0 ||
+    books.length === 0 ||
+    state.deleteIdentity !== downloadDeleteIdentity(books, resolved.chapters)
+  ) {
+    return { accepted: false, stale: true, nextState: clearFrozenChapterMenu(), books: [], chapters: undefined, targets: [] };
+  }
+  return {
+    accepted: true,
+    stale: false,
+    nextState: clearFrozenChapterMenu(),
+    books,
+    chapters: resolved.chapters,
+    targets: freezeDownloadDispatchTargets(books, jobs, resolved.chapters),
+  };
+}
+
+export function recheckLiveRetentionReleaseTarget(
+  target: FrozenDownloadDispatchTarget,
+  rows: readonly DownloadBookView[],
+  jobs: readonly SharedDownloadJob[],
+  view?: SharedDownloadBookFilter,
+): DownloadBookView | undefined {
+  const candidates = view === undefined ? rows : filterDownloadBookViews(rows, jobs, view);
+  const liveBook = candidates.find((row: DownloadBookView): boolean => row.key === target.bookKey);
+  if (
+    liveBook === undefined ||
+    liveBook.book.sourceId !== target.sourceId ||
+    liveBook.book.bookId !== target.bookId ||
+    liveBook.kind !== 'manga' ||
+    liveBook.kind !== target.contentKind ||
+    liveBook.book.addedAt !== target.addedAt ||
+    liveBook.ready !== target.ready ||
+    !liveBook.confirmed ||
+    liveBook.catalogVersion !== target.catalogVersion ||
+    downloadCatalogRevision(liveBook) !== target.catalogRevision
+  ) {
+    return undefined;
+  }
+  let matchedChapters: DownloadChapter[] | undefined;
+  if (target.chapters !== undefined) {
+    matchedChapters = matchFrozenChaptersOnBook(liveBook, target.chapters);
+    if (matchedChapters === undefined) return undefined;
+  }
+  return canReleaseDownloadRetention([liveBook], matchedChapters) ? liveBook : undefined;
 }
 
 export function resolveFrozenChapterRead(

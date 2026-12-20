@@ -23,6 +23,7 @@ export class ReaderAutoBackupLifecycle {
   private retry?: BackupAttempt;
   private task?: Promise<void>;
   private closed = false;
+  private draining = false;
   private pendingBackground = false;
   private observedForeground: boolean;
 
@@ -44,18 +45,27 @@ export class ReaderAutoBackupLifecycle {
   }
 
   setForeground(foreground: boolean): void {
-    if (this.closed || !this.current()) return;
+    if (this.closed || (!this.draining && !this.current())) return;
     if (this.work.isForeground() === foreground) this.onVisibilityChanged(foreground);
     else this.work.setForeground(foreground);
   }
 
   private onVisibilityChanged(foreground: boolean): void {
-    if (this.closed || !this.current()) return;
+    if (this.closed || (!this.draining && !this.current())) return;
     if (!foreground && this.observedForeground && this.active?.trigger === 'foreground') this.pendingBackground = true;
     this.observedForeground = foreground;
     if (foreground) this.delay.foreground();
-    if (this.active === undefined && (foreground || this.retry?.interrupted !== true))
+    if (!this.draining && this.active === undefined && (foreground || this.retry?.interrupted !== true))
       this.start(this.retry?.trigger ?? (foreground ? 'foreground' : 'background'));
+    this.updateDelay();
+  }
+
+  beginDrain(): void {
+    if (this.closed || this.draining) return;
+    this.draining = true;
+    this.pendingBackground = false;
+    this.retry = undefined;
+    if (this.active !== undefined) this.active.interrupted = true;
     this.updateDelay();
   }
 
@@ -65,6 +75,7 @@ export class ReaderAutoBackupLifecycle {
 
   close(): void {
     this.closed = true;
+    this.draining = false;
     this.pendingBackground = false;
     this.retry = undefined;
     this.unsubscribe();
@@ -72,8 +83,9 @@ export class ReaderAutoBackupLifecycle {
   }
 
   private updateDelay(): void {
-    if (this.closed || !this.current() || this.work.isForeground() ||
-      (this.active === undefined && !this.work.hasLocalWork())) {
+    const keepForDrain = this.draining;
+    if (this.closed || (!keepForDrain && !this.current()) || this.work.isForeground() ||
+      (!keepForDrain && this.active === undefined && !this.work.hasLocalWork())) {
       this.delay.finish();
       return;
     }
@@ -84,13 +96,13 @@ export class ReaderAutoBackupLifecycle {
 
   private start(trigger: ReaderAutoBackupTrigger): void {
     const run = this.run;
-    if (run === undefined || this.closed || !this.current()) return;
+    if (run === undefined || this.closed || this.draining || !this.current()) return;
     const previous = this.retry;
     this.retry = undefined;
     const attempt: BackupAttempt = { trigger, interrupted: false, recordedAt: previous?.recordedAt };
     this.active = attempt;
     this.updateDelay();
-    const current = (): boolean => !this.closed && this.current() && !attempt.interrupted;
+    const current = (): boolean => !this.closed && !this.draining && this.current() && !attempt.interrupted;
     let skipped = false;
     const task = Promise.resolve().then((): Promise<ReaderAutoBackupResult> => {
       if (!current()) return Promise.resolve('skipped');
@@ -105,10 +117,10 @@ export class ReaderAutoBackupLifecycle {
       this.active = undefined;
       this.task = undefined;
       if (this.retry !== undefined) {
-        if (this.retry.interrupted && this.work.isForeground()) this.start(this.retry.trigger);
+        if (!this.draining && this.retry.interrupted && this.work.isForeground()) this.start(this.retry.trigger);
       } else if (this.pendingBackground) {
         this.pendingBackground = false;
-        if (trigger === 'foreground' && skipped) this.start('background');
+        if (!this.draining && trigger === 'foreground' && skipped) this.start('background');
       }
       this.updateDelay();
     });
