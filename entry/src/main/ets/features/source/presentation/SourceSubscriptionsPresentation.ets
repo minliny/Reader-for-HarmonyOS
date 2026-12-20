@@ -1,3 +1,4 @@
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ManagedRuleSubscription, RuleSourceChangeKind } from '../../../common/RulesManagementContracts';
 import {
   sourceReviewSelectedIds,
@@ -43,6 +44,8 @@ export class SourceSubscriptionsPresentation {
   subscriptionUrl: string = '';
   replacementSubscription: boolean = false;
   editorSaving: boolean = false;
+  editorError: string = '';
+  editorBlocked: boolean = false;
   private previewGeneration: number = 0;
 
   get editorActionsEnabled(): boolean { return !this.editorSaving; }
@@ -74,6 +77,8 @@ export class SourceSubscriptionsPresentation {
     this.subscriptionName = sub?.name ?? '';
     this.subscriptionUrl = sub?.url ?? '';
     this.replacementSubscription = false;
+    this.editorError = '';
+    this.editorBlocked = false;
   }
 
   closeEditor(): void {
@@ -82,25 +87,32 @@ export class SourceSubscriptionsPresentation {
     this.subscriptionName = '';
     this.subscriptionUrl = '';
     this.replacementSubscription = false;
+    this.editorError = '';
+    this.editorBlocked = false;
   }
 
   setSubscriptionName(value: string): void {
     if (this.editorSaving) return;
     this.subscriptionName = value;
+    this.editorError = '';
   }
   setSubscriptionUrl(value: string): void {
     if (this.editorSaving) return;
     this.subscriptionUrl = value;
+    this.editorError = '';
   }
   setReplacementSubscription(value: boolean): void {
     if (this.editorSaving) return;
     this.replacementSubscription = value;
+    this.editorError = '';
   }
 
   async saveEditor(orchestrator: SourceOrchestrator, identity: string,
     host: () => SourceOrchestrator | undefined): Promise<boolean> {
     if (this.editorSaving) return false;
     this.editorSaving = true;
+    this.editorError = '';
+    this.editorBlocked = false;
     try {
       const original = this.editingSubscription;
       const draft: SourceSubscriptionDraft = {
@@ -112,13 +124,29 @@ export class SourceSubscriptionsPresentation {
         autoUpdate: original?.autoUpdate ?? false,
         customOrder: original?.customOrder ?? 0,
       };
-      if (!await orchestrator.saveSubscription(identity, draft) || orchestrator !== host()) return false;
+      const outcome = await orchestrator.saveSubscriptionWithOutcome(identity, draft);
+      if (!outcome.saved) {
+        if (orchestrator === host()) {
+          this.editorBlocked = outcome.blocked === true;
+          this.editorError = outcome.errorMessage ||
+            (this.editorBlocked ? '上次操作结果尚未确认，请先核对' : '订阅保存失败，请检查内容后重试');
+        }
+        return false;
+      }
+      if (orchestrator !== host()) return false;
       this.editingSubscription = undefined;
       this.subscriptionName = '';
       this.subscriptionUrl = '';
       this.replacementSubscription = false;
+      this.editorError = '';
+      this.editorBlocked = false;
       return true;
-    } catch (_) {
+    } catch (error) {
+      if (orchestrator === host()) {
+        this.editorBlocked = orchestrator.current().original?.blocked === true;
+        this.editorError = errorMessageOf(error) ||
+          (this.editorBlocked ? '上次操作结果尚未确认，请先核对' : '订阅保存失败，请检查内容后重试');
+      }
       return false;
     } finally {
       this.editorSaving = false;

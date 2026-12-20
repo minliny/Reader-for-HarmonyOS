@@ -2627,3 +2627,83 @@ test('R5-FB3: async write dialogs block dismiss/cancel/Back during busy and impo
   assert.equal(method(ttsStruct, 'dismissEditor').body.statements[0].getText(), 'if (this.busy) return;');
   assert.ok(method(ttsStruct, 'config').getText().includes('else this.dismissEditor();'));
 });
+
+test('R5-FB5: rules rejections, subscription editor, and group sheet isolate error domains', () => {
+  const gwTree = parse('entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
+  const ownerClass = findNodes(gwTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'RulesMutationOwner')[0];
+  const throws = findNodes(ownerClass, node =>
+    ts.isNewExpression(node) && node.expression.getText() === 'RulesMutationError');
+  const coreRejectThrows = throws.filter(node => node.arguments?.[2]?.getText() === 'true');
+  assert.equal(coreRejectThrows.length, 1, 'only !receipt.applied rejection may construct coreRejected RulesMutationError');
+  const failBody = method(ownerClass, 'fail').body.getText();
+  assert.ok(failBody.includes("error.coreRejected && this.state.confirmation !== 'unknown'"),
+    'fail() must preserve coreRejected only when confirmation is not unknown');
+
+  const presTree = source('features/settings/presentation/RulesManagementPresentation');
+  const presClass = findNodes(presTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'RulesManagementPresentation')[0];
+  const performText = method(presClass, 'perform').body.getText();
+  const defDecl = findNodes(method(presClass, 'perform'), node =>
+    ts.isVariableDeclaration(node) && node.name.getText() === 'definiteRejection')[0];
+  assert.equal(defDecl?.initializer?.getText(),
+    'error instanceof RulesMutationError && error.coreRejected && !error.writeUncertain && !mutation.blocked');
+  assert.ok(performText.includes('failed: preserveRecovery || !keepLocal,'),
+    'perform() must keep failed: true when preserveRecovery holds baselinePending/refreshFailed');
+  assert.ok(!performText.includes('options.validationPreview ?? this.snapshot.preview'),
+    'dead ?? this.snapshot.preview fallback must stay removed');
+
+  const subTree = source('features/source/presentation/SourceSubscriptionsPresentation');
+  const subClass = findNodes(subTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'SourceSubscriptionsPresentation')[0];
+  assert.ok(subClass, 'missing SourceSubscriptionsPresentation');
+  const saveMethod = method(subClass, 'saveEditor');
+  const saveCalls = findNodes(saveMethod, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'orchestrator.saveSubscriptionWithOutcome');
+  assert.equal(saveCalls.length, 1, 'saveEditor must call orchestrator.saveSubscriptionWithOutcome');
+  assert.ok(!saveMethod.getText().includes('orchestrator.current().statusMessage'),
+    'saveEditor must not read stale shared orchestrator.current().statusMessage');
+  const blockedWrites = findNodes(saveMethod, node =>
+    ts.isBinaryExpression(node) && node.left.getText() === 'this.editorBlocked');
+  assert.ok(blockedWrites.some(node => node.right.getText() === 'outcome.blocked === true'));
+
+  const srcTree = source('features/source/ui/SourceJourneySurface');
+  const surface = findNodes(srcTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SourceJourneySurface')[0];
+  const subDialog = method(surface, 'subscriptionDialog');
+  const saveAction = findNodes(subDialog, node =>
+    ts.isNewExpression(node) && node.expression.getText() === 'DialogActionView' &&
+    node.arguments[0]?.getText() === "'save'")[0];
+  const saveEnabledText = saveAction?.arguments[3]?.getText() ?? '';
+  assert.ok(saveEnabledText.includes('!this.subscriptions.editorBlocked') &&
+    saveEnabledText.includes('this.snapshot().original?.blocked !== true'),
+  'subscriptionDialog Save must stay disabled during unknown write outcomes');
+
+  const subBodyIfs = findNodes(method(surface, 'subscriptionDialogBody'), ts.isIfStatement);
+  assert.ok(subBodyIfs.some(node =>
+    node.expression.getText() === "this.subscriptions.editorBlocked || this.snapshot().original?.blocked === true"),
+  'subscriptionDialogBody must branch on blocked state before rendering inline editorError');
+
+  const sheetBody = method(surface, 'groupSelectorSheetBody');
+  assert.ok(!sheetBody.getText().includes('this.pageMessage()'),
+    'groupSelectorSheetBody must not leak unrelated global pageMessage');
+  assert.ok(findNodes(sheetBody, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.groupSheetBannerMessage').length >= 1,
+  'groupSelectorSheetBody must render groupSheetBannerMessage');
+  assert.ok(findNodes(sheetBody, node =>
+    ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.groupFilterSheetLayout' &&
+    node.arguments[0]?.getText() === 'this.groupSheetBannerMessage().length > 0').length === 1,
+  'groupSelectorSheetBody must reserve banner height in groupFilterSheetLayout');
+
+  const subPane = findNodes(srcTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SourceSubscriptionsPane')[0];
+  const subPaneButtons = findNodes(subPane, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'SourceActionButton');
+  for (const label of ["'编辑'", "'新建订阅'"]) {
+    const match = subPaneButtons.find(node => nodeProperties(node.arguments[0])['label'] === label);
+    assert.equal(nodeProperties(match?.arguments[0])['actionEnabled'], '!this.blocked',
+      `SourceSubscriptionsPane ${label} must gate on !this.blocked`);
+  }
+});

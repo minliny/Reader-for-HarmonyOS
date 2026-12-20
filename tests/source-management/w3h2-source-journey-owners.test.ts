@@ -844,10 +844,10 @@ test('subscription editor saves expected draft and stays open when host changes'
   let savedDraft: SourceSubscriptionDraft | undefined;
   let hostRef: SourceOrchestrator | undefined;
   const host = {
-    saveSubscription: async (_identity: string, draft: SourceSubscriptionDraft) => {
+    saveSubscriptionWithOutcome: async (_identity: string, draft: SourceSubscriptionDraft) => {
       savedDraft = draft;
       saveStarted.resolve();
-      return saveGate.promise;
+      return { saved: await saveGate.promise };
     },
   } as unknown as SourceOrchestrator;
   hostRef = host;
@@ -869,9 +869,9 @@ test('subscription editor saves expected draft and stays open when host changes'
 
   const saved: SourceSubscriptionDraft[] = [];
   const host2 = {
-    saveSubscription: async (_identity: string, draft: SourceSubscriptionDraft) => {
+    saveSubscriptionWithOutcome: async (_identity: string, draft: SourceSubscriptionDraft) => {
       saved.push(draft);
-      return true;
+      return { saved: true };
     },
   } as unknown as SourceOrchestrator;
   hostRef = host2;

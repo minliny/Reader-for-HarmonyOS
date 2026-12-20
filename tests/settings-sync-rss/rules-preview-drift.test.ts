@@ -18,6 +18,13 @@ const harness: PreviewDriftHarness = {
 (globalThis as Record<string, unknown>).__rulesPreviewDriftHarness = harness;
 
 const gatewayStub = `
+export class RulesMutationError extends Error {
+  constructor(message, writeUncertain, coreRejected = false) {
+    super(message);
+    this.writeUncertain = writeUncertain;
+    this.coreRejected = coreRejected;
+  }
+}
 export class RulesManagementGateway {
   observeWrites() {}
   mutationSnapshot() {

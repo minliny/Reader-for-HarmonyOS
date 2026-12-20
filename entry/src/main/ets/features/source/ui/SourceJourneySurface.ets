@@ -915,6 +915,7 @@ struct SourceSubscriptionsPane {
         SourceActionButton({ label: '查看更新', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
           acceptsAction: this.acceptsAction, onAction: (): void => this.onCheckSubscriptions([sub]) });
         SourceActionButton({ label: '编辑', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32, variant: 'subtle',
+          actionEnabled: !this.blocked,
           acceptsAction: this.acceptsAction,
           onAction: (): void => this.onOpenSubscriptionEditor(sub) });
         SourceActionButton({ label: '删除', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32, variant: 'danger',
@@ -1004,6 +1005,7 @@ struct SourceSubscriptionsPane {
                 scheme: this.scheme,
                 busy: this.busy,
                 primary: true,
+                actionEnabled: !this.blocked,
                 acceptsAction: this.acceptsAction,
                 onAction: (): void => this.onOpenSubscriptionEditor(undefined),
               });
@@ -1865,17 +1867,26 @@ export struct SourceJourneySurface {
     this.open('group-detail');
   }
 
-  private groupMutation(action: SourceGroupAction, groupId?: string, nameDraft?: string, sourceIds: string[] = this.ids()): void {
+  private groupMutation(action: SourceGroupAction, groupId?: string, nameDraft?: string, sourceIds: string[] = this.ids(),
+    fromQuickGroup: boolean = false): void {
     const request = this.grouping.buildMutation(action, this.snapshot(), sourceIds, groupId, nameDraft);
     if (request === undefined) return;
     void this.run(async (host): Promise<void> => {
-      if (await host.editGroup(this.identity, request) &&
-        this.mounted && this.host() === host && action === 'assign') {
-        if (this.grouping.addingGroupMembers) this.editGroupMembers(false);
-        else {
-          this.grouping.setSelection([]);
-          this.projectRows();
+      const ok = await host.editGroup(this.identity, request);
+      if (!this.mounted || this.host() !== host) return;
+      if (ok) {
+        if (fromQuickGroup) this.grouping.quickGroupError = '';
+        if (action === 'assign') {
+          if (this.grouping.addingGroupMembers) this.editGroupMembers(false);
+          else {
+            this.grouping.setSelection([]);
+            this.projectRows();
+          }
         }
+      } else if (fromQuickGroup && this.snapshot().original?.blocked !== true) {
+        const snap = this.snapshot();
+        this.grouping.quickGroupError = snap.statusKind !== 'success' && snap.statusMessage.length > 0
+          ? snap.statusMessage : '分组创建失败，请检查名称后重试';
       }
     });
   }
@@ -2137,10 +2148,16 @@ export struct SourceJourneySurface {
     return readerFloatingFooterVeilPaint(geometry, this.scheme, true);
   }
 
-  private groupFilterSheetLayout(): SourceFilterSheetLayout {
+  private groupFilterSheetLayout(reserveBanner: boolean = false): SourceFilterSheetLayout {
     this.metricsRevision;
     const viewport = readerBottomSheetViewport(ReaderWindowCoordinator.metrics());
-    return resolveSourceFilterSheetLayout(viewport.viewport.height, viewport.bottomSafeInset, this.fontScale);
+    const layout = resolveSourceFilterSheetLayout(viewport.viewport.height, viewport.bottomSafeInset, this.fontScale);
+    if (!reserveBanner) return layout;
+    const scale = Number.isFinite(this.fontScale) ? Math.max(1, Math.min(1.4, this.fontScale)) : 1;
+    return {
+      maxSurfaceHeight: layout.maxSurfaceHeight,
+      listMaxHeight: Math.max(0, layout.listMaxHeight - Math.round(52 * scale + 8)),
+    };
   }
 
   // Measure the allocated viewport, never the content that depends on it.
@@ -2719,6 +2736,16 @@ export struct SourceJourneySurface {
   @Builder
   private subscriptionDialogBody() {
     Column({ space: 10 }) {
+      if (this.subscriptions.editorBlocked || this.snapshot().original?.blocked === true) {
+        Text(`${this.recoveryNotice().message}（请先关闭此弹窗并核对上次操作结果）`)
+          .fontSize(12).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_DANGER', this.scheme))
+          .width('100%');
+      } else if (this.subscriptions.editorError.trim().length > 0) {
+        Text(this.subscriptions.editorError).fontSize(12).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_DANGER', this.scheme))
+          .width('100%');
+      }
       if (this.subscriptions.editingSubscription === undefined) {
         Column({ space: 6 }) {
           this.subscriptionFieldLabel('订阅类型');
@@ -2778,13 +2805,19 @@ export struct SourceJourneySurface {
         new DialogActionView('cancel', '取消', 'default', !this.subscriptionEditorBusy(), true),
         new DialogActionView('save', this.subscriptions.editingSubscription === undefined ? '添加' : '保存', 'primary',
           this.subscriptions.subscriptionName.trim().length > 0 &&
-          this.subscriptions.subscriptionUrl.trim().length > 0 && !this.subscriptionEditorBusy(), false),
+          this.subscriptions.subscriptionUrl.trim().length > 0 &&
+          !this.subscriptionEditorBusy() &&
+          !this.subscriptions.editorBlocked &&
+          this.snapshot().original?.blocked !== true, false),
       ],
       onAction: (action: string): void => {
         if (action === 'cancel') {
           if (!this.subscriptionEditorBusy()) this.closeSubscriptionEditor();
         } else if (action === 'save') {
-          if (!this.subscriptionEditorBusy()) void this.run((host): Promise<void> => this.saveEditingSubscription(host));
+          if (!this.subscriptionEditorBusy() && !this.subscriptions.editorBlocked &&
+            this.snapshot().original?.blocked !== true) {
+            void this.run((host): Promise<void> => this.saveEditingSubscription(host));
+          }
         }
       },
       body: (): void => { this.subscriptionDialogBody(); },
@@ -2812,7 +2845,7 @@ export struct SourceJourneySurface {
     const draft = this.quickGroupDraftState();
     if (!draft.canSave) return;
     this.closeQuickGroupCreate();
-    this.groupMutation('create', undefined, draft.name);
+    this.groupMutation('create', undefined, draft.name, undefined, true);
   }
 
   private groupFilterRowEnabled(groupId: string): boolean {
@@ -2966,9 +2999,22 @@ export struct SourceJourneySurface {
     }.width('100%');
   }
 
+  private groupSheetBannerMessage(): string {
+    if (this.snapshot().original?.blocked === true) {
+      return `${this.recoveryNotice().message}（请先关闭此面板并核对上次操作结果）`;
+    }
+    return this.grouping.quickGroupError;
+  }
+
   @Builder
   private groupSelectorSheetBody() {
     Column() {
+      if (this.groupSheetBannerMessage().length > 0) {
+        Text(this.groupSheetBannerMessage()).fontSize(12).lineHeight('16fp')
+          .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(readerAppColor('TOK_DANGER', this.scheme))
+          .width('100%').padding({ left: 16, right: 16, bottom: 8 });
+      }
       Column() {
         List({ space: 0 }) {
           if (sourceGroupMatchesQuery('全部分组', this.grouping.groupQuery)) {
@@ -3036,7 +3082,7 @@ export struct SourceJourneySurface {
             }
           }
         }.width('100%')
-          .constraintSize({ maxHeight: this.groupFilterSheetLayout().listMaxHeight })
+          .constraintSize({ maxHeight: this.groupFilterSheetLayout(this.groupSheetBannerMessage().length > 0).listMaxHeight })
           .cachedCount(8)
           .scrollBar(BarState.Off)
           .divider({ strokeWidth: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });

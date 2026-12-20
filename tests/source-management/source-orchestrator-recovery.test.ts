@@ -2625,7 +2625,14 @@ test('pre-write stale rule-sub.list read arriving after write confirmation and p
   };
   const settingsHooks = registerStrictHarmonyHooks({
     specifiers: {
-      '../application/RulesManagementGateway': `export class RulesManagementGateway {
+      '../application/RulesManagementGateway': `export class RulesMutationError extends Error {
+        constructor(message, writeUncertain, coreRejected = false) {
+          super(message);
+          this.writeUncertain = writeUncertain;
+          this.coreRejected = coreRejected;
+        }
+      }
+      export class RulesManagementGateway {
         observeWrites() {}
         mutationSnapshot() { return { generation: 0, busy: false, confirmation: 'confirmed', label: '', method: '', message: '', blocked: false, canRetryOriginal: false, writeStage: 'core' }; }
         async recoverMutation() { return this.mutationSnapshot(); }

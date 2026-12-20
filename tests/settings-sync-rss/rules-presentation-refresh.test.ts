@@ -56,6 +56,13 @@ const harness: GatewayHarness = {
 (globalThis as Record<string, unknown>).__rulesRefreshHarness = harness;
 
 const gatewayStub = `
+export class RulesMutationError extends Error {
+  constructor(message, writeUncertain, coreRejected = false) {
+    super(message);
+    this.writeUncertain = writeUncertain;
+    this.coreRejected = coreRejected;
+  }
+}
 export class RulesManagementGateway {
   constructor() { this.evidence = undefined; }
   observeWrites(evidence) { this.evidence = evidence; }
