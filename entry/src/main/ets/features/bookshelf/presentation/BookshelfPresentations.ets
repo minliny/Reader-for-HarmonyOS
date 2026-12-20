@@ -33,6 +33,37 @@ import type { ReadingEntryMembership } from '../../reading/application/ReadingEn
 
 export type { BookshelfDetailReturnFocus } from '../../../app/navigation/ReaderNavigation';
 
+interface BookRemovalDisclosureTarget {
+  sourceId: string;
+  title?: string;
+}
+
+const LOCAL_BOOK_CLEARED_FACTS = '应用内解析内容、阅读进度/历史、缓存章节、离线任务、正文编辑与恢复位置档案';
+const ONLINE_BOOK_RETAINED_FACTS = '书源、阅读进度和已有缓存将保留，可再次通过搜索加入书架。';
+
+// Matches Core remove_bookshelf_rows + purge_local_book_materialization and Host releaseLocalBookAsset.
+function bookRemovalConfirmationMessage(targets: BookRemovalDisclosureTarget[]): string {
+  let localCount = 0;
+  for (let index = 0; index < targets.length; index += 1) {
+    if (targets[index].sourceId === 'local') localCount += 1;
+  }
+  const totalCount = targets.length;
+  const onlineCount = totalCount - localCount;
+  const singleTitle = totalCount === 1 ? (targets[0].title ?? '').trim() : '';
+  if (onlineCount === 0) {
+    const subject = singleTitle.length > 0 ? `移除“${singleTitle}”？` : `将选中的 ${localCount} 本本地书移出书架？`;
+    const qualifier = totalCount === 1 ? '' : '这些书籍的';
+    return `${subject}将同时清除${qualifier}${LOCAL_BOOK_CLEARED_FACTS}，如需继续阅读请重新导入。系统原始文件将保留。`;
+  }
+  if (localCount === 0) {
+    const subject = singleTitle.length > 0 ? `移除“${singleTitle}”？` : `将选中的 ${onlineCount} 本在线书移出书架？`;
+    return `${subject}${ONLINE_BOOK_RETAINED_FACTS}`;
+  }
+  return `将选中的 ${totalCount} 本书移出书架（本地 ${localCount} 本、在线 ${onlineCount} 本）：\n` +
+    `• ${localCount} 本本地书：将同时清除${LOCAL_BOOK_CLEARED_FACTS}，如需继续阅读请重新导入；系统原始文件将保留。\n` +
+    `• ${onlineCount} 本在线书：${ONLINE_BOOK_RETAINED_FACTS}`;
+}
+
 export interface BookRemovalOpening {
   id: number;
   message: string;
@@ -656,10 +687,7 @@ export class BookshelfMutationPresentation {
       this.scope.feedback(this.unavailableRemovalMessage(), current);
       return;
     }
-    const message = book.sourceId === 'local' ?
-      `移除“${book.title}”及应用内解析内容、进度和离线任务？系统原始文件将保留。` :
-      `移除“${book.title}”？书源、进度和已有缓存将保留。`;
-    this.confirmRemoval(message, source, projection.filter, [book], current, false);
+    this.confirmRemoval(bookRemovalConfirmationMessage([book]), source, projection.filter, [book], current, false);
   }
   requestSelectionRemoval(identity: number, keys: string[]): void {
     const opening = this.opening, owner = this.scope.owner();
@@ -674,7 +702,7 @@ export class BookshelfMutationPresentation {
     const selected = new Set<string>(keys);
     const books = this.selection.books.filter((book: ShelfBook): boolean => selected.has(selectionKey(book)));
     if (books.length !== keys.length) return;
-    this.confirmRemoval(`将选中的 ${keys.length} 本书移出书架？系统原始文件将保留。`,
+    this.confirmRemoval(bookRemovalConfirmationMessage(books),
       source, opening.filter, books, current, true);
   }
   private unavailableRemovalMessage(): string {
@@ -908,10 +936,7 @@ export class BookshelfMutationPresentation {
     }
     if (this.scope.inBookshelf()) {
       if (!this.admitDetailRemoval(identity, book)) return;
-      const message = book.sourceId === 'local' ?
-        `确定将“${book.title}”从书架移除吗？应用内解析内容、阅读进度和离线任务将一并删除；系统中的原始文件不受影响。` :
-        `确定将“${book.title}”从书架移除吗？书源、阅读进度和已缓存正文不会删除，可再次通过搜索加入书架。`;
-      this.scope.confirmRemoval(message, (): void => {
+      this.scope.confirmRemoval(bookRemovalConfirmationMessage([book]), (): void => {
         if (!this.isCurrent(identity)) return;
         if (!this.canMutate(book)) {
           this.scope.showFailure('未能移除书籍', this.unavailableRemovalMessage());
