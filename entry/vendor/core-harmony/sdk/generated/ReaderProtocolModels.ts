@@ -1,7 +1,7 @@
 // GENERATED FILE — DO NOT EDIT.
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
-//   protocol/reader-command.schema.json  0b5887cce393304e8072737b8e01bde0d1bd37fee505ee03d0d85345e208f0de
+//   protocol/reader-command.schema.json  90eaf02f65f0cf6ac86ba3b66093966ce88d25a3c0bd5a6c8e663514725206a0
 //   protocol/reader-event.schema.json  0bc44a388283bde5f6e737d45faba7516941dcbefc5141fde10a752d3b7f6dce
 //   protocol/reader-runtime-config.schema.json  25a1d92ed101ee6710c23577a4e560f3e2af07f0edf811600d95d7ef538c5239
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
@@ -20,7 +20,7 @@
 
 import type { JsonObject } from '../reader_core.ts';
 
-/** Every command method declared by reader-command.schema.json (270). */
+/** Every command method declared by reader-command.schema.json (272). */
 export type ReaderCommandMethod =
   | "book-group.create"
   | "book-group.delete"
@@ -103,6 +103,7 @@ export type ReaderCommandMethod =
   | "local_book.content.metrics"
   | "local_book.import"
   | "local_book.navigation.backfill.v1"
+  | "local_book.original.reclaim.verify"
   | "local_book.parse"
   | "local_book.presentation.kind.v1"
   | "local_book.toc"
@@ -249,6 +250,7 @@ export type ReaderCommandMethod =
   | "source.switch.rollback"
   | "source.switch.transaction.query"
   | "source.update"
+  | "source.update.batch"
   | "sync.backup"
   | "sync.backup.auto.decision"
   | "sync.backup.content.plan"
@@ -375,6 +377,7 @@ export const READER_COMMAND_METHODS: readonly ReaderCommandMethod[] = [
   "local_book.content.metrics",
   "local_book.import",
   "local_book.navigation.backfill.v1",
+  "local_book.original.reclaim.verify",
   "local_book.parse",
   "local_book.presentation.kind.v1",
   "local_book.toc",
@@ -521,6 +524,7 @@ export const READER_COMMAND_METHODS: readonly ReaderCommandMethod[] = [
   "source.switch.rollback",
   "source.switch.transaction.query",
   "source.update",
+  "source.update.batch",
   "sync.backup",
   "sync.backup.auto.decision",
   "sync.backup.content.plan",
@@ -566,7 +570,7 @@ export const READER_COMMAND_METHODS: readonly ReaderCommandMethod[] = [
   "txt-toc-rule.update",
 ];
 
-/** Active callable command methods (254). */
+/** Active callable command methods (256). */
 export type ReaderActiveCommandMethod =
   | "book-group.create"
   | "book-group.delete"
@@ -649,6 +653,7 @@ export type ReaderActiveCommandMethod =
   | "local_book.content.metrics"
   | "local_book.import"
   | "local_book.navigation.backfill.v1"
+  | "local_book.original.reclaim.verify"
   | "local_book.parse"
   | "local_book.presentation.kind.v1"
   | "local_book.toc"
@@ -779,6 +784,7 @@ export type ReaderActiveCommandMethod =
   | "source.switch.rollback"
   | "source.switch.transaction.query"
   | "source.update"
+  | "source.update.batch"
   | "sync.backup"
   | "sync.backup.auto.decision"
   | "sync.backup.content.plan"
@@ -905,6 +911,7 @@ export const READER_ACTIVE_COMMAND_METHODS: readonly ReaderActiveCommandMethod[]
   "local_book.content.metrics",
   "local_book.import",
   "local_book.navigation.backfill.v1",
+  "local_book.original.reclaim.verify",
   "local_book.parse",
   "local_book.presentation.kind.v1",
   "local_book.toc",
@@ -1035,6 +1042,7 @@ export const READER_ACTIVE_COMMAND_METHODS: readonly ReaderActiveCommandMethod[]
   "source.switch.rollback",
   "source.switch.transaction.query",
   "source.update",
+  "source.update.batch",
   "sync.backup",
   "sync.backup.auto.decision",
   "sync.backup.content.plan",

@@ -1,7 +1,7 @@
 // GENERATED FILE — DO NOT EDIT.
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
-//   protocol/reader-command.schema.json  0b5887cce393304e8072737b8e01bde0d1bd37fee505ee03d0d85345e208f0de
+//   protocol/reader-command.schema.json  90eaf02f65f0cf6ac86ba3b66093966ce88d25a3c0bd5a6c8e663514725206a0
 //   protocol/reader-event.schema.json  0bc44a388283bde5f6e737d45faba7516941dcbefc5141fde10a752d3b7f6dce
 //   protocol/reader-runtime-config.schema.json  25a1d92ed101ee6710c23577a4e560f3e2af07f0edf811600d95d7ef538c5239
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
@@ -20,7 +20,7 @@
 
 import type { JsonObject, JsonValue } from '../reader_core.ts';
 
-// Command params models: 256 definitions.
+// Command params models: 258 definitions.
 /** Params schema `BookChapterReviewParams`. */
 export interface BookChapterReviewParams {
   readonly sourceId: string;
@@ -630,6 +630,12 @@ export interface LocalBookContentMetricsParams {
 export interface LocalBookNavigationBackfillParams {
   readonly bookId: string;
   readonly filePath: string;
+}
+
+/** Params schema `LocalBookOriginalReclaimVerifyParams`. */
+export interface LocalBookOriginalReclaimVerifyParams {
+  readonly bookId?: string;
+  readonly sha256?: string;
 }
 
 /** Params schema `LocalBookPositionArchiveListParams`. */
@@ -1460,6 +1466,11 @@ export interface SourceSwitchTransactionQueryParams {
   readonly expected?: JsonValue;
   readonly expectedStage?: JsonValue;
   readonly expectedCanonical?: JsonValue;
+}
+
+/** Params schema `SourceUpdateBatchParams`. */
+export interface SourceUpdateBatchParams {
+  readonly updates: readonly JsonValue[];
 }
 
 /** Params schema `SourceUpdateParams`. */
