@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -459,6 +460,195 @@ test('R04 & R08: lost-ACK import.persist releases active stage lock, and existed
     assert.equal(settled?.receipt.confirmation, 'undispatched');
     assert.equal(r08Owner.canMutate(), true);
     assert.equal(existsSync(intentPath), false);
+  } finally {
+    await cli?.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('S-P0-2 (real Core): undispatched local-import reconcile verifies local_book.original.reclaim.verify and fails closed on blockers/errors', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-s-p0-2-reclaim-'));
+  const filesDir = join(dir, 'host-files');
+  const dataDirectory = join(dir, 'core-data');
+  const booksDir = join(filesDir, 'reader-import', 'books');
+  let cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
+  try {
+    await Promise.all([
+      mkdir(booksDir, { recursive: true }),
+      mkdir(dataDirectory, { recursive: true }),
+    ]);
+    cli = await createRealCoreCliRuntime({
+      dataDirectory,
+      filesDir,
+      ErrorClass: ReaderCoreRequestError as never,
+    });
+    const activeCli = cli;
+    const shaOf = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+
+    const { LocalBookImportGateway } = await import(
+      '../../entry/src/main/ets/features/bookshelf/application/LocalBookImportGateway.ts'
+    );
+
+    const makeRuntime = (overrides?: {
+      onReclaimVerify?: (params: Record<string, unknown>, call: () => Promise<unknown>) => Promise<unknown>;
+    }) => {
+      const verifyCalls: Array<Record<string, unknown>> = [];
+      const released: string[] = [];
+      const runtime = {
+        __current: true,
+        verifyCalls,
+        released,
+        getUIAbilityContext: () => ({ filesDir }),
+        supportsCoreCapability: () => false,
+        releaseLocalBookAsset: async (bookId: string) => {
+          released.push(bookId);
+          const hash = bookId.replace(/^local:/, '');
+          await rm(join(booksDir, `${hash}.source`), { force: true });
+        },
+        async __testLoadToc(bookId: string) {
+          const res = await activeCli.request('local_book.toc', { bookId });
+          const rawEntries = (res.data['toc'] as Array<{ index?: number; title?: string; navigable?: boolean }> | undefined) ?? [];
+          return {
+            bookId,
+            entries: rawEntries.map((entry, idx) => ({
+              index: typeof entry.index === 'number' ? entry.index : idx,
+              title: typeof entry.title === 'string' ? entry.title : `Ch ${idx + 1}`,
+              navigable: entry.navigable ?? true,
+            })),
+          };
+        },
+        request: async (method: string, params: Record<string, unknown> = {}) => {
+          if (method === 'local_book.original.reclaim.verify') {
+            verifyCalls.push({ ...params });
+            if (overrides?.onReclaimVerify) {
+              return overrides.onReclaimVerify(params, () => activeCli.request(method, params));
+            }
+          }
+          return activeCli.request(method, params);
+        },
+      };
+      return runtime;
+    };
+
+    // 1. Zero-reference orphan .source -> real Core returns reclaimable=true, blockers=[] -> safely deleted!
+    const orphanSha = shaOf('zero-ref orphan bytes');
+    const orphanBookId = `local:${orphanSha}`;
+    const orphanPath = join(booksDir, `${orphanSha}.source`);
+    await writeFile(orphanPath, 'zero-ref orphan bytes', 'utf8');
+    const cleanRt = makeRuntime();
+    const cleanGw = new LocalBookImportGateway(cleanRt as unknown as ReaderRuntimeOwner);
+    const cleanResult = await cleanGw.reconcilePendingImportDetailed([{ bookId: orphanBookId, existedBeforeImport: false }]);
+    assert.equal(cleanResult.confirmation, 'undispatched');
+    assert.deepEqual(cleanRt.verifyCalls, [{ bookId: orphanBookId, sha256: orphanSha }]);
+    assert.deepEqual(cleanRt.released, [orphanBookId]);
+    assert.equal(existsSync(orphanPath), false);
+
+    // 2. Book referenced by bookshelf (even with empty TOC / existedBeforeImport=true) -> fail-closed keep!
+    const shelfSha = shaOf('shelf-referenced original');
+    const shelfBookId = `local:${shelfSha}`;
+    const shelfPath = join(booksDir, `${shelfSha}.source`);
+    await writeFile(shelfPath, 'shelf-referenced original', 'utf8');
+    await activeCli.request('bookshelf.add', {
+      sourceId: 'local',
+      bookId: shelfBookId,
+      title: 'Referenced Shelf Book',
+      author: 'Author',
+    });
+    const shelfRt = makeRuntime();
+    const shelfGw = new LocalBookImportGateway(shelfRt as unknown as ReaderRuntimeOwner);
+    const shelfResult = await shelfGw.reconcilePendingImportDetailed([{ bookId: shelfBookId, existedBeforeImport: true }]);
+    assert.equal(shelfResult.confirmation, 'unknown');
+    assert.deepEqual(shelfRt.verifyCalls, []);
+    assert.deepEqual(shelfRt.released, []);
+    assert.equal(existsSync(shelfPath), true);
+
+    // 3. Book referenced by unfinalized Core import.persist receipt (absent from bookshelf) -> real Core blockers -> keep!
+    const pendingSha = shaOf('第一章 开始\n未完成 finalize 的本地书原文件必须保留。');
+    const pendingBookId = `local:${pendingSha}`;
+    const pendingPath = join(booksDir, `${pendingSha}.source`);
+    await writeFile(pendingPath, '第一章 开始\n未完成 finalize 的本地书原文件必须保留。', 'utf8');
+    const parsedPending = await activeCli.request('import.parse', {
+      kind: 'localBook',
+      input: { bookId: pendingBookId, fileName: 'pending.txt', filePath: pendingPath },
+    });
+    const persistedPending = await activeCli.request('import.persist', {
+      transactionId: `s-p0-2-pending-${Date.now()}`,
+      parsed: parsedPending.data,
+    });
+    const pendingRt = makeRuntime();
+    const pendingGw = new LocalBookImportGateway(pendingRt as unknown as ReaderRuntimeOwner);
+    const pendingResult = await pendingGw.reconcilePendingImportDetailed([{ bookId: pendingBookId, existedBeforeImport: false }]);
+    assert.equal(pendingResult.confirmation, 'undispatched');
+    assert.deepEqual(pendingRt.verifyCalls, [{ bookId: pendingBookId, sha256: pendingSha }]);
+    assert.deepEqual(pendingRt.released, []);
+    assert.equal(existsSync(pendingPath), true);
+
+    // After import.rollback on Reader-Core 3ced03322, the retired alias tombstone has active=0
+    // (bookId-only verify returns reclaimable=true), while sha256 verify falsely hits
+    // local_original_reclaim.rs:487 (missing `active != 0` guard on payload instr match).
+    // The Host MUST keep passing { bookId, sha256 } and fail closed when Core says reclaimable=false.
+    await activeCli.request('import.rollback', { rollbackToken: persistedPending.data['rollbackToken'] });
+    const bookIdOnlyAfterRollback = await activeCli.request('local_book.original.reclaim.verify', { bookId: pendingBookId });
+    assert.equal(bookIdOnlyAfterRollback.data['reclaimable'], true);
+    const bothAfterRollback = await activeCli.request('local_book.original.reclaim.verify', {
+      bookId: pendingBookId,
+      sha256: pendingSha,
+    });
+    assert.equal(bothAfterRollback.data['reclaimable'], false);
+    assert.deepEqual(bothAfterRollback.data['blockers'], [{
+      category: 'library_local_alias_bindings',
+      source: 'library_local_alias_bindings',
+      reason: 'alias_binding_present',
+    }]);
+    const afterRollbackRt = makeRuntime();
+    const afterRollbackGw = new LocalBookImportGateway(afterRollbackRt as unknown as ReaderRuntimeOwner);
+    const afterRollbackResult = await afterRollbackGw.reconcilePendingImportDetailed([{ bookId: pendingBookId, existedBeforeImport: false }]);
+    assert.equal(afterRollbackResult.confirmation, 'undispatched');
+    assert.deepEqual(afterRollbackRt.verifyCalls, [{ bookId: pendingBookId, sha256: pendingSha }]);
+    assert.deepEqual(afterRollbackRt.released, []);
+    assert.equal(existsSync(pendingPath), true);
+
+    // 4. Restored-archive / malformed response / RPC error -> fail-closed keep!
+    const guardedSha = shaOf('guarded by archive or error');
+    const guardedBookId = `local:${guardedSha}`;
+    const guardedPath = join(booksDir, `${guardedSha}.source`);
+    await writeFile(guardedPath, 'guarded by archive or error', 'utf8');
+    for (const mode of ['error', 'archive_blocker', 'not_reclaimable_empty_blockers', 'missing_revision', 'mismatched_sha'] as const) {
+      const rt = makeRuntime({
+        onReclaimVerify: async () => {
+          if (mode === 'error') throw new Error('READ_POOL_UNAVAILABLE');
+          if (mode === 'archive_blocker') {
+            return {
+              data: {
+                bookId: guardedBookId,
+                sha256: guardedSha,
+                reclaimable: false,
+                checkedRevision: 'rev-2',
+                blockers: [{ category: 'restored_local_position_archives', source: 'restored_local_position_archives', reason: 'referenced' }],
+              },
+            };
+          }
+          if (mode === 'not_reclaimable_empty_blockers') {
+            return {
+              data: { bookId: guardedBookId, sha256: guardedSha, reclaimable: false, checkedRevision: 'rev-2', blockers: [] },
+            };
+          }
+          if (mode === 'missing_revision') {
+            return {
+              data: { bookId: guardedBookId, sha256: guardedSha, reclaimable: true, checkedRevision: '', blockers: [] },
+            };
+          }
+          return {
+            data: { bookId: guardedBookId, sha256: 'f'.repeat(64), reclaimable: true, checkedRevision: 'rev-2', blockers: [] },
+          };
+        },
+      });
+      const gw = new LocalBookImportGateway(rt as unknown as ReaderRuntimeOwner);
+      const result = await gw.reconcilePendingImportDetailed([{ bookId: guardedBookId, existedBeforeImport: false }]);
+      assert.equal(result.confirmation, 'undispatched', mode);
+      assert.deepEqual(rt.released, [], mode);
+      assert.equal(existsSync(guardedPath), true, mode);
+    }
   } finally {
     await cli?.close();
     await rm(dir, { recursive: true, force: true });

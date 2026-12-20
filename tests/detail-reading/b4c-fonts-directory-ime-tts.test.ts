@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { STRICT_HILOG_STUB, STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const ROOT = new URL('../../entry/src/main/ets/', import.meta.url);
 
@@ -50,8 +50,8 @@ registerStrictHarmonyHooks({
     `,
     '@kit.ArkUI': 'export const LengthMetrics = { vp: (v) => v, fp: (v) => v };',
     '@kit.CoreFileKit': 'export const fileIo = { access: async (path) => Boolean(globalThis.__b4cFontProbe?.access(path)) };',
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { warn() {}, info() {} };',
-    '@ohos.hilog': 'export default { warn() {}, info() {} };',
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@ohos.hilog': STRICT_HILOG_STUB,
     '@ohos.inputMethod': 'export default { getController: () => ({ hideTextInput: async () => {} }) };',
   },
   suffixes: {

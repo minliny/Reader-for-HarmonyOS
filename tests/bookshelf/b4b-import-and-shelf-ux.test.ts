@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { STRICT_ARKUI_WINDOW_METRICS_STUB, STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_ARKDATA_STUB,
+  STRICT_ARKTS_UTIL_STUB,
+  STRICT_ARKUI_WINDOW_METRICS_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 
 function createAppStorageStub() {
   const store = new Map<string, unknown>();
@@ -17,11 +26,11 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
-    '@kit.ArkTS': 'export const util = { generateRandomUUID: () => "00000000-0000-0000-0000-000000000001" };',
-    '@ohos.util': 'export default { generateRandomUUID: () => "00000000-0000-0000-0000-000000000001" };',
-    '@ohos.file.fs': 'export default { open: async () => { throw new Error("stub"); }, read: async () => 0, close: async () => {}, readText: async () => "", unlink: async () => {} };',
-    '@kit.ArkData': 'export const uniformTypeDescriptor = { UniformDataType: { FILE_URI: "uri", FILE: "file", DIRECTORY: "dir" } };',
-    '@kit.AbilityKit': 'export default {};',
+    '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
+    '@kit.ArkData': STRICT_ARKDATA_STUB,
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@ohos.app.ability.common': 'export default {};',
   },
   suffixes: {
@@ -34,7 +43,7 @@ const hooks = registerStrictHarmonyHooks({
     `,
     '/ReaderWindowCoordinator': 'export class ReaderWindowCoordinator { static metrics() { return {}; } }',
     '/BookshelfViewModePreferences': 'export class BookshelfViewModePreferences { static instance = {}; }',
-    '/ReaderThemeHost': 'export class ReaderThemeHost { static async prepareUserChange() {} }',
+    '/ReaderThemeHost': 'export class ReaderThemeHost {}',
     '/SourceGateway': 'export class SourceGateway {}',
     '/ReadingSessionGateway': 'export class ReadingSessionGateway { static async loadLocalToc() { return { entries: [] }; } }',
   },

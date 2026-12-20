@@ -1,7 +1,7 @@
 /** Closed original rule methods (RSS capability retired in Core; RSS entries kept solely for draining legacy journals). Pure metadata: no Runtime, state or platform IO. */
 export const RULES_MUTATION_METHODS: readonly string[] = ['replace.persist', 'txt-toc-rule.create', 'txt-toc-rule.update',
   'txt-toc-rule.delete', 'dict-rule.put', 'dict-rule.delete', 'rule-sub.put', 'rule-sub.delete', 'rule-sub.update.apply.v1',
-  'rule-bundle.import', 'source.import', 'source.import.grouped', 'source.group.mutate', 'rss-source.import', 'reader.chinese-conversion.put', 'source.update', 'source.delete',
+  'rule-bundle.import', 'source.import', 'source.import.grouped', 'source.group.mutate', 'rss-source.import', 'reader.chinese-conversion.put', 'source.update', 'source.update.batch', 'source.delete',
   'rss-source.put', 'rss.subscription.persist', 'rss.subscription.remove', 'rss.entry.read', 'rss.favorite.persist', 'rss.favorite.remove',
   'reading.directory.rules.apply.v2'];
 

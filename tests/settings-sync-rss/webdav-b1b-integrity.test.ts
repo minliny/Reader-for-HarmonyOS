@@ -38,6 +38,8 @@ interface B1bRemoteState {
   getError?: (pathname: string) => Error | undefined;
   getStatus?: (pathname: string) => number | undefined;
   propfindError?: (pathname: string) => Error | undefined;
+  lastModified?: Map<string, string>;
+  extraChildren?: (pathname: string) => unknown[];
 }
 
 const remote: B1bRemoteState = {
@@ -1086,11 +1088,11 @@ test('B5-B sequential recovery preflight and S09 failed part cleanup / aged orph
   remote.files.set(agedDirUndatedChildPart, new Uint8Array([5]));
   const oldIso = new Date(Date.now() - 48 * 3600 * 1000).toUTCString();
   const freshIso = new Date(Date.now() - 60 * 1000).toUTCString();
-  (remote as unknown as { lastModified?: Map<string, string> }).lastModified = new Map([
+  remote.lastModified = new Map([
     [agedPart, oldIso],
     [agedDirFreshChildPart, freshIso],
   ]);
-  (remote as unknown as { extraChildren?: (p: string) => unknown[] }).extraChildren = (pathname: string) => {
+  remote.extraChildren = (pathname: string) => {
     if (pathname === `${basePath}/${bookSha}/versions/`) {
       return [
         { href: `${pathname}${agedOrphanId}/`, lastModified: oldIso },

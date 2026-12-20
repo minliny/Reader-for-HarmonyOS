@@ -732,7 +732,7 @@ export class RulesMutationOwner {
   }
   private family(original: OriginalRuleWrite): RuleFamily | undefined {
     const method = original.delta.method;
-    if (original.journey?.kind === 3 || ['source.update', 'source.delete', 'source.group.mutate', 'source.import.grouped'].includes(method))
+    if (original.journey?.kind === 3 || ['source.update', 'source.update.batch', 'source.delete', 'source.group.mutate', 'source.import.grouped'].includes(method))
       return 'source-management';
     if (method === 'reading.directory.rules.apply.v2') return 'directory-rules';
     if (original.journey === undefined && (method.startsWith('rss.') || method.startsWith('rss-source.'))) return 'rss-management';

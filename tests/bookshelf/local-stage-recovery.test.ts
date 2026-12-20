@@ -278,13 +278,47 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
     };
     await recoverPendingLocalImportFinalizes(host as never, transport as never, () => true);
     assert.deepEqual(pending, []);
-    assert.deepEqual(recoveryTimeouts.filter(([method]) => method === 'import.finalize' || method === 'local_book.toc'),
-      [['import.finalize', 180_000], ['local_book.toc', 120_000], ['local_book.toc', 120_000]]);
+    assert.deepEqual(recoveryTimeouts.filter(([method]) =>
+      method === 'import.finalize' || method === 'local_book.toc' || method === 'local_book.original.reclaim.verify'),
+      [['import.finalize', 180_000], ['local_book.toc', 120_000], ['local_book.toc', 120_000],
+        ['local_book.original.reclaim.verify', 120_000]]);
 
     assert.equal(existsSync(persistedStage), false);
     assert.equal(await readFile(path.join(assetDir, `${persistedHash}.source`), 'utf8'), persistedContent);
     assert.equal(existsSync(realOrphanStage), false);
     assert.equal(existsSync(path.join(assetDir, `${realOrphanHash}.source`)), false);
+
+    // 2b. S-P0-2 fail-closed: when local_book.original.reclaim.verify throws or reports blockers,
+    // startup reconciliation must retain the staged .source file.
+    const blockedOrphanContent = 'orphan guarded by reclaim verify fail-closed';
+    const blockedOrphanHash = sha256Hex(blockedOrphanContent);
+    const blockedOrphanStage = path.join(stageDir, `200-3-${blockedOrphanHash}.source`);
+    await writeFile(blockedOrphanStage, blockedOrphanContent, 'utf8');
+    let reclaimMode: 'throw' | 'blocker' = 'throw';
+    const failClosedTransport = {
+      request(method: string, params: JsonObject) {
+        if (method === 'local_book.original.reclaim.verify') {
+          if (reclaimMode === 'throw') throw new Error('RECLAIM_VERIFY_RPC_FAILED');
+          return Promise.resolve({
+            data: {
+              bookId: `local:${blockedOrphanHash}`,
+              sha256: blockedOrphanHash,
+              reclaimable: true,
+              checkedRevision: 'rev-1',
+              blockers: [{ category: 'restored_local_position_archives', source: 'restored_local_position_archives', reason: 'retained' }],
+            },
+          });
+        }
+        return cli.request(method, params);
+      },
+    };
+    await recoverPendingLocalImportFinalizes(host as never, failClosedTransport as never, () => true);
+    assert.equal(existsSync(blockedOrphanStage), true, 'RPC error must retain orphan .source');
+    reclaimMode = 'blocker';
+    await recoverPendingLocalImportFinalizes(host as never, failClosedTransport as never, () => true);
+    assert.equal(existsSync(blockedOrphanStage), true, 'non-empty blockers must retain orphan .source even if reclaimable=true');
+    // Clean up test file before step 3 so subsequent scan sees expected clean state.
+    await rm(blockedOrphanStage, { force: true });
 
     // 3. Verify deferred-stage re-import deadlock fix: if a pre-Core deferred stage exists for reImportContent,
     // registering coreStageReconciler resolves it cleanly instead of failing with 'awaiting stage recovery'.

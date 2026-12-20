@@ -12,16 +12,18 @@ import type {
   SourceGroupMutateParams, SourceGroupedImportOutcome, SourceGroupedImportPlan, SourceGroupedImportPreview,
   SourceImportCandidate, SourceImportFailure, SourceImportGroupStrategy, SourceImportGroupTarget,
   SourceImportSummary, SourceLoginInspection, SourceLoginSubmission, SourcePatch, SourceReportClearOutcome,
-  SourceSubscriptionDocument,
+  SourceSubscriptionDocument, SourceUpdateBatchItem, SourceUpdateBatchResult,
 } from '../../../common/SourceContracts';
 import {
   MAX_BOOK_SOURCE_DOCUMENT_ENTRIES,
+  MAX_SOURCE_UPDATE_BATCH_ITEMS,
   prepareGroupedSourceDocument as parseGroupedSourceDocument, prepareImportCandidate as buildImportCandidate,
   prepareSubscriptionDocument as parseSubscriptionDocument, requireBookSourceObject, requireBookSourceUrl,
   type SourceParsedUrl,
   admitCheckOptions, buildGroupedImportOutcome, decodeSourceDebugOutcome, decodeSourceExportResult,
   decodeSourceGroupCatalog, decodeSourceList, decodeSourceLoginInspection, decodeSourceLoginSubmission,
-  encodeGroupMutation, optionalString, readGroupMutation, readGroupedImport, readSourceCheckResults, readSourceIds,
+  decodeSourceUpdateBatch, encodeGroupMutation, encodeSourceUpdateBatchParams,
+  optionalString, readGroupMutation, readGroupedImport, readSourceCheckResults, readSourceIds,
 } from './SourceWire';
 
 export type {
@@ -61,7 +63,10 @@ export type {
   SourceReportClearOutcome,
   SourceSubscriptionDocument,
   SourceSubscriptionItem,
+  SourceUpdateBatchItem,
+  SourceUpdateBatchResult,
 } from '../../../common/SourceContracts';
+export { MAX_SOURCE_UPDATE_BATCH_ITEMS } from './SourceWire';
 
 /**
  * Feature-local gateway for Source Management. Owns the `source.list` and
@@ -281,6 +286,8 @@ export class SourceGateway {
         source['sourceId'] !== params['sourceId'] || source['enabled'] !== params['enabled']) {
         throw new Error('source.update original ACK does not match its fixed DTO');
       }
+    } else if (method === 'source.update.batch') {
+      decodeSourceUpdateBatch(params, data);
     } else if (method === 'source.delete') {
       const ids = params['sourceIds'];
       const deleted = data['deleted'];
@@ -649,6 +656,30 @@ export class SourceGateway {
     this.writeEvidence?.confirmed();
     const version = source['sourceVersion'];
     return typeof version === 'string' && version.trim().length > 0 ? version.trim() : undefined;
+  }
+
+  /**
+   * Persist `bookSource.enabled` across 1..=5000 distinct sources in one atomic
+   * `source.update.batch` IMMEDIATE SQLite transaction. Validates every returned
+   * `SourceListEntry` strictly before confirming write evidence.
+   * Core `rules.mutation.apply` does not wrap `source.update.batch` yet, so this
+   * path dispatches directly; journal/recovery hooks remain registered for lockstep.
+   */
+  async updateSourcesBatch(
+    updates: readonly SourceUpdateBatchItem[],
+    current?: () => boolean,
+  ): Promise<SourceUpdateBatchResult> {
+    const params = encodeSourceUpdateBatchParams(updates);
+    const result = await this.runtimeOwner.request('source.update.batch', params, {
+      canDispatch: current,
+      onDispatch: (): void => this.writeEvidence?.dispatched(),
+    }).catch((error: Error) => {
+      if (isReaderCoreTransactionPendingError(error)) this.writeEvidence?.rejectedBeforeExecution();
+      throw error;
+    });
+    const decoded = decodeSourceUpdateBatch(params, result.data);
+    this.writeEvidence?.confirmed();
+    return decoded;
   }
 
   /** Delete sources in Core, then idempotently remove their Host sessions. */

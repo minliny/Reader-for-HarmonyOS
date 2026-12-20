@@ -4,9 +4,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
+  STRICT_ABILITY_KIT_STUB,
   STRICT_ARKUI_FRAME_CALLBACK_STUB,
   STRICT_ARKUI_WINDOW_METRICS_STUB,
   STRICT_BASIC_SERVICES_DEVICE_STUB,
+  STRICT_HILOG_STUB,
   createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
@@ -20,8 +22,8 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'sequence' }),
     '@kit.ArkUI': `${STRICT_ARKUI_FRAME_CALLBACK_STUB}\n${STRICT_ARKUI_WINDOW_METRICS_STUB}`,
     '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
-    '@kit.AbilityKit': 'export const common = {};',
-    '@ohos.hilog': 'export default { debug() {}, info() {}, warn() {}, error() {} };',
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
+    '@ohos.hilog': STRICT_HILOG_STUB,
     '@ohos.curves': 'export default { cubicBezierCurve: () => ({ interpolate: (p) => p }) };',
     '@ohos.vibrator': 'export default { startVibration() {} };',
     'libreader_bookturn_napi.so': 'export default {};',

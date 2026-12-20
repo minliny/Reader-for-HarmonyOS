@@ -12,7 +12,7 @@ const hooks = registerStrictHarmonyHooks({
     '/HarmonySystemTtsHost': 'export class HarmonySystemTtsHost {}',
     '/HarmonyTtsMediaSession': 'export class HarmonyTtsMediaSession {}',
     '/ReaderTtsPlaybackHost': 'export class ReaderTtsPlaybackHost {}',
-    '/ReaderThemeHost': 'export class ReaderThemeHost { static async prepareUserChange() {} }',
+    '/ReaderThemeHost': 'export class ReaderThemeHost {}',
     '/ReaderMotionPolicy': 'export const READER_REDUCE_MOTION_STORAGE_KEY = "readerReduceMotion"; export const READER_SYSTEM_REDUCE_MOTION_STORAGE_KEY = "readerSystemReduceMotion";',
     '/ReaderSystemReduceMotion': 'export function watchReaderSystemReduceMotion() { return () => {}; }',
     '/ReaderAppBuildInfo': 'export function emptyReaderAppBuildInfo() { return {}; } export function readReaderAppBuildInfo() { return {}; } export function readerAppBuildCopy() { return ""; } export function readerAppBuildDisplay() { return ""; }',

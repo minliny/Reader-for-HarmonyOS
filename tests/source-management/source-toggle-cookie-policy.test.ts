@@ -1207,3 +1207,125 @@ test('real Core rejects stale, duplicate, and cross-kind subscription reviews be
   assert.deepEqual(writes.slice(writesBeforeInvalid).map(row => [row.method, row.outcome]),
     [['rule-sub.update.apply.v1', 'applied']]);
 });
+
+test('P-P0-3 (real Core): SourceOrchestrator.setEnabled updates 500 sources in 1 source.update.batch RPC, rolls back atomically on version conflict, and validates DTO strictly', async (t) => {
+  const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
+  const root = mkdtempSync(join(tmpdir(), 'reader-source-batch-500-'));
+  const filesDir = join(root, 'host-files');
+  const dataDirectory = join(root, 'core-data');
+  mkdirSync(filesDir, { recursive: true });
+  const rpcCalls: string[] = [];
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory,
+    filesDir,
+    beforeDispatch(method) {
+      rpcCalls.push(method);
+    },
+  });
+  t.after(async () => {
+    await cli.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const count = 500;
+  const sourceIds: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const sourceId = `https://batch-${i}.example.test/`;
+    sourceIds.push(sourceId);
+    await cli.request('source.import', {
+      sourceId,
+      baseUrl: sourceId,
+      bookSource: {
+        bookSourceName: `Batch ${i}`,
+        bookSourceUrl: sourceId,
+        enabled: true,
+        bookSourceType: 0,
+      },
+    });
+  }
+
+  const runtime = {
+    _alive: true,
+    getUIAbilityContext: () => ({ filesDir }),
+    supportsCoreCapability: (cap: string) => cap === 'source.list.summary.v1',
+    observeSourceManagementChanges: () => () => {},
+    sourceManagementCatalogRevision: () => 0,
+    request: (method: string, params: Record<string, unknown>, opts?: unknown) =>
+      cli.request(method, params, opts as never),
+  };
+
+  const host = new SourceOrchestrator(runtime as never);
+  const page = 'batch-500';
+  host.attach(page, () => true, () => {});
+  t.after(() => host.detach(page));
+  await host.reload(page);
+  assert.equal(host.current().sources.length, count);
+
+  const expectedVersions: Record<string, string> = {};
+  for (const row of host.current().sources) {
+    assert.ok(row.sourceVersion && /^[a-f0-9]{64}$/.test(row.sourceVersion));
+    expectedVersions[row.sourceId] = row.sourceVersion;
+  }
+
+  // 1. Disable all 500 sources -> MUST issue exactly 1 source.update.batch RPC and 0 source.update RPCs.
+  rpcCalls.length = 0;
+  const disableResult = await host.setEnabled(page, sourceIds, false, true, expectedVersions);
+  assert.equal(disableResult.failedCount, 0);
+  assert.equal(disableResult.updatedIds.length, count);
+  assert.equal(rpcCalls.filter(m => m === 'source.update.batch').length, 1);
+  assert.equal(rpcCalls.filter(m => m === 'source.update').length, 0);
+
+  const listedDisabled = (await cli.request('source.list', { includeBookSource: false })).data['sources'] as Array<Record<string, unknown>>;
+  assert.equal(listedDisabled.length, count);
+  assert.equal(listedDisabled.every(row => row['enabled'] === false), true);
+
+  // 2. Atomic rollback on stale expectedSourceVersion on the last item -> 0 sources re-enabled in SQLite.
+  const staleExpected: Record<string, string> = {};
+  for (const row of listedDisabled) {
+    staleExpected[String(row['sourceId'])] = String(row['sourceVersion']);
+  }
+  const gw = new SourceGateway(runtime as never);
+  const updatesWithStale = listedDisabled.map((row, idx) => ({
+    sourceId: String(row['sourceId']),
+    enabled: true,
+    expectedSourceVersion: idx === count - 1 ? expectedVersions[String(row['sourceId'])] : String(row['sourceVersion']),
+  }));
+  await assert.rejects(
+    () => gw.updateSourcesBatch(updatesWithStale, () => true),
+    (err: unknown) => {
+      const details = (err as { event?: { error?: { details?: Record<string, unknown> } } }).event?.error?.details;
+      return details?.['reason'] === 'sourceVersionConflict';
+    },
+  );
+  const listedStillDisabled = (await cli.request('source.list', { includeBookSource: false })).data['sources'] as Array<Record<string, unknown>>;
+  assert.equal(listedStillDisabled.every(row => row['enabled'] === false), true);
+
+  // 3. Re-enable all 500 with valid versions -> persisted enabled=true.
+  rpcCalls.length = 0;
+  const reenableResult = await host.setEnabled(page, sourceIds, true, true, staleExpected);
+  assert.equal(reenableResult.failedCount, 0);
+  assert.equal(reenableResult.updatedIds.length, count);
+  assert.equal(rpcCalls.filter(m => m === 'source.update.batch').length, 1);
+  assert.equal(rpcCalls.filter(m => m === 'source.update').length, 0);
+  const listedEnabled = (await cli.request('source.list', { includeBookSource: false })).data['sources'] as Array<Record<string, unknown>>;
+  assert.equal(listedEnabled.every(row => row['enabled'] === true), true);
+
+  // 4. Strict DTO validation rejects malformed ACK payloads instead of swallowing.
+  const badRuntime = {
+    ...runtime,
+    request: async () => ({
+      data: {
+        updated: 2,
+        changed: 2,
+        sources: [{ sourceId: sourceIds[0], name: 'X', baseUrl: sourceIds[0], enabled: false, enabledExplore: false }],
+      },
+    }),
+  };
+  await assert.rejects(
+    () => new SourceGateway(badRuntime as never).updateSourcesBatch([
+      { sourceId: sourceIds[0], enabled: false },
+      { sourceId: sourceIds[1], enabled: false },
+    ]),
+    /source\.update\.batch/,
+  );
+});

@@ -73,6 +73,16 @@ export function sourceToggleNeedsRecovery(
   original: RulesMutationSnapshot | undefined, pendingToggles: readonly string[],
 ): boolean {
   if (original?.blocked !== true) return false;
+  if (original.busy && original.method === 'source.update.batch' && original.writeStage === 'core') {
+    const updates = original.original?.params['updates'];
+    if (Array.isArray(updates) && updates.length > 0 && updates.every((raw: unknown): boolean => {
+      const sourceId = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)['sourceId'] : undefined;
+      return typeof sourceId === 'string' && pendingToggles.includes(sourceId);
+    })) {
+      return false;
+    }
+  }
   const sourceId = original.original?.params['sourceId'];
   return !(original.busy && original.method === 'source.update' && original.writeStage === 'core' &&
     typeof sourceId === 'string' && pendingToggles.includes(sourceId));

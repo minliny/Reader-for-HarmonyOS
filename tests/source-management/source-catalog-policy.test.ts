@@ -640,3 +640,26 @@ test('P1-G: collectSourceExpectedVersions captures non-empty versions for single
   assert.deepEqual(collectSourceExpectedVersions(list, ['s1', 's2', 's3']), { s1: 'v1', s3: 'v3' });
   assert.deepEqual(collectSourceExpectedVersions(list, ['s2']), {});
 });
+
+test('P-P0-3: sourceToggleNeedsRecovery recognizes active source.update.batch only when every target is pending', () => {
+  const base = {
+    generation: 1,
+    busy: true,
+    confirmation: 'unknown' as const,
+    label: '批量书源开关',
+    method: 'source.update.batch',
+    message: '',
+    blocked: true,
+    canRetryOriginal: false,
+    writeStage: 'core' as const,
+    original: {
+      method: 'source.update.batch',
+      params: { updates: [{ sourceId: 's1', enabled: true }, { sourceId: 's2', enabled: true }] },
+    },
+  };
+  assert.equal(sourceToggleNeedsRecovery(base, ['s1', 's2']), false);
+  assert.equal(sourceToggleNeedsRecovery(base, ['s1']), true);
+  assert.equal(sourceToggleNeedsRecovery({ ...base, busy: false }, ['s1', 's2']), true);
+  assert.equal(sourceToggleNeedsRecovery({ ...base, writeStage: 'cleanup' }, ['s1', 's2']), true);
+  assert.equal(sourceToggleNeedsRecovery({ ...base, original: { method: 'source.update.batch', params: { updates: [] } } }, ['s1', 's2']), true);
+});

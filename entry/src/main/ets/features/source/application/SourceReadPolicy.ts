@@ -3,6 +3,7 @@ export function refreshesSourceManagementAfterRequest(effectMethod: string): boo
   return effectMethod === 'source.import' || effectMethod === 'source.import.grouped' ||
     effectMethod === 'rule-sub.update.apply.v1' ||
     effectMethod === 'source.update' ||
+    effectMethod === 'source.update.batch' ||
     effectMethod === 'source.delete' ||
     effectMethod === 'source.group.mutate' ||
     effectMethod === 'source.check' ||

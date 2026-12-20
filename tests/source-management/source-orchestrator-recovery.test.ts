@@ -87,12 +87,17 @@ const shim = new Map([
       return [{ id: 'sub-1', name: 'Rule Sub', url: 'https://sub.example', type: 0 }];
     }
   }`],
-  ['./SourceGateway', `export class SourceGateway {
+  ['./SourceGateway', `export const MAX_SOURCE_UPDATE_BATCH_ITEMS = 5000;
+  export class SourceGateway {
     constructor(owner) { this.owner = owner; }
     originalMutationSnapshot() { return globalThis.__sourceOrchTest.snapshot(); }
     async loadSources() { if (this.owner.loadSources) return this.owner.loadSources(); return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, group: '', hasExplore: false }]; }
     async loadSourceGroupCatalog() { return globalThis.__sourceOrchTest.nextCatalog?.() ?? { revision: 1, groups: [] }; }
     async updateSource(sourceId, params) { return this.owner.updateSource?.(sourceId, params); }
+    async updateSourcesBatch(updates, current) {
+      if (!this.owner.updateSourcesBatch) throw new Error('test owner must implement updateSourcesBatch for multi-source toggles');
+      return this.owner.updateSourcesBatch(updates, current);
+    }
     async deleteSources(ids, current) { return this.owner.deleteSources(ids, current); }
     async recoverDeletedSourceCookies() {
       if (this.owner.recoverDeletedSourceCookies) await this.owner.recoverDeletedSourceCookies();
@@ -997,18 +1002,19 @@ test('source removal is rejected when the list or group changes before dispatch 
   }
 });
 
-test('setEnabled returns exact updatedIds, stops on mid-batch failure, and honors suppressSuccessStatus', async () => {
+test('setEnabled uses atomic source.update.batch for multi-source toggles, deduplicates ids, and honors suppressSuccessStatus', async () => {
   currentSnapshot = { blocked: false, method: '', message: '' };
   let failOnSecond = true;
-  const updated: string[] = [];
+  const batchPayloads: string[][] = [];
   const owner = {
     ...createOwner(),
-    async updateSource(sourceId: string) {
-      if (failOnSecond && sourceId === 'src-2') {
-        currentSnapshot = { blocked: true, method: 'source.update', message: 'pending core receipt' };
+    async updateSourcesBatch(updates: Array<{ sourceId: string; enabled: boolean }>) {
+      batchPayloads.push(updates.map(u => u.sourceId));
+      if (failOnSecond && updates.some(u => u.sourceId === 'src-2')) {
+        currentSnapshot = { blocked: true, method: 'source.update.batch', message: 'pending core receipt' };
         throw new Error('update failed on src-2');
       }
-      updated.push(sourceId);
+      return { updated: updates.length, changed: updates.length, updatedVersions: {} };
     },
   };
   const host = new SourceOrchestrator(owner as never);
@@ -1016,20 +1022,20 @@ test('setEnabled returns exact updatedIds, stops on mid-batch failure, and honor
   try {
     await flushAsyncReads();
 
-    const partial = await host.setEnabled('batch-toggle', ['src-1', 'src-2', 'src-3'], false, true);
-    assert.deepEqual(partial.updatedIds, ['src-1']);
-    assert.equal(partial.failedCount, 2);
-    assert.equal(partial.blocked, true);
-    assert.equal(partial.errorMessage, 'update failed on src-2');
-    assert.deepEqual(updated, ['src-1']);
+    const rolledBack = await host.setEnabled('batch-toggle', ['src-1', 'src-2', 'src-3'], false, true);
+    assert.deepEqual(rolledBack.updatedIds, []);
+    assert.equal(rolledBack.failedCount, 3);
+    assert.equal(rolledBack.blocked, true);
+    assert.equal(rolledBack.errorMessage, 'update failed on src-2');
+    assert.deepEqual(batchPayloads, [['src-1', 'src-2', 'src-3']]);
     assert.equal(host.current().statusKind, 'warning');
 
     failOnSecond = false;
     currentSnapshot = { blocked: false, method: '', message: '' };
-    updated.length = 0;
+    batchPayloads.length = 0;
     const quiet = await host.setEnabled('batch-toggle', ['src-1', 'src-1', 'src-2'], true, true);
     assert.deepEqual(quiet, { updatedIds: ['src-1', 'src-2'], failedCount: 0, blocked: false });
-    assert.deepEqual(updated, ['src-1', 'src-2']);
+    assert.deepEqual(batchPayloads, [['src-1', 'src-2']]);
     // suppressSuccessStatus=true avoids pushing a duplicate success banner onto the parent page.
     assert.notEqual(host.current().statusKind, 'success');
 
@@ -3996,6 +4002,12 @@ test('Spec Fit Review: setEnabled mid-flight detach commits internal state, mid-
       if (sourceId === 's-b') throw new Error('s-b failed');
       return 'va-2';
     },
+    async updateSourcesBatch(updates: Array<{ sourceId: string; enabled: boolean }>) {
+      if (updates.some(u => u.sourceId === 's-b')) throw new Error('s-b failed');
+      const updatedVersions: Record<string, string> = {};
+      for (const u of updates) updatedVersions[u.sourceId] = u.sourceId === 's-a' ? 'va-2' : `v2-${u.sourceId}`;
+      return { updated: updates.length, changed: updates.length, updatedVersions };
+    },
     async listRuleSubscriptions() {
       if (failSubList) throw new Error('sub list failed');
       return [{ id: 44, name: 'ReplaceSub', url: 'https://example.test/r.json', type: 2, autoUpdate: false, customOrder: 0, update: 1 }];
@@ -4026,14 +4038,17 @@ test('Spec Fit Review: setEnabled mid-flight detach commits internal state, mid-
     assert.equal(host.current().sources[0]?.enabled, false);
     assert.equal(host.current().sources[0]?.sourceVersion, 'va-2');
 
-    // Finding 6b: mid-batch failure on s-b where follow-up reload fails -> listReadFailed MUST be true!
+    // Finding 6b: chunked batch (>5000) where chunk 1 commits and chunk 2 fails while reload fails -> listReadFailed MUST be true!
     host.attach('spec-fit-2b', () => true, () => {});
     await flushAsyncReads();
     failReload = true;
-    const midBatchFail = await host.setEnabled('spec-fit-2b', ['s-a', 's-b'], false, false, { 's-a': 'va-1', 's-b': 'vb-1' });
-    assert.deepEqual(midBatchFail.updatedIds, ['s-a']);
+    const chunkIds = Array.from({ length: 5001 }, (_, i) => (i === 0 ? 's-a' : i === 5000 ? 's-b' : `s-pad-${i}`));
+    const midBatchFail = await host.setEnabled('spec-fit-2b', chunkIds, false, false);
+    assert.equal(midBatchFail.updatedIds.length, 5000);
+    assert.equal(midBatchFail.updatedIds[0], 's-a');
+    assert.equal(midBatchFail.failedCount, 1);
     assert.equal(host.current().listReadFailed, true);
-    assert.match(host.current().statusMessage, /s-b failed/);
+    assert.match(host.current().statusMessage, /已更新 5000 个书源，其余批次失败：s-b failed/);
 
     failReload = false;
     await host.reload('spec-fit-2b');

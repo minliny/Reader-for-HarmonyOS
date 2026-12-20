@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
-import { STRICT_OHOS_UTIL_STUB, STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_ARKTS_UTIL_STUB,
+  STRICT_CORE_NAPI_HOST_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  createRealCoreHarmonyIndexResolver,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 let atomicReadBytes = 0;
 let atomicReadCalls = 0;
@@ -13,9 +20,10 @@ let atomicReadCalls = 0;
 const hooks = registerStrictHarmonyHooks({
   loadEts: true,
   stripEtsDecorators: true,
+  resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
   specifiers: new Map<string, string>([
     ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
-    ['@kit.ArkTS', `import util from '@ohos.util'; export { util };`],
+    ['@kit.ArkTS', STRICT_ARKTS_UTIL_STUB],
     ['@ohos.util', STRICT_OHOS_UTIL_STUB.replace('export default {', 'export default { Type: { MIME: 0, BASIC_URL_SAFE: 1 },')],
     ['@ohos.file.fs', createStrictHarmonyFsStub({ rejectEmptyAtomicWrite: true })],
     ['@ohos.file.statvfs', `export default { async getFreeSize() { return 4 * 1024 ** 3; }, async getTotalSize() { return 8 * 1024 ** 3; } };`],
@@ -26,13 +34,7 @@ const hooks = registerStrictHarmonyHooks({
         return { update: ({ data }) => hash.update(data), digest: () => ({ data: hash.digest() }) };
       } };
     `],
-    ['@reader/core-harmony', `
-      export class ReaderCoreRequestError extends Error {
-        constructor(event) { super(event?.error?.message ?? 'core error'); this.event = event; }
-      }
-      export function isReaderCoreTransactionPendingError() { return false; }
-      export const READER_UPDATE_KINDS = [];
-    `],
+    ['libreader_core_napi.so', STRICT_CORE_NAPI_HOST_STUB],
   ]),
   suffixes: {
     '/ReaderRuntimeOwner': `
@@ -388,12 +390,14 @@ test('SearchHost preserves already-returned ok results even when entering detail
   host.close();
 });
 
-test('SourceOrchestrator.setEnabled batches snapshot emissions through real SourceGateway and flushes committed prefix on mid-batch failure', async () => {
+test('SourceOrchestrator.setEnabled dispatches one atomic source.update.batch RPC through real SourceGateway and leaves snapshot untouched on failure', async () => {
   const n = 100;
   const sources = Array.from({ length: n }, (_, i) => ({
-    sourceId: `src-${i}`, name: `S${i}`, baseUrl: `https://s${i}.test`, enabled: false, sourceVersion: 'v1',
+    sourceId: `src-${i}`, name: `S${i}`, baseUrl: `https://s${i}.test`, enabled: false, enabledExplore: false, sourceVersion: 'v1',
   }));
   let updateCalls = 0;
+  let batchCalls = 0;
+  let failBatch = false;
   let emitCount = 0;
   const fakeOwner = {
     observeSourceManagementChanges: () => () => {},
@@ -405,15 +409,28 @@ test('SourceOrchestrator.setEnabled batches snapshot emissions through real Sour
       }
       if (method === 'source.update') {
         updateCalls += 1;
-        if (updateCalls === 40) throw new Error('boom');
-        const id = String(params['sourceId']);
-        const enabled = Boolean(params['enabled']);
-        const target = sources.find(s => s.sourceId === id);
-        if (target !== undefined) {
-          target.enabled = enabled;
-          target.sourceVersion = `v2-${id}`;
-        }
-        return { data: { source: { sourceId: id, enabled, sourceVersion: `v2-${id}` } } };
+        throw new Error('unexpected single-source RPC in batch toggle');
+      }
+      if (method === 'source.update.batch') {
+        batchCalls += 1;
+        if (failBatch) throw new Error('boom');
+        const updates = params['updates'] as Array<{ sourceId: string; enabled: boolean }>;
+        const updatedEntries = updates.map(u => {
+          const target = sources.find(s => s.sourceId === u.sourceId);
+          if (target !== undefined) {
+            target.enabled = u.enabled;
+            target.sourceVersion = `v2-${u.sourceId}`;
+          }
+          return {
+            sourceId: u.sourceId,
+            name: target?.name ?? u.sourceId,
+            baseUrl: target?.baseUrl ?? '',
+            enabled: u.enabled,
+            enabledExplore: false,
+            sourceVersion: `v2-${u.sourceId}`,
+          };
+        });
+        return { data: { updated: updates.length, changed: updates.length, sources: updatedEntries } };
       }
       return { data: { subscriptions: [] } };
     },
@@ -435,11 +452,25 @@ test('SourceOrchestrator.setEnabled batches snapshot emissions through real Sour
     for (const s of sources) expected[s.sourceId] = s.sourceVersion;
     emitCount = 0;
     emitEnabledCounts.length = 0;
+    failBatch = true;
+    const failed = await orch.setEnabled('["m",1,1]', sources.map(s => s.sourceId), true, false, expected, false);
+    assert.equal(updateCalls, 0);
+    assert.equal(batchCalls, 1);
+    assert.equal(failed.updatedIds.length, 0);
+    assert.equal(failed.failedCount, n);
+    assert.equal(lastSnap?.sources.filter((s) => s.enabled).length, 0, 'failed batch must roll back with zero enabled rows');
+
+    emitCount = 0;
+    emitEnabledCounts.length = 0;
+    batchCalls = 0;
+    failBatch = false;
     const result = await orch.setEnabled('["m",1,1]', sources.map(s => s.sourceId), true, false, expected, false);
-    assert.equal(result.updatedIds.length, 39);
-    assert.equal(emitCount, 4, `expected exact batched emit count 4 (32 + 7 + error + reload), got ${emitCount}`);
-    assert.deepEqual(emitEnabledCounts, [32, 39, 39, 39],
-      'expected batch 32 emit, final partial batch 39 emit before error, error emit, and post-error reload emit');
+    assert.equal(updateCalls, 0);
+    assert.equal(batchCalls, 1);
+    assert.equal(result.updatedIds.length, n);
+    assert.equal(result.failedCount, 0);
+    assert.equal(emitCount, 1, `expected single atomic batch emit, got ${emitCount}`);
+    assert.deepEqual(emitEnabledCounts, [n]);
   } finally {
     orch.detach('["m",1,1]');
     (ReaderRuntimeOwner as unknown as { currentOwner: unknown }).currentOwner = previousOwner;

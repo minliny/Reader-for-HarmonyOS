@@ -23,10 +23,11 @@ import {
   type SourceCheckRunContext,
   type SourceCheckRunOptions,
 } from './SourceCheckSession';
-import { SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupAction, type SourceGroupCatalogData,
+import { MAX_SOURCE_UPDATE_BATCH_ITEMS, SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupAction, type SourceGroupCatalogData,
   type SourceGroupMembership, type SourceGroupMutateData, type SourceGroupMutateParams, type SourceGroupRecord,
   type SourceGroupedImportOutcome, type SourceGroupedImportPlan, type SourceGroupedImportRow, type SourceImportCandidate,
-  type SourceImportGroupStrategy, type SourceImportGroupTarget, type SourceImportSummary } from './SourceGateway';
+  type SourceImportGroupStrategy, type SourceImportGroupTarget, type SourceImportSummary,
+  type SourceUpdateBatchItem } from './SourceGateway';
 
 export type SourceManagementStatusKind = 'idle' | 'loading' | 'success' | 'warning' | 'error';
 
@@ -701,11 +702,8 @@ export class SourceOrchestrator {
         for (const id of uniqueIds) {
           this.resolveExpectedSourceVersion(id, expectedSourceVersions);
         }
-        const TOGGLE_PUBLISH_BATCH = 32;
-        const pendingPublishIds: string[] = [];
-        const flushPendingToggles = (): void => {
-          if (pendingPublishIds.length === 0) return;
-          const batch = pendingPublishIds.splice(0, pendingPublishIds.length);
+        const flushConfirmedBatch = (batch: readonly string[]): void => {
+          if (batch.length === 0) return;
           if (current()) {
             this.applyConfirmedSourceToggle(batch, enabled, updatedVersions);
             this.listReadError = undefined;
@@ -716,22 +714,36 @@ export class SourceOrchestrator {
             this.scheduleSourceRefresh(this.lease.identity);
           }
         };
-        try {
-          for (const id of uniqueIds) {
-            if (!current()) break;
+        if (uniqueIds.length === 1) {
+          if (current()) {
+            const id = uniqueIds[0];
             const expectedSourceVersion = this.resolveExpectedSourceVersion(id, expectedSourceVersions);
             const confirmedVersion = await this.gateway.updateSource(id, { enabled, expectedSourceVersion }, current);
             updatedIds.push(id);
             if (typeof confirmedVersion === 'string' && confirmedVersion.trim().length > 0) {
               updatedVersions[id] = confirmedVersion.trim();
             }
-            pendingPublishIds.push(id);
-            if (uniqueIds.length <= 1 || pendingPublishIds.length >= TOGGLE_PUBLISH_BATCH) {
-              flushPendingToggles();
-            }
+            flushConfirmedBatch([id]);
           }
-        } finally {
-          flushPendingToggles();
+        } else {
+          for (let offset = 0; offset < uniqueIds.length; offset += MAX_SOURCE_UPDATE_BATCH_ITEMS) {
+            if (!current()) break;
+            const chunkIds = uniqueIds.slice(offset, offset + MAX_SOURCE_UPDATE_BATCH_ITEMS);
+            const updates: SourceUpdateBatchItem[] = chunkIds.map((id: string): SourceUpdateBatchItem => ({
+              sourceId: id,
+              enabled,
+              expectedSourceVersion: this.resolveExpectedSourceVersion(id, expectedSourceVersions),
+            }));
+            const batchResult = await this.gateway.updateSourcesBatch(updates, current);
+            for (const id of chunkIds) {
+              updatedIds.push(id);
+              const nextVersion = batchResult.updatedVersions[id];
+              if (typeof nextVersion === 'string' && nextVersion.trim().length > 0) {
+                updatedVersions[id] = nextVersion.trim();
+              }
+            }
+            flushConfirmedBatch(chunkIds);
+          }
         }
         if (current()) {
           this.observe('source.toggle', identity, updatedIds.length);
@@ -758,7 +770,10 @@ export class SourceOrchestrator {
         return result;
       } catch (error) {
         const blocked = this.gateway.originalMutationSnapshot()?.blocked === true;
-        const message = this.formatToggleError(error);
+        const baseMessage = this.formatToggleError(error);
+        const message = updatedIds.length > 0 && uniqueIds.length > MAX_SOURCE_UPDATE_BATCH_ITEMS
+          ? `已更新 ${updatedIds.length} 个书源，其余批次失败：${baseMessage}`
+          : baseMessage;
         if (current()) {
           this.publishUserStatus(blocked ? 'warning' : 'error', message, blocked);
           if (updatedIds.length > 0) {

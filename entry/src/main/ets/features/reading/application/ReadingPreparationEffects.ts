@@ -14,7 +14,7 @@ export interface ReadingMutationEffects {
   readonly changesAddedBook: boolean;
 }
 
-const SOURCE_WRITES = ['source.import', 'source.update', 'source.delete', 'runtime.storage.apply', 'runtime.storage.restore'];
+const SOURCE_WRITES = ['source.import', 'source.update', 'source.update.batch', 'source.delete', 'runtime.storage.apply', 'runtime.storage.restore'];
 const BOOK_ADMISSION_WRITES = [
   'manga.sourceSwitch.commit', 'cache.clear', 'reader.chinese-conversion.put',
   'replace.persist', 'replace-rule.put', 'replace-rule.delete', 'rule-bundle.import',
@@ -77,6 +77,10 @@ export function mutationScopes(method: string, params: JsonObject): PreparationM
   if (method === 'source.supply' && params['operation'] === 'applyBatch') {
     const items = params['items'];
     return sourceScopes(Array.isArray(items) ? items.map(raw => record(raw)['sourceId']) : []);
+  }
+  if (method === 'source.update.batch') {
+    const updates = params['updates'];
+    return sourceScopes(Array.isArray(updates) ? updates.map(raw => record(raw)['sourceId']) : []);
   }
   if (method === 'source.update' || method === 'source.supply') return sourceScopes([params['sourceId']]);
   if (method === 'source.delete') {

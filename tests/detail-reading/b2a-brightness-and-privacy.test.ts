@@ -3,6 +3,7 @@ import test from 'node:test';
 import { setImmediate as drainTasks } from 'node:timers/promises';
 import {
   READING_COMMON_SPECIFIERS,
+  STRICT_ABILITY_KIT_STUB,
   STRICT_ARKUI_WINDOW_METRICS_STUB,
   STRICT_BASIC_SERVICES_DEVICE_STUB,
   registerStrictHarmonyHooks,
@@ -35,7 +36,7 @@ const hooks = registerStrictHarmonyHooks({
     '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
     '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
     '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
-    '@kit.AbilityKit': 'export const common = {};',
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@ohos.app.ability.common': 'export default {};',
     '@ohos.deviceInfo': 'export default { distributionOSApiVersion: 0, apiAvailable: () => false };',
     '@kit.AVSessionKit': `
@@ -86,7 +87,7 @@ const hooks = registerStrictHarmonyHooks({
         };
       }
     `,
-    './ReaderThemeHost': 'export class ReaderThemeHost { static async prepareUserChange() {} }',
+    './ReaderThemeHost': 'export class ReaderThemeHost {}',
     '../../../ui/platform/ReaderNativeAlertWindow': 'export class ReaderNativeAlertWindow { static isPresented() { return false; } }',
     '../../../ui/foundation/ReaderFonts': 'export async function prepareReaderFontFamily() {} export function readerFontFamilyReady() { return true; }',
     '../presentation/ReaderPageChromeModel': 'export class ReaderPageChromeSnapshot {} export function setReaderTopInfoSuppressed() {}',

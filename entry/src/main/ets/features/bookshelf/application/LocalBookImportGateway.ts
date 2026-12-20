@@ -5,10 +5,12 @@ import fileIo from '@ohos.file.fs';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import {
-  BOOKSHELF_DROP_FILE_LIMIT, clearLocalBookRematerializeFailureMessage, LOCAL_REMATERIALIZE_MIGRATION_MESSAGE,
-  localBookRematerializeFailureMessage, LocalBookSelectionFailure, localImportFailure,
-  recordLocalBookRematerializeFailureMessage, type LocalImportBatch, type LocalImportItem,
+  BOOKSHELF_DROP_FILE_LIMIT, clearLocalBookRematerializeFailureMessage, extractLocalBookSha256,
+  LOCAL_REMATERIALIZE_MIGRATION_MESSAGE, localBookRematerializeFailureMessage, LocalBookSelectionFailure,
+  localImportFailure, recordLocalBookRematerializeFailureMessage, verifyLocalBookOriginalReclaimable,
+  type LocalImportBatch, type LocalImportItem,
 } from '../../../common/LocalBookImportContracts';
+import { readerCoreRequestTimeoutMs } from '../../../app/ReaderCoreRequestTimeout';
 import type { LocalBookAssetCommit, LocalBookPreparation } from '../../../app/ReaderHostRegistry';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -191,6 +193,7 @@ export class LocalBookImportGateway {
     if (byId.size === 0) return { confirmation: 'unknown', unresolvedTargets: [] };
     let confirmedCount = 0;
     let absentCount = 0;
+    const absentTargets: PendingLocalImportTarget[] = [];
     const unresolved: PendingLocalImportTarget[] = [];
     for (const target of byId.values()) {
       if (current !== undefined && !current()) return { confirmation: 'unknown', unresolvedTargets: Array.from(byId.values()) };
@@ -205,12 +208,54 @@ export class LocalBookImportGateway {
         confirmedCount += 1;
       } else {
         absentCount += 1;
+        if (status === 'absent') {
+          absentTargets.push(target);
+        }
         unresolved.push(target);
       }
     }
     if (confirmedCount === byId.size) return { confirmation: 'confirmed', unresolvedTargets: [] };
-    if (absentCount === byId.size) return { confirmation: 'undispatched', unresolvedTargets: [] };
+    if (absentCount === byId.size) {
+      for (const target of absentTargets) {
+        if (current !== undefined && !current()) break;
+        await this.reclaimUnreferencedLocalBookOriginal(target.bookId, current);
+      }
+      return { confirmation: 'undispatched', unresolvedTargets: [] };
+    }
     return { confirmation: 'unknown', unresolvedTargets: unresolved.length > 0 ? unresolved : Array.from(byId.values()) };
+  }
+
+  private async reclaimUnreferencedLocalBookOriginal(bookId: string, current?: () => boolean): Promise<void> {
+    const verdict = await verifyLocalBookOriginalReclaimable(
+      this.runtimeOwner,
+      bookId,
+      undefined,
+      {
+        timeoutMs: readerCoreRequestTimeoutMs('local_book.original.reclaim.verify'),
+        canDispatch: current,
+        shouldCancel: current === undefined ? undefined : (): boolean => !current(),
+      },
+    );
+    if (!verdict.reclaimable) {
+      hilog.info(
+        DOMAIN,
+        'ReaderImport',
+        'Retaining un-shelved local original (fail-closed): reason=%{public}s blockers=%{public}d',
+        verdict.reason,
+        verdict.blockerCount,
+      );
+      return;
+    }
+    if (extractLocalBookSha256(bookId) === undefined) return;
+    if (current !== undefined && !current()) return;
+    const owner = this.runtimeOwner as { releaseLocalBookAsset?: (id: string) => Promise<void> };
+    if (typeof owner.releaseLocalBookAsset !== 'function') return;
+    try {
+      await owner.releaseLocalBookAsset(bookId);
+    } catch (error) {
+      const errorName = error instanceof Error ? error.name : 'unknown';
+      hilog.warn(DOMAIN, 'ReaderImport', 'Deferred un-shelved local original unlink after reclaim verify: %{public}s', errorName);
+    }
   }
 
   private async hasReadableToc(bookId: string): Promise<'readable' | 'empty' | 'error'> {

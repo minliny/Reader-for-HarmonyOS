@@ -33,6 +33,18 @@ export type SourcePatch = {
   expectedSourceVersion?: string;
 };
 
+export interface SourceUpdateBatchItem {
+  readonly sourceId: string;
+  readonly enabled: boolean;
+  readonly expectedSourceVersion?: string;
+}
+
+export interface SourceUpdateBatchResult {
+  readonly updated: number;
+  readonly changed: number;
+  readonly updatedVersions: Record<string, string>;
+}
+
 export type SourceImportFailure = {
   /** 0-based position of the item in the import document. */
   index: number;

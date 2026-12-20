@@ -8,6 +8,7 @@ import {
   type ReaderCoreStorageProbe,
 } from '@reader/core-harmony';
 import { errorMessageOf } from '../common/ErrorMessage';
+import { verifyLocalBookOriginalReclaimable } from '../common/LocalBookImportContracts';
 import {
   isManagedLibraryStorageFormat,
   readerCoreStartupConfig,
@@ -283,7 +284,27 @@ export async function recoverPendingLocalImportFinalizes(
         tocResult.data['bookId'] === bookId &&
         Array.isArray(tocResult.data['toc']);
     } catch (error) {
-      if (!shouldCancel() && isLocalBookNotMaterializedError(error, bookId)) return false;
+      if (!shouldCancel() && isLocalBookNotMaterializedError(error, bookId)) {
+        const verdict = await verifyLocalBookOriginalReclaimable(
+          runtime,
+          bookId,
+          undefined,
+          {
+            timeoutMs: readerCoreRequestTimeoutMs('local_book.original.reclaim.verify'),
+            shouldCancel,
+          },
+        );
+        if (!shouldCancel() && verdict.reclaimable) {
+          return false;
+        }
+        hilog.info(
+          LOG_DOMAIN,
+          'Reader',
+          'Retaining staged local original (fail-closed): reason=%{public}s blockers=%{public}d',
+          verdict.reason,
+          verdict.blockerCount,
+        );
+      }
       return undefined;
     }
   });

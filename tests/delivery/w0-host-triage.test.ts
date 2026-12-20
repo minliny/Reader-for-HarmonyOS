@@ -296,6 +296,19 @@ test('confirmed reading changes keep dictionary/import/supply and single-book ch
   assert.equal(unrelated(), true);
   assert.equal(preparations.observeCoreChange('dict-rule.put', {}, {}), false);
   assert.equal(unrelated(), true);
+
+  const batchUpdate = classifyReadingMutationEffects('source.update.batch', {
+    updates: [{ sourceId: 'source-a', enabled: false }, { sourceId: 'source-c', enabled: true }],
+  });
+  assert.equal(batchUpdate.changesSources, true);
+  assert.equal(batchUpdate.changesAddedBook, true);
+  assert.deepEqual(
+    mutationScopes('source.update.batch', {
+      updates: [{ sourceId: 'source-a', enabled: false }, { sourceId: 'source-c', enabled: true }],
+    }),
+    [{ kind: 'source', sourceId: 'source-a' }, { kind: 'source', sourceId: 'source-c' }],
+  );
+  assert.deepEqual(mutationScopes('source.update.batch', { updates: [] }), [{ kind: 'global' }]);
 });
 
 test('shipping direct requests keep read-only switch queries harmless and leave exact image scopes to their owner',

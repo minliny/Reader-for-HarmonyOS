@@ -34,7 +34,73 @@ import type {
   SourceImportCandidate,
   SourceSubscriptionDocument,
   SourceSubscriptionItem,
+  SourceUpdateBatchItem,
+  SourceUpdateBatchResult,
 } from '../../../common/SourceContracts';
+
+export const MAX_SOURCE_UPDATE_BATCH_ITEMS: number = 5000;
+
+export function encodeSourceUpdateBatchParams(updates: readonly SourceUpdateBatchItem[]): JsonObject {
+  if (updates.length === 0 || updates.length > MAX_SOURCE_UPDATE_BATCH_ITEMS) {
+    throw new Error(`source.update.batch requires 1..=${MAX_SOURCE_UPDATE_BATCH_ITEMS} updates`);
+  }
+  const seen = new Set<string>();
+  const encoded: JsonObject[] = [];
+  for (const item of updates) {
+    if (typeof item.sourceId !== 'string' || item.sourceId.trim().length === 0) {
+      throw new Error('source.update.batch requires non-blank sourceId');
+    }
+    if (seen.has(item.sourceId)) {
+      throw new Error('source.update.batch contains duplicate sourceId');
+    }
+    if (typeof item.enabled !== 'boolean') {
+      throw new Error('source.update.batch requires an enabled flag');
+    }
+    seen.add(item.sourceId);
+    const row: JsonObject = { sourceId: item.sourceId, enabled: item.enabled };
+    if (typeof item.expectedSourceVersion === 'string' && item.expectedSourceVersion.trim().length > 0) {
+      row['expectedSourceVersion'] = item.expectedSourceVersion.trim();
+    }
+    encoded.push(row);
+  }
+  return { updates: encoded };
+}
+
+export function decodeSourceUpdateBatch(params: JsonObject, data: JsonObject): SourceUpdateBatchResult {
+  const requested = params['updates'];
+  const updated = data['updated'];
+  const changed = data['changed'];
+  const sources = data['sources'];
+  if (!Array.isArray(requested) || requested.length === 0 ||
+    !isNonNegativeCount(updated) || !isNonNegativeCount(changed) ||
+    !Array.isArray(sources) || updated !== requested.length ||
+    (changed as number) > (updated as number) || sources.length !== requested.length) {
+    throw new Error('source.update.batch returned invalid data');
+  }
+  const updatedVersions: Record<string, string> = {};
+  for (let i = 0; i < requested.length; i += 1) {
+    const req = requireObject(requested[i], 'source.update.batch request item');
+    const entry = requireObject(sources[i], 'source.update.batch source entry');
+    const sourceId = optionalString(entry, 'sourceId');
+    const name = optionalString(entry, 'name');
+    const baseUrl = optionalString(entry, 'baseUrl');
+    if (sourceId === undefined || sourceId !== req['sourceId'] ||
+      entry['enabled'] !== req['enabled'] ||
+      name === undefined || baseUrl === undefined ||
+      typeof entry['enabledExplore'] !== 'boolean') {
+      throw new Error('source.update.batch returned invalid or mismatched source entry');
+    }
+    const version = optionalString(entry, 'sourceVersion');
+    if (version !== undefined && version.trim().length > 0) {
+      updatedVersions[sourceId] = version.trim();
+    }
+  }
+  return {
+    updated: updated as number,
+    changed: changed as number,
+    updatedVersions,
+  };
+}
 
 export const PUBLIC_OFFLINE_DETECT_SOURCE_URL: string = 'https://offline-detect.reader-phase1.invalid/';
 const PUBLIC_OFFLINE_DETECT_SOURCE_NAME: string = 'Reader Phase 1 Offline Detect';

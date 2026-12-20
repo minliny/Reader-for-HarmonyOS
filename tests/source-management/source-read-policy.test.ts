@@ -6,6 +6,7 @@ test('source management refreshes after standalone mutations and leaves bundled 
   assert.equal(refreshesSourceManagementAfterRequest('source.supply'), false);
   assert.equal(refreshesSourceManagementAfterRequest('source.import'), true);
   assert.equal(refreshesSourceManagementAfterRequest('source.update'), true);
+  assert.equal(refreshesSourceManagementAfterRequest('source.update.batch'), true);
   assert.equal(refreshesSourceManagementAfterRequest('source.delete'), true);
   assert.equal(refreshesSourceManagementAfterRequest('source.group.mutate'), true);
   assert.equal(refreshesSourceManagementAfterRequest('source.check'), true);

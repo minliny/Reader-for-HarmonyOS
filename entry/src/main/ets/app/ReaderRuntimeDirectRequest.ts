@@ -157,7 +157,8 @@ export class ReaderRuntimeDirectExecutor {
       throw error;
     } finally {
       if (dispatched && (preparationEffect === 'reading.progress.update' || preparationEffect === 'bookshelf.add' ||
-        preparationEffect === 'source.update' || preparationEffect === 'source.supply' || preparationEffect === 'replace.persist' ||
+        preparationEffect === 'source.update' || preparationEffect === 'source.update.batch' ||
+        preparationEffect === 'source.supply' || preparationEffect === 'replace.persist' ||
         preparationEffect === 'replace.undo' || preparationEffect === 'reader.chinese-conversion.put')) {
         this.ports.wakeReadingPreparations();
       }

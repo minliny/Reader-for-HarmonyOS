@@ -1,3 +1,5 @@
+import type { JsonObject } from '@reader/core-harmony';
+
 export const BOOKSHELF_DROP_FILE_LIMIT = 50;
 export const READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE = 'reader-bookshelf-local-import-intent-v1.json';
 
@@ -104,4 +106,140 @@ export function recordLocalBookRematerializeFailureMessage(bookId: string, messa
 
 export function localBookRematerializeFailureMessage(bookId: string): string {
   return rematerializeFailureMessages.get(bookId.trim()) ?? LOCAL_REMATERIALIZE_FALLBACK_MESSAGE;
+}
+
+export interface LocalBookOriginalReclaimParams {
+  bookId?: string;
+  sha256?: string;
+}
+
+export interface LocalBookOriginalReclaimEvaluation {
+  readonly reclaimable: boolean;
+  readonly blockerCount: number;
+  readonly reason: string;
+}
+
+export interface LocalBookOriginalReclaimRequestOptions {
+  readonly timeoutMs?: number;
+  readonly canDispatch?: () => boolean;
+  readonly shouldCancel?: () => boolean;
+}
+
+export interface LocalBookOriginalReclaimResult {
+  readonly data: JsonObject;
+}
+
+export interface LocalBookOriginalReclaimRuntime {
+  request(
+    method: string,
+    params: JsonObject,
+    options?: LocalBookOriginalReclaimRequestOptions,
+  ): Promise<LocalBookOriginalReclaimResult>;
+}
+
+export function extractLocalBookSha256(bookId: string): string | undefined {
+  const match = /^local:([0-9a-f]{64})$/.exec(bookId.trim());
+  return match !== null ? match[1] : undefined;
+}
+
+export function resolveLocalBookOriginalReclaimParams(
+  bookId?: string,
+  sha256?: string,
+): LocalBookOriginalReclaimParams | undefined {
+  const params: LocalBookOriginalReclaimParams = {};
+  const trimmedBookId = typeof bookId === 'string' ? bookId.trim() : '';
+  if (trimmedBookId.length > 0) {
+    params.bookId = trimmedBookId;
+  }
+  const trimmedSha = typeof sha256 === 'string' ? sha256.trim() : '';
+  if (trimmedSha.length > 0) {
+    if (!/^[a-fA-F0-9]{64}$/.test(trimmedSha)) {
+      return undefined;
+    }
+    params.sha256 = trimmedSha.toLowerCase();
+  } else if (trimmedBookId.length > 0) {
+    const derived = extractLocalBookSha256(trimmedBookId);
+    if (derived !== undefined) {
+      params.sha256 = derived;
+    }
+  }
+  if (params.bookId === undefined && params.sha256 === undefined) {
+    return undefined;
+  }
+  return params;
+}
+
+export function evaluateLocalBookOriginalReclaimResponse(
+  rawData: unknown,
+  expected: LocalBookOriginalReclaimParams,
+): LocalBookOriginalReclaimEvaluation {
+  if (rawData === null || typeof rawData !== 'object' || Array.isArray(rawData)) {
+    return { reclaimable: false, blockerCount: 0, reason: 'invalid_payload' };
+  }
+  const data = rawData as Record<string, unknown>;
+  const reclaimable = data['reclaimable'];
+  const checkedRevision = data['checkedRevision'];
+  const blockers = data['blockers'];
+  if (typeof reclaimable !== 'boolean' ||
+    typeof checkedRevision !== 'string' || checkedRevision.trim().length === 0 ||
+    !Array.isArray(blockers)) {
+    return { reclaimable: false, blockerCount: 0, reason: 'invalid_fields' };
+  }
+  if (expected.bookId !== undefined && data['bookId'] !== expected.bookId) {
+    return { reclaimable: false, blockerCount: 0, reason: 'book_id_mismatch' };
+  }
+  if (expected.sha256 !== undefined && data['sha256'] !== expected.sha256) {
+    return { reclaimable: false, blockerCount: 0, reason: 'sha256_mismatch' };
+  }
+  for (const item of blockers) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      return { reclaimable: false, blockerCount: blockers.length, reason: 'invalid_blocker' };
+    }
+    const row = item as Record<string, unknown>;
+    if (typeof row['category'] !== 'string' || row['category'].trim().length === 0 ||
+      typeof row['source'] !== 'string' || row['source'].trim().length === 0 ||
+      typeof row['reason'] !== 'string' || row['reason'].trim().length === 0) {
+      return { reclaimable: false, blockerCount: blockers.length, reason: 'invalid_blocker' };
+    }
+  }
+  if (blockers.length > 0) {
+    return { reclaimable: false, blockerCount: blockers.length, reason: 'blocked_by_references' };
+  }
+  if (!reclaimable) {
+    return { reclaimable: false, blockerCount: 0, reason: 'not_reclaimable' };
+  }
+  return { reclaimable: true, blockerCount: 0, reason: 'ok' };
+}
+
+export async function verifyLocalBookOriginalReclaimable(
+  runtime: LocalBookOriginalReclaimRuntime,
+  bookId: string | undefined,
+  sha256: string | undefined,
+  options?: LocalBookOriginalReclaimRequestOptions,
+): Promise<LocalBookOriginalReclaimEvaluation> {
+  const params = resolveLocalBookOriginalReclaimParams(bookId, sha256);
+  if (params === undefined) {
+    return { reclaimable: false, blockerCount: 0, reason: 'invalid_params' };
+  }
+  if (options?.canDispatch?.() === false || options?.shouldCancel?.() === true) {
+    return { reclaimable: false, blockerCount: 0, reason: 'cancelled' };
+  }
+  const requestParams: JsonObject = {};
+  if (params.bookId !== undefined) requestParams['bookId'] = params.bookId;
+  if (params.sha256 !== undefined) requestParams['sha256'] = params.sha256;
+  try {
+    const result = await runtime.request('local_book.original.reclaim.verify', requestParams, options);
+    if (options?.shouldCancel?.() === true) {
+      return { reclaimable: false, blockerCount: 0, reason: 'cancelled' };
+    }
+    return evaluateLocalBookOriginalReclaimResponse(result.data, params);
+  } catch (error) {
+    const code = (error as { event?: { error?: { code?: unknown } } } | null | undefined)?.event?.error?.code;
+    const reason = code === 'UNKNOWN_METHOD' ? 'rpc_unknown_method'
+      : code === 'INVALID_PARAMS' ? 'rpc_invalid_params'
+      : code === 'BUSY' ? 'rpc_busy'
+      : error instanceof Error && /timeout/i.test(error.message) ? 'rpc_timeout'
+      : 'rpc_error';
+    return { reclaimable: false, blockerCount: 0, reason };
+  }
 }
