@@ -205,6 +205,7 @@ export struct SettingsPage {
   @State private localBusy: boolean = false;
   @State private remoteBusy: boolean = false;
   @State private remoteRequestPending: boolean = false;
+  @State private remoteRequestAbortable: boolean = false;
   @State private webdavBusy: boolean = false;
   @State private configRevision: number = 0;
   @State private restoreRevision: number = 0;
@@ -287,7 +288,7 @@ export struct SettingsPage {
   }
   private busyState(): SettingsBackBusyState {
     return { saving: this.saving, localBusy: this.localBusy, remoteBusy: this.remoteBusy,
-      webdavBusy: this.webdavBusy };
+      webdavBusy: this.webdavBusy, remoteAbortable: this.remoteRequestAbortable };
   }
   private nativeHomeTitle(): boolean {
     return !this.embeddedWide && isReaderNativeChromeStyle(this.navigation);
@@ -310,7 +311,8 @@ export struct SettingsPage {
   }
   private consumeTemporaryBack(): boolean {
     const remoteBack = this.subpage === 'root' ? this.remoteBack : undefined;
-    return settingsBackMustConsume(this.busyState(), remoteBack) || (this.current() && this.popSubpage());
+    return settingsBackMustConsume(this.busyState(), remoteBack, (): boolean => this.remoteBusy) ||
+      (this.current() && this.popSubpage());
   }
   private back(): void {
     if (!this.openingCurrent() || this.consumeTemporaryBack() || !this.current()) return;
@@ -397,7 +399,7 @@ export struct SettingsPage {
     if (route === 'settings-webdav-config') {
       ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(), embeddedWide: this.embeddedWide,
         headerTopSafeInset: this.headerTopSafeInset, secondaryChrome, editingHost: this.editing, onBack: (): void => this.back(),
-        onBusy: (busy: boolean): void => { this.webdavBusy = busy; },
+        onBusy: (busy: boolean, abortable?: boolean): void => { this.webdavBusy = busy && abortable !== true; },
         onSaved: (): void => {
           if (this.current() && this.subpage === 'webdav') { this.configRevision += 1; this.popSubpage(); this.notice('WebDAV 配置已保存'); }
         } });
@@ -645,9 +647,10 @@ export struct SettingsPage {
       isInputAllowed: (): boolean => this.current() && this.subpage === 'root' && !this.localBusy && !this.saving,
       onOpenConfig: (): void => { if (this.current() && !this.localBusy && !this.remoteBusy) this.subpage = 'webdav'; },
       onBackConsumer: (handler: (() => boolean) | undefined): void => { this.remoteBack = handler; },
-      onBusyChange: (busy: boolean, requestPending: boolean): void => {
+      onBusyChange: (busy: boolean, requestPending: boolean, requestAbortable?: boolean): void => {
         this.remoteBusy = busy;
         this.remoteRequestPending = requestPending;
+        this.remoteRequestAbortable = requestAbortable === true;
       },
       onRestoreStateChanged: (): void => { if (this.current()) this.restoreRevision += 1; } });
     CategorySection({ title: this.migrationState === 'interrupted' ? '系统迁移待完成' : '系统迁移' }) {

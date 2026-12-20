@@ -80,9 +80,37 @@ export interface LocalRecoveryArchiveProof extends MetadataIdentity {
 
 export interface WebDavCapturedBook extends Original { path: string; }
 
+export interface WebDavSkippedOriginal {
+  sha256: string;
+  sourceFormat: string;
+  reason: string;
+}
+
+type LocalOriginalSkipCode =
+  | 'notRegularFile'
+  | 'sizeChanged'
+  | 'digestMismatch'
+  | 'permissionDenied'
+  | 'ioError'
+  | 'missing'
+  | 'tooLarge'
+  | 'rejected';
+
+const LOCAL_ORIGINAL_SKIP_LABELS: ReadonlyMap<LocalOriginalSkipCode, string> = new Map<LocalOriginalSkipCode, string>([
+  ['notRegularFile', '非普通文件'],
+  ['sizeChanged', '文件大小已变化'],
+  ['digestMismatch', '内容校验不一致'],
+  ['permissionDenied', '无读取权限'],
+  ['ioError', '读取失败'],
+  ['missing', '文件缺失'],
+  ['tooLarge', '文件超过大小限制'],
+  ['rejected', '文件不可读'],
+]);
+
 export interface WebDavMetadataCapture extends MetadataIdentity, MetadataBytes {
   kind: 'captured';
   books: WebDavCapturedBook[];
+  skippedOriginals?: WebDavSkippedOriginal[];
 }
 
 export interface LocalRecoveryExportCapture extends MetadataBytes { localOriginals: unknown; }
@@ -232,24 +260,39 @@ export class LocalRecoveryGateway {
   }
 
   async discardQuarantinedRecoveryJournal(): Promise<void> {
-    if (await this.pending()) return;
-    const corruptEntries: string[] = [];
+    const directory = this.directory;
+    const state = LocalRecoveryGateway.directoryState(directory);
+    if (state.busy) return;
+    state.busy = true;
     try {
-      for (const entry of await fileIo.listFile(this.directory)) {
-        if (entry.startsWith('restore.json.corrupt-')) corruptEntries.push(entry);
+      const pendingCleanup = state.cleanup;
+      if (pendingCleanup !== undefined) {
+        await pendingCleanup.catch((): void => {
+          hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway prior cleanup failed before discarding quarantined journal');
+        });
       }
-    } catch (error) {
-      if (!this.isMissingFile(error)) throw error;
+      if (await this.pending()) return;
+      const corruptEntries: string[] = [];
+      try {
+        for (const entry of await fileIo.listFile(this.directory)) {
+          if (entry.startsWith('restore.json.corrupt-')) corruptEntries.push(entry);
+        }
+      } catch (error) {
+        if (!this.isMissingFile(error)) throw error;
+      }
+      if (corruptEntries.length === 0) return;
+      // Remove unaccepted staging bytes before the corrupt marker so partial failures remain retryable.
+      await this.unlink(this.candidatePath());
+      await this.unlink(this.packagePath());
+      await this.unlink(this.rollbackPath());
+      for (const entry of corruptEntries) {
+        await this.unlink(`${this.directory}/${entry}`);
+      }
+      await this.syncDirectory();
+    } finally {
+      state.busy = false;
+      LocalRecoveryGateway.releaseIfIdle(directory, state);
     }
-    if (corruptEntries.length === 0) return;
-    // Remove unaccepted staging bytes before the corrupt marker so partial failures remain retryable.
-    await this.unlink(this.candidatePath());
-    await this.unlink(this.packagePath());
-    await this.unlink(this.rollbackPath());
-    for (const entry of corruptEntries) {
-      await this.unlink(`${this.directory}/${entry}`);
-    }
-    await this.syncDirectory();
   }
 
   private pending(): Promise<boolean> { return fileIo.access(this.journalPath()); }
@@ -335,18 +378,33 @@ export class LocalRecoveryGateway {
       if (await this.blocksExport()) return { state: 'interrupted' };
       const archive = await this.captureForExport(passphrase, true);
       const books = new Map<string, WebDavCapturedBook>();
+      const skippedOriginals = new Map<string, WebDavSkippedOriginal>();
       for (const row of includeOriginals ? archive.rows : []) {
         this.checkCurrent(current);
         const original = row.original;
-        if (original === null || books.has(original.sha256) || !this.canMaterialize(original)) continue;
-        const path = await this.retained(original, current);
-        if (path !== undefined && await this.verifiedOriginal(path, original)) {
-          books.set(original.sha256, { path, sha256: original.sha256,
+        if (original === null || books.has(original.sha256) || skippedOriginals.has(original.sha256) ||
+          !this.canMaterialize(original)) continue;
+        const resolved = await this.findVerifiedOriginal(
+          original,
+          (target: Original): Promise<string | undefined> => this.retained(target, current),
+          current,
+        );
+        if (resolved.path !== undefined) {
+          books.set(original.sha256, { path: resolved.path, sha256: original.sha256,
             byteLength: original.byteLength, sourceFormat: original.sourceFormat });
+        } else if (resolved.skipReason !== undefined) {
+          skippedOriginals.set(original.sha256, {
+            sha256: original.sha256, sourceFormat: original.sourceFormat, reason: resolved.skipReason,
+          });
+          hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway skipped unreadable original: %{public}s', resolved.skipReason);
         }
       }
-      return { kind: 'captured', packageSha256: archive.packageSha256, businessSha256: archive.businessSha256,
-        content: archive.content, libraryId: archive.libraryId, createdAt: archive.createdAt, books: Array.from(books.values()) };
+      const captured: WebDavMetadataCapture = {
+        kind: 'captured', packageSha256: archive.packageSha256, businessSha256: archive.businessSha256,
+        content: archive.content, libraryId: archive.libraryId, createdAt: archive.createdAt, books: Array.from(books.values()),
+      };
+      if (skippedOriginals.size > 0) captured.skippedOriginals = Array.from(skippedOriginals.values());
+      return captured;
     });
   }
 
@@ -425,10 +483,15 @@ export class LocalRecoveryGateway {
       this.checkCurrent(current);
       const original = row.original;
       if (find === undefined || original === null || !this.canMaterialize(original)) continue;
-      const retained = await find(original);
-      if (retained === undefined || !await this.verifiedOriginal(retained, original)) continue;
+      const resolved = await this.findVerifiedOriginal(original, find, current);
+      if (resolved.path === undefined) {
+        if (resolved.skipReason !== undefined) {
+          hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway skipped unreadable original during export: %{public}s', resolved.skipReason);
+        }
+        continue;
+      }
       row.included = true;
-      originals.set(row.bookId, retained);
+      originals.set(row.bookId, resolved.path);
       // `.readerbackup` writes one payload per included row without SHA-256 deduplication.
       originalsBytes += original.byteLength;
     }
@@ -455,9 +518,58 @@ export class LocalRecoveryGateway {
     else await sealRecoveryFile(path, password, emitArchive);
   }
 
+  private async findVerifiedOriginal(
+    original: Original,
+    find: (target: Original) => Promise<string | undefined>,
+    current: () => boolean,
+  ): Promise<{ path?: string; skipReason?: string }> {
+    let path: string | undefined;
+    try {
+      path = await find(original);
+    } catch (error) {
+      this.checkCurrent(current);
+      const code = this.classifyOriginalReadError(error);
+      if (code === undefined) throw error;
+      return { skipReason: LOCAL_ORIGINAL_SKIP_LABELS.get(code) };
+    }
+    this.checkCurrent(current);
+    if (path === undefined) return {};
+    const skipCode = await this.verifiedOriginalSkipCode(path, original);
+    this.checkCurrent(current);
+    return skipCode === undefined ? { path } : { skipReason: LOCAL_ORIGINAL_SKIP_LABELS.get(skipCode) };
+  }
+
   private async verifiedOriginal(path: string, original: Original): Promise<boolean> {
-    const stat = await fileIo.lstat(path);
-    return stat.isFile() && stat.size === original.byteLength && await recoveryHashFile(path) === original.sha256;
+    return (await this.verifiedOriginalSkipCode(path, original)) === undefined;
+  }
+
+  private async verifiedOriginalSkipCode(path: string, original: Original): Promise<LocalOriginalSkipCode | undefined> {
+    try {
+      const stat = await fileIo.lstat(path);
+      if (!stat.isFile()) return 'notRegularFile';
+      if (stat.size !== original.byteLength) return 'sizeChanged';
+      if (await recoveryHashFile(path) !== original.sha256) return 'digestMismatch';
+      return undefined;
+    } catch (error) {
+      const code = this.classifyOriginalReadError(error);
+      if (code === undefined) throw error;
+      return code;
+    }
+  }
+
+  private classifyOriginalReadError(error: unknown): LocalOriginalSkipCode | undefined {
+    const recoveryReason = error instanceof LocalRecoveryFileError
+      ? error.reason
+      : readLocalRecoveryFileErrorReason(error);
+    if (recoveryReason === 'cancelled') return undefined;
+    if (recoveryReason === 'tooLarge') return 'tooLarge';
+    if (recoveryReason === 'rejected') return 'rejected';
+    const code = (error as { code?: number | string } | undefined)?.code;
+    if (code === 13900001 || code === 13900012 || code === 'EACCES' || code === 'EPERM') return 'permissionDenied';
+    if (code === 13900005 || code === 'EIO') return 'ioError';
+    if (code === 13900002 || code === 'ENOENT') return 'missing';
+    if (code === 13900019 || code === 'EISDIR' || code === 13900018 || code === 'ENOTDIR') return 'notRegularFile';
+    return undefined;
   }
 
   private async publish(staged: string, bundleSha256: string, current: () => boolean, archive?: Archive): Promise<LocalRecoveryOutcome> {
@@ -505,7 +617,7 @@ export class LocalRecoveryGateway {
   }
 
   private async beginPreview(current: () => boolean): Promise<boolean> {
-    if (await this.pending()) return false;
+    if (await this.pending() || await this.hasQuarantinedJournal()) return false;
     this.clearPreview();
     await this.clearUnaccepted();
     this.checkCurrent(current);
@@ -1136,7 +1248,11 @@ export class LocalRecoveryGateway {
     let work: string | undefined;
     try {
       const pendingCleanup = state.cleanup;
-      if (pendingCleanup !== undefined) await pendingCleanup.catch((): void => {});
+      if (pendingCleanup !== undefined) {
+        await pendingCleanup.catch((): void => {
+          hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway prior cleanup failed before starting recovery work');
+        });
+      }
       if (!(await fileIo.access(directory))) await fileIo.mkdir(directory, true);
       // Any prior process died before removing these private staging bytes.
       for (const entry of await fileIo.listFile(this.directory)) {

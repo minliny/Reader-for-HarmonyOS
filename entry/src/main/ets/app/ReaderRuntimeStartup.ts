@@ -271,7 +271,7 @@ export async function recoverPendingLocalImportFinalizes(
     // Unavailable or partial shelf listing leaves staged files deferred rather than risking deletion.
   }
   if (shouldCancel()) return;
-  await host.localBooks.reconcileAbandonedStagesWithCore(async (bookId: string): Promise<boolean | undefined> => {
+  const inspectExpectedLocalBook = async (bookId: string): Promise<boolean | undefined> => {
     if (shouldCancel() || localBookIds === undefined) return undefined;
     if (localBookIds.has(bookId)) return true;
     // Crash between `import.persist` and `bookshelf.upsertBook` leaves the local book
@@ -300,14 +300,24 @@ export async function recoverPendingLocalImportFinalizes(
         hilog.info(
           LOG_DOMAIN,
           'Reader',
-          'Retaining staged local original (fail-closed): reason=%{public}s blockers=%{public}d',
+          'Retaining local original (fail-closed): reason=%{public}s blockers=%{public}d',
           verdict.reason,
           verdict.blockerCount,
         );
       }
       return undefined;
     }
-  });
+  };
+  await host.localBooks.reconcileAbandonedStagesWithCore(inspectExpectedLocalBook);
+  if (shouldCancel() || localBookIds === undefined) return;
+  const assetReconciler = (host.localBooks as {
+    reconcileOrphanLocalBookAssetsWithCore?: (
+      isBookExpected: (bookId: string) => Promise<boolean | undefined>,
+    ) => Promise<boolean>;
+  }).reconcileOrphanLocalBookAssetsWithCore;
+  if (typeof assetReconciler === 'function') {
+    await assetReconciler.call(host.localBooks, inspectExpectedLocalBook);
+  }
 }
 
 function isLocalBookNotMaterializedError(error: unknown, bookId: string): boolean {

@@ -38,7 +38,8 @@ export struct ReaderWebDavLibraryPanel {
   @Prop externalBusy: boolean = false;
   editingHost: ReaderEditingVisibility | undefined;
   isInputAllowed: () => boolean = (): boolean => false;
-  onBusyChange: (busy: boolean, requestPending: boolean) => void = (_busy: boolean, _requestPending: boolean): void => {};
+  onBusyChange: (busy: boolean, requestPending: boolean, requestAbortable?: boolean) => void =
+    (_busy: boolean, _requestPending: boolean, _requestAbortable?: boolean): void => {};
   onBackConsumer?: (handler: (() => boolean) | undefined) => void;
   onOpenConfig: (() => void) | undefined;
   onConfigurationChanged: () => void = (): void => {};
@@ -62,8 +63,10 @@ export struct ReaderWebDavLibraryPanel {
   @State private previewTime: string = '';
   private mounted: boolean = false;
   private formBusy: boolean = false;
+  private formBusyAbortable: boolean = false;
   private reportedBusy: boolean = false;
   private reportedRequestPending: boolean = false;
+  private reportedRequestAbortable: boolean = false;
   private opening: number = 0;
   private readonly gateway: SyncGateway = new SyncGateway();
   private readonly recovery: LocalRecoveryClient = new LocalRecoveryClient();
@@ -122,6 +125,7 @@ export struct ReaderWebDavLibraryPanel {
     this.preferencesReadError = this.controller.preferencesReadError;
     this.archiveRefreshError = this.controller.archiveRefreshError;
     this.formBusy = this.controller.formBusy;
+    if (!this.formBusy) this.formBusyAbortable = false;
     this.reportBusy();
   }
 
@@ -142,11 +146,14 @@ export struct ReaderWebDavLibraryPanel {
 
   private reportBusy(): void {
     const requestPending = this.mounted && this.requestInFlight();
+    const requestAbortable = requestPending && this.isRequestAbortable();
     const busy = this.mounted && (requestPending || this.confirmation || this.sheetVisible || this.editing || this.preview !== undefined);
-    if (busy === this.reportedBusy && requestPending === this.reportedRequestPending) return;
+    if (busy === this.reportedBusy && requestPending === this.reportedRequestPending &&
+      requestAbortable === this.reportedRequestAbortable) return;
     this.reportedBusy = busy;
     this.reportedRequestPending = requestPending;
-    this.onBusyChange(busy, requestPending);
+    this.reportedRequestAbortable = requestAbortable;
+    this.onBusyChange(busy, requestPending, requestAbortable);
   }
 
   private requestInFlight(): boolean { return this.loading || this.formBusy || this.action !== undefined; }
@@ -204,12 +211,17 @@ export struct ReaderWebDavLibraryPanel {
   }
 
   private isAbortableOperation(): boolean {
-    return this.action === 'export' || this.action === 'inspect';
+    return this.action === 'export' || this.action === 'exportVerified' || this.action === 'inspect';
   }
 
   private isNonAbortableMutation(): boolean {
-    return this.formBusy || this.action === 'apply' || this.action === 'remove' ||
+    return (this.formBusy && !this.formBusyAbortable) || this.action === 'apply' || this.action === 'remove' ||
       this.action === 'preferences' || this.action === 'configure';
+  }
+
+  private isRequestAbortable(): boolean {
+    return !this.isNonAbortableMutation() &&
+      (this.isAbortableOperation() || this.action === 'list' || this.loading || (this.formBusy && this.formBusyAbortable));
   }
 
   private activeOperationTitle(): string {
@@ -217,6 +229,7 @@ export struct ReaderWebDavLibraryPanel {
     switch (this.action) {
       case 'list': return '正在读取备份列表…';
       case 'export': return '正在上传备份到 WebDAV…';
+      case 'exportVerified': return '正在校验远端原书并备份…';
       case 'inspect': return '正在下载并校验备份…';
       case 'remove': return '正在删除远端备份…';
       case 'apply': return '正在恢复阅读库…';
@@ -266,6 +279,10 @@ export struct ReaderWebDavLibraryPanel {
     if (!this.mounted) return false;
     if (this.isNonAbortableMutation()) {
       this.notice(this.nonAbortableNoticeMessage());
+      return true;
+    }
+    if (this.editing && this.formBusy && this.formBusyAbortable) {
+      this.refresh();
       return true;
     }
     if (this.isAbortableOperation() || this.action === 'list') {
@@ -416,9 +433,17 @@ export struct ReaderWebDavLibraryPanel {
     }.width('100%');
   }
 
+  private showMetadataReusedNotice(): boolean {
+    return this.config?.lastOriginalVerification === 'metadataReused' &&
+      this.config?.includeOriginals === true &&
+      !this.preferencesReadError &&
+      !this.configReadError;
+  }
+
   private hasRecoveryNotices(): boolean {
     return this.configReadError || this.preferencesReadError ||
-      (this.config?.cleanupFailedCount ?? 0) > 0 || this.stagingPending;
+      (this.config?.cleanupFailedCount ?? 0) > 0 || this.stagingPending ||
+      this.showMetadataReusedNotice();
   }
 
   private lastBackupOutcomeText(): string {
@@ -468,6 +493,17 @@ export struct ReaderWebDavLibraryPanel {
             view: { visible: true, canRetry: true, generation: this.opening, message: '远端备份仍可读取。' },
             onReconcile: (opening: number): void => { if (this.current(opening) && this.canAct()) void this.sweep(); } });
         }
+        if (this.showMetadataReusedNotice()) {
+          ReaderRecoveryNotice({ tag: '原书未做内容校验', actionLabel: '校验并重传',
+            grouped: true,
+            follows: this.configReadError || this.preferencesReadError ||
+              (this.config?.cleanupFailedCount ?? 0) > 0 || this.stagingPending,
+            view: { visible: true, canRetry: true, generation: this.opening,
+              message: '上次备份仅按元数据/长度复用远端原书，未校验分块内容摘要；请执行完整校验并重新上传以确认可恢复。' },
+            onReconcile: (opening: number): void => {
+              if (this.admitted(opening) && this.canAct()) void this.run('exportVerified');
+            } });
+        }
       }
     }
     if (this.lastBackupOutcomeText().length > 0) {
@@ -501,6 +537,12 @@ export struct ReaderWebDavLibraryPanel {
           label: '恢复备份', layout: 'equal', actionEnabled: this.canAct(),
           onAction: (): void => this.openSheet('archives') });
       }.width('100%').padding(TOK_SPACE_SM);
+      if (this.config?.includeOriginals === true && !this.preferencesReadError && !this.configReadError) {
+        ReaderFormRow({ label: '完整校验并重新上传原书',
+          secondaryText: '逐块校验远端 SHA-256 摘要，损坏分块将重传修复',
+          disclosure: true, actionEnabled: !this.readOnly && this.canAct(),
+          onAction: (): void => { void this.run('exportVerified'); } });
+      }
     }.width('100%');
   }
 
@@ -521,7 +563,11 @@ export struct ReaderWebDavLibraryPanel {
       }.width('100%').padding({ bottom: TOK_SPACE_SM });
     } else if (this.editing) {
       WebDavConfigurationForm({ inline: true, formActive: this.admitted(this.opening), editingHost: this.editingHost,
-        onBusy: (busy: boolean): void => { this.controller.formBusy = busy; this.syncFromController(); },
+        onBusy: (busy: boolean, abortable?: boolean): void => {
+          this.controller.formBusy = busy;
+          this.formBusyAbortable = abortable === true;
+          this.syncFromController();
+        },
         onCancel: (): void => this.refresh(), onSaved: (): void => this.saved() });
     } else if (this.config === undefined) {
       ReaderPageState({ variant: 'inline', padded: true, title: 'WebDAV 配置暂时无法读取', actionLabel: '重试',

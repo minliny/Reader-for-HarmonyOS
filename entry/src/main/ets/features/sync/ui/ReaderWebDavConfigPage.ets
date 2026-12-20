@@ -14,7 +14,14 @@ import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { SyncGateway } from '../application/SyncGateway';
-import { canReuseSavedWebDavBackupPassword } from '../application/SyncWebDavCodec';
+import { canReuseSavedWebDavBackupPassword, type SyncTestResult } from '../application/SyncWebDavCodec';
+
+interface TestConnectionRaceResult {
+  cancelled: boolean;
+  notify: boolean;
+  cancelledRevision?: number;
+  result?: SyncTestResult;
+}
 
 @Component
 export struct ReaderWebDavConfigPage {
@@ -25,14 +32,16 @@ export struct ReaderWebDavConfigPage {
   editingHost: ReaderEditingVisibility | undefined;
   onBack: () => void = (): void => {};
   onSaved: () => void = (): void => {};
-  onBusy: (busy: boolean) => void = (_busy: boolean): void => {};
+  onBusy: (busy: boolean, abortable?: boolean) => void = (_busy: boolean, _abortable?: boolean): void => {};
   @State private busy: boolean = false;
+  @State private busyAbortable: boolean = false;
   @State private paneOriginX: number = -1;
   @State private paneWidthVp: number = -1;
 
   aboutToDisappear(): void {
     this.busy = false;
-    this.onBusy(false);
+    this.busyAbortable = false;
+    this.onBusy(false, false);
   }
 
   @Builder
@@ -41,14 +50,18 @@ export struct ReaderWebDavConfigPage {
       secondaryChrome: this.secondaryChrome, embeddedWide: this.embeddedWide,
       paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
       paneWidthVp: this.embeddedWide ? this.paneWidthVp : -1,
-      onBack: (): void => { if (this.current && !this.busy) this.onBack(); } });
+      onBack: (): void => { if (this.current && (!this.busy || this.busyAbortable)) this.onBack(); } });
   }
 
   @Builder
   private content() {
     CategorySection({ title: 'WebDAV 配置' }) {
       WebDavConfigurationForm({ formActive: this.current, editingHost: this.editingHost,
-        onBusy: (busy: boolean): void => { this.busy = busy; this.onBusy(busy); },
+        onBusy: (busy: boolean, abortable?: boolean): void => {
+          this.busy = busy;
+          this.busyAbortable = abortable === true;
+          this.onBusy(busy, abortable);
+        },
         onSaved: (): void => { if (this.current) this.onSaved(); } });
     }
   }
@@ -105,7 +118,7 @@ export struct WebDavConfigurationForm {
   editingHost: ReaderEditingVisibility | undefined;
   onSaved: () => void = (): void => {};
   onCancel: () => void = (): void => {};
-  onBusy: (busy: boolean) => void = (_busy: boolean): void => {};
+  onBusy: (busy: boolean, abortable?: boolean) => void = (_busy: boolean, _abortable?: boolean): void => {};
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @State private url: string = '';
   @State private user: string = '';
@@ -122,6 +135,7 @@ export struct WebDavConfigurationForm {
   @State private action: 'test' | 'save' | undefined = undefined;
   private mounted: boolean = false;
   private revision: number = 0;
+  private cancelPendingTest: ((notify: boolean, cancelledRevision?: number) => void) | undefined = undefined;
   private readonly gateway: SyncGateway = new SyncGateway();
   private readonly feedback: ReaderTransientFeedback = new ReaderTransientFeedback();
 
@@ -131,6 +145,8 @@ export struct WebDavConfigurationForm {
   private retire(): void {
     if (this.mounted && this.formActive) { void this.load(++this.revision); return; }
     this.revision++;
+    this.cancelPendingTest?.(false);
+    this.cancelPendingTest = undefined;
     this.loading = false;
     this.action = undefined;
     this.savedUrl = '';
@@ -139,14 +155,14 @@ export struct WebDavConfigurationForm {
     this.password = '';
     this.backupPassword = '';
     this.feedback.reset();
-    this.onBusy(false);
+    this.onBusy(false, false);
   }
 
   private current(revision: number): boolean { return this.mounted && this.formActive && this.revision === revision; }
 
   private async load(revision: number): Promise<void> {
     this.loading = true;
-    this.onBusy(true);
+    this.onBusy(true, false);
     this.savedUrl = '';
     this.savedUser = '';
     this.hasSavedBackupPassword = false;
@@ -168,7 +184,7 @@ export struct WebDavConfigurationForm {
     } finally {
       if (this.current(revision)) {
         this.loading = false;
-        this.onBusy(false);
+        this.onBusy(false, false);
       }
     }
   }
@@ -187,21 +203,52 @@ export struct WebDavConfigurationForm {
       : '必填，用于加密备份';
   }
 
+  cancelTest(): void {
+    if (!this.mounted || this.action !== 'test') return;
+    const cancelledRevision = ++this.revision;
+    this.action = undefined;
+    const notify = this.cancelPendingTest;
+    this.cancelPendingTest = undefined;
+    this.onBusy(false, false);
+    notify?.(true, cancelledRevision);
+  }
+
   private async submit(action: 'test' | 'save'): Promise<void> {
     if (!this.ready() || (this.url.trim().length === 0 &&
       (action === 'test' || this.pendingId.length === 0 || this.originalRequired))) return;
     const revision = ++this.revision;
     const current = (): boolean => this.current(revision);
     this.action = action;
-    this.onBusy(true);
+    this.onBusy(true, action === 'test');
     this.feedback.reset();
     let saved = false;
     let message = '操作未完成，请重试';
+    let testCancelled = false;
+    let cancelFn: ((notify: boolean, cancelledRevision?: number) => void) | undefined = undefined;
     try {
       if (action === 'test') {
-        const result = await this.gateway.testConnection(this.url, this.user, this.password, this.directory,
-          current, this.allowInsecureTls);
-        message = result.note ?? result.error ?? message;
+        const cancelGate = new Promise<TestConnectionRaceResult>((resolve: (value: TestConnectionRaceResult) => void): void => {
+          cancelFn = (notify: boolean, cancelledRevision?: number): void => resolve({ cancelled: true, notify, cancelledRevision });
+          this.cancelPendingTest = cancelFn;
+        });
+        const work: Promise<TestConnectionRaceResult> = this.gateway.testConnection(
+          this.url, this.user, this.password, this.directory, current, this.allowInsecureTls,
+        ).then(
+          (result: SyncTestResult): TestConnectionRaceResult => ({ cancelled: false, notify: false, result }),
+          (): TestConnectionRaceResult => ({ cancelled: false, notify: false, result: { ok: false, error: '操作未完成，请重试' } }),
+        );
+        const settled = await Promise.race<TestConnectionRaceResult>([work, cancelGate]);
+        if (this.cancelPendingTest === cancelFn) this.cancelPendingTest = undefined;
+        if (settled.cancelled) {
+          testCancelled = true;
+          const cancelledRevision = settled.cancelledRevision;
+          if (settled.notify && cancelledRevision !== undefined && this.current(cancelledRevision)) {
+            this.feedback.show(() => this.getUIContext(), { message: '已取消连接测试' },
+              (): boolean => this.current(cancelledRevision));
+          }
+          return;
+        }
+        message = settled.result?.note ?? settled.result?.error ?? message;
       } else if (this.pendingId.length > 0) {
         saved = await this.gateway.resumeLibraryConfiguration(this.pendingId, current, this.url, this.user,
           this.password, this.backupPassword, this.directory, this.allowInsecureTls);
@@ -213,11 +260,12 @@ export struct WebDavConfigurationForm {
         message = result.error ?? message;
       }
     } catch (_) {
+      if (cancelFn !== undefined && this.cancelPendingTest === cancelFn) this.cancelPendingTest = undefined;
       // Only the current form is allowed to report this result.
     }
-    if (!current()) return;
+    if (testCancelled || !current()) return;
     this.action = undefined;
-    this.onBusy(false);
+    this.onBusy(false, false);
     if (saved) {
       this.password = '';
       this.backupPassword = '';
@@ -257,12 +305,14 @@ export struct WebDavConfigurationForm {
         }
         Row({ space: TOK_SPACE_SM }) {
           if (this.inline) {
-            ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '取消', actionEnabled: this.ready(),
-              onAction: this.onCancel });
+            ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '取消',
+              actionEnabled: this.ready() || this.action === 'test',
+              onAction: (): void => { if (this.action === 'test') this.cancelTest(); this.onCancel(); } });
           }
           ReaderButton({ scheme: this.scheme, variant: 'tonal', layout: 'equal',
-            label: this.action === 'test' ? '测试中…' : '测试连接', actionEnabled: this.ready() && this.url.trim().length > 0,
-            onAction: (): void => { void this.submit('test'); } });
+            label: this.action === 'test' ? '取消测试' : '测试连接',
+            actionEnabled: this.action === 'test' || (this.ready() && this.url.trim().length > 0),
+            onAction: (): void => { if (this.action === 'test') this.cancelTest(); else void this.submit('test'); } });
           ReaderButton({ scheme: this.scheme, variant: 'primary', layout: 'equal',
             label: this.action === 'save' ? '保存中…' : this.pendingId.length > 0 ? '续办原配置' : '保存',
             actionEnabled: this.ready() && (this.url.trim().length > 0 || (this.pendingId.length > 0 && !this.originalRequired)),

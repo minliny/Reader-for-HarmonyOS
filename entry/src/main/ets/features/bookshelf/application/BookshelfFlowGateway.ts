@@ -44,6 +44,7 @@ import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTy
 import type { ReadingEntrySeed } from '../../reading/application/ReadingEntryPreparation';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
+  BOOKSHELF_DROP_FILE_LIMIT,
   LocalBookSelectionFailure,
   parsePendingLocalImportTargets,
   READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE,
@@ -382,6 +383,10 @@ export class BookshelfFlowGateway {
   async importPreparedSelections(selections: LocalBookPreparation[], onDispatched: () => void,
     preserveExisting: boolean, onProgress?: (completed: number, total: number) => void): Promise<BookshelfImportOutcome> {
     const batch = await this.localImport.importPreparedSelections(selections, onDispatched, preserveExisting, onProgress);
+    return this.finalizeImportReadback(batch);
+  }
+
+  async finalizeImportReadback(batch: LocalImportBatch): Promise<BookshelfImportOutcome> {
     const confirmation = batch.items.some(item => item.failure?.code === 'recoveryPending') ? 'unknown' :
       batch.imported > 0 ? 'confirmed' : 'undispatched';
     return { batch, receipt: await this.readback(confirmation) };
@@ -961,11 +966,126 @@ export class BookshelfOperationOwner {
       }
     }) : undefined;
     try {
-      const selections = dropped === undefined ?
-        await gateway.localImport.selectLocalBookInputs((): boolean => current() && this.active((): boolean => this.importLease?.canOpenPicker() === true)) :
-        await gateway.localImport.prepareDroppedBookInputs(dropped, current);
-      pickerState.released = true;
-      unsubscribePicker?.();
+      const pipelineBatchSize = 2;
+      let uris: string[] | undefined;
+      if (dropped !== undefined) {
+        if (dropped.length > BOOKSHELF_DROP_FILE_LIMIT) throw new LocalBookSelectionFailure('selectionLimit');
+        uris = dropped;
+      } else {
+        uris = await gateway.localImport.selectLocalBookUris(
+          (): boolean => current() && this.active((): boolean => this.importLease?.canOpenPicker() === true),
+        );
+      }
+      if (uris !== undefined) {
+        pickerState.released = true;
+        unsubscribePicker?.();
+        if (!current()) return undefined;
+        if (uris.length === 0) { this.showImport('fileSelection'); return undefined; }
+        const totalUris = uris.length;
+        const allItems: LocalImportBatch['items'] = [];
+        let importedTotal = 0;
+        let cancelled = false;
+        const recoveryPendingTargets: PendingLocalImportTarget[] = [];
+        const persistCancelledPending = async (): Promise<void> => {
+          await this.persistPendingImportTargets(recoveryPendingTargets);
+          if (recoveryPendingTargets.length > 0) {
+            this.state.receipt = projectPersistedReceipt({
+              confirmation: 'unknown',
+              readback: 'idle',
+              generation: this.state.generation,
+              canRetry: true,
+              message: '导入结果待核对；已成功保存的书籍会保留',
+            });
+          }
+        };
+        for (let offset = 0; offset < totalUris; offset += pipelineBatchSize) {
+          if (!current()) {
+            await persistCancelledPending();
+            return undefined;
+          }
+          const chunkUris = uris.slice(offset, offset + pipelineBatchSize);
+          this.showImport('importing', '', undefined, { stage: 'preparing', completed: offset, total: totalUris });
+          const onPrepared = (done: number): void => {
+            if (current() && this.state.importPresentation?.state === 'importing') {
+              this.showImport('importing', undefined, undefined, { stage: 'preparing', completed: offset + done, total: totalUris });
+            }
+          };
+          const chunkSelections = dropped !== undefined
+            ? await gateway.localImport.prepareDroppedBookInputs(chunkUris, current, onPrepared)
+            : await gateway.localImport.stageSelectedLocalBookBatch(chunkUris, current, onPrepared);
+          if (!current()) {
+            await gateway.localImport.releaseUnusedSelections(chunkSelections);
+            await persistCancelledPending();
+            return undefined;
+          }
+          const chunkTargets: PendingLocalImportTarget[] = [];
+          for (const selection of chunkSelections) {
+            if (selection.state === 'failed') continue;
+            let existedBeforeImport = false;
+            try { existedBeforeImport = await gateway.localImport.hasBookOnShelf(selection.input.bookId); }
+            catch (_) { existedBeforeImport = false; }
+            chunkTargets.push({ bookId: selection.input.bookId, existedBeforeImport });
+          }
+          targets = recoveryPendingTargets.concat(chunkTargets);
+          this.pendingImportTargets = targets;
+          if (targets.length > 0 && !(await this.savePendingImportTargets(targets))) {
+            await gateway.localImport.releaseUnusedSelections(chunkSelections);
+            await persistCancelledPending();
+            if (current()) this.showImport('fileSelection', '导入未完成，请重试；已成功保存的书籍会保留');
+            return undefined;
+          }
+          this.showImport('importing', '', undefined, { stage: 'importing', completed: offset, total: totalUris });
+          const chunkBatch = await gateway.localImport.importPreparedSelections(
+            chunkSelections,
+            (): void => evidence.dispatched(),
+            dropped !== undefined,
+            (done: number): void => {
+              if (done > 0 && current() && this.state.importPresentation?.state === 'importing') {
+                this.showImport('importing', undefined, undefined, { stage: 'importing', completed: offset + done, total: totalUris });
+              }
+            },
+          );
+          if (chunkBatch.state === 'cancelled') {
+            cancelled = true;
+            break;
+          }
+          const chunkByBookId = new Map<string, PendingLocalImportTarget>(
+            chunkTargets.map((target: PendingLocalImportTarget): [string, PendingLocalImportTarget] => [target.bookId, target]),
+          );
+          for (let index = 0; index < chunkSelections.length; index += 1) {
+            const selection = chunkSelections[index];
+            const item = chunkBatch.items[index];
+            if (item !== undefined) {
+              allItems.push(item);
+              if (item.state === 'success') importedTotal += 1;
+              if (selection.state === 'ready' && item.failure?.code === 'recoveryPending') {
+                recoveryPendingTargets.push(
+                  chunkByBookId.get(selection.input.bookId) ?? { bookId: selection.input.bookId, existedBeforeImport: false },
+                );
+              }
+            }
+          }
+          await this.persistPendingImportTargets(recoveryPendingTargets);
+        }
+        const batchState: LocalImportBatch['state'] = cancelled && allItems.length === 0 ? 'cancelled' : 'completed';
+        const result = await gateway.finalizeImportReadback({
+          state: batchState,
+          imported: importedTotal,
+          failed: allItems.length - importedTotal,
+          items: allItems,
+        });
+        result.receipt.facts.generation = this.state.generation;
+        this.state.receipt = result.receipt;
+        await this.persistPendingImportTargets(
+          result.receipt.receipt.confirmation === 'unknown' ? recoveryPendingTargets : [],
+        );
+        if (current()) this.showImport(result.batch.state === 'cancelled' ? 'fileSelection' : 'result',
+          result.receipt.refreshError ?? '', result.batch);
+        return result;
+      }
+      const selections = await gateway.localImport.selectLocalBookInputs(
+        (): boolean => current() && this.active((): boolean => this.importLease?.canOpenPicker() === true),
+      );
       if (!current()) { await gateway.localImport.releaseUnusedSelections(selections); return undefined; }
       if (selections.length === 0) { this.showImport('fileSelection'); return undefined; }
       this.showImport('importing', '', undefined, { stage: 'preparing', completed: 0, total: selections.length });
@@ -982,7 +1102,7 @@ export class BookshelfOperationOwner {
       const result = await gateway.importPreparedSelections(
         selections,
         (): void => evidence.dispatched(),
-        dropped !== undefined,
+        false,
         (completed: number, total: number): void => {
           if (current() && this.state.importPresentation?.state === 'importing') {
             this.showImport('importing', undefined, undefined, { stage: 'importing', completed, total });
@@ -1191,6 +1311,12 @@ export class BookshelfOperationOwner {
     }
     return { status: 'loaded', targets: valid };
   }
+  private async persistPendingImportTargets(targets: PendingLocalImportTarget[]): Promise<void> {
+    this.pendingImportTargets = targets;
+    if (targets.length > 0) await this.savePendingImportTargets(targets);
+    else await this.clearPendingImportTargets();
+  }
+
   private async savePendingImportTargets(targets: PendingLocalImportTarget[]): Promise<boolean> {
     const paths = this.pendingImportPaths();
     if (paths === undefined || targets.length === 0) return false;

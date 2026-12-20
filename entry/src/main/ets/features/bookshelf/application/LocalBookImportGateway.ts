@@ -75,7 +75,38 @@ export class LocalBookImportGateway {
     return this.runtimeOwner.localBooks.selectLocalBookInputs(canOpenPicker);
   }
 
-  async prepareDroppedBookInputs(uris: string[], isCurrent: () => boolean): Promise<LocalBookPreparation[]> {
+  async selectLocalBookUris(canOpenPicker: () => boolean): Promise<string[] | undefined> {
+    const picker = (this.runtimeOwner.localBooks as {
+      selectLocalBookUris?: (canOpen: () => boolean) => Promise<string[] | undefined>;
+    }).selectLocalBookUris;
+    if (typeof picker !== 'function') return undefined;
+    return picker.call(this.runtimeOwner.localBooks, canOpenPicker);
+  }
+
+  async stageSelectedLocalBookBatch(uris: string[], isCurrent: () => boolean,
+    onPrepared?: (completed: number) => void): Promise<LocalBookPreparation[]> {
+    const stager = (this.runtimeOwner.localBooks as {
+      stageSelectedLocalBookUri?: (uri: string) => Promise<LocalBookPreparation>;
+    }).stageSelectedLocalBookUri;
+    const selections: LocalBookPreparation[] = [];
+    try {
+      for (const uri of uris) {
+        if (!isCurrent()) break;
+        const prepared = typeof stager === 'function'
+          ? await stager.call(this.runtimeOwner.localBooks, uri)
+          : await this.runtimeOwner.localBooks.prepareSystemLocalBookInput(uri);
+        selections.push(prepared);
+        onPrepared?.(selections.length);
+      }
+      return selections;
+    } catch (error) {
+      await this.releaseUnusedSelections(selections);
+      throw error;
+    }
+  }
+
+  async prepareDroppedBookInputs(uris: string[], isCurrent: () => boolean,
+    onPrepared?: (completed: number) => void): Promise<LocalBookPreparation[]> {
     if (uris.length > BOOKSHELF_DROP_FILE_LIMIT) throw new LocalBookSelectionFailure('selectionLimit');
     const selections: LocalBookPreparation[] = [];
     try {
@@ -83,6 +114,7 @@ export class LocalBookImportGateway {
         if (!isCurrent()) break;
         // Admission follows the unified L0 format list enforced by prepareSystemLocalBookInput.
         selections.push(await this.runtimeOwner.localBooks.prepareSystemLocalBookInput(uri));
+        onPrepared?.(selections.length);
       }
       return selections;
     } catch (error) {

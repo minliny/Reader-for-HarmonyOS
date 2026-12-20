@@ -5,6 +5,7 @@ import { safeDecodePathname } from './SyncOperationProjection';
 import {
   isWebDavStorageLimitStatus,
   isWebDavTlsError,
+  type WebDavBookArchiveRef,
   type WebDavBookVerificationMode,
   type WebDavMetaDocument,
 } from './SyncWebDavCodec';
@@ -29,6 +30,9 @@ const BACKUPS_DIR = 'backups';
 const BOOKS_DIR = 'books';
 const WEBDAV_ORPHAN_VERSION_TTL_MS = 24 * 60 * 60 * 1000;
 const WEBDAV_ORPHAN_SWEEP_LIMIT = 3;
+const WEBDAV_ORPHAN_SWEEP_THROTTLE_MS = 60 * 60 * 1000;
+const WEBDAV_ORPHAN_SWEEP_CACHE_LIMIT = 256;
+const WEBDAV_CLEANUP_TIMEOUT_MS = 5_000;
 const SKIP_COMPRESSION_FORMATS = new Set(['epub', 'mobi', 'azw', 'azw3', 'cbz', 'zip']);
 
 export type WebDavLibraryBackupFailure = 'authentication' | 'readOnly' | 'missing' | 'corrupt' |
@@ -43,8 +47,14 @@ export interface WebDavArchiveMetaProbe {
   backupKind?: 'auto' | 'manual';
   packageSha256?: string;
   includeOriginals?: boolean;
+  includedBooks?: string[];
+  originalArchives?: WebDavBookArchiveRef[];
   version?: number;
   createdAt?: number;
+}
+
+export interface WebDavPublishBookOptions {
+  verifyContent?: boolean;
 }
 
 export class WebDavLibraryBackupError extends Error {
@@ -227,9 +237,13 @@ export class WebDavLibraryBackup {
   private readonly authorization: string | undefined;
   private readonly assertCurrent: () => Promise<void>;
   private readonly isCancelled: () => boolean;
+  private readonly assertProviderCurrent: (() => Promise<void>) | undefined;
+  private readonly lastOrphanSweepAt: Map<string, number>;
 
   constructor(runtime: ReaderRuntimeOwner, config: WebDavBackupEndpoint, authorization: string | undefined,
-    assertCurrent: () => Promise<void>, isCancelled: () => boolean = (): boolean => false) {
+    assertCurrent: () => Promise<void>, isCancelled: () => boolean = (): boolean => false,
+    assertProviderCurrent?: () => Promise<void>,
+    orphanSweepState?: Map<string, number>) {
     const base = checkedUrl(config.url);
     if (base.protocol !== 'https:' || base.hostname.length === 0 || base.username.length > 0 ||
       base.password.length > 0 || base.search.length > 0 || base.hash.length > 0 ||
@@ -245,6 +259,8 @@ export class WebDavLibraryBackup {
     this.authorization = authorization;
     this.assertCurrent = assertCurrent;
     this.isCancelled = isCancelled;
+    this.assertProviderCurrent = assertProviderCurrent;
+    this.lastOrphanSweepAt = orphanSweepState ?? new Map<string, number>();
   }
 
   /** Upload the single compressed library-metadata zip (`<= 1 MB`) to `backups/`. */
@@ -280,7 +296,8 @@ export class WebDavLibraryBackup {
   /** Compress, encrypt, and upload one local original book in 1 MB binary chunks, deduplicating by SHA-256. */
   async publishBookArchive(bookSha256: string, sourceFormat: string, originalPath: string, originalBytes: number,
     backupPassword: string, workDir: string,
-    onVerification?: (mode: WebDavBookVerificationMode) => void): Promise<string> {
+    onVerification?: (mode: WebDavBookVerificationMode) => void,
+    options?: WebDavPublishBookOptions): Promise<string> {
     if (!SHA256.test(bookSha256) || !Number.isSafeInteger(originalBytes) || originalBytes <= 0 ||
       originalBytes > LOCAL_RECOVERY_MAX_BYTES) {
       throw new WebDavLibraryBackupError('corrupt');
@@ -293,6 +310,7 @@ export class WebDavLibraryBackup {
     if (listing['status'] !== 207) throw new WebDavLibraryBackupError('failed');
     const base = checkedUrl(`${this.collection}/${versions}/`);
     const versionResources = await this.parseListing(listing);
+    await this.sweepOrphanBookVersions(bookSha256, versionResources);
     for (const resource of versionResources) {
       const tail = this.relativeEntryTail(base, object(resource)['href']);
       if (tail === undefined) continue;
@@ -341,12 +359,15 @@ export class WebDavLibraryBackup {
         }
       }
       if (complete) {
+        if (options?.verifyContent === true) {
+          if (!await this.verifyRemoteBookChunks(existing, workDir)) continue;
+          onVerification?.('contentVerified');
+          return match[1];
+        }
         onVerification?.('metadataReused');
         return match[1];
       }
     }
-
-    await this.sweepOrphanBookVersions(bookSha256, versionResources);
 
     const verifiedSha = await recoveryVisitFile(originalPath, async (): Promise<void> => {},
       (): boolean => !this.isCancelled(), originalBytes);
@@ -427,7 +448,7 @@ export class WebDavLibraryBackup {
         onVerification?.('contentVerified');
         return encryptedSha256;
       } catch (error) {
-        if (!manifestPutAttempted && uploadedParts.length > 0 && !this.isCancelled()) {
+        if (!manifestPutAttempted && uploadedParts.length > 0) {
           await this.cleanupFailedBookParts(versionDir, uploadedParts);
         }
         throw error;
@@ -437,6 +458,62 @@ export class WebDavLibraryBackup {
       await this.unlinkQuietly(encPath);
       await this.unlinkQuietly(sealPath);
     }
+  }
+
+  private async verifyRemoteBookChunks(manifest: WebDavBookChunkManifest, workDir: string): Promise<boolean> {
+    const directory = manifest.version === 4 ? `${BOOKS_DIR}/${manifest.bookSha256}/versions/${manifest.encryptedSha256}` :
+      `${BOOKS_DIR}/${manifest.bookSha256}`;
+    const probePath = `${workDir}/verify-${manifest.bookSha256.slice(0, 12)}.enc`;
+    try {
+      await recoveryReserve(workDir, manifest.encryptedBytes);
+      await recoveryOutput(probePath, async (emit): Promise<void> => {
+        for (const chunk of manifest.chunks) {
+          if (this.isCancelled()) throw new WebDavLibraryBackupError('failed');
+          const remote = await this.getBinary(`${directory}/${partFileName(chunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
+          if (remote === undefined || remote.bytes.length !== chunk.bytes ||
+            await recoveryDigest(remote.bytes) !== chunk.sha256) {
+            throw new WebDavLibraryBackupError('corrupt');
+          }
+          await emit(remote.bytes);
+        }
+      });
+      const combinedSha = await recoveryVisitFile(probePath, async (): Promise<void> => {},
+        (): boolean => !this.isCancelled(), manifest.encryptedBytes);
+      return combinedSha === manifest.encryptedSha256;
+    } catch (error) {
+      if (this.isCancelled()) throw error;
+      if (error instanceof WebDavLibraryBackupError && error.reason === 'corrupt') {
+        return false;
+      }
+      throw error;
+    } finally {
+      await this.unlinkQuietly(probePath);
+    }
+  }
+
+  /** Verify remote manifest (and v4 version directory) presence without downloading chunk bodies. */
+  async hasBookArchive(bookSha256: string, encryptedSha256?: string): Promise<boolean> {
+    if (!SHA256.test(bookSha256) || (encryptedSha256 !== undefined && !SHA256.test(encryptedSha256))) {
+      return false;
+    }
+    const manifestRel = encryptedSha256 === undefined
+      ? `${BOOKS_DIR}/${bookSha256}/manifest.json`
+      : `${BOOKS_DIR}/${bookSha256}/versions/${encryptedSha256}.json`;
+    const head = await this.request({
+      url: `${this.collection}/${manifestRel}`,
+      method: 'HEAD',
+    }, MAX_BOOK_MANIFEST_BYTES);
+    if (head.status === 404) return false;
+    if (head.status === 405 || head.status === 501) {
+      if (await this.getBinary(manifestRel, MAX_BOOK_MANIFEST_BYTES) === undefined) return false;
+    } else if (head.status !== 200) {
+      throw new WebDavLibraryBackupError('failed');
+    }
+    if (encryptedSha256 === undefined) return true;
+    const dirCheck = await this.listResponse(this.subCollectionPath(`${BOOKS_DIR}/${bookSha256}/versions/${encryptedSha256}`));
+    if (dirCheck['status'] === 404) return false;
+    if (dirCheck['status'] !== 207) throw new WebDavLibraryBackupError('failed');
+    return true;
   }
 
   private async decryptBook(manifest: WebDavBookChunkManifest, encrypted: string, plain: string,
@@ -562,6 +639,22 @@ export class WebDavLibraryBackup {
         (meta.version === 4 && !Array.isArray(meta.originalArchives))) {
         return { status: 'unreadable', fileName };
       }
+      let originalArchives: WebDavBookArchiveRef[] | undefined;
+      if (meta.version === 4 && Array.isArray(meta.originalArchives)) {
+        const seen = new Set<string>();
+        const validated: WebDavBookArchiveRef[] = [];
+        for (const ref of meta.originalArchives) {
+          if (!ref || !SHA256.test(ref.bookSha256) || !SHA256.test(ref.encryptedSha256) || seen.has(ref.bookSha256)) {
+            return { status: 'unreadable', fileName };
+          }
+          seen.add(ref.bookSha256);
+          validated.push({ bookSha256: ref.bookSha256, encryptedSha256: ref.encryptedSha256 });
+        }
+        originalArchives = validated;
+      }
+      const includedBooks = Array.isArray(meta.includedBooks)
+        ? meta.includedBooks.filter((id: unknown): id is string => typeof id === 'string' && SHA256.test(id))
+        : undefined;
       return {
         status: 'ok',
         fileName,
@@ -570,6 +663,8 @@ export class WebDavLibraryBackup {
         backupKind: meta.backupKind === 'auto' || meta.backupKind === 'manual' ? meta.backupKind : undefined,
         packageSha256: meta.packageSha256,
         includeOriginals: typeof meta.includeOriginals === 'boolean' ? meta.includeOriginals : undefined,
+        includedBooks,
+        originalArchives,
         version: meta.version,
         createdAt: admittedTimestamp(meta.createdAt) ? meta.createdAt : undefined,
       };
@@ -737,26 +832,77 @@ export class WebDavLibraryBackup {
   }
 
   private async cleanupFailedBookParts(versionDir: string, uploadedParts: ReadonlyArray<string>): Promise<void> {
+    const deadline = Date.now() + WEBDAV_CLEANUP_TIMEOUT_MS;
+    const isCleanupTimedOut = (): boolean => Date.now() >= deadline;
     try {
-      await this.assertCurrent();
+      await this.assertCleanupAuthorized();
       for (const partPath of uploadedParts) {
-        if (this.isCancelled()) return;
-        await this.deletePathQuietly(partPath);
+        if (isCleanupTimedOut()) return;
+        await this.deletePathQuietly(partPath, deadline, isCleanupTimedOut);
       }
-      if (!this.isCancelled()) await this.deletePathQuietly(`${versionDir}/`);
+      if (!isCleanupTimedOut()) await this.deletePathQuietly(`${versionDir}/`, deadline, isCleanupTimedOut);
     } catch (_) {
       /* Cleanup is best-effort and must never mask the original upload error. */
     }
   }
 
-  private async deletePathQuietly(relativePath: string): Promise<void> {
+  private async assertCleanupAuthorized(): Promise<void> {
+    if (this.assertProviderCurrent !== undefined) {
+      await this.assertProviderCurrent();
+      return;
+    }
+    if (this.isCancelled()) {
+      throw new WebDavLibraryBackupError('failed');
+    }
+    await this.assertCurrent();
+  }
+
+  private async deletePathQuietly(
+    relativePath: string,
+    deadline?: number,
+    isCleanupTimedOut?: () => boolean,
+  ): Promise<void> {
     try {
+      if (deadline !== undefined && isCleanupTimedOut !== undefined) {
+        await this.cleanupDeleteRequest(relativePath, deadline, isCleanupTimedOut);
+        return;
+      }
       await this.request({
         url: `${this.collection}/${relativePath}`,
         method: 'DELETE',
       }, MAX_BOOK_MANIFEST_BYTES);
     } catch (_) {
       /* Servers returning 404/405/501/readOnly leave orphan reclamation to later sweeps. */
+    }
+  }
+
+  private async cleanupDeleteRequest(
+    relativePath: string,
+    deadline: number,
+    isCleanupTimedOut: () => boolean,
+  ): Promise<void> {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) return;
+    await this.assertCleanupAuthorized();
+    const postAuthRemainingMs = deadline - Date.now();
+    if (postAuthRemainingMs <= 0 || isCleanupTimedOut()) return;
+    const headers: JsonObject = {};
+    if (this.authorization !== undefined) headers['Authorization'] = this.authorization;
+    const outgoing: JsonObject = {
+      url: `${this.collection}/${relativePath}`,
+      method: 'DELETE',
+      headers,
+    };
+    let timer: number | undefined;
+    try {
+      const request = HttpExecuteHost.instance.executeWebDav(
+        this.baseUrl, outgoing, MAX_BOOK_MANIFEST_BYTES, isCleanupTimedOut, this.allowInsecureTls);
+      const timeout = new Promise<void>((resolve: () => void): void => {
+        timer = setTimeout(resolve, postAuthRemainingMs) as unknown as number;
+      });
+      await Promise.race([request.catch((): void => { /* Best-effort cleanup failure. */ }), timeout]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 
@@ -793,11 +939,19 @@ export class WebDavLibraryBackup {
         dirs.push({ id: dirMatch[1], lastModified: parseLastModified(entryObj['lastModified']) });
       }
     }
+    const sweepKey = `${this.collection}\n${bookSha256}`;
+    const lastSweep = this.lastOrphanSweepAt.get(sweepKey);
+    if (lastSweep !== undefined && nowMs - lastSweep < WEBDAV_ORPHAN_SWEEP_THROTTLE_MS) {
+      return;
+    }
+    const candidates = dirs.filter((dir) =>
+      !manifests.has(dir.id) && dir.lastModified > 0 && nowMs - dir.lastModified >= WEBDAV_ORPHAN_VERSION_TTL_MS);
+    if (candidates.length === 0 || this.isCancelled()) return;
     let swept = 0;
-    for (const dir of dirs) {
-      if (swept >= WEBDAV_ORPHAN_SWEEP_LIMIT || this.isCancelled()) return;
-      if (manifests.has(dir.id)) continue;
-      if (dir.lastModified <= 0 || nowMs - dir.lastModified < WEBDAV_ORPHAN_VERSION_TTL_MS) continue;
+    let attempted = false;
+    for (const dir of candidates) {
+      if (swept >= WEBDAV_ORPHAN_SWEEP_LIMIT || this.isCancelled()) break;
+      attempted = true;
       try {
         await this.assertCurrent();
         // Re-check manifest directly before removing an aged directory to avoid racing a slow publisher.
@@ -833,6 +987,14 @@ export class WebDavLibraryBackup {
       } catch (_) {
         /* Aged orphan reclamation is best-effort and must never abort a valid upload. */
       }
+    }
+    if (attempted && !this.isCancelled()) {
+      this.lastOrphanSweepAt.delete(sweepKey);
+      if (this.lastOrphanSweepAt.size >= WEBDAV_ORPHAN_SWEEP_CACHE_LIMIT) {
+        const oldest = this.lastOrphanSweepAt.keys().next();
+        if (!oldest.done) this.lastOrphanSweepAt.delete(oldest.value);
+      }
+      this.lastOrphanSweepAt.set(sweepKey, nowMs);
     }
   }
 
