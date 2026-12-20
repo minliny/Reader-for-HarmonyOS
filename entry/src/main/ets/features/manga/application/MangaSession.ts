@@ -1351,6 +1351,12 @@ export function mangaSourceUnavailable(code: string): boolean {
   return /source_unavailable|source_not_found|source_disabled|sourcedisabled|unknown sourceid|disabled source|source missing|书源已停用或删除/i.test(code);
 }
 
+/** Deterministic decode, format, dimension, or memory-budget failures where repeating the same tile decode cannot succeed. */
+export function mangaTileNonRetryable(code: string): boolean {
+  if (mangaSourceUnavailable(code)) return true;
+  return /manga_region_memory_budget|manga_region_out_of_range|manga_region_format_unsupported|manga_region_animation_unsupported|reading_image_format_unsupported|reading_image_dimensions|reading_image_pixel_budget|reading_image_decode_working_budget|reading_image_decode_budget|reading_image_frame_count_invalid/i.test(code);
+}
+
 export function mangaUserError(code: string): string {
   const value = code.toLowerCase();
   if (/source_unavailable|source_not_found|source_disabled|sourcedisabled|cachedsessionunavailable|unknown sourceid|disabled source|source missing|书源已停用或删除/.test(value))
@@ -1371,9 +1377,10 @@ export function mangaUserError(code: string): string {
   if (value.includes('resource_exhausted')) return '当前资源占用过高，请稍后重试。';
   if (/\btimeout\b|timed out/.test(value)) return '请求超时，请检查网络后重试。';
   if (/\bbusy\b/.test(value)) return '阅读服务正忙，请稍后重试。';
-  if (value.includes('budget') || value.includes('manga_region_out_of_range'))
+  if (value.includes('budget') || value.includes('manga_region_out_of_range') || value.includes('reading_image_dimensions'))
     return '这张图片超出当前支持的大小或内存限制。';
-  if (value.includes('manga_region_format_unsupported') || value.includes('manga_region_animation_unsupported'))
+  if (value.includes('manga_region_format_unsupported') || value.includes('manga_region_animation_unsupported') ||
+    value.includes('reading_image_format_unsupported') || value.includes('reading_image_frame_count_invalid'))
     return '当前支持静态 JPEG、PNG 和 WebP 漫画图片。';
   if (value.includes('remote_reading_image_not_downloaded') || value.includes('manga_refresh_requires_network'))
     return '这张图片尚未下载，请联网后重新获取本章图片。';

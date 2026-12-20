@@ -52,7 +52,7 @@ import { readerUiScrimmedStatusChrome } from '../../../ui/surfaces/ReaderOverlay
 import { defaultNavigationPreferences, readerCustomSurfacePaint, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedPanelMaterial, readerFrostedSheetMaterial,
   readerFrostedSurfaceElevation, readerSurfaceElevation, readerSurfaceLayerSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { MangaSessionController, MangaSessionGateway, mangaErrorCodeOf, mangaSourceUnavailable, mangaUserError, type MangaMaterializationToken, type MangaPageGeometry, type MangaTileRequest } from '../application/MangaSession';
+import { MangaSessionController, MangaSessionGateway, mangaErrorCodeOf, mangaTileNonRetryable, mangaUserError, type MangaMaterializationToken, type MangaPageGeometry, type MangaTileRequest } from '../application/MangaSession';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import {
   clampMangaPanAxis,
@@ -130,7 +130,7 @@ struct MangaTileItem {
   @Link fit: boolean;
   @Link viewportWidth: number;
   @Link viewportHeight: number;
-  @Link failedRegion: number;
+  @Link failedRegions: number[];
   readTileUri: (page: number, region: number, revision: number) => string = (): string => '';
   readTileError: (page: number, region: number, revision: number) => string = (): string => '';
   requiresLogin: (code: string) => boolean = (): boolean => false;
@@ -155,7 +155,7 @@ struct MangaTileItem {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      if (this.readTileUri(this.page, this.region, this.revision).length > 0 && this.failedRegion !== this.region) {
+      if (this.readTileUri(this.page, this.region, this.revision).length > 0 && !this.failedRegions.includes(this.region)) {
         ForEach([this.readTileUri(this.page, this.region, this.revision)], (uri: string): void => {
           Image(uri)
             .width(this.computedSize().width)
@@ -171,9 +171,10 @@ struct MangaTileItem {
           message: this.readTileError(this.page, this.region, this.revision).length === 0 ? '正在加载图片' :
             mangaUserError(this.readTileError(this.page, this.region, this.revision)),
           actionLabel: this.requiresLogin(this.readTileError(this.page, this.region, this.revision)) ? '登录书源' :
-            (mangaSourceUnavailable(this.readTileError(this.page, this.region, this.revision)) ? '' : '重试'),
+            (mangaTileNonRetryable(this.readTileError(this.page, this.region, this.revision)) ? '' : '重试'),
           actionEnabled: this.readTileError(this.page, this.region, this.revision).length > 0 &&
-            !mangaSourceUnavailable(this.readTileError(this.page, this.region, this.revision)),
+            (this.requiresLogin(this.readTileError(this.page, this.region, this.revision)) ||
+              !mangaTileNonRetryable(this.readTileError(this.page, this.region, this.revision))),
           onAction: (): void => this.onRetryTile(this.page, this.region, this.readTileError(this.page, this.region, this.revision)),
         });
       }
@@ -269,7 +270,7 @@ export struct MangaReadingSurface {
   @State private downloadActions: MangaDownloadAction[] = [];
   @State private downloadLoading: boolean = false;
   @State private downloadError: string = '';
-  @State private failedRegion: number = -1;
+  @State private failedRegions: number[] = [];
   @State private zoom: number = 1;
   @State private panX: number = 0;
   @State private viewportEpoch: number = 0;
@@ -608,6 +609,7 @@ export struct MangaReadingSurface {
 
   private resetViewport(page: number, x: number = 0, y: number = 0): void {
     this.syncEffectiveFit();
+    this.syncMangaSettingsFromGateway();
     this.panX = 0;
     this.sliderPreviewPage = -1;
     this.actionError = '';
@@ -615,7 +617,7 @@ export struct MangaReadingSurface {
     this.restore = this.anchor;
     this.painted = undefined;
     this.paintedRegions.clear(); this.activeTiles.clear();
-    this.failedRegion = -1;
+    this.failedRegions = [];
     this.recoveryRequired = this.controller?.recoveryRequired === true;
     this.viewportEpoch++; this.revision++;
   }
@@ -991,8 +993,9 @@ export struct MangaReadingSurface {
     this.syncWindow();
   }
   private tileError(page: number, region: number, revision: number): string {
-    return (this.failedRegion === region ? 'MANGA_TILE_FAILED' : '') || this.controller?.tile(page, region)?.error ||
+    const controllerError = this.controller?.tile(page, region)?.error ||
       this.controller?.visiblePages().find(row => row.ordinal === page)?.error || '';
+    return controllerError || (this.failedRegions.includes(region) ? 'MANGA_TILE_FAILED' : '');
   }
   private requiresLogin(code: string): boolean {
     const upper = code.toUpperCase();
@@ -1000,12 +1003,15 @@ export struct MangaReadingSurface {
       upper.includes('READING_IMAGE_ACCESS_DENIED') ||
       upper.includes('SOURCE_LOGIN_REQUIRED') || upper.includes('SOURCE_LOGIN_CHECK_FAILED'));
   }
+  private tileActionDisabled(code: string): boolean {
+    return !this.requiresLogin(code) && mangaTileNonRetryable(code);
+  }
   private retryActionLabel(code: string): string {
     if (this.requiresLogin(code)) return '登录书源';
-    return mangaSourceUnavailable(code) ? '' : '重试';
+    return mangaTileNonRetryable(code) ? '' : '重试';
   }
   private retry(page: number, region: number, code: string): void {
-    if (mangaSourceUnavailable(code)) return;
+    if (this.tileActionDisabled(code)) return;
     void this.act(async (): Promise<void> => {
       if (this.requiresLogin(code)) {
         try {
@@ -1031,9 +1037,19 @@ export struct MangaReadingSurface {
         await this.open();
         return;
       }
-      if (this.geometry(this.revision) === undefined) await this.controller?.retry(page);
-      else await this.controller?.retryTile(page, region, this.failedRegion === region);
-      if (this.current()) { this.failedRegion = -1; this.error = ''; this.actionError = ''; this.revision++; }
+      const isPageRetry = this.geometry(this.revision) === undefined;
+      if (isPageRetry) await this.controller?.retry(page);
+      else await this.controller?.retryTile(page, region, this.failedRegions.includes(region));
+      if (this.current()) {
+        this.failedRegions = isPageRetry
+          ? []
+          : this.failedRegions.filter((value: number): boolean => value !== region);
+        this.error = '';
+        if (isPageRetry || this.actionError === code || this.failedRegions.length === 0) {
+          this.actionError = '';
+        }
+        this.revision++;
+      }
     }, false);
   }
 
@@ -1063,7 +1079,11 @@ export struct MangaReadingSurface {
         void this.retireAdjacent(pending, true, 'MANGA_TILE_FAILED');
         return;
       }
-      this.paintedRegions.delete(region); this.painted = undefined; this.failedRegion = region;
+      this.paintedRegions.delete(region);
+      this.painted = undefined;
+      if (!this.failedRegions.includes(region)) {
+        this.failedRegions = this.failedRegions.concat([region]);
+      }
     }
   }
 
@@ -1084,7 +1104,7 @@ export struct MangaReadingSurface {
             fit: $fit,
             viewportWidth: $viewportWidth,
             viewportHeight: $viewportHeight,
-            failedRegion: $failedRegion,
+            failedRegions: $failedRegions,
             readTileUri: (page: number, tileRegion: number, revision: number): string => this.tileUri(page, tileRegion, revision),
             readTileError: (page: number, tileRegion: number, revision: number): string => this.tileError(page, tileRegion, revision),
             requiresLogin: (code: string): boolean => this.requiresLogin(code),
@@ -1455,7 +1475,10 @@ export struct MangaReadingSurface {
   }
 
   private syncMangaSettingsFromGateway(): void {
-    const synced = this.prefsCoordinator.syncFromGateway(this.readConfirmedSettingsSnapshot());
+    const synced = this.prefsCoordinator.syncFromGateway(
+      this.readConfirmedSettingsSnapshot(),
+      this.controller?.displayHints()?.fit,
+    );
     if (synced !== undefined) {
       this.applyMangaPreferencesView(synced);
     }
@@ -1485,7 +1508,11 @@ export struct MangaReadingSurface {
     try {
       await gateway.updateMangaPreferences(patch, (): boolean => this.current(generation));
       if (this.current(generation)) {
-        const settled = this.prefsCoordinator.succeedWrite(ticket, this.readConfirmedSettingsSnapshot());
+        const settled = this.prefsCoordinator.succeedWrite(
+          ticket,
+          this.readConfirmedSettingsSnapshot(),
+          this.controller?.displayHints()?.fit,
+        );
         if (settled !== undefined) this.applyMangaPreferencesView(settled);
       }
     } catch (error) {
@@ -1493,7 +1520,11 @@ export struct MangaReadingSurface {
       if (!this.current(generation)) {
         return;
       }
-      const rollback = this.prefsCoordinator.failWrite(ticket, this.readConfirmedSettingsSnapshot());
+      const rollback = this.prefsCoordinator.failWrite(
+        ticket,
+        this.readConfirmedSettingsSnapshot(),
+        this.controller?.displayHints()?.fit,
+      );
       if (rollback !== undefined) {
         this.applyMangaPreferencesView(rollback);
       }
@@ -2228,7 +2259,7 @@ export struct MangaReadingSurface {
         .onClick((): void => {
           this.setBrightness(this.brightnessPercent, true);
           void this.commitMangaPreferences(
-            { horizontal: false, fitMode: 'source', fit: false, showPageNumbers: true },
+            { horizontal: false, fitMode: 'source', showPageNumbers: true },
             { mangaDirection: 'vertical', mangaFit: 'source', mangaPageNumbers: true },
           );
         });
@@ -2531,10 +2562,10 @@ export struct MangaReadingSurface {
             .mangaPress(this.buttonMotion('action-retry', !this.busy))
             .attributeModifier(this.buttonFeedback('action-retry', readerAppColor('TOK_READ_PRIMARY', this.scheme),
               Math.ceil(this.recoveryButtonHeight() / 2), !this.busy))
-            .enabled(!this.busy && !mangaSourceUnavailable(this.actionError))
+            .enabled(!this.busy && !this.tileActionDisabled(this.actionError))
             .onClick((): void => {
               const code = this.actionError;
-              if (mangaSourceUnavailable(code)) return;
+              if (this.tileActionDisabled(code)) return;
               if (!this.requiresLogin(code)) this.actionError = '';
               this.retry(this.ordinal(this.revision), Math.max(0, this.firstActiveTile()), code);
             });
@@ -2580,10 +2611,10 @@ export struct MangaReadingSurface {
             message: this.opening ? '正在打开漫画' :
               mangaUserError(this.error || this.tileError(this.ordinal(this.revision), 0, this.revision)),
             actionLabel: this.retryActionLabel(this.error || this.tileError(this.ordinal(this.revision), 0, this.revision)),
-            actionEnabled: !this.opening && !mangaSourceUnavailable(this.error || this.tileError(this.ordinal(this.revision), 0, this.revision)),
+            actionEnabled: !this.opening && !this.tileActionDisabled(this.error || this.tileError(this.ordinal(this.revision), 0, this.revision)),
             onAction: (): void => {
               const currentError = this.error || this.tileError(this.ordinal(this.revision), 0, this.revision);
-              if (mangaSourceUnavailable(currentError)) return;
+              if (this.tileActionDisabled(currentError)) return;
               if (this.error.length > 0) {
                 if (this.requiresLogin(this.error)) {
                   this.retry(this.ordinal(this.revision), 0, this.error);

@@ -59,6 +59,7 @@ export struct DetailClippedCover {
     }
     .id('reader-detail-cover')
     .width(this.coverWidth).height(this.coverHeight)
+    .backgroundColor(readerAppColor('app.cover.placeholder', this.scheme))
     .borderRadius(COVER_CORNER_RADIUS).clip(true)
     .shadow(readerSurfaceElevation('cover', this.scheme))
     .hitTestBehavior(HitTestMode.None)

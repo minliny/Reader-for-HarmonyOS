@@ -1189,8 +1189,11 @@ export class ReadingEntryHost {
     if (imageUrl === undefined || key === undefined || key === this.coverResolveKey) return;
     const gateway = this.runtime.coverDecodeGateway;
     if (gateway === undefined || this.runtime.supportsCoreCapability?.('cover.decode.transfer.v1') !== true) return;
+    const previousKey = this.coverResolveKey;
+    const sameAsset = previousKey !== undefined &&
+      previousKey.startsWith(`${book.sourceId}\0${book.bookId}\0${imageUrl}\0`);
     this.coverResolveKey = key;
-    this.decodedCoverUrl = undefined;
+    if (!sameAsset) this.decodedCoverUrl = undefined;
     void this.decodeRemoteDisplayCover(book, imageUrl, key, scope, lease);
   }
 
@@ -1212,7 +1215,29 @@ export class ReadingEntryHost {
         bookId: book.bookId,
         expectedSourceVersion: book.sourceVersion,
       }, current);
-      if (result.kind !== 'decoded') return;
+      if (result.kind !== 'decoded') {
+        if (current() && (this.decodedCoverUrl !== undefined || this.decodedCoverTransferId !== undefined)) {
+          const previous = this.decodedCoverTransferId;
+          this.decodedCoverTransferId = undefined;
+          this.decodedCoverUrl = undefined;
+          this.displayCoverUrl = imageUrl;
+          if (previous !== undefined) {
+            void gateway.release(previous).catch((error: Object): void => {
+              hilog.warn(0x5244, 'Reader', 'Reading entry previous cover release failed: %{private}s', errorMessageOf(error));
+            });
+          }
+          if (this.state.book !== undefined) {
+            this.state = {
+              ...this.state,
+              book: this.state.book.displayCoverUrl === imageUrl
+                ? this.state.book
+                : { ...this.state.book, displayCoverUrl: imageUrl },
+            };
+            this.publish(scope, lease);
+          }
+        }
+        return;
+      }
       if (!current() || this.state.book === undefined) {
         await gateway.release(result.transferId);
         return;

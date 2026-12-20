@@ -2786,3 +2786,75 @@ test('R5-09: bookshelf group sheet and local recovery dialog bind scoped editing
     node.expression.getText() === 'ReaderFormField');
   assert.equal(nodeProperties(repeatField.arguments[0])['editingHost'], 'this.dialogEditing');
 });
+
+test('R5-FB9/10/11/12: detail cover stability, rules return fallback, manga multi-tile failures, and hint-aware fit', () => {
+  const coverTree = source('features/reading/ui/DetailCoverHeroStage');
+  const clipped = findNodes(coverTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'DetailClippedCover')[0];
+  const coverBuild = method(clipped, 'build');
+  const [coverForEach] = findNodes(coverBuild, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'ForEach');
+  assert.ok(coverForEach, 'DetailClippedCover must keep URL-keyed ForEach so stale Image callbacks cannot misattribute to a new URL');
+  const [coverStack] = componentAttributes(coverBuild, 'Stack');
+  assert.equal(coverStack.attributes.get('backgroundColor')?.getText(),
+    "readerAppColor('app.cover.placeholder', this.scheme)");
+
+  const lifecycleTree = parse('entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+  const lifecycleClass = findNodes(lifecycleTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'ReadingEntryHost')[0];
+  const coverKeyStmt = method(lifecycleClass, 'coverKeyFor').body;
+  assert.ok(coverKeyStmt.getText().includes('book.sourceVersion'),
+    'coverKeyFor must retain sourceVersion for rule-update invalidation and drift retry');
+  const resolveIfs = findNodes(method(lifecycleClass, 'resolveRemoteDisplayCover'), ts.isIfStatement);
+  assert.ok(resolveIfs.some(node =>
+    node.expression.getText() === '!sameAsset' &&
+    node.thenStatement.getText() === 'this.decodedCoverUrl = undefined;'),
+  'resolveRemoteDisplayCover must keep decodedCoverUrl visible during same-asset sourceVersion refresh');
+  const decodeIfs = findNodes(method(lifecycleClass, 'decodeRemoteDisplayCover'), ts.isIfStatement);
+  assert.ok(decodeIfs.some(node =>
+    node.expression.getText() === "result.kind !== 'decoded'" &&
+    node.thenStatement.getText().includes('this.decodedCoverUrl = undefined;') &&
+    node.thenStatement.getText().includes('this.decodedCoverTransferId = undefined;')),
+  'decodeRemoteDisplayCover must clear/release stale decoded cover when updated source stops decoding');
+
+  const settingsJourneyTree = source('app/composition/ReaderSettingsJourney');
+  const returnIfs = findNodes(method(settingsJourneyTree, 'returnFromRulesManagement'), ts.isIfStatement);
+  assert.ok(returnIfs.some(node =>
+    findNodes(node.expression, n =>
+      ts.isCallExpression(n) && n.expression.getText() === 'this.ports.readingActions().openReading').length === 1),
+  'returnFromRulesManagement must gate early return on openReading() returning true');
+
+  const mangaTree = source('features/manga/ui/MangaReadingSurface');
+  const tileStruct = findNodes(mangaTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'MangaTileItem')[0];
+  const surfaceStruct = findNodes(mangaTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'MangaReadingSurface')[0];
+  assert.ok(findNodes(tileStruct, node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'failedRegions' &&
+    node.type?.getText() === 'number[]').length === 1);
+  assert.ok(findNodes(surfaceStruct, node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'failedRegions' &&
+    node.type?.getText() === 'number[]').length === 1);
+
+  const tileErrorRet = findNodes(method(surfaceStruct, 'tileError'), ts.isReturnStatement)[0];
+  assert.ok(tileErrorRet && ts.isBinaryExpression(tileErrorRet.expression) &&
+    tileErrorRet.expression.left.getText() === 'controllerError',
+  'tileError must prefer controllerError over generic MANGA_TILE_FAILED');
+  assert.equal(method(surfaceStruct, 'tileActionDisabled').body.statements[0].getText(),
+    'return !this.requiresLogin(code) && mangaTileNonRetryable(code);');
+  assert.ok(findNodes(method(surfaceStruct, 'resetViewport'), node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.syncMangaSettingsFromGateway').length === 1,
+  'resetViewport must sync displayHints.fit into prefsCoordinator on chapter switches');
+  const defaultsCommit = findNodes(method(surfaceStruct, 'settingsSheetBody'), node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.commitMangaPreferences');
+  const sourceResets = defaultsCommit.filter(call => {
+    const partial = call.arguments[0];
+    return partial && ts.isObjectLiteralExpression(partial) &&
+      partial.properties.some(p => p.name?.getText() === 'fitMode' && p.initializer?.getText() === "'source'");
+  });
+  assert.ok(sourceResets.length >= 1, 'expected at least one fitMode source reset call in settingsSheetBody');
+  for (const call of sourceResets) {
+    assert.ok(!call.arguments[0].properties.some(p => p.name?.getText() === 'fit'),
+      'reset-to-defaults must not hardcode fit: false for fitMode source');
+  }
+});

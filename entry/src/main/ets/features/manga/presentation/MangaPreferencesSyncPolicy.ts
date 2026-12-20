@@ -1,5 +1,6 @@
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
+import { resolveEffectiveMangaFit } from './MangaControlPolicy';
 
 export interface MangaReadingPreferencesView {
   readonly horizontal: boolean;
@@ -32,12 +33,15 @@ export interface MangaBackgroundSelectionCoordination<TRollback = void> {
   readonly onFailure: (message: string, reason: string) => void;
 }
 
-export function mangaPreferencesFromSettings(snapshot: ReaderSettingsSnapshot | undefined): MangaReadingPreferencesView {
+export function mangaPreferencesFromSettings(
+  snapshot: ReaderSettingsSnapshot | undefined,
+  displayHintsFit?: 'width' | 'contain',
+): MangaReadingPreferencesView {
   const fitMode = snapshot?.mangaFit ?? 'source';
   return {
     horizontal: snapshot?.mangaDirection === 'horizontal',
     fitMode,
-    fit: fitMode === 'contain',
+    fit: resolveEffectiveMangaFit(fitMode, displayHintsFit === undefined ? undefined : { fit: displayHintsFit }) === 'contain',
     showPageNumbers: snapshot?.mangaPageNumbers ?? true,
   };
 }
@@ -115,9 +119,12 @@ export class MangaReadingPreferencesCoordinator {
     this.confirmed = this.view;
   }
 
-  syncFromGateway(snapshot: ReaderSettingsSnapshot | undefined): MangaReadingPreferencesView | undefined {
+  syncFromGateway(
+    snapshot: ReaderSettingsSnapshot | undefined,
+    displayHintsFit?: 'width' | 'contain',
+  ): MangaReadingPreferencesView | undefined {
     if (snapshot === undefined) return undefined;
-    const next = mangaPreferencesFromSettings(snapshot);
+    const next = mangaPreferencesFromSettings(snapshot, displayHintsFit);
     this.confirmed = next;
     if (this.pendingWrites > 0 || sameMangaPreferencesView(this.view, next)) {
       return undefined;
@@ -145,10 +152,11 @@ export class MangaReadingPreferencesCoordinator {
   succeedWrite(
     ticket: MangaPreferenceWriteTicket,
     savedSnapshot: ReaderSettingsSnapshot | undefined,
+    displayHintsFit?: 'width' | 'contain',
   ): MangaReadingPreferencesView | undefined {
     this.pendingWrites = Math.max(0, this.pendingWrites - 1);
     if (savedSnapshot !== undefined) {
-      this.confirmed = mangaPreferencesFromSettings(savedSnapshot);
+      this.confirmed = mangaPreferencesFromSettings(savedSnapshot, displayHintsFit);
     } else if (ticket.generation === this.writeGeneration) {
       this.confirmed = this.view;
     }
@@ -161,10 +169,11 @@ export class MangaReadingPreferencesCoordinator {
   failWrite(
     ticket: MangaPreferenceWriteTicket,
     savedSnapshot: ReaderSettingsSnapshot | undefined,
+    displayHintsFit?: 'width' | 'contain',
   ): MangaReadingPreferencesView | undefined {
     this.pendingWrites = Math.max(0, this.pendingWrites - 1);
     if (savedSnapshot !== undefined) {
-      this.confirmed = mangaPreferencesFromSettings(savedSnapshot);
+      this.confirmed = mangaPreferencesFromSettings(savedSnapshot, displayHintsFit);
     }
     if (this.pendingWrites > 0) {
       return undefined;

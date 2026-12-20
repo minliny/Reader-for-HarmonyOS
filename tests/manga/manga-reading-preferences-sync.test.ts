@@ -99,6 +99,21 @@ test('MangaReadingPreferencesCoordinator synchronizes confirmed gateway updates,
     const rolledBackFirst = firstTicket.failWrite(t0, readConfirmedGatewaySettings(gateway.writeFacts(), gateway.current()));
     assert.deepEqual(rolledBackFirst, mangaPreferencesFromSettings(undefined));
 
+    // R5-FB12: mangaPreferencesFromSettings respects displayHintsFit when fitMode is 'source'.
+    const sourceSnap = { mangaFit: 'source' } as ReaderSettingsSnapshot;
+    const widthSnap = { mangaFit: 'width' } as ReaderSettingsSnapshot;
+    const containSnap = { mangaFit: 'contain' } as ReaderSettingsSnapshot;
+    assert.equal(mangaPreferencesFromSettings(sourceSnap, 'contain').fit, true);
+    assert.equal(mangaPreferencesFromSettings(sourceSnap, 'width').fit, false);
+    assert.equal(mangaPreferencesFromSettings(sourceSnap).fit, false);
+    assert.equal(mangaPreferencesFromSettings(widthSnap, 'contain').fit, false);
+    assert.equal(mangaPreferencesFromSettings(containSnap, 'width').fit, true);
+    const hintCoord = new MangaReadingPreferencesCoordinator();
+    hintCoord.syncFromGateway(sourceSnap, 'contain');
+    assert.equal(hintCoord.currentView().fit, true);
+    const tHint = hintCoord.beginWrite({ horizontal: false, fitMode: 'source', fit: true, showPageNumbers: true });
+    assert.equal(hintCoord.succeedWrite(tHint, sourceSnap, 'contain'), undefined);
+
     // Seed confirmed manga preferences on gateway.
     await gateway.updateMangaPreferences({
       mangaDirection: 'horizontal',
