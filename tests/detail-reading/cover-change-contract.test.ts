@@ -97,7 +97,43 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.ok(dialog.includes('bottomOffset: COVER_CHANGE_TOAST_BOTTOM_OFFSET_VP'));
   assert.ok(dialog.includes("specId: 'json-import'"));
   assert.ok(dialog.includes("specId: 'form-url'"));
+  assert.ok(dialog.includes('clearable: true'), 'URL dialog must enable clear (X) button');
   assert.ok(dialog.includes('ReaderPasteButton'));
+
+  const formField = readEts('entry/src/main/ets/ui/controls/ReaderFormField.ets');
+  assert.ok(formField.includes('@Prop clearable: boolean = false;'), 'ReaderFormField must expose clearable prop');
+  assert.match(formField, /if \(!this\.clearable\) return;\s*instance\.cancelButton\(this\.isEditable\s*\?\s*\{\s*style:\s*CancelButtonStyle\.INPUT/,
+    'ReaderFormField must only apply cancelButton when clearable is true and gate INPUT on isEditable');
+  assert.match(formField, /\.attributeModifier\(new ReaderFormFieldCancelButton\(this\.clearable, this\.isEditable, this\.effectiveScheme\(\)\)\)/,
+    'ReaderFormField must wire ReaderFormFieldCancelButton to the default TextInput branch used by form-url');
+
+  const editableTarget = readEts('entry/src/main/ets/ui/layout/ReaderEditableTarget.ets');
+  assert.equal(editableTarget.includes('scrollToVisible'), false, 'ReaderEditableTarget must not call scrollToVisible and dismiss SelectOverlay');
+  assert.equal(editableTarget.includes('onContentScroll'), false, 'ReaderEditableTarget must not re-enter host.refresh on onContentScroll');
+  assert.match(editableTarget, /onTextSelectionChange\(\(start: number, end: number\): void => \{\s*if \(start === end && this\.target\.nativeCurrent\(this\.nativeId\)\) this\.target\.changed\(\);/,
+    'ReaderEditableTarget must guard onTextSelectionChange with start === end');
+
+  const editingVisibility = readEts('entry/src/main/ets/ui/layout/ReaderEditingVisibility.ts');
+  assert.equal(editingVisibility.includes('revealText'), false, 'ReaderEditingVisibility must not trigger programmatic revealText');
+
+  const searchField = readEts('entry/src/main/ets/ui/controls/ReaderSearchField.ets');
+  assert.equal(searchField.includes('onContentScroll'), false, 'ReaderSearchField must not bind onContentScroll');
+  assert.match(searchField, /\.onTextSelectionChange\(\(start: number, end: number\): void => \{\s*this\.bookSelectionActive = start !== end;\s*if \(this\.observeBookEditor !== undefined\) this\.observeBookSelection\(start, end\);\s*if \(start === end\) this\.editingTarget\.changed\(\);\s*\}\)/,
+    'ReaderSearchField book editor must track selection and avoid revealBookInputCaret in onTextSelectionChange');
+  assert.match(searchField, /if \(!focused\) \{\s*this\.bookSelectionActive = false;/,
+    'ReaderSearchField onBookInputFocus must not call revealBookInputCaret and must reset bookSelectionActive on blur');
+  assert.match(searchField, /this\.bookInputScrollPending \|\| this\.bookSelectionActive\) return;/,
+    'revealBookInputCaret must bail out immediately when selection is active');
+  assert.match(searchField, /if \(!this\.mounted \|\| !this\.bookInputFocused \|\| !this\.isBookField\(\) \|\| this\.bookSelectionActive\) return;/,
+    'revealBookInputCaret post-frame callback must re-check bookSelectionActive');
+  assert.match(searchField, /this\.textSync\.reconcileExternalText\(this\.text\)\) \{\s*this\.latestText = this\.text;\s*this\.externalSyncRevision \+= 1;\s*this\.revealBookInputCaret\(\);\s*\}/,
+    'onExternalTextChange must only reveal caret when external text actually changed (never on delayed typing echo)');
+  assert.match(searchField, /this\.bookInputScrollGeneration \+= 1;\s*this\.bookSelectionActive = false;/,
+    'aboutToDisappear must reset bookSelectionActive');
+  assert.match(searchField, /this\.bookSelectionActive = false;\s*this\.changeText\(''\);/,
+    'clearBookInput must reset bookSelectionActive');
+  assert.match(searchField, /\.onAreaChange\(\(_old: Area, _next: Area\): void => \{ this\.editingTarget\.changed\(\); \}\)/,
+    'ReaderSearchField onAreaChange must not call revealBookInputCaret');
   assert.equal(dialog.includes('取消'), false, 'URL dialog must not render a Cancel button');
   assert.match(dialog, /this\.errorMessage = '';\s*this\.previewUrl = '';\s*this\.previewWidth = 0;\s*this\.previewHeight = 0;\s*this\.previewState = 'loading';/,
     'schedulePreview must clear previewUrl and dimensions when entering loading so identical re-entries reload');

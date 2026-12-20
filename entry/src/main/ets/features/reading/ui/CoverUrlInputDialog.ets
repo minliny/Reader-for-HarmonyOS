@@ -279,6 +279,7 @@ export struct CoverUrlInputDialog {
           ReaderFormField({
             editingHost: this.editingHost,
             isEditable: !this.applying,
+            clearable: true,
             scheme: this.appThemeScheme,
             specId: 'form-url',
             text: this.urlDraft,

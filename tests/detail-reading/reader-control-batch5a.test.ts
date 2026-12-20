@@ -185,6 +185,7 @@ test('Directory editingHost dismisses reveal capacity cleanly on blur/tab switch
   let focused = true;
   let translated = 0;
   let queued: Array<() => void> = [];
+  let measureCount = 0;
 
   editing.mount({
     current: () => true,
@@ -197,8 +198,10 @@ test('Directory editingHost dismisses reveal capacity cleanly on blur/tab switch
   const target: ReaderEditingTarget = {
     id: 'reader-directory-filter:test',
     current: () => focused,
-    measure: () => ({ field: new ReaderRectVp(24, 520 - translated, 300, 30) }),
-    revealText: () => {},
+    measure: () => {
+      measureCount += 1;
+      return { field: new ReaderRectVp(24, 520 - translated, 300, 30) };
+    },
     afterLayout: (action: () => void) => {
       queued.push(action);
       return true;
@@ -206,6 +209,10 @@ test('Directory editingHost dismisses reveal capacity cleanly on blur/tab switch
   };
 
   editing.focus(target);
+  // First queued frame must measure and reveal directly (no intermediate revealText hop).
+  assert.equal(queued.length, 1);
+  queued.shift()!();
+  assert.equal(measureCount, 1);
   while (queued.length > 0) {
     const next = queued.shift()!;
     next();

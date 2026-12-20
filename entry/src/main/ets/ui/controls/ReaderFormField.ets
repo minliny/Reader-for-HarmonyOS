@@ -74,6 +74,22 @@ class ReaderContentSearchNaturalFrame implements AttributeModifier<TextInputAttr
     if (Number.isFinite(this.heightVp) && this.heightVp > 0) instance.height(this.heightVp);
   }
 }
+class ReaderFormFieldCancelButton implements AttributeModifier<TextInputAttribute> {
+  private clearable: boolean;
+  private isEditable: boolean;
+  private scheme: string;
+  constructor(clearable: boolean, isEditable: boolean, scheme: string) {
+    this.clearable = clearable;
+    this.isEditable = isEditable;
+    this.scheme = scheme;
+  }
+  applyNormalAttribute(instance: TextInputAttribute): void {
+    if (!this.clearable) return;
+    instance.cancelButton(this.isEditable
+      ? { style: CancelButtonStyle.INPUT, icon: { size: 16, color: readerAppColor('TOK_MUTED', this.scheme) } }
+      : { style: CancelButtonStyle.INVISIBLE });
+  }
+}
 class ReaderFormFieldSyncFrame extends FrameCallback {
   private action: () => void;
   constructor(action: () => void) { super(); this.action = action; }
@@ -91,6 +107,7 @@ export struct ReaderFormField {
   @Prop @Watch('onExternalTextChange') text: string = '';
   @Prop placeholder: string = '';
   @Prop isEditable: boolean = true;
+  @Prop clearable: boolean = false;
   @Prop password: boolean = false;
   @Prop @Watch('bindEditingTarget') inputIdentity: string = '';
   @Prop fieldAccessibilityLabel: string = '';
@@ -200,16 +217,11 @@ export struct ReaderFormField {
         .attributeModifier(new ReaderFormFieldModifier(this.specId, this.effectiveScheme(), this.fieldAccessibilityLabel, this.fontScale()))
         .enabled(this.isEditable).onChange(this.textChangeHandler())
         .onSubmit(this.submitHandler());
-    } else if (this.specId === 'form-url') {
-      TextInput({ text: this.boundText(), placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
-        .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing)))
-        .attributeModifier(new ReaderFormFieldModifier(this.specId, this.effectiveScheme(), this.fieldAccessibilityLabel, this.fontScale()))
-        .enabled(this.isEditable).onChange(this.textChangeHandler())
-        .onSubmit(this.submitHandler());
     } else {
       TextInput({ text: this.boundText(), placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
         .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing)))
         .attributeModifier(new ReaderFormFieldModifier(this.specId, this.effectiveScheme(), this.fieldAccessibilityLabel, this.fontScale()))
+        .attributeModifier(new ReaderFormFieldCancelButton(this.clearable, this.isEditable, this.effectiveScheme()))
         .enabled(this.isEditable).onChange(this.textChangeHandler())
         .onSubmit(this.submitHandler());
     }
