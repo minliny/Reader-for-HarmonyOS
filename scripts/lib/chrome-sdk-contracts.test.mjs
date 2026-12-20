@@ -3287,3 +3287,24 @@ test('P1-B2 #4 & #5 SourceJourneySurface unifies groups/import/create return pat
   assert.equal(components(resultLazy.arguments[1], 'ListItem').length, 1,
     'each import detail row must be its own independent ListItem inside LazyForEach');
 });
+
+test('ReaderEditableInputModifier gates onAreaChange through readerEditableLocalAreaChanged', () => {
+  const applyBody = method('ui/layout/ReaderEditableTarget.ets', 'apply', 'ReaderEditableInputModifier');
+  const areaChangeCall = one(descendants(applyBody, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'onAreaChange'),
+  'ReaderEditableInputModifier.apply onAreaChange');
+  const handler = areaChangeCall.arguments[0];
+  assert.ok(ts.isArrowFunction(handler) && handler.parameters.length === 2,
+    'onAreaChange must accept (oldValue, newValue)');
+  const gateCalls = descendants(handler.body, node => ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) && node.expression.text === 'readerEditableLocalAreaChanged');
+  assert.equal(gateCalls.length, 1, 'onAreaChange must gate reveal through readerEditableLocalAreaChanged');
+  const changedCalls = descendants(handler.body, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'changed');
+  assert.equal(changedCalls.length, 1, 'onAreaChange must call target.changed() only inside the local-area guard');
+  const guardingIf = descendants(handler.body, node => ts.isIfStatement(node) &&
+    descendants(node.expression, expr => ts.isCallExpression(expr) &&
+      ts.isIdentifier(expr.expression) && expr.expression.text === 'readerEditableLocalAreaChanged').length === 1 &&
+    descendants(node.thenStatement, stmt => stmt === changedCalls[0]).length === 1);
+  assert.equal(guardingIf.length, 1, 'target.changed() must be guarded by readerEditableLocalAreaChanged(...)');
+});

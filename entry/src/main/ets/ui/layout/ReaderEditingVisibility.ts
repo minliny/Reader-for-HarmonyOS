@@ -28,6 +28,39 @@ export interface ReaderEditingHost {
   translate?: (deltaVp: number) => void;
 }
 
+export interface ReaderEditableAreaLike {
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+}
+
+/** True when an editable field's own size or parent-relative placement changed.
+ * Pure ancestor scrolling moves globalPosition only and must not trigger reveal snap-back. */
+export function readerEditableLocalAreaChanged(
+  previous: ReaderEditableAreaLike,
+  next: ReaderEditableAreaLike,
+  epsilonVp: number = 0.5,
+): boolean {
+  if (!Number.isFinite(previous.width) || !Number.isFinite(next.width) ||
+    !Number.isFinite(previous.height) || !Number.isFinite(next.height)) {
+    return true;
+  }
+  if (Math.abs(next.width - previous.width) > epsilonVp ||
+    Math.abs(next.height - previous.height) > epsilonVp) {
+    return true;
+  }
+  if (Number.isFinite(previous.x) && Number.isFinite(next.x) &&
+    Math.abs(next.x - previous.x) > epsilonVp) {
+    return true;
+  }
+  if (Number.isFinite(previous.y) && Number.isFinite(next.y) &&
+    Math.abs(next.y - previous.y) > epsilonVp) {
+    return true;
+  }
+  return false;
+}
+
 /** A mounted host owns only its current editing target and bounded layout work.
  * Drafts, focus, keyboard visibility, native text and business operations are
  * deliberately absent. Back cancels work and never requests focus or IME. */

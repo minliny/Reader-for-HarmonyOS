@@ -1,7 +1,8 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
 import { ReaderPostLayoutFrame } from './ReaderPostLayoutFrame';
-import { ReaderEditingVisibility, type ReaderEditingTarget, type ReaderEditingTargetRect } from './ReaderEditingVisibility';
+import { ReaderEditingVisibility, readerEditableLocalAreaChanged, type ReaderEditingTarget, type ReaderEditingTargetRect } from './ReaderEditingVisibility';
+import { readerPageAreaLength } from './ReaderPageShell';
 import { KeyCode } from '@kit.InputKit';
 import hilog from '@ohos.hilog';
 import { DEBUG } from '../../common/BuildProfileFacade';
@@ -119,7 +120,25 @@ export class ReaderEditableInputModifier implements AttributeModifier<TextInputA
   apply(instance: TextInputAttribute | TextAreaAttribute): void {
     instance.id(this.nativeId);
     instance.onEditChange((editing: boolean): void => { if (this.target.nativeCurrent(this.nativeId)) this.editing(editing); });
-    instance.onAreaChange((): void => { if (this.target.nativeCurrent(this.nativeId)) this.target.changed(); });
+    instance.onAreaChange((oldValue: Area, newValue: Area): void => {
+      if (!this.target.nativeCurrent(this.nativeId)) return;
+      if (readerEditableLocalAreaChanged(
+        {
+          width: readerPageAreaLength(oldValue.width),
+          height: readerPageAreaLength(oldValue.height),
+          x: readerPageAreaLength(oldValue.position.x ?? 0),
+          y: readerPageAreaLength(oldValue.position.y ?? 0),
+        },
+        {
+          width: readerPageAreaLength(newValue.width),
+          height: readerPageAreaLength(newValue.height),
+          x: readerPageAreaLength(newValue.position.x ?? 0),
+          y: readerPageAreaLength(newValue.position.y ?? 0),
+        },
+      )) {
+        this.target.changed();
+      }
+    });
     instance.onTextSelectionChange((): void => { if (this.target.nativeCurrent(this.nativeId)) this.target.changed(); });
     instance.onContentScroll((): void => { if (this.target.nativeCurrent(this.nativeId)) this.target.changed(); });
     instance.onKeyPreIme((event: KeyEvent): boolean => {

@@ -42,6 +42,7 @@ import {
 } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import {
   ReaderEditingVisibility,
+  readerEditableLocalAreaChanged,
   type ReaderEditingTarget,
 } from '../../entry/src/main/ets/ui/layout/ReaderEditingVisibility.ts';
 import {
@@ -440,3 +441,20 @@ test('Search publication & projections clarify cached scope, loadingMore, retrya
 function retiredOrLive(pub: ReaderContentSearchPublication) {
   return pub.stateAt(0);
 }
+
+test('readerEditableLocalAreaChanged ignores pure ancestor scroll and sub-epsilon jitter', () => {
+  const base = { width: 294, height: 44, x: 0, y: 0 };
+  // Pure ancestor scroll moves globalPosition only; local width/height/position stay identical.
+  assert.equal(readerEditableLocalAreaChanged(base, { width: 294, height: 44, x: 0, y: 0 }), false);
+  // Sub-epsilon rounding jitter (<= 0.5vp) is ignored.
+  assert.equal(readerEditableLocalAreaChanged(base, { width: 294.5, height: 43.5, x: 0.4, y: -0.5 }), false);
+  // Multiline height growth, width resize, initial layout from 0, and local sibling shift trigger reveal.
+  assert.equal(readerEditableLocalAreaChanged(base, { width: 294, height: 68, x: 0, y: 0 }), true);
+  assert.equal(readerEditableLocalAreaChanged(base, { width: 260, height: 44, x: 0, y: 0 }), true);
+  assert.equal(readerEditableLocalAreaChanged({ width: 0, height: 0, x: 0, y: 0 }, base), true);
+  assert.equal(readerEditableLocalAreaChanged(base, { width: 294, height: 44, x: 0, y: 12 }), true);
+  assert.equal(readerEditableLocalAreaChanged(base, { width: 294, height: 44, x: 8, y: 0 }), true);
+  // Non-finite dimensions trigger reveal rather than suppressing a layout transition.
+  assert.equal(readerEditableLocalAreaChanged({ width: Number.NaN, height: 44, x: 0, y: 0 }, base), true);
+  assert.equal(readerEditableLocalAreaChanged(base, { width: 294, height: Number.NaN, x: 0, y: 0 }), true);
+});
