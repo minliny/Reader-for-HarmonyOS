@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
+import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
+  },
+});
+const {
   READER_SYSTEM_MIGRATION_MAX_BYTES,
   readReaderSystemMigrationManifest,
   sameReaderSystemMigration,
-  type ReaderSystemMigrationManifest,
-} from '../../entry/src/main/ets/backup/ReaderSystemMigrationPolicy.ts';
+} = await import('../../entry/src/main/ets/backup/ReaderSystemMigrationPolicy.ts');
+import type { ReaderSystemMigrationManifest } from '../../entry/src/main/ets/backup/ReaderSystemMigrationPolicy.ts';
+hooks.deregister();
 
 const manifest: ReaderSystemMigrationManifest = {
   format: 'reader.system-migration',

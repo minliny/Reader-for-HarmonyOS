@@ -355,6 +355,7 @@ export struct ReaderMountedReadingScene {
           .fontWeight(FontWeight.Medium)
           .fontColor(readerSessionCapsuleColor('ink', this.view!.scheme()))
           .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .padding({ left: 12, right: 12, top: 6, bottom: 6 })
           .borderRadius(14)
           .attributeModifier(new ReaderSessionCapsuleFrame(

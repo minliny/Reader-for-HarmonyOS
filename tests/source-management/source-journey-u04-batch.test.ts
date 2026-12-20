@@ -151,7 +151,8 @@ test('buildSourceGroupMutationRequest attaches catalog revision, list revision, 
         sourceManagementCatalogRevision() { return 1; }
       }`,
       '/ReaderUIVerificationProbe': 'export const ReaderUIVerificationProbe = { enabled() { return false; }, emit() {} };',
-      '/SourceGateway': `export class SourceGateway {
+      '/SourceGateway': `export const MAX_SOURCE_UPDATE_BATCH_ITEMS = 5000;
+      export class SourceGateway {
         constructor() {}
         originalMutationSnapshot() { return { blocked: false, busy: false, generation: 0, label: '', message: '' }; }
         async recoverOriginalMutation() { return this.originalMutationSnapshot(); }

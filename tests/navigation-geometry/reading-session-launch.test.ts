@@ -446,7 +446,7 @@ function createLaunchHostFixture(options: { reduceMotion?: boolean } = {}) {
     route,
     shared: {
       replaceRuntime: {},
-      brightnessSession: { cancel() {} },
+      brightnessSession: { cancel() {}, restore() {} },
       pageGeometry: {
         sessionLayout: () => readingLayout,
         sessionPaginationLayoutSignature: () => layoutSignature,

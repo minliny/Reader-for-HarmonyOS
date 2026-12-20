@@ -11,6 +11,9 @@ import { downloadChapterUrl, importDownloadSource, installDownloadCatalog } from
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import { applyMangaSnapshot, mangaManifest, mangaSourceVersion } from '../helpers/manga-core-fixture.ts';
 import {
+  STRICT_ARKDATA_STUB,
+  STRICT_ARKUI_WINDOW_METRICS_STUB,
+  STRICT_BASIC_SERVICES_DEVICE_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
@@ -18,6 +21,9 @@ import {
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
+    '@kit.ArkData': STRICT_ARKDATA_STUB,
+    '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
+    '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
     '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'random' }),
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
@@ -30,9 +36,9 @@ const hooks = registerStrictHarmonyHooks({
         try { return checker.call(owner)() === true; } catch (_) { return false; }
       }
     }`,
-    '/ReaderRuntimePort': 'export function isCurrentRuntimeRequestPort() { return true; }',
-    '/BookRequestScheduler': 'export class BookRequestNotDispatchedError extends Error {}',
-    '/ReaderPublicFixtureScope': 'export function readerHostFilesDirectory(path) { return path; }',
+    '/ReaderRuntimePort': 'export function isCurrentRuntimeRequestPort() { return true; } export function currentRuntimeRequestPort() { throw new Error("ReaderRuntimeOwner not installed in wave8 test"); }',
+    '/ReaderUIVerificationProbe': 'export const ReaderUIVerificationProbe = { enabled() { return false; }, emit() {} };',
+    '/BookRequestScheduler': 'export class BookRequestNotDispatchedError extends Error {} export function runBookSourceWorkers() { throw new Error("runBookSourceWorkers unused in wave8"); }',
     '/BundledBookSourceSupply': `import { createHash } from 'node:crypto';
       export async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }`,
     '/MangaSession': 'export class MangaSessionGateway {} export class MangaResourceGateway {}',
