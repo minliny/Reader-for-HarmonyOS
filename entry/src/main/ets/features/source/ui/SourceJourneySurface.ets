@@ -111,6 +111,18 @@ type SourceJourneyMenuAction = SourceMoreMenuAction;
 let sourceFocusGeneration: number = 0;
 const EMPTY_SOURCE_GROUP_SUMMARY: SourceGroupCountSummary = createSourceGroupCountsCache()([], undefined);
 
+/** Keep the JSON editor and its save action reachable in landscape, IME, and large-font viewports. */
+export function resolveSourceEditorAreaHeight(
+  viewportHeight: number,
+  fontScale: number,
+  keyboardVisible: boolean,
+): number {
+  const safeHeight = Number.isFinite(viewportHeight) && viewportHeight > 0 ? Math.floor(viewportHeight) : 780;
+  if (!keyboardVisible && safeHeight >= 520) return 340;
+  const reserve = Number.isFinite(fontScale) && fontScale >= 1.3 ? 180 : 140;
+  return Math.max(120, Math.min(340, safeHeight - reserve));
+}
+
 @Component
 struct SourceActionButton {
   @Prop label: string = '';
@@ -1210,6 +1222,9 @@ struct SourceEditorPane {
   @Prop busy: boolean = false;
   @Prop sourceId: string = '';
   @Prop @Watch('onSourceChanged') initialDraft: string = '';
+  @Prop viewportHeight: number = 780;
+  @Prop fontScale: number = 1;
+  @Prop keyboardVisible: boolean = false;
   acceptsAction: () => boolean = (): boolean => false;
   onSave: (sourceId: string, draft: string) => void = (): void => {};
   @State private draft: string = '';
@@ -1219,7 +1234,8 @@ struct SourceEditorPane {
 
   build() {
     Column({ space: 10 }) {
-      TextArea({ text: this.draft, placeholder: '原始书源 JSON' }).height(340)
+      TextArea({ text: this.draft, placeholder: '原始书源 JSON' })
+        .height(resolveSourceEditorAreaHeight(this.viewportHeight, this.fontScale, this.keyboardVisible))
         .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding(12).fontSize(14)
         .fontColor(readerAppColor('TOK_INK', this.scheme))
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
@@ -2141,6 +2157,22 @@ export struct SourceJourneySurface {
     return resolveSourceFilterSheetLayout(viewport.viewport.height, viewport.bottomSafeInset, this.fontScale);
   }
 
+  private editorViewportHeight(): number {
+    this.metricsRevision;
+    return readerBottomSheetViewport(ReaderWindowCoordinator.metrics()).viewport.height;
+  }
+
+  private editorKeyboardVisible(): boolean {
+    this.metricsRevision;
+    return readerControlKeyboardVisible(ReaderWindowCoordinator.metrics());
+  }
+
+  private editorBottomPadding(): number {
+    this.metricsRevision;
+    const extraKeyboard = Math.max(0, readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics(), true) - this.bottomSafeInset());
+    return extraKeyboard > 0 ? extraKeyboard + 16 : 16;
+  }
+
   // Measure the allocated viewport, never the content that depends on it.
   private viewportChanged(slot: 'catalog' | 'recovery'): (_old: Area, area: Area) => void {
     const revision = this.metricsRevision, scale = this.fontScale, identity = this.identity;
@@ -2855,7 +2887,7 @@ export struct SourceJourneySurface {
 
   @Builder
   private groupSelectorSheetHeader() {
-    Column({ space: 12 }) {
+    Column() {
       ReaderBoundedSurfaceHeader({
         specId: 'download-sheet',
         title: '筛选书源',
@@ -2864,6 +2896,12 @@ export struct SourceJourneySurface {
         scheme: this.scheme === 'night' ? 'night' : 'day',
         onClose: (): void => { this.grouping.closeGroupPanel(); this.publishBack(); },
       });
+    }.width('100%');
+  }
+
+  @Builder
+  private groupSelectorSheetBody() {
+    Column({ space: 12 }) {
       Column({ space: 12 }) {
         Column({ space: 6 }) {
           Text('书源类型').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
@@ -2950,13 +2988,7 @@ export struct SourceJourneySurface {
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
             .alignItems(VerticalAlign.Center);
         }.id('reader-source-group-panel').width('100%').alignItems(HorizontalAlign.Start);
-      }.width('100%').padding({ left: 16, right: 16, bottom: 12 });
-    }.width('100%');
-  }
-
-  @Builder
-  private groupSelectorSheetBody() {
-    Column() {
+      }.width('100%');
       Column() {
         List({ space: 0 }) {
           if (sourceGroupMatchesQuery('全部分组', this.grouping.groupQuery)) {
@@ -3026,7 +3058,8 @@ export struct SourceJourneySurface {
         }.width('100%')
           .constraintSize({ maxHeight: this.groupFilterSheetLayout().listMaxHeight })
           .cachedCount(8)
-          .scrollBar(BarState.Off)
+          .scrollBar(BarState.Auto)
+          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
           .divider({ strokeWidth: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
       }.width('100%').borderRadius(12).clip(true)
         .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
@@ -3052,7 +3085,7 @@ export struct SourceJourneySurface {
         acceptsAction: (): boolean => this.acceptsAction(),
         onAction: (): void => { this.grouping.closeGroupPanel(); this.publishBack(); },
       }).layoutWeight(1);
-    }.width('100%').padding({ left: 16, right: 16, top: 12 });
+    }.width('100%').padding({ left: 16, right: 16, top: this.editorKeyboardVisible() ? 8 : 12 });
   }
 
   @Builder
@@ -3136,21 +3169,26 @@ export struct SourceJourneySurface {
         });
       } else if ($$.pane === 'editor' && this.focused !== undefined) {
         Scroll(this.detailScroller) {
-          SourceEditorPane({
-            scheme: this.scheme,
-            busy: this.busy || this.snapshot().original?.blocked === true,
-            sourceId: this.focused.sourceId,
-            initialDraft: this.editorDraft,
-            acceptsAction: (): boolean => this.acceptsAction() && this.snapshot().original?.blocked !== true,
-            onSave: (sourceId: string, draft: string): void => {
-              void this.run(async (host): Promise<void> => {
-                if (await host.saveEditor(this.identity, sourceId, draft) && this.host() === host) {
-                  this.transitionTo('catalog');
-                }
-              });
-            },
-          });
-        }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off)
+          Column() {
+            SourceEditorPane({
+              scheme: this.scheme,
+              busy: this.busy || this.snapshot().original?.blocked === true,
+              sourceId: this.focused.sourceId,
+              initialDraft: this.editorDraft,
+              viewportHeight: this.editorViewportHeight(),
+              fontScale: this.fontScale,
+              keyboardVisible: this.editorKeyboardVisible(),
+              acceptsAction: (): boolean => this.acceptsAction() && this.snapshot().original?.blocked !== true,
+              onSave: (sourceId: string, draft: string): void => {
+                void this.run(async (host): Promise<void> => {
+                  if (await host.saveEditor(this.identity, sourceId, draft) && this.host() === host) {
+                    this.transitionTo('catalog');
+                  }
+                });
+              },
+            });
+          }.width('100%').padding({ bottom: this.editorBottomPadding() });
+        }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
           .onDidScroll((): void => this.updateTopFade(this.detailScroller));
       }
     }.width('100%').layoutWeight(1);
@@ -3446,7 +3484,7 @@ export struct SourceJourneySurface {
         reduceMotion: this.reduceMotion,
         surfaceWidth: resolveSheetSpec('download-sheet').maxWidth,
         maxSurfaceHeight: this.groupFilterSheetLayout().maxSurfaceHeight,
-        scrollable: false,
+        scrollable: true,
         hasHeader: true,
         hasFooter: true,
         drainPendingClose: true,

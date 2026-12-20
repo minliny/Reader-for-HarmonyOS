@@ -602,9 +602,11 @@ export class ReaderTtsSessionCoordinator {
     const cursor = this.state.sliceIndex ?? session?.queue?.currentSliceIndex;
     if (session === undefined || count === 0 || cursor === undefined) return Promise.resolve();
     const target = action === 'seek' ? (index ?? -1) : cursor + (action === 'next' ? 1 : -1);
-    if (!Number.isSafeInteger(target) || target < 0 || (action === 'seek' && target >= count)) {
+    const restartChapterStart = action === 'previous' && target < 0;
+    if (!restartChapterStart && (!Number.isSafeInteger(target) || target < 0 || (action === 'seek' && target >= count))) {
       return Promise.reject(new Error('朗读段落位置不可用'));
     }
+    const resolvedTarget = restartChapterStart ? 0 : target;
     const paused = this.paused() || !this.desired;
     const reason = this.state.pauseReason;
     const control = this.retireRequest();
@@ -618,12 +620,14 @@ export class ReaderTtsSessionCoordinator {
         if (!this.current(session, control)) return;
         const snapshot = session.queue;
         const chapter = session.input.chapter;
-        if (action !== 'seek' && snapshot?.currentSliceIndex === cursor &&
+        if (restartChapterStart) {
+          await this.prepareCursor(session, 0, paused, control, true);
+        } else if (action !== 'seek' && snapshot?.currentSliceIndex === cursor &&
           (snapshot.state === 'paused' || snapshot.state === 'playing')) {
           this.updateQueue(session, action === 'next' ? await this.gateway.skip(chapter) : await this.gateway.previous(chapter));
-        } else if (target < count || snapshot?.state !== 'completed') {
-          await this.prepareCursor(session, Math.min(target, count - 1), paused, control, true);
-          if (target >= count && this.current(session, control)) this.updateQueue(session, await this.gateway.skip(chapter));
+        } else if (resolvedTarget < count || snapshot?.state !== 'completed') {
+          await this.prepareCursor(session, Math.min(resolvedTarget, count - 1), paused, control, true);
+          if (resolvedTarget >= count && this.current(session, control)) this.updateQueue(session, await this.gateway.skip(chapter));
         }
         if (!this.current(session, control)) return;
         if (session.queue?.state === 'completed') await this.advance(session, control);

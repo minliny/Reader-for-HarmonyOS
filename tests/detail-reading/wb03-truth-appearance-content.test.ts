@@ -39,7 +39,9 @@ const STUBS: Record<string, string> = {
   '/ReaderFonts': `
     export function prepareReaderFontFamily() {}
     export function registerReaderFonts() {}
+    export function readerFontFamilyLoaded() { return true; }
     export function readerFontFamilyReady() { return true; }
+    export function readerFontFamilyStatus() { return 'loaded'; }
   `,
   '/ReaderActionIconResources': `
     export function readerMoreSymbol() { return 'more'; }
@@ -52,8 +54,11 @@ const STUBS: Record<string, string> = {
   '/ReaderSurfaceSpecs': 'export function readerSurfaceElevation() { return 0; }',
   '/ReaderSettingsState': 'export function isReaderPageTurnStyleAvailable() { return true; }',
   '/ReaderAppearanceRenderStyle': `
+    export function readerAppearanceFontFallbackNotice() { return ''; }
+    export function readerAppearanceFontSlotDisplayStatus(slot, status) { return slot === 'import' ? 'action' : status; }
     export function readerAppearanceFontSlotFamily(slot) { return slot; }
     export function readerAppearanceFontSlotLabel(slot) { return slot; }
+    export function readerAppearanceRenderFontFamily(family, loaded) { return loaded ? family : 'HarmonyOS Sans'; }
   `,
 };
 
