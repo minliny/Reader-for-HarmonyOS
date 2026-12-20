@@ -44,6 +44,8 @@ test('W6-H5 #9 + W7-H2 #13: every download filter/storage option group receives 
   const scene = readEts('features/downloads/ui/SharedDownloadScene.ets');
   assert.match(scene, /SharedDownloadSheetContent\(\{[\s\S]*?availableWidth:\s*this\.sheetContentWidth\(\)/,
     'Download scene must pass the resolved sheet content width into the sheet');
+  assert.match(sheet, /const STORAGE_LIMIT_CHOICES:\s*ReaderOptionChoice\[\]\s*=\s*\[256,\s*512,\s*1024,\s*2048\]/,
+    'Storage limit chips must include 2048 MB (2 GB) to match and restore the MANGA-02 default');
 });
 
 test('W6-H5 #10 + W7-H2 #11: download scene uses single-layer footer, icon editing header, and direct batch actions', () => {

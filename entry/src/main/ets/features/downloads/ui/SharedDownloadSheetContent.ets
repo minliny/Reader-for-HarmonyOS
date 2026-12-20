@@ -32,9 +32,9 @@ const FILTER_TYPE_CHOICES: ReaderOptionChoice[] = [
   { id: 'manga', label: '漫画', controlId: 'reader-download:type-manga' },
 ];
 
-const STORAGE_LIMIT_CHOICES: ReaderOptionChoice[] = [256, 512, 1024].map((size: number): ReaderOptionChoice => ({
+const STORAGE_LIMIT_CHOICES: ReaderOptionChoice[] = [256, 512, 1024, 2048].map((size: number): ReaderOptionChoice => ({
   id: size.toString(),
-  label: `${size} MB`,
+  label: size === 2048 ? '2 GB' : `${size} MB`,
   controlId: `reader-download:limit:${size}`,
 }));
 

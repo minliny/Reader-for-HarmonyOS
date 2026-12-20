@@ -63,7 +63,7 @@ test('manga maintenance clears external orphans and unowned .manga files while k
     async classify() { return 'missing'; },
     async classifyBatch(chapters: Array<unknown>) { return chapters.map(() => 'missing'); },
     async claim() { return undefined; },
-    async complete() {},
+    async complete(_grant: unknown, removed: boolean) { return removed; },
   };
   const external = {
     tracksPublishedFiles: true,
