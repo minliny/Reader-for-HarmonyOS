@@ -2,8 +2,10 @@ import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/Bo
 import { bookAuthorLabel } from '../../../app/library/BookAuthorMetadata';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
+import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { TYPE_APP_ROW_DETAIL, TYPE_APP_SEGMENT_LABEL, readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
@@ -396,7 +398,7 @@ export struct CoverChangeSheet {
         }
         .id('reader-cover-change-close')
         .width(44).height(44).padding(0)
-        .backgroundColor(Color.Transparent)
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 999, 999, true))
         .accessibilityText('关闭')
         .onClick((): void => this.onRequestClose());
       }
@@ -420,7 +422,7 @@ export struct CoverChangeSheet {
           .lineHeight('17fp')
           .fontColor(readerAppColor('TOK_MUTED', this.scheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Button({ type: ButtonType.Capsule, stateEffect: false }) {
           Text(this.snapshot.phase === 'searching' ? '停止' : (this.snapshot.phase === 'offline' ? '重试' : '重新搜索'))
             .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
             .fontWeight(FontWeight.Medium)
@@ -429,9 +431,10 @@ export struct CoverChangeSheet {
             .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
         }
         .id('reader-cover-change-action')
-        .constraintSize({ minHeight: 44, minWidth: 64 })
-        .padding({ left: 10, right: 10 })
-        .backgroundColor(Color.Transparent)
+        .constraintSize({ minHeight: 32, minWidth: 52 })
+        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+        .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme, 'native', 'native', true))
+        .responseRegion(readerUnionTouchRegion('100%', 32))
         .onClick((): void => {
           if (this.snapshot.phase === 'searching') this.session?.stop();
           else this.session?.start();
@@ -467,8 +470,9 @@ export struct CoverChangeSheet {
       .columnsGap(COVER_CHANGE_COLUMN_GAP_VP)
       .rowsGap(COVER_CHANGE_ROW_GAP_VP)
       .width('100%')
+      .padding({ left: DRAWER_SIDE_INSET, right: DRAWER_SIDE_INSET, top: 4, bottom: 12 })
       .layoutWeight(this.showEmptyCard() ? 0 : 1)
-      .scrollBar(BarState.Auto)
+      .scrollBar(BarState.Off)
       .onScrollIndex((start: number, end: number): void => this.updateVisibleWindow(start, end));
 
       if (this.showEmptyCard()) {
@@ -476,8 +480,7 @@ export struct CoverChangeSheet {
       }
     }
     .width('100%')
-    .layoutWeight(1)
-    .padding({ left: DRAWER_SIDE_INSET, right: DRAWER_SIDE_INSET });
+    .layoutWeight(1);
   }
 
   private columnsTemplate(): string {
@@ -777,23 +780,32 @@ export struct CoverChangeSheet {
   @Builder
   private sheetFooter() {
     Row({ space: 12 }) {
-      Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Text('输入图片链接')
-          .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
-          .fontWeight(FontWeight.Medium)
-          .fontSize(14)
-          .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
+      Button({ type: ButtonType.Capsule, stateEffect: false }) {
+        Row({ space: 6 }) {
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('link'),
+            iconSize: 15,
+            iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
+          });
+          Text('输入图片链接')
+            .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
+            .fontWeight(FontWeight.Medium)
+            .fontSize(13)
+            .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
+        }
+        .alignItems(VerticalAlign.Center);
       }
       .id('reader-cover-change-url-button')
-      .constraintSize({ minHeight: 44 })
-      .padding({ left: 4, right: 8 })
-      .backgroundColor(Color.Transparent)
+      .constraintSize({ minHeight: 40 })
+      .padding({ left: 14, right: 16, top: 8, bottom: 8 })
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme, 'native', 'native', true))
       .onClick((): void => this.onOpenUrlDialog());
 
       Blank().layoutWeight(1);
 
       if (this.contentWidthVp >= 300) {
         Text(this.snapshot.applyingKey.length > 0 && this.snapshot.showApplySpinner ? '正在应用封面…' : '点按封面即可应用')
+          .flexShrink(1)
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
           .fontSize(12)
           .fontColor(readerAppColor('TOK_MUTED', this.scheme))
@@ -801,8 +813,7 @@ export struct CoverChangeSheet {
       }
     }
     .width('100%')
-    .constraintSize({ minHeight: 51 })
-    .padding({ left: DRAWER_SIDE_INSET, right: DRAWER_SIDE_INSET })
+    .padding({ left: DRAWER_SIDE_INSET, right: DRAWER_SIDE_INSET, top: 10, bottom: 2 })
     .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
     .alignItems(VerticalAlign.Center);
   }

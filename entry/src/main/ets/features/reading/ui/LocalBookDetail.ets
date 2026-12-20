@@ -37,7 +37,9 @@ import { CoverChangeSheet } from './CoverChangeSheet';
 import { CoverUrlInputDialog } from './CoverUrlInputDialog';
 import { type CoverChangeScenePorts } from '../application/CoverChangeSession';
 import {
+  COVER_CHANGE_CANCEL_DRAG_VP,
   COVER_CHANGE_LONG_PRESS_MS,
+  COVER_CHANGE_PRESS_FEEDBACK_DELAY_MS,
   exceedsCoverLongPressCancelDrag,
   isDefaultCoverUrl,
   resolveEffectiveCover,
@@ -158,6 +160,8 @@ export struct LocalBookDetail {
   private moreRevision: number = 0;
   private moreRestoreFocus: boolean = false;
   private pendingMoreAction: string = '';
+  @State private coverPressed: boolean = false;
+  private coverPressTimer: number | undefined = undefined;
   @State private coverSheetVisible: boolean = false;
   @State private coverSheetMounted: boolean = false;
   @State private coverUrlDialogOpen: boolean = false;
@@ -196,6 +200,7 @@ export struct LocalBookDetail {
 
   aboutToDisappear(): void {
     this.cancelPress();
+    this.clearCoverPressFeedback(false);
     this.closeMore(false);
     this.retireCoverChange();
     this.mounted = false;
@@ -313,14 +318,19 @@ export struct LocalBookDetail {
       Stack() {
         DetailClippedCover({ coverUrl: this.displayCoverUrl(), title: this.book.title, kindLabel: this.coverKind(),
           author: this.coverAuthor(), naturalRatio: this.coverRatio, coverWidth: 88, coverHeight: 122,
+          pressed: this.coverPressed, reduceMotion: this.appReduceMotion,
           onCoverRatio: this.coverRatioHandler(), onCoverError: this.coverFailureHandler() });
       }
       .width(88).height(122)
       .backgroundColor(Color.Transparent)
       .accessibilityText(this.inBookshelf ? '长按更换封面' : '加入书架后可更换封面')
       .onTouch((event: TouchEvent): void => this.observeCoverTouch(event))
-      .priorityGesture(LongPressGesture({ fingers: 1, repeat: false, duration: COVER_CHANGE_LONG_PRESS_MS })
-        .onAction((): void => this.triggerCoverLongPress()));
+      .priorityGesture(LongPressGesture({
+        fingers: 1,
+        repeat: false,
+        duration: COVER_CHANGE_LONG_PRESS_MS,
+        allowableMovement: this.coverLongPressAllowableMovementPx(),
+      }).onAction((): void => this.triggerCoverLongPress()));
       this.bookHeading();
     }
     .width(228)
@@ -505,8 +515,12 @@ export struct LocalBookDetail {
           .backgroundColor(Color.Transparent)
           .accessibilityText(this.inBookshelf ? '长按更换封面' : '加入书架后可更换封面')
           .onTouch((event: TouchEvent): void => this.observeCoverTouch(event))
-          .priorityGesture(LongPressGesture({ fingers: 1, repeat: false, duration: COVER_CHANGE_LONG_PRESS_MS })
-            .onAction((): void => this.triggerCoverLongPress()));
+          .priorityGesture(LongPressGesture({
+            fingers: 1,
+            repeat: false,
+            duration: COVER_CHANGE_LONG_PRESS_MS,
+            allowableMovement: this.coverLongPressAllowableMovementPx(),
+          }).onAction((): void => this.triggerCoverLongPress()));
       }.width('100%');
     }
     .width('100%').height('100%').scrollBar(BarState.Off)
@@ -574,7 +588,7 @@ export struct LocalBookDetail {
     DetailCoverHeroStage({
       geometry: this.heroGeometry(), coverUrl: this.displayCoverUrl(), title: this.book.title, kindLabel: this.coverKind(),
       author: this.coverAuthor(), naturalRatio: this.coverRatio, effects: this.heroQuality(), scrollOffset: this.heroScrollOffset,
-      reduceMotion: this.appReduceMotion,
+      reduceMotion: this.appReduceMotion, coverPressed: this.coverPressed,
       onCoverRatio: this.coverRatioHandler(), onCoverError: this.coverFailureHandler(),
       content: (): void => { this.heroDocuments(); },
     });
@@ -853,9 +867,10 @@ export struct LocalBookDetail {
     if (!this.mounted || !this.narrowHero()) return;
     const offset = readReaderScrollerOffsetY(this.heroScroller);
     if (offset === undefined || Math.abs(offset - this.heroScrollOffset) < 0.5) return;
-    if (this.coverPressActive) {
+    if (this.coverPressActive || this.coverPressed || this.coverPressTimer !== undefined) {
       this.coverPressActive = false;
       this.coverPressDragged = true;
+      this.clearCoverPressFeedback(true);
     }
     this.heroScrollOffset = offset;
     const previousStatus = this.statusOnHeroBackdrop;
@@ -965,6 +980,7 @@ export struct LocalBookDetail {
     this.moreRestoreFocus = false;
     this.pendingMoreAction = '';
     this.moreOpen = true;
+    this.clearCoverPressFeedback(false);
     this.onMoreBack((): boolean => {
       if (this.moreSheetId !== lease || !this.acceptsDetailInput()) return false;
       if (this.moreOpen) this.closeMore(true);
@@ -1054,11 +1070,49 @@ export struct LocalBookDetail {
     }
   }
 
+  private acceptsCoverLongPress(): boolean {
+    return this.acceptsDetailInput() && this.detailKindConfirmed() && !this.removing &&
+      !this.moreOpen && !this.coverSheetVisible && !this.coverUrlDialogOpen;
+  }
+
+  private coverLongPressAllowableMovementPx(): number {
+    try {
+      const px = Math.round(this.getUIContext().vp2px(COVER_CHANGE_CANCEL_DRAG_VP));
+      return Number.isFinite(px) && px > 0 ? px : 35;
+    } catch (_) {
+      return 35;
+    }
+  }
+
+  private clearCoverPressFeedback(animate: boolean = true): void {
+    if (this.coverPressTimer !== undefined) {
+      clearTimeout(this.coverPressTimer);
+      this.coverPressTimer = undefined;
+    }
+    if (!this.coverPressed) return;
+    if (animate && this.mounted) {
+      readerAnimatePress(this.getUIContext(), this.appReduceMotion, (): void => { this.coverPressed = false; });
+    } else {
+      this.coverPressed = false;
+    }
+  }
+
+  private scheduleCoverPressFeedback(): void {
+    this.clearCoverPressFeedback(false);
+    const timer = setTimeout((): void => {
+      if (this.coverPressTimer !== timer) return;
+      this.coverPressTimer = undefined;
+      if (!this.mounted || !this.coverPressActive || this.coverPressDragged || !this.acceptsCoverLongPress()) return;
+      readerAnimatePress(this.getUIContext(), this.appReduceMotion, (): void => { this.coverPressed = true; });
+    }, COVER_CHANGE_PRESS_FEEDBACK_DELAY_MS);
+    this.coverPressTimer = timer;
+  }
+
   private observeCoverTouch(event: TouchEvent): void {
-    if (!this.acceptsDetailInput() || !this.detailKindConfirmed() || this.removing ||
-      this.moreOpen || this.coverSheetVisible || this.coverUrlDialogOpen) {
+    if (!this.acceptsCoverLongPress()) {
       this.coverPressActive = false;
       this.coverPressDragged = true;
+      this.clearCoverPressFeedback(true);
       return;
     }
     const touch = event.touches[0];
@@ -1067,6 +1121,7 @@ export struct LocalBookDetail {
       this.coverPressStartY = touch.windowY;
       this.coverPressActive = true;
       this.coverPressDragged = false;
+      this.scheduleCoverPressFeedback();
       return;
     }
     if (event.type === TouchType.Move && touch !== undefined && this.coverPressActive) {
@@ -1075,16 +1130,19 @@ export struct LocalBookDetail {
       if (exceedsCoverLongPressCancelDrag(dx, dy)) {
         this.coverPressActive = false;
         this.coverPressDragged = true;
+        this.clearCoverPressFeedback(true);
       }
       return;
     }
     if (event.type === TouchType.Up) {
       this.coverPressActive = false;
       this.coverPressDragged = false;
+      this.clearCoverPressFeedback(true);
       return;
     }
     if (event.type === TouchType.Cancel) {
       this.coverPressActive = false;
+      this.clearCoverPressFeedback(true);
     }
   }
 
@@ -1092,11 +1150,11 @@ export struct LocalBookDetail {
     const dragged = this.coverPressDragged;
     this.coverPressActive = false;
     this.coverPressDragged = false;
-    if (dragged || !this.acceptsDetailInput() || !this.detailKindConfirmed() ||
-      this.removing || this.moreOpen || this.coverSheetVisible || this.coverUrlDialogOpen) {
+    this.clearCoverPressFeedback(true);
+    if (dragged || !this.acceptsCoverLongPress()) {
       return;
     }
-    triggerReaderHaptic('tap', this.appReduceMotion);
+    triggerReaderHaptic('boundary', this.appReduceMotion);
     if (!this.inBookshelf) {
       this.transientFeedback.show(() => this.getUIContext(), {
         message: '加入书架后可更换封面',
@@ -1155,6 +1213,7 @@ export struct LocalBookDetail {
     const lease = this.coverSheetLease;
     this.coverPressActive = false;
     this.coverPressDragged = false;
+    this.clearCoverPressFeedback(false);
     this.coverUrlDialogOpen = false;
     this.coverUrlApplying = false;
     this.coverSheetVisible = false;

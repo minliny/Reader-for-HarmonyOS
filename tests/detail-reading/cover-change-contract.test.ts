@@ -26,6 +26,10 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.ok(sheet.includes("Text('原封面')"));
   assert.ok(sheet.includes("Text('默认封面')"));
   assert.ok(sheet.includes("Text('输入图片链接')"));
+  assert.ok(sheet.includes("readerUiSymbol('link')"), '2A: footer pill must include link icon');
+  assert.ok(sheet.includes("readerAppColor('TOK_PRIMARY_SOFT', this.scheme)"), '2A: footer pill must use soft tint');
+  assert.equal((sheet.match(/'native', 'native'/g) ?? []).length, 2, '2A: both action and footer capsules must use native press radius');
+  assert.ok(sheet.includes('.scrollBar(BarState.Off)'), '2A: grid scrollbar must not overlap column 3 covers');
   assert.ok(sheet.includes("'点按封面即可应用'"));
   assert.ok(sheet.includes("message: '封面保存失败，请重试'"));
   assert.ok(sheet.includes('minToastBottomOffset: COVER_CHANGE_TOAST_BOTTOM_OFFSET_VP'));
@@ -36,10 +40,15 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.equal(sheet.includes('STREAMING_SKELETON_TAIL_COUNT'), false, 'fake skeleton tail count must be removed');
   assert.equal(sheet.includes("tone: 'success'"), false, '3B rule: no success toast');
 
+  const policy = readEts('entry/src/main/ets/common/reading/CoverChangePolicy.ts');
+  assert.match(policy, /COVER_CHANGE_PRESS_FEEDBACK_DELAY_MS\s*=\s*150/);
+  assert.match(policy, /COVER_CHANGE_PRESS_SCALE\s*=\s*0\.97/);
+
   const hero = readEts('entry/src/main/ets/features/reading/ui/DetailCoverHeroStage.ets');
   assert.equal((hero.match(/\.hitTestBehavior\(HitTestMode\.BLOCK_DESCENDANTS\)/g) ?? []).length, 2,
     'floatingCover and DetailClippedCover must block descendant hit-testing so long-press reaches target underneath');
-  assert.equal(hero.includes('COVER_CHANGE_PRESS_SCALE'), false, '1A: cover must not scale on touch-down');
+  assert.ok(hero.includes('this.pressed && !this.reduceMotion'), '1B: cover scale must respect reduceMotion');
+  assert.equal(hero.includes('#1F000000'), false, '1B: cover must not apply instant dark scrim overlay');
 
   const dialog = readEts('entry/src/main/ets/features/reading/ui/CoverUrlInputDialog.ets');
   assert.ok(dialog.includes('.bindContentCover(this.visible,'));
@@ -53,7 +62,10 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
     'schedulePreview must clear previewUrl when entering loading so identical re-entries reload');
 
   const detail = readEts('entry/src/main/ets/features/reading/ui/LocalBookDetail.ets');
-  assert.equal(detail.includes('coverPressed'), false, '1A: detail cover must stay silent until long-press fires');
+  assert.ok(detail.includes('COVER_CHANGE_PRESS_FEEDBACK_DELAY_MS'), '1B: detail cover press feedback must wait 150ms');
+  assert.equal((detail.match(/allowableMovement: this\.coverLongPressAllowableMovementPx\(\)/g) ?? []).length, 2,
+    '1B: both LongPressGesture recognizers must align allowableMovement to 10vp');
+  assert.ok(detail.includes('Number.isFinite(px) && px > 0'), '1B: allowableMovement must preserve 10vp on 1x/1.5x density');
   const paperIdx = detail.indexOf(".id('reader-detail-paper')");
   const longPressIdx = detail.indexOf(".id('reader-detail-cover-longpress-target')");
   assert.ok(paperIdx >= 0 && longPressIdx > paperIdx,
