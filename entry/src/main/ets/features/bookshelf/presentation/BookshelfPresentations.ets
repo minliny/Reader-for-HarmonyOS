@@ -350,10 +350,11 @@ export class BookshelfReadPresentation {
     if (scene.route !== 'bookshelf') return;
     try {
       const response = await scene.owner.request('book-group.list', {});
-      const rawGroups = response?.data?.['groups'];
+      const rawGroups: Object | undefined = response?.data?.['groups'] as Object | undefined;
       if (!Array.isArray(rawGroups)) return;
       const loaded: BookGroup[] = [];
-      for (const raw of rawGroups) {
+      const groupRows: Object[] = rawGroups as Object[];
+      for (const raw of groupRows) {
         if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue;
         const row = raw as Record<string, Object>;
         const groupId = row['groupId'];
