@@ -128,12 +128,15 @@ interface StoredLimits { version: number; limitMb?: number; cleanupAfterDays: nu
 const MIB = 1024 * 1024;
 const PREFETCH_HEADROOM = 32 * 1024 * 1024;
 const CLEANUP_PARTIAL = 'TEXT_CACHE_CLEANUP_PARTIAL';
+export const ROUTINE_STORAGE_MAINTENANCE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export class SharedDownloadStorageGateway {
   private tail: Promise<void> = Promise.resolve();
+  private blockingTail: Promise<void> = Promise.resolve();
   private writing: number = 0;
   private revision: number = 0;
   private maintenanceAt: number = 0;
+  private mangaExpiryAt: number = 0;
   private legacy?: Promise<ReadingTextStorageChapter[]>;
   private measured?: Promise<DownloadStorageSummary>;
   private images?: StorageView;
@@ -162,6 +165,7 @@ export class SharedDownloadStorageGateway {
       this.limits = undefined;
       this.acknowledged = undefined;
       this.maintenanceAt = 0;
+      this.mangaExpiryAt = 0;
       this.revision += 1;
       this.pendingQueueRevision += 1;
     }, runtime);
@@ -337,7 +341,7 @@ export class SharedDownloadStorageGateway {
     await replaceReaderAtomicSnapshot(path, parent, JSON.stringify(value));
   }
   hasActiveMutation(): boolean { return this.writing > 0; }
-  waitForActiveMutation(): Promise<void> { return this.tail; }
+  waitForActiveMutation(): Promise<void> { return this.blockingTail; }
 
   async canPrefetchTextChapter(current: () => boolean): Promise<boolean> {
     if (!current() || this.hasActiveMutation()) return false;
@@ -498,22 +502,35 @@ export class SharedDownloadStorageGateway {
 
   maintainAutomaticStorage(): Promise<void> {
     return this.serial(async (): Promise<void> => {
-      if (Date.now() - this.maintenanceAt < 10 * 60 * 1000) return;
-      await this.clean('expiry');
+      const now = Date.now();
+      if (this.maintenanceAt > 0 && now - this.maintenanceAt < ROUTINE_STORAGE_MAINTENANCE_INTERVAL_MS) return;
+      const mangaFresh = this.mangaExpiryAt > 0 && now - this.mangaExpiryAt < ROUTINE_STORAGE_MAINTENANCE_INTERVAL_MS;
+      await this.clean('expiry', mangaFresh);
       await this.clean('capacity');
-      this.maintenanceAt = Date.now();
-    });
+      const finishedAt = Date.now();
+      this.maintenanceAt = finishedAt;
+      if (!mangaFresh) this.mangaExpiryAt = finishedAt;
+    }, false, false);
+  }
+
+  /** Unified app-level 24h gate for routine foreground manga expiry sweeps. */
+  maintainRoutineMangaExpiry(run: () => Promise<void>): Promise<void> {
+    return this.serial(async (): Promise<void> => {
+      if (this.mangaExpiryAt > 0 && Date.now() - this.mangaExpiryAt < ROUTINE_STORAGE_MAINTENANCE_INTERVAL_MS) return;
+      await run();
+      this.mangaExpiryAt = Date.now();
+    }, true, false);
   }
 
   cleanup(): Promise<SharedDownloadCleanupResult> { return this.serial(() => this.clean('clear')); }
 
-  private async clean(reason: Cleanup): Promise<SharedDownloadCleanupResult> {
+  private async clean(reason: Cleanup, skipMangaExpiry: boolean = false): Promise<SharedDownloadCleanupResult> {
     const before = await this.disk.captureReadingStorageInventory();
     let removed = 0;
     let failure: string | undefined;
     try {
       if (reason === 'clear') await this.disk.clearMangaRebuildableCache();
-      else await this.disk.maintainMangaStorage(reason);
+      else if (!(reason === 'expiry' && skipMangaExpiry)) await this.disk.maintainMangaStorage(reason);
       const policy = await this.readPolicy();
       const tracked = this.supportsCleanupOperation();
       let cursor = tracked ? await this.readCleanupCursor() : { version: 1 as const, lastSequence: 0 };
@@ -1514,15 +1531,21 @@ export class SharedDownloadStorageGateway {
   }
   private sum(first: unknown, second: unknown): number { return this.bytes(this.bytes(first) + this.bytes(second)); }
 
-  private serial<T>(run: () => Promise<T>, preserveMeasured: boolean = false): Promise<T> {
-    this.writing += 1; this.revision += 1;
+  private serial<T>(run: () => Promise<T>, preserveMeasured: boolean = false, blocksForeground: boolean = true): Promise<T> {
+    if (blocksForeground) this.writing += 1;
+    this.revision += 1;
     if (!preserveMeasured) this.measured = undefined;
     const work = this.tail.then(run);
     const done = (): void => {
-      this.writing -= 1; this.revision += 1;
+      if (blocksForeground) this.writing -= 1;
+      this.revision += 1;
       if (!preserveMeasured) this.measured = undefined;
     };
-    this.tail = work.then(done, done);
+    const settled = work.then(done, done);
+    this.tail = settled;
+    if (blocksForeground) {
+      this.blockingTail = this.blockingTail.then((): Promise<void> => settled);
+    }
     return work;
   }
 }

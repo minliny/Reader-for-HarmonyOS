@@ -657,10 +657,11 @@ export class SourceOrchestrator {
   ): void {
     if (updatedIds.length === 0) return;
     this.invalidateStaleReadsOnConfirmedWrite(false, true);
-    const idSet = new Set<string>(updatedIds);
+    const singleId = updatedIds.length === 1 ? updatedIds[0] : undefined;
+    const idSet = singleId === undefined ? new Set<string>(updatedIds) : undefined;
     let changed = false;
     const nextSources = this.snapshot.sources.map((source: BookSource): BookSource => {
-      if (!idSet.has(source.sourceId)) return source;
+      if (singleId !== undefined ? source.sourceId !== singleId : !idSet!.has(source.sourceId)) return source;
       const nextVersion = updatedVersions[source.sourceId] ?? source.sourceVersion;
       if (source.enabled === enabled && source.sourceVersion === nextVersion) return source;
       changed = true;
@@ -700,23 +701,37 @@ export class SourceOrchestrator {
         for (const id of uniqueIds) {
           this.resolveExpectedSourceVersion(id, expectedSourceVersions);
         }
-        for (const id of uniqueIds) {
-          if (!current()) break;
-          const expectedSourceVersion = this.resolveExpectedSourceVersion(id, expectedSourceVersions);
-          const confirmedVersion = await this.gateway.updateSource(id, { enabled, expectedSourceVersion }, current);
-          updatedIds.push(id);
-          if (typeof confirmedVersion === 'string' && confirmedVersion.trim().length > 0) {
-            updatedVersions[id] = confirmedVersion.trim();
-          }
+        const TOGGLE_PUBLISH_BATCH = 32;
+        const pendingPublishIds: string[] = [];
+        const flushPendingToggles = (): void => {
+          if (pendingPublishIds.length === 0) return;
+          const batch = pendingPublishIds.splice(0, pendingPublishIds.length);
           if (current()) {
-            this.applyConfirmedSourceToggle([id], enabled, updatedVersions);
+            this.applyConfirmedSourceToggle(batch, enabled, updatedVersions);
             this.listReadError = undefined;
             this.publish('idle', '');
           } else if (this.lease === undefined) {
-            this.applyConfirmedSourceToggle([id], enabled, updatedVersions);
+            this.applyConfirmedSourceToggle(batch, enabled, updatedVersions);
           } else {
             this.scheduleSourceRefresh(this.lease.identity);
           }
+        };
+        try {
+          for (const id of uniqueIds) {
+            if (!current()) break;
+            const expectedSourceVersion = this.resolveExpectedSourceVersion(id, expectedSourceVersions);
+            const confirmedVersion = await this.gateway.updateSource(id, { enabled, expectedSourceVersion }, current);
+            updatedIds.push(id);
+            if (typeof confirmedVersion === 'string' && confirmedVersion.trim().length > 0) {
+              updatedVersions[id] = confirmedVersion.trim();
+            }
+            pendingPublishIds.push(id);
+            if (uniqueIds.length <= 1 || pendingPublishIds.length >= TOGGLE_PUBLISH_BATCH) {
+              flushPendingToggles();
+            }
+          }
+        } finally {
+          flushPendingToggles();
         }
         if (current()) {
           this.observe('source.toggle', identity, updatedIds.length);
