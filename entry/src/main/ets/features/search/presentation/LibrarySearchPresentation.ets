@@ -30,6 +30,9 @@ export interface SearchResultsStatusProjection {
   onlineSourceFailureTitle: string;
   onlineSourceFailureMessage: string;
   onlineSourceRetryLabel: string;
+  taskActionLabel: string;
+  taskActionKind: 'stop' | 'retry' | 'research';
+  hasFailureOrSkipped: boolean;
 }
 
 export function projectSearchResultsStatus(snapshot: SearchSnapshot, displayedCount: number): SearchResultsStatusProjection {
@@ -43,11 +46,20 @@ export function projectSearchResultsStatus(snapshot: SearchSnapshot, displayedCo
       onlineSourceFailureTitle: '',
       onlineSourceFailureMessage: '',
       onlineSourceRetryLabel: '重试',
+      taskActionLabel: '停止',
+      taskActionKind: 'stop',
+      hasFailureOrSkipped: false,
     };
   }
+  const hasLocalOnly = displayedCount > 0 && snapshot.results.length > 0 &&
+    snapshot.results.every((book: SearchBook): boolean => book.sourceId === 'local');
+  const hasOnlineFailure = snapshot.failedSourceCount > 0 || snapshot.skippedSourceCount > 0;
+  const hasFailureOrSkipped = snapshot.sourcesFailed || snapshot.localFailed || hasOnlineFailure || snapshot.hasMore;
   if (snapshot.sourcesFailed) {
     return {
-      summaryText: displayedCount > 0 ? `找到 ${displayedCount} 本 · 在线书源读取失败` : '在线书源读取失败',
+      summaryText: displayedCount > 0
+        ? (hasLocalOnly ? `找到 ${displayedCount} 本本地书籍 · 在线书源读取失败` : `找到 ${displayedCount} 本 · 在线书源读取失败`)
+        : '在线书源读取失败',
       taskSummaryText: '暂时无法读取在线书源',
       onlineSourcesFailed: true,
       onlineSourceFailureTitle: '暂时无法读取在线书源',
@@ -55,15 +67,92 @@ export function projectSearchResultsStatus(snapshot: SearchSnapshot, displayedCo
         ? '已保留本地书架命中结果，请重试读取在线书源或前往管理书源'
         : '请重试读取在线书源，或前往管理书源',
       onlineSourceRetryLabel: '重读书源',
+      taskActionLabel: '重读书源',
+      taskActionKind: 'retry',
+      hasFailureOrSkipped: true,
+    };
+  }
+  if (snapshot.stopped) {
+    return {
+      summaryText: displayedCount > 0
+        ? `已停止 · 找到 ${displayedCount} 本（已搜 ${snapshot.scanned}/${snapshot.total} 个书源）`
+        : `已停止搜索 · 已搜 ${snapshot.scanned}/${snapshot.total} 个书源`,
+      taskSummaryText: `已停止 · 已搜索 ${snapshot.scanned} / ${snapshot.total} 个书源`,
+      onlineSourcesFailed: false,
+      onlineSourceFailureTitle: '',
+      onlineSourceFailureMessage: '',
+      onlineSourceRetryLabel: '重新搜索',
+      taskActionLabel: '重新搜索',
+      taskActionKind: 'research',
+      hasFailureOrSkipped,
+    };
+  }
+  if (snapshot.total === 0) {
+    return {
+      summaryText: displayedCount > 0
+        ? `找到 ${displayedCount} 本本地书籍 · 无可用在线书源`
+        : snapshot.localFailed
+          ? '无可用在线书源 · 本地书架读取失败'
+          : '无可用在线书源',
+      taskSummaryText: '当前没有已启用且支持搜索的在线书源',
+      onlineSourcesFailed: false,
+      onlineSourceFailureTitle: '',
+      onlineSourceFailureMessage: '',
+      onlineSourceRetryLabel: snapshot.localFailed ? '重试' : '重新搜索',
+      taskActionLabel: snapshot.localFailed ? '重试' : '重新搜索',
+      taskActionKind: snapshot.localFailed ? 'retry' : 'research',
+      hasFailureOrSkipped: snapshot.localFailed,
+    };
+  }
+  if (hasOnlineFailure) {
+    const issueParts: string[] = [];
+    if (snapshot.failedSourceCount > 0) issueParts.push(`失败 ${snapshot.failedSourceCount}`);
+    if (snapshot.skippedSourceCount > 0) issueParts.push(`跳过 ${snapshot.skippedSourceCount}`);
+    const issueText = issueParts.join('，');
+    const summaryText = displayedCount > 0
+      ? (hasLocalOnly
+        ? `找到 ${displayedCount} 本本地书籍 · 在线书源失败（${issueText}）`
+        : `找到 ${displayedCount} 本 · 已搜索 ${snapshot.scanned}/${snapshot.total} 个书源（${issueText}）`)
+      : `搜索未完成 · ${issueText}`;
+    return {
+      summaryText,
+      taskSummaryText: `已搜索 ${snapshot.scanned} / ${snapshot.total} 个书源 · ${issueText}`,
+      onlineSourcesFailed: false,
+      onlineSourceFailureTitle: '',
+      onlineSourceFailureMessage: '',
+      onlineSourceRetryLabel: '重试',
+      taskActionLabel: '重试',
+      taskActionKind: 'retry',
+      hasFailureOrSkipped: true,
+    };
+  }
+  if (displayedCount === 0) {
+    return {
+      summaryText: snapshot.localFailed
+        ? `本地书架读取失败 · 已搜索 ${snapshot.scanned}/${snapshot.total} 个在线书源无命中`
+        : `搜索无命中 · 已搜索 ${snapshot.scanned}/${snapshot.total} 个书源`,
+      taskSummaryText: `已搜索 ${snapshot.scanned} / ${snapshot.total} 个书源`,
+      onlineSourcesFailed: false,
+      onlineSourceFailureTitle: '',
+      onlineSourceFailureMessage: '',
+      onlineSourceRetryLabel: snapshot.localFailed || snapshot.hasMore ? '重试' : '重新搜索',
+      taskActionLabel: snapshot.localFailed || snapshot.hasMore ? '重试' : '重新搜索',
+      taskActionKind: snapshot.localFailed || snapshot.hasMore ? 'retry' : 'research',
+      hasFailureOrSkipped,
     };
   }
   return {
-    summaryText: `找到 ${displayedCount} 本 · 已搜索 ${snapshot.scanned}/${snapshot.total} 个书源`,
+    summaryText: snapshot.localFailed
+      ? `找到 ${displayedCount} 本 · 本地书架读取失败`
+      : `找到 ${displayedCount} 本 · 已搜索 ${snapshot.scanned}/${snapshot.total} 个书源`,
     taskSummaryText: `已搜索 ${snapshot.scanned} / ${snapshot.total} 个书源`,
     onlineSourcesFailed: false,
     onlineSourceFailureTitle: '',
     onlineSourceFailureMessage: '',
-    onlineSourceRetryLabel: '重试',
+    onlineSourceRetryLabel: hasFailureOrSkipped ? '重试' : '重新搜索',
+    taskActionLabel: hasFailureOrSkipped ? '重试' : '重新搜索',
+    taskActionKind: hasFailureOrSkipped ? 'retry' : 'research',
+    hasFailureOrSkipped,
   };
 }
 
@@ -112,6 +201,8 @@ export class LibrarySearchPresentation {
   private selection = 0;
   private mounted = false;
   private acquisitionRelease: (() => void) | undefined;
+  private returnToResultsOnBack: boolean = false;
+  private lastScope: string[] | undefined = undefined;
   private onPublication: () => void = (): void => {};
 
   private readonly visible: () => boolean;
@@ -161,7 +252,14 @@ export class LibrarySearchPresentation {
     this.onPublication = (): void => {};
     this.host.clearShelfMembership();
   }
-  prepareEntry(): void { this.identity += 1; this.coverage = undefined; this.animateOnAppear = true; this.host.prepareEntry(); }
+  prepareEntry(): void {
+    this.identity += 1;
+    this.coverage = undefined;
+    this.animateOnAppear = true;
+    this.returnToResultsOnBack = false;
+    this.lastScope = undefined;
+    this.host.prepareEntry();
+  }
   open(refreshMembership: () => void): void {
     this.mode = 'input';
     refreshMembership();
@@ -184,6 +282,8 @@ export class LibrarySearchPresentation {
     if (keyword.trim().length === 0) return;
     this.selection += 1;
     this.animateOnAppear = true;
+    this.returnToResultsOnBack = false;
+    this.lastScope = scope?.slice();
     this.mode = 'results';
     this.host.search(keyword, scope);
   }
@@ -192,6 +292,16 @@ export class LibrarySearchPresentation {
   }
   retrySearch(): void {
     if (this.mode === 'results') this.host.retry();
+  }
+  retryOrResearch(): void {
+    if (this.mode !== 'results') return;
+    const snap = this.host.presentation();
+    const status = projectSearchResultsStatus(snap, snap.results.length);
+    if (status.taskActionKind === 'research') {
+      this.search(snap.keyword, this.lastScope);
+    } else if (status.taskActionKind === 'retry') {
+      this.host.retry();
+    }
   }
   resultsStatus(displayedCount: number): SearchResultsStatusProjection {
     return projectSearchResultsStatus(this.host.presentation(), displayedCount);
@@ -210,6 +320,14 @@ export class LibrarySearchPresentation {
   back(observe?: (consumer: LibrarySearchBackConsumer) => void): boolean {
     if (this.model.keyboardBack?.() === true) { observe?.('keyboard'); return false; }
     if (this.model.temporaryBack?.() === true) { observe?.('temporary'); return false; }
+    if (this.mode === 'input' && this.returnToResultsOnBack && this.host.presentation().keyword.length > 0) {
+      this.returnToResultsOnBack = false;
+      this.host.viewState.keywordDraft = this.host.presentation().keyword;
+      this.animateOnAppear = false;
+      this.mode = 'results';
+      observe?.('temporary');
+      return false;
+    }
     observe?.('route');
     return true;
   }
@@ -218,6 +336,7 @@ export class LibrarySearchPresentation {
     if (this.mode !== 'results') return;
     this.selection += 1;
     this.host.stop();
+    this.returnToResultsOnBack = this.host.presentation().keyword.length > 0;
     this.animateOnAppear = true;
     this.mode = 'input';
     this.host.refreshHistory();
@@ -227,6 +346,8 @@ export class LibrarySearchPresentation {
     this.selection += 1;
     this.mode = 'idle';
     this.animateOnAppear = false;
+    this.returnToResultsOnBack = false;
+    this.lastScope = undefined;
     this.coverage = undefined;
     this.detailCandidates = [];
     this.acquisitionRelease?.();

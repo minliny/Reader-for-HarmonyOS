@@ -79,9 +79,8 @@ export class LocalBookImportGateway {
     try {
       for (const uri of uris) {
         if (!isCurrent()) break;
-        // Drag import accepts TXT, EPUB, MOBI, AZW and AZW3.
-        selections.push(await this.runtimeOwner.localBooks.prepareSystemLocalBookInput(uri,
-          (fileName: string): boolean => !fileName.toLowerCase().endsWith('.kf8')));
+        // Admission follows the unified L0 format list enforced by prepareSystemLocalBookInput.
+        selections.push(await this.runtimeOwner.localBooks.prepareSystemLocalBookInput(uri));
       }
       return selections;
     } catch (error) {
@@ -97,17 +96,20 @@ export class LocalBookImportGateway {
   }
 
   importPreparedSelections(selections: LocalBookPreparation[], onDispatched?: () => void,
-    preserveExisting: boolean = false): Promise<LocalImportBatch> {
+    preserveExisting: boolean = false, onProgress?: (completed: number, total: number) => void): Promise<LocalImportBatch> {
     return readerForegroundWork(this.runtimeOwner).trackLocal(async (): Promise<LocalImportBatch> => {
       if (selections.length === 0) {
         return { state: 'cancelled', imported: 0, failed: 0, items: [] };
       }
       const items: LocalImportItem[] = [];
       let imported = 0;
+      const total = selections.length;
+      onProgress?.(0, total);
       for (const selection of selections) {
         const item = await this.importPreparedSelection(selection, onDispatched, preserveExisting);
         items.push(item);
         if (item.state === 'success') imported += 1;
+        onProgress?.(items.length, total);
       }
       return { state: 'completed', imported, failed: items.length - imported, items };
     });
@@ -341,7 +343,7 @@ export class LocalBookImportGateway {
     }
     const sanitizedHint = rawHint.replace(/[/\\:\u0000-\u001f\u007f]+/g, ' ').trim();
     const baseName = sanitizedHint.length > 0 ? sanitizedHint : (bookId.replace(/^local:/, '') || 'local-book');
-    const hasExt = /\.(txt|epub|mobi|azw|azw3|fb2|umd|cbz|cbr)$/i.test(baseName);
+    const hasExt = /\.(txt|epub|mobi|azw|azw3|kf8|fb2|umd|cbz|cbr)$/i.test(baseName);
     const defaultExt = await sniffLocalBookExtension(filePath);
     const fileName = hasExt ? baseName : `${baseName}${defaultExt}`;
     let rollbackToken: JsonObject | undefined = undefined;

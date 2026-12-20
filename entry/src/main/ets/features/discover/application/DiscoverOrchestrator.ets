@@ -5,7 +5,7 @@ import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderO
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { SourceGateway, type BookSource } from '../../source/application/SourceGateway';
 import { DiscoverGateway, type DiscoverBook, type DiscoverKind, type DiscoverSource } from './DiscoverGateway';
-import { readerSourceCategoryIsText } from '../../../common/ReaderSourceCategory';
+import { readerSourceCategoryIsReadable } from '../../../common/ReaderSourceCategory';
 import { registerReaderSourceActionHandler } from '../../../ui/feedback/ReaderTransientFeedback';
 
 const DOMAIN = 0x5244;
@@ -142,12 +142,15 @@ export class DiscoverOrchestrator {
 
   cycleSource(): void {
     if (!this.admitsIntent() || this.presentation.sources.length < 2) return;
-    const session = this.session;
     const baseIndex = this.pendingSourceIndex ?? this.presentation.activeSourceIndex;
-    const next = (baseIndex + 1) % this.presentation.sources.length;
-    this.pendingSourceIndex = next;
+    this.selectSource((baseIndex + 1) % this.presentation.sources.length);
+  }
+  selectSource(index: number): void {
+    if (!this.admitsIntent() || !Number.isSafeInteger(index) || index < 0 || index >= this.presentation.sources.length) return;
+    const session = this.session;
+    this.pendingSourceIndex = index;
     this.publish({ loading: true });
-    this.enqueue(async (): Promise<void> => this.loadSource(session, next));
+    this.enqueue(async (): Promise<void> => this.loadSource(session, index));
   }
   selectKind(index: number): void {
     if (!this.admitsIntent() || !Number.isSafeInteger(index) || index < 0 || index >= this.presentation.kinds.length) return;
@@ -221,7 +224,7 @@ export class DiscoverOrchestrator {
     try {
       const stored = await this.sourceGateway.loadSources(undefined, false, (): boolean => this.isCurrentRead(session, generation));
       const sources: DiscoverSource[] = stored.filter((source: BookSource): boolean =>
-        source.enabled && source.enabledExplore && readerSourceCategoryIsText(source.category))
+        source.enabled && source.enabledExplore && readerSourceCategoryIsReadable(source.category))
         .map((source: BookSource): DiscoverSource => ({ sourceId: source.sourceId, name: source.name, category: source.category }));
       if (!this.isCurrentRead(session, generation)) return;
       if (sources.length === 0) {

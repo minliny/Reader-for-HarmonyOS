@@ -51,13 +51,47 @@ import {
 import { BookshelfViewModePreferences } from '../../../app/BookshelfViewModePreferences';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode, type BookshelfViewModePort } from '../../../common/BookshelfViewMode.ts';
+import { ReaderDocumentPickerActivity } from '../../../platform/ReaderDocumentPickerActivity';
+import type { BookshelfImportProgress } from '../presentation/BookshelfImportDialogLayout';
+export type { BookshelfImportProgress };
 
-export type BookshelfFilter = { readingState: string; sourceKind: string; contentKind?: string };
+export type BookshelfFilter = {
+  readingState: string;
+  sourceKind: string;
+  contentKind?: string;
+  group?: string;
+  hiddenGroups?: string[];
+};
+function normalizedHiddenGroups(groups?: string[]): string[] {
+  if (groups === undefined || groups.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of groups) {
+    const trimmed = raw.trim();
+    if (trimmed.length > 0 && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  out.sort();
+  return out;
+}
 export function sameBookshelfFilter(left: BookshelfFilter, right: BookshelfFilter): boolean {
-  return left.sourceKind === right.sourceKind && left.readingState === right.readingState &&
-    (left.contentKind ?? 'all') === (right.contentKind ?? 'all');
+  if (left.sourceKind !== right.sourceKind || left.readingState !== right.readingState ||
+    (left.contentKind ?? 'all') !== (right.contentKind ?? 'all') ||
+    (left.group ?? 'all') !== (right.group ?? 'all')) {
+    return false;
+  }
+  const leftHidden = normalizedHiddenGroups(left.hiddenGroups);
+  const rightHidden = normalizedHiddenGroups(right.hiddenGroups);
+  if (leftHidden.length !== rightHidden.length) return false;
+  for (let i = 0; i < leftHidden.length; i += 1) {
+    if (leftHidden[i] !== rightHidden[i]) return false;
+  }
+  return true;
 }
 export const BOOKSHELF_PAGE_SIZE = 48;
+export const BOOKSHELF_GROUPS_REVISION_STORAGE_KEY = 'readerBookshelfGroupsRevision';
 
 export type BookshelfDataState =
   | { kind: 'empty'; shelf: BookshelfState; continueReading: undefined }
@@ -119,7 +153,10 @@ export class BookshelfFlowGateway {
   }
 
   async load(isCurrent?: () => boolean): Promise<BookshelfDataState> {
-    if (this.filter.readingState === 'all' && this.filter.sourceKind === 'all' && (this.filter.contentKind ?? 'all') === 'all') {
+    if (this.filter.readingState === 'all' && this.filter.sourceKind === 'all' &&
+      (this.filter.contentKind ?? 'all') === 'all' &&
+      (this.filter.group ?? 'all') === 'all' &&
+      normalizedHiddenGroups(this.filter.hiddenGroups).length === 0) {
       const shelf = await this.loadFirstPage(isCurrent);
       // A leading ambiguous legacy or manga row needs Core's global summary.
       // Use the page itself when its first candidate proves recorded progress.
@@ -133,7 +170,30 @@ export class BookshelfFlowGateway {
     return this.classify(shelf, continueReading);
   }
 
+  private usesHiddenGroupExclusion(): boolean {
+    return (this.filter.group ?? 'all') === 'all' && normalizedHiddenGroups(this.filter.hiddenGroups).length > 0;
+  }
+
+  private excludeHiddenGroups(books: ShelfBook[]): ShelfBook[] {
+    const hidden = new Set<string>(normalizedHiddenGroups(this.filter.hiddenGroups));
+    if (hidden.size === 0) return books;
+    return books.filter((book: ShelfBook): boolean => !hidden.has((book.group ?? '').trim()));
+  }
+
   private async loadFirstPage(current?: () => boolean): Promise<BookshelfState> {
+    if (this.usesHiddenGroupExclusion()) {
+      const all = await this.loadAll(current ?? ((): boolean => true), false);
+      if (all === undefined) throw new Error('BOOKSHELF_PROJECTION_CHANGED');
+      const visible = this.excludeHiddenGroups(all.books);
+      return {
+        books: visible.slice(0, BOOKSHELF_PAGE_SIZE),
+        total: visible.length,
+        offset: 0,
+        unfilteredOnlineTotal: all.unfilteredOnlineTotal,
+        unfilteredTotal: all.unfilteredTotal,
+        projectionRevision: all.projectionRevision,
+      };
+    }
     const page = await this.loadPage(0, undefined, false, current);
     if (page.changed) throw new Error('BOOKSHELF_PROJECTION_CHANGED');
     return page;
@@ -146,6 +206,22 @@ export class BookshelfFlowGateway {
   async loadAnchor(anchor: BookshelfRemovalTarget, fallbackOffset: number,
     current: () => boolean): Promise<BookshelfState | undefined> {
     if (!current()) return undefined;
+    if (this.usesHiddenGroupExclusion()) {
+      const all = await this.loadAll(current, false);
+      if (all === undefined) return undefined;
+      const visible = this.excludeHiddenGroups(all.books);
+      const idx = visible.findIndex((row: ShelfBook): boolean => row.sourceId === anchor.sourceId && row.bookId === anchor.bookId);
+      const targetOffset = idx >= 0 ? Math.floor(idx / BOOKSHELF_PAGE_SIZE) * BOOKSHELF_PAGE_SIZE :
+        Math.max(0, Math.min(fallbackOffset, Math.max(0, visible.length - BOOKSHELF_PAGE_SIZE)));
+      return {
+        books: visible.slice(targetOffset, targetOffset + BOOKSHELF_PAGE_SIZE),
+        total: visible.length,
+        offset: targetOffset,
+        unfilteredOnlineTotal: all.unfilteredOnlineTotal,
+        unfilteredTotal: all.unfilteredTotal,
+        projectionRevision: all.projectionRevision,
+      };
+    }
     const params = this.pageParams(fallbackOffset, false);
     params.anchor = anchor;
     const page = await this.bookshelf.loadBookshelf(params, current);
@@ -153,11 +229,16 @@ export class BookshelfFlowGateway {
     return current() ? page : undefined;
   }
   private pageParams(offset: number, membershipOnly: boolean): BookshelfListParams {
-    const filter = this.filter, kind = filter.contentKind;
-    return { pageProjection: true, membershipOnly, offset, limit: BOOKSHELF_PAGE_SIZE, sortBy: 'lastReadAt',
+    const filter = this.filter, kind = filter.contentKind, group = filter.group ?? 'all';
+    const params: BookshelfListParams = { pageProjection: true, membershipOnly, offset, limit: BOOKSHELF_PAGE_SIZE, sortBy: 'lastReadAt',
       sortDirection: 'descending', readingState: membershipOnly ? 'all' : filter.readingState,
       sourceKind: membershipOnly ? 'all' : filter.sourceKind,
       contentKind: !membershipOnly && (kind === 'text' || kind === 'manga') ? kind : 'all' };
+    if (!membershipOnly) {
+      if (group === 'default') params.hasGroup = false;
+      else if (group !== 'all' && group.length > 0) params.group = group;
+    }
+    return params;
   }
 
   async loadAll(isCurrent: () => boolean, membershipOnly: boolean = false): Promise<BookshelfState | undefined> {
@@ -185,6 +266,23 @@ export class BookshelfFlowGateway {
     const shelf = state.shelf, revision = shelf.projectionRevision, start = shelf.offset ?? 0;
     if (revision === undefined || !current() || (previous ? start === 0 : start + shelf.books.length >= shelf.total))
       return undefined;
+    if (this.usesHiddenGroupExclusion()) {
+      const all = await this.loadAll(current, false);
+      if (!current() || all === undefined) return undefined;
+      if (all.projectionRevision !== revision) return this.load(current);
+      const visible = this.excludeHiddenGroups(all.books);
+      if (visible.length !== shelf.total) return this.load(current);
+      const offset = previous ? Math.max(0, start - BOOKSHELF_PAGE_SIZE) : start + shelf.books.length;
+      const slice = visible.slice(offset, offset + BOOKSHELF_PAGE_SIZE);
+      if (slice.length === 0) return undefined;
+      const combined = previous ? slice.concat(shelf.books) : shelf.books.concat(slice);
+      const limit = 3 * BOOKSHELF_PAGE_SIZE;
+      const drop = Math.ceil(Math.max(0, combined.length - limit) / BOOKSHELF_PAGE_SIZE) * BOOKSHELF_PAGE_SIZE;
+      const window: BookshelfState = { books: previous ? combined.slice(0, limit) : combined.slice(drop), total: visible.length,
+        offset: previous ? offset : start + drop, unfilteredOnlineTotal: all.unfilteredOnlineTotal,
+        unfilteredTotal: all.unfilteredTotal, projectionRevision: revision };
+      return this.classify(window, state.continueReading);
+    }
     const offset = previous ? Math.max(0, start - BOOKSHELF_PAGE_SIZE) : start + shelf.books.length;
     const page = await this.loadPage(offset, revision, false, current);
     if (!current()) return undefined;
@@ -282,8 +380,8 @@ export class BookshelfFlowGateway {
   }
 
   async importPreparedSelections(selections: LocalBookPreparation[], onDispatched: () => void,
-    preserveExisting: boolean): Promise<BookshelfImportOutcome> {
-    const batch = await this.localImport.importPreparedSelections(selections, onDispatched, preserveExisting);
+    preserveExisting: boolean, onProgress?: (completed: number, total: number) => void): Promise<BookshelfImportOutcome> {
+    const batch = await this.localImport.importPreparedSelections(selections, onDispatched, preserveExisting, onProgress);
     const confirmation = batch.items.some(item => item.failure?.code === 'recoveryPending') ? 'unknown' :
       batch.imported > 0 ? 'confirmed' : 'undispatched';
     return { batch, receipt: await this.readback(confirmation) };
@@ -842,15 +940,35 @@ export class BookshelfOperationOwner {
     await this.recoverRemoval(filter, launch);
     if (!canStart()) return undefined;
     this.begin('import', filter);
-    this.showImport(dropped === undefined ? 'pickerOpening' : 'importing', '');
+    this.showImport(dropped === undefined ? 'pickerOpening' : 'importing', '', undefined,
+      dropped === undefined ? { stage: 'picker', completed: 0, total: 0 } : { stage: 'preparing', completed: 0, total: dropped.length });
     const gateway = new BookshelfFlowGateway(this.owner, filter), evidence = new ReaderWriteEvidence();
     let targets: PendingLocalImportTarget[] = [];
+    const pickerState = { sawPending: ReaderDocumentPickerActivity.isPending(), exited: false, released: false };
+    const unsubscribePicker = dropped === undefined ? ReaderDocumentPickerActivity.subscribe((): void => {
+      if (!current()) return;
+      const pending = ReaderDocumentPickerActivity.isPending();
+      if (pending) {
+        pickerState.sawPending = true;
+      } else if (pickerState.sawPending && !pickerState.exited) {
+        pickerState.exited = true;
+        // Defer one microtask so synchronous empty-selection cancellations resolve directly to fileSelection.
+        void Promise.resolve().then((): void => {
+          if (current() && !pickerState.released && this.state.importPresentation?.state === 'pickerOpening') {
+            this.showImport('importing', '', undefined, { stage: 'preparing', completed: 0, total: 0 });
+          }
+        });
+      }
+    }) : undefined;
     try {
       const selections = dropped === undefined ?
         await gateway.localImport.selectLocalBookInputs((): boolean => current() && this.active((): boolean => this.importLease?.canOpenPicker() === true)) :
         await gateway.localImport.prepareDroppedBookInputs(dropped, current);
+      pickerState.released = true;
+      unsubscribePicker?.();
       if (!current()) { await gateway.localImport.releaseUnusedSelections(selections); return undefined; }
       if (selections.length === 0) { this.showImport('fileSelection'); return undefined; }
+      this.showImport('importing', '', undefined, { stage: 'preparing', completed: 0, total: selections.length });
       for (const selection of selections) {
         if (selection.state === 'failed') continue;
         let existedBeforeImport = false;
@@ -860,8 +978,17 @@ export class BookshelfOperationOwner {
       }
       this.pendingImportTargets = targets;
       await this.savePendingImportTargets(targets);
-      this.showImport('importing');
-      const result = await gateway.importPreparedSelections(selections, (): void => evidence.dispatched(), dropped !== undefined);
+      this.showImport('importing', '', undefined, { stage: 'importing', completed: 0, total: selections.length });
+      const result = await gateway.importPreparedSelections(
+        selections,
+        (): void => evidence.dispatched(),
+        dropped !== undefined,
+        (completed: number, total: number): void => {
+          if (current() && this.state.importPresentation?.state === 'importing') {
+            this.showImport('importing', undefined, undefined, { stage: 'importing', completed, total });
+          }
+        },
+      );
       result.receipt.facts.generation = this.state.generation;
       this.state.receipt = result.receipt;
       if (result.receipt.receipt.confirmation === 'unknown') {
@@ -904,7 +1031,7 @@ export class BookshelfOperationOwner {
       }
       if (current()) this.showImport('fileSelection', message);
       return undefined;
-    } finally { this.finish(); }
+    } finally { pickerState.released = true; unsubscribePicker?.(); this.finish(); }
   }
 
   reconcile(generation: number, filter: BookshelfFilter, admitted: () => boolean):
@@ -1125,8 +1252,10 @@ export class BookshelfOperationOwner {
     this.pendingRecovery = undefined;
     void next?.().catch((): void => { /* The current opening owns receipt feedback. */ });
   }
-  private showImport(state: LocalImportDialogState, message?: string, batch?: LocalImportBatch): void {
-    this.state.importPresentation = { state, batch: state === 'result' ? batch : undefined };
+  private showImport(state: LocalImportDialogState, message?: string, batch?: LocalImportBatch,
+    progress?: BookshelfImportProgress): void {
+    this.state.importPresentation = { state, batch: state === 'result' ? batch : undefined,
+      progress: state === 'pickerOpening' || state === 'importing' ? progress : undefined };
     if (message !== undefined) this.state.importFailureMessage = message;
     this.publish();
   }
@@ -1330,6 +1459,7 @@ let nextPresentationIdentity = 0;
 interface LocalImportPresentation {
   state: LocalImportDialogState;
   batch?: LocalImportBatch;
+  progress?: BookshelfImportProgress;
 }
 
 function restoreImportPresentation(serialized: string): LocalImportPresentation | undefined {

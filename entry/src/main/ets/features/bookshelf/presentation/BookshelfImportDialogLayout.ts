@@ -1,4 +1,9 @@
 import {
+  READER_LOCAL_BOOK_FORMAT_ADMISSIONS,
+  type ReaderLocalBookFormatAdmission,
+} from '../../../app/ReaderLocalBookFormatAdmission';
+import { BOOKSHELF_DROP_FILE_LIMIT, type LocalImportBatch } from '../../../common/LocalBookImportContracts';
+import {
   READER_DIALOG_CLOSE_HEADER_MIN_HEIGHT,
   READER_DIALOG_STACKED_ACTION_GAP,
   readerDialogActionHeight,
@@ -8,6 +13,26 @@ import {
 } from '../../../ui/foundation/ReaderSurfaceResolvers';
 
 export type BookshelfImportDialogPhase = 'fileSelection' | 'pickerOpening' | 'importing' | 'result';
+export type BookshelfImportProgressStage = 'picker' | 'preparing' | 'importing';
+
+export interface BookshelfImportProgress {
+  readonly stage: BookshelfImportProgressStage;
+  readonly completed: number;
+  readonly total: number;
+}
+
+export interface LocalImportFormatBadge {
+  readonly label: string;
+  readonly suffix: string;
+  readonly supported: boolean;
+}
+
+export interface LocalImportBatchSummary {
+  readonly created: number;
+  readonly existing: number;
+  readonly failed: number;
+  readonly summaryText: string;
+}
 
 export interface BookshelfImportDialogFrame {
   readonly padding: number;
@@ -53,8 +78,75 @@ export const BOOKSHELF_IMPORT_MIN_RESULT_LIST_HEIGHT = 132;
 export const BOOKSHELF_IMPORT_MESSAGE_SLOT_HEIGHT = 48;
 export const BOOKSHELF_IMPORT_RECOVERY_SLOT_HEIGHT = 72;
 export const BOOKSHELF_IMPORT_PENDING_PICKER_LABEL = '正在打开…';
+export const BOOKSHELF_IMPORT_PENDING_PREPARING_LABEL = '正在准备…';
 export const BOOKSHELF_IMPORT_PENDING_IMPORT_LABEL = '正在导入…';
 const BOOKSHELF_IMPORT_SELECTION_ACTION_COUNT = 2;
+
+export function resolveLocalImportSupportedSuffixes(): string[] {
+  const suffixes: string[] = [];
+  for (let i = 0; i < READER_LOCAL_BOOK_FORMAT_ADMISSIONS.length; i += 1) {
+    const entry: ReaderLocalBookFormatAdmission = READER_LOCAL_BOOK_FORMAT_ADMISSIONS[i];
+    if (entry.state !== 'l0') continue;
+    for (let j = 0; j < entry.suffixes.length; j += 1) {
+      suffixes.push(entry.suffixes[j]);
+    }
+  }
+  return suffixes;
+}
+
+export function resolveLocalImportFormatBadges(): LocalImportFormatBadge[] {
+  return resolveLocalImportSupportedSuffixes().map((suffix: string): LocalImportFormatBadge => ({
+    suffix,
+    label: suffix.replace(/^\./, '').toUpperCase(),
+    supported: true,
+  }));
+}
+
+export function resolveLocalImportFormatHint(): string {
+  const labels = resolveLocalImportFormatBadges().map((badge: LocalImportFormatBadge): string => badge.label);
+  return `支持 ${labels.join(' / ')} · 每次最多 ${BOOKSHELF_DROP_FILE_LIMIT} 个`;
+}
+
+export function summarizeLocalImportBatch(batch: LocalImportBatch): LocalImportBatchSummary {
+  if (batch.items.length === 0) {
+    return {
+      created: batch.imported,
+      existing: 0,
+      failed: batch.failed,
+      summaryText: `新增 ${batch.imported} 本 · 已在书架 0 本 · 失败 ${batch.failed} 本`,
+    };
+  }
+  let created = 0;
+  let existing = 0;
+  let failed = 0;
+  for (let i = 0; i < batch.items.length; i += 1) {
+    const item = batch.items[i];
+    if (item.state === 'failed') failed += 1;
+    else if (item.disposition === 'existing') existing += 1;
+    else created += 1;
+  }
+  return {
+    created,
+    existing,
+    failed,
+    summaryText: `新增 ${created} 本 · 已在书架 ${existing} 本 · 失败 ${failed} 本`,
+  };
+}
+
+export function formatBookshelfImportProgressMessage(
+  phase: BookshelfImportDialogPhase,
+  progress?: BookshelfImportProgress,
+): string {
+  if (phase === 'pickerOpening') return '正在打开文件选择器…';
+  if (progress?.stage === 'preparing') {
+    return progress.total > 0 ? `正在准备所选文件（共 ${progress.total} 个）…` : '正在准备所选文件…';
+  }
+  if (progress !== undefined && progress.total > 0) {
+    const current = Math.max(0, Math.min(progress.total, progress.completed));
+    return `正在导入书籍（${current}/${progress.total}）…`;
+  }
+  return '正在导入书籍…';
+}
 
 function finitePositive(value: number, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? value : fallback;
@@ -62,9 +154,14 @@ function finitePositive(value: number, fallback: number): number {
 
 /** Disabled action label for the transitional phases. The button keeps its
  * slot and height but never renders as an unlabeled blank control. */
-export function bookshelfImportDialogPendingActionLabel(phase: BookshelfImportDialogPhase): string {
+export function bookshelfImportDialogPendingActionLabel(
+  phase: BookshelfImportDialogPhase,
+  stage?: BookshelfImportProgressStage,
+): string {
   if (phase === 'pickerOpening') return BOOKSHELF_IMPORT_PENDING_PICKER_LABEL;
-  if (phase === 'importing') return BOOKSHELF_IMPORT_PENDING_IMPORT_LABEL;
+  if (phase === 'importing') {
+    return stage === 'preparing' ? BOOKSHELF_IMPORT_PENDING_PREPARING_LABEL : BOOKSHELF_IMPORT_PENDING_IMPORT_LABEL;
+  }
   return '';
 }
 

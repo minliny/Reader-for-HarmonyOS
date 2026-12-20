@@ -1,3 +1,11 @@
+import {
+  ReaderRectVp,
+  readerInteractiveSafeInsets,
+  type ReaderWindowMetricsSnapshot,
+} from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry';
+import { readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
+
 export interface BookshelfGroupSheetLayoutInput {
   readonly viewportHeight: number;
   readonly keyboardActive: boolean;
@@ -53,4 +61,38 @@ export function resolveBookshelfGroupSheetLayout(
     pinFooter: false,
     listMaxHeight: usableHeight,
   };
+}
+
+/** Evaluates keyboard occlusion against the un-shrunk window host before
+ * applying the docked bottom-sheet viewport so known keyboard geometry is
+ * never double-deducted into occluded=false. */
+export function isBookshelfGroupKeyboardActive(metrics: ReaderWindowMetricsSnapshot): boolean {
+  const windowWidth = Number.isFinite(metrics.windowRect.width) && metrics.windowRect.width > 0
+    ? metrics.windowRect.width : 0;
+  const windowHeight = Number.isFinite(metrics.windowRect.height) && metrics.windowRect.height > 0
+    ? metrics.windowRect.height : 0;
+  const safe = readerInteractiveSafeInsets(metrics);
+  const left = Math.max(0, Math.min(windowWidth, Number.isFinite(safe.left) ? safe.left : 0));
+  const right = Math.max(left, Math.min(windowWidth, windowWidth - (Number.isFinite(safe.right) ? safe.right : 0)));
+  const fullHost = new ReaderRectVp(left, 0, Math.max(0, right - left), windowHeight);
+  const keyboard = readerKeyboardViewport(metrics, fullHost);
+  return keyboard.occluded || (!keyboard.known && metrics.keyboardInsets.bottom > 0);
+}
+
+export function resolveBookshelfGroupSheetChrome(
+  metrics: ReaderWindowMetricsSnapshot,
+  editingForm: boolean,
+  bottomPadding: number,
+  headerReserve: number,
+  footerReserve: number,
+): BookshelfGroupSheetLayout {
+  const viewport = readerBottomSheetViewport(metrics);
+  return resolveBookshelfGroupSheetLayout({
+    viewportHeight: viewport.viewport.height,
+    keyboardActive: isBookshelfGroupKeyboardActive(metrics),
+    editingForm,
+    bottomPadding,
+    headerReserve,
+    footerReserve,
+  });
 }

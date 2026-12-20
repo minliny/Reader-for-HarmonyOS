@@ -16,7 +16,53 @@ import {
 } from '../application/SettingsGateway';
 import { buildRestoreDefaultsSteps, resetBookshelfAppStorageFilters } from './SettingsRestoreDefaultsCoordinator';
 
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+
 export type SettingsRoute = 'settings' | 'bookshelfSettings';
+export interface SettingsRenderModeRowPresentation {
+  readonly enabled: boolean;
+  readonly disclosure: boolean;
+  readonly secondaryText: string;
+}
+
+export const SETTINGS_TTS_HIDE_TITLE_DESCRIPTION =
+  '在锁屏与媒体中心隐藏书名、作者、章节名及封面，仅显示“Reader 朗读”与播放进度';
+
+/** Classic solid chrome ignores renderMode; disable edits there while disclosing
+ * the persisted preset that will apply when native chrome is enabled. */
+export function resolveSettingsRenderModeRow(
+  preferences: ReaderNavigationPreferences,
+  busy: boolean,
+): SettingsRenderModeRowPresentation {
+  const nativeChrome = isReaderNativeChromeStyle(preferences);
+  const presetLabel = preferences.renderMode === 'performance' ? '性能优先' : '效果优先';
+  if (!nativeChrome) {
+    return {
+      enabled: false,
+      disclosure: false,
+      secondaryText: `当前为经典纯色外观，已保存预设：${presetLabel}（开启系统原生外观后生效）`,
+    };
+  }
+  return {
+    enabled: !busy,
+    disclosure: true,
+    secondaryText: preferences.renderMode === 'performance'
+      ? '性能优先（减少动态模糊开销）'
+      : '效果优先（启用完整纸感与模糊）',
+  };
+}
+
+export function resolveSettingsScrollTopRoute(
+  activeSection: 'home' | 'general' | 'backup' | 'about',
+  subpage: 'root' | 'webdav' | 'licenses' | 'license',
+): 'settings-home' | 'settings-general' | 'settings-backup' | 'settings-about' | 'settings-licenses' | undefined {
+  if (subpage === 'webdav' || subpage === 'license') return undefined;
+  if (activeSection === 'about' && subpage === 'licenses') return 'settings-licenses';
+  if (activeSection === 'general') return 'settings-general';
+  if (activeSection === 'backup') return 'settings-backup';
+  if (activeSection === 'about') return 'settings-about';
+  return 'settings-home';
+}
 interface SettingsOpening { owner: ReaderRuntimeOwner; route: SettingsRoute; identity: string; current: () => boolean; }
 
 /** Presentation observes one route binding. The write lane drains accepted choices in order. */

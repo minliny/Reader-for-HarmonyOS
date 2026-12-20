@@ -248,7 +248,7 @@ test('report flattening distinguishes equal timestamps and repeated traces and a
   const first = sourceCheckRows(sources, ['b'], [report]);
   const next = sourceCheckRows(sources, ['b'], [report, report]);
   assert.deepEqual(first.map(row => row.kind), ['source', 'report', 'step', 'log', 'log']);
-  assert.equal(first[2].detail, 'fail · timeout');
+  assert.equal(first[2].detail, '失败 · 请求超时');
   assert.equal(new Set(next.map(row => row.id)).size, next.length);
   const store = new KeyedListRows<SourceCheckRow>();
   const ops: KeyedListDiffOp[] = [];

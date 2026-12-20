@@ -33,24 +33,28 @@ import { resolveDialogSpec, resolveSheetSpec } from '../../../ui/surfaces/Reader
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry';
 import { readerBottomSheetBottomPadding, readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
 import type { BookGroup } from '../application/BookshelfManagementGateway';
 import { BookRemovalDialogPresentation, type BookRemovalOpening, BookshelfManagementPresentation,
   BookshelfMutationPresentation } from '../presentation/BookshelfPresentations';
 import {
-  resolveBookshelfGroupSheetLayout,
+  resolveBookshelfGroupSheetChrome,
   type BookshelfGroupSheetLayout,
 } from '../presentation/BookshelfGroupSheetLayout';
 import {
   BOOKSHELF_IMPORT_BODY_GAP,
   BOOKSHELF_IMPORT_RESULT_GAP,
   bookshelfImportDialogPendingActionLabel,
+  formatBookshelfImportProgressMessage,
   resolveBookshelfImportDialogLayout,
+  resolveLocalImportFormatBadges,
+  resolveLocalImportFormatHint,
   resolveBookshelfImportVisibleMessage,
+  summarizeLocalImportBatch,
   type BookshelfImportDialogLayout,
+  type LocalImportFormatBadge,
 } from '../presentation/BookshelfImportDialogLayout';
-import type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
+import type { BookshelfImportProgress, LocalImportDialogState } from '../application/BookshelfFlowGateway';
 export type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
 
 
@@ -608,21 +612,18 @@ struct BookshelfGroupDialogCard {
     const spec = resolveSheetSpec('bookshelf-book-action');
     const metrics = readerWindowMetrics();
     const viewport = readerBottomSheetViewport(metrics);
-    const keyboard = readerKeyboardViewport(metrics, viewport.viewport);
-    const keyboardActive = keyboard.occluded || (!keyboard.known && metrics.keyboardInsets.bottom > 0);
     const scale = this.systemFontScale;
     const headerReserve = spec.handleTop + spec.handleHeight + spec.handleBottom + spec.titleBottom +
       Math.max(spec.closeSize, spec.titleHeight, Math.ceil(spec.titleLineHeight * scale));
     const buttonHeight = readerScaledControlHeight(44, 20, scale);
     const footerReserve = TOK_SPACE_SM + buttonHeight * (scale >= 1.6 ? 2 : 1) + (scale >= 1.6 ? 14 : 0);
-    return resolveBookshelfGroupSheetLayout({
-      viewportHeight: viewport.viewport.height,
-      keyboardActive,
-      editingForm: this.creating || this.editGroupId > 0,
-      bottomPadding: readerBottomSheetBottomPadding(viewport.bottomSafeInset, spec.contentBottom),
+    return resolveBookshelfGroupSheetChrome(
+      metrics,
+      this.creating || this.editGroupId > 0,
+      readerBottomSheetBottomPadding(viewport.bottomSafeInset, spec.contentBottom),
       headerReserve,
       footerReserve,
-    });
+    );
   }
 
   @Builder
@@ -667,8 +668,10 @@ struct BookshelfGroupDialogCard {
         ListItem() { this.sheetFooter(); }
       }
     }.width('100%')
-      .constraintSize(!this.sheetChromeLayout().pinHeader && !this.sheetChromeLayout().pinFooter &&
-        this.sheetChromeLayout().listMaxHeight > 0 ? { maxHeight: this.sheetChromeLayout().listMaxHeight } : {})
+      .constraintSize({
+        maxHeight: !this.sheetChromeLayout().pinHeader && !this.sheetChromeLayout().pinFooter &&
+          this.sheetChromeLayout().listMaxHeight > 0 ? this.sheetChromeLayout().listMaxHeight : undefined,
+      })
       .scrollBar(BarState.Auto)
       .onScrollStart((): void => this.clearPress());
   }
@@ -815,6 +818,10 @@ struct BookshelfImportDialogCard {
     return this.presentation.snapshot.importPresentation?.batch;
   }
 
+  private currentProgress(): BookshelfImportProgress | undefined {
+    return this.presentation.snapshot.importPresentation?.progress;
+  }
+
   private visibleImportMessage(): string {
     return resolveBookshelfImportVisibleMessage(
       this.currentState(),
@@ -855,7 +862,7 @@ struct BookshelfImportDialogCard {
       new DialogActionView('close', '取消'),
     ];
     if (state === 'result') return [new DialogActionView('close', '完成', 'primary', true, true)];
-    return [new DialogActionView('pending', bookshelfImportDialogPendingActionLabel(state), 'default', false)];
+    return [new DialogActionView('pending', bookshelfImportDialogPendingActionLabel(state, this.currentProgress()?.stage), 'default', false)];
   }
 
   private canDropSelect(): boolean {
@@ -924,9 +931,9 @@ struct BookshelfImportDialogCard {
           Column({ space: BOOKSHELF_IMPORT_RESULT_GAP }) {
             if (phase === 'pickerOpening' || phase === 'importing') {
               ReaderPageState({ variant: 'inline', padded: false, loading: true,
-                message: phase === 'pickerOpening' ? '正在打开文件选择器…' : '正在导入书籍…' });
+                message: formatBookshelfImportProgressMessage(phase, this.currentProgress()) });
             } else if (phase === 'result' && this.currentBatch() !== undefined) {
-              Text(`已导入 ${this.currentBatch()!.imported} 本 · 未导入 ${this.currentBatch()!.failed} 本`)
+              Text(summarizeLocalImportBatch(this.currentBatch()!).summaryText)
                 .fontFamily(TYPE_FILE_IMPORT_PROGRESS.fontFamily)
                 .fontWeight(FontWeight.Medium)
                 .fontSize(TYPE_FILE_IMPORT_PROGRESS.fontSizeFp)
@@ -960,7 +967,7 @@ struct BookshelfImportDialogCard {
                       .fontSize(TYPE_FILE_IMPORT_LABEL.fontSizeFp)
                       .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_LABEL.lineHeightFp, TYPE_FILE_IMPORT_LABEL.fontSizeFp))
                       .fontColor(readerAppColor('TOK_INK', this.scheme));
-                    Text('支持 TXT / EPUB · 每次最多 50 个')
+                    Text(resolveLocalImportFormatHint())
                       .fontFamily(TYPE_FILE_IMPORT_HINT.fontFamily)
                       .fontWeight(TYPE_FILE_IMPORT_HINT.fontWeight)
                       .fontSize(TYPE_FILE_IMPORT_HINT.fontSizeFp)
@@ -969,10 +976,9 @@ struct BookshelfImportDialogCard {
                   }.width('100%').alignItems(HorizontalAlign.Center);
                   Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center,
                     space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
-                    this.formatBadge('TXT', true);
-                    this.formatBadge('EPUB', true);
-                    this.formatBadge('MOBI', false);
-                    this.formatBadge('AZW3', false);
+                    ForEach(resolveLocalImportFormatBadges(), (badge: LocalImportFormatBadge): void => {
+                      this.formatBadge(badge.label, badge.supported);
+                    }, (badge: LocalImportFormatBadge): string => badge.suffix);
                   }.width('100%');
                 }
                 .width('100%')

@@ -4,6 +4,57 @@ import type {
   SourceCheckReportStep,
   SourceDebugLog,
 } from '../../../common/SourceContracts';
+import {
+  ReaderRectVp,
+  readerInteractiveSafeInsets,
+  type ReaderWindowMetricsSnapshot,
+} from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry';
+import { readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
+
+export interface SourceCheckSheetChrome {
+  readonly keyboardActive: boolean;
+  readonly maxSurfaceHeight: number;
+  readonly fillSurfaceHeight: boolean;
+  readonly pinFooter: boolean;
+  readonly scrollableConfig: boolean;
+}
+
+const SOURCE_CHECK_MIN_EDITING_HEIGHT_VP = 260;
+
+/** Computes sheet height and footer pinning from the un-shrunk window host so
+ * keyboard avoidance never double-deducts known IME geometry on landscape or
+ * large-font layouts. */
+export function resolveSourceCheckSheetChrome(
+  metrics: ReaderWindowMetricsSnapshot,
+  fontScale: number,
+  configOpen: boolean,
+): SourceCheckSheetChrome {
+  const windowWidth = Number.isFinite(metrics.windowRect.width) && metrics.windowRect.width > 0
+    ? metrics.windowRect.width : 390;
+  const windowHeight = Number.isFinite(metrics.windowRect.height) && metrics.windowRect.height > 0
+    ? metrics.windowRect.height : 780;
+  const safe = readerInteractiveSafeInsets(metrics);
+  const left = Math.max(0, Math.min(windowWidth, Number.isFinite(safe.left) ? safe.left : 0));
+  const right = Math.max(left, Math.min(windowWidth, windowWidth - (Number.isFinite(safe.right) ? safe.right : 0)));
+  const fullHost = new ReaderRectVp(left, 0, Math.max(0, right - left), windowHeight);
+  const keyboard = readerKeyboardViewport(metrics, fullHost);
+  const keyboardActive = keyboard.occluded || (!keyboard.known && metrics.keyboardInsets.bottom > 0);
+  const bottomViewport = readerBottomSheetViewport(metrics);
+  const availableHeight = bottomViewport.viewport.height > 0 ? bottomViewport.viewport.height : windowHeight;
+  const baseCap = Math.round(windowHeight * 0.84);
+  const maxSurfaceHeight = Math.max(0, keyboardActive ? Math.floor(availableHeight) : Math.min(baseCap, Math.floor(availableHeight)));
+  const compactLane = availableHeight < SOURCE_CHECK_MIN_EDITING_HEIGHT_VP || (fontScale >= 1.6 && availableHeight < 420);
+  const unpinFooter = keyboardActive && (configOpen || compactLane);
+  const fillSurfaceHeight = !keyboardActive && !compactLane;
+  return {
+    keyboardActive,
+    maxSurfaceHeight,
+    fillSurfaceHeight,
+    pinFooter: !unpinFooter,
+    scrollableConfig: !fillSurfaceHeight || (configOpen && fontScale >= 1.6),
+  };
+}
 
 export const SOURCE_CHECK_DEPTH_LEVELS: readonly string[][] = [
   ['L1'],
@@ -349,11 +400,96 @@ export function collectDisableExpectedVersions(
   return out;
 }
 
-export function sourceCheckStepDetail(step: SourceCheckReportStep): string {
-  if (step.status === 'not_supported') {
-    return step.status;
+function sourceCheckReasonHumanLabel(reason: string): string {
+  const normalized = reason.trim().toLowerCase();
+  if (normalized === 'missing_rule') return '缺少对应规则';
+  if (normalized === 'rule_syntax') return '规则语法有误';
+  if (normalized === 'network') return '网络请求失败';
+  if (normalized === 'timeout') return '请求超时';
+  if (normalized === 'host_http') return '网络响应异常';
+  if (normalized === 'login' || normalized === 'auth' || normalized === 'login_required' || normalized === 'cookie_auth') {
+    return '需要登录或验证';
   }
-  return step.reason ? `${step.status} · ${step.reason}` : step.status;
+  if (normalized === 'storage') return '本地存储异常';
+  if (normalized === 'request') return '请求参数构建失败';
+  if (normalized === 'no_results' || normalized === 'no_match') return '未返回匹配书籍';
+  if (normalized === 'source_version_changed') return '检测期间规则已变更';
+  if (normalized === 'parse_unknown') return '页面解析未识别';
+  if (normalized === 'cancelled') return '已取消';
+  if (normalized === 'not_supported') return '当前能力暂不支持校验';
+  return '';
+}
+
+function sourceCheckStatusHumanLabel(status: string): string {
+  switch (status) {
+    case 'pass': return '通过';
+    case 'fail': return '失败';
+    case 'running': return '检测中';
+    case 'pending': return '等待检测';
+    case 'blocked': return '被前置步骤阻断';
+    case 'cancelled': return '已取消';
+    case 'not_supported': return '暂不支持自动校验';
+    default: return '未完成';
+  }
+}
+
+export function sourceCheckCategoryGuidance(
+  category: SourceCheckFailureCategory,
+  mode: SourceCheckMode = 'search',
+): { readonly reason: string; readonly suggestion: string } {
+  switch (category) {
+    case 'network':
+      return { reason: '连接目标站点超时或被拒绝', suggestion: '建议：检查网络或代理设置后重测此源' };
+    case 'auth':
+      return { reason: '目标站点需要登录或验证信息', suggestion: '建议：在书源详情完成登录后再重测' };
+    case 'storage':
+      return { reason: '读取或保存检测状态失败', suggestion: '建议：确认存储空间充足后重试' };
+    case 'request':
+      return { reason: '无法按当前规则拼装有效请求', suggestion: '建议：检查书源地址或参数规则，必要时更新书源' };
+    case 'noResults':
+      return {
+        reason: mode === 'explore' ? '当前分类下暂未返回书籍' : '当前测试关键词没有搜到书籍',
+        suggestion: mode === 'explore' ? '建议：稍后重测或改用搜索模式检测' : '建议：点击「筛选」更换关键词（如“我的”“斗破”）后再测',
+      };
+    case 'rule':
+      return { reason: '规则缺少必要字段或语法存在问题', suggestion: '建议：禁用此书源，或等待更新后再启用' };
+    case 'notSupported':
+      return { reason: '当前校验模式暂不支持此书源类型', suggestion: '说明：不计入失败，可手动打开对应页面确认' };
+    case 'incomplete':
+      return { reason: '检测被中断，或期间书源规则已更新', suggestion: '建议：重新检测以获取完整结果' };
+    default:
+      return { reason: '未通过校验，可能为站点改版或临时异常', suggestion: '建议：可展开技术细节排查，或稍后重测此源' };
+  }
+}
+
+export function sanitizeSourceCheckDisplayReason(
+  raw: string,
+  category: SourceCheckFailureCategory,
+  mode: SourceCheckMode = 'search',
+): string {
+  const guidance = sourceCheckCategoryGuidance(category, mode);
+  let cleaned = raw.trim();
+  if (cleaned.length === 0) return guidance.reason;
+  cleaned = cleaned.replace(/\[core\]\s*/gi, '');
+  cleaned = cleaned.replace(/(?:^L[1-5]\s*[:：\-·]\s*|\bL[1-5]\s*[:：]\s*)/gi, '');
+  cleaned = cleaned.replace(/\b(missing_rule|rule_syntax|login_required|cookie_auth|no_results|no_match|source_version_changed|parse_unknown|not_supported|HOST_HTTP|timeout|network|request|storage|auth|cancelled)\b\s*[:：\-·]?\s*/gi, '');
+  cleaned = cleaned.replace(/^[:：\-·\s]+|[:：\-·\s]+$/g, '').trim();
+  // If the remaining text is mostly ASCII/code diagnostics, lead with the plain Chinese explanation.
+  const hasCjk = /[\u4e00-\u9fff]/.test(cleaned);
+  if (!hasCjk) return guidance.reason;
+  return cleaned;
+}
+
+export function sourceCheckStepDetail(step: SourceCheckReportStep): string {
+  const statusLabel = sourceCheckStatusHumanLabel(step.status);
+  if (step.status === 'not_supported' || step.reason === undefined || step.reason.trim().length === 0) {
+    return statusLabel;
+  }
+  const humanReason = sourceCheckReasonHumanLabel(step.reason);
+  if (humanReason.length > 0) {
+    return `${statusLabel} · ${humanReason}`;
+  }
+  return statusLabel;
 }
 
 export function classifySourceCheckOutcome(outcome: SourceCheckOutcome): SourceCheckFailureCategory {
@@ -557,18 +693,30 @@ function appendErrorAndLogRows(
   category: SourceCheckFailureCategory,
   passed: boolean,
   done: boolean,
+  mode: SourceCheckMode,
   includeLogs: boolean,
+  includeToggle: boolean,
 ): void {
   const sourceId = item.source.sourceId;
-  if (item.error !== undefined && item.error.length > 0) {
+  const rawError = item.error !== undefined && item.error.trim().length > 0 ? item.error.trim() : '';
+  const rawFailure = done && !passed && item.outcome?.failureReason !== undefined && item.outcome.failureReason.trim().length > 0
+    ? item.outcome.failureReason.trim()
+    : '';
+  const rawDiagnostic = rawError.length > 0 ? rawError : rawFailure;
+  const logs = item.outcome?.logs ?? [];
+  const techDetailCount = logs.length + (rawDiagnostic.length > 0 ? 1 : 0);
+
+  if (rawError.length > 0 || (done && !passed)) {
+    const guidance = sourceCheckCategoryGuidance(category, mode);
+    const displayDetail = sanitizeSourceCheckDisplayReason(rawDiagnostic, category, mode);
     rows.push({
       id: `${prefix}-error:${sourceId}`,
       kind: 'error',
       sourceId,
-      title: '执行异常',
-      subtitle: '',
-      detail: item.error,
-      status: 'fail',
+      title: rawError.length > 0 ? '执行异常' : sourceCheckFailureCategoryLabel(category),
+      subtitle: guidance.suggestion,
+      detail: displayDetail,
+      status: rawError.length > 0 ? 'fail' : category,
       durationText: '',
       category: '',
       enabled: item.source.enabled,
@@ -577,22 +725,51 @@ function appendErrorAndLogRows(
       done,
       isFirst: false,
       isLast: false,
-      logCount: 0,
+      logCount: techDetailCount,
       scheme: env.scheme,
       reduceMotion: env.reduceMotion,
       batchMode: env.batchMode,
       actionBlocked: false,
       actionBusy: false,
     });
-  } else if (done && !passed && item.outcome?.failureReason !== undefined && item.outcome.failureReason.trim().length > 0) {
+  }
+
+  if (includeToggle && techDetailCount > 0) {
     rows.push({
-      id: `${prefix}-error:${sourceId}`,
-      kind: 'error',
+      id: `${prefix}-log-toggle:${sourceId}`,
+      kind: 'log-toggle',
       sourceId,
-      title: '失败说明',
+      title: includeLogs ? '收起技术细节' : `展开技术细节 (${techDetailCount})`,
       subtitle: '',
-      detail: item.outcome.failureReason,
-      status: category,
+      detail: '',
+      status: '',
+      durationText: '',
+      category: '',
+      enabled: item.source.enabled,
+      expanded: includeLogs,
+      active: false,
+      done,
+      isFirst: false,
+      isLast: false,
+      logCount: techDetailCount,
+      scheme: env.scheme,
+      reduceMotion: env.reduceMotion,
+      batchMode: env.batchMode,
+      actionBlocked: false,
+      actionBusy: false,
+    });
+  }
+
+  if (!includeLogs) return;
+  if (rawDiagnostic.length > 0) {
+    rows.push({
+      id: `${prefix}-log:${sourceId}:raw`,
+      kind: 'log',
+      sourceId,
+      title: `原始信息：${rawDiagnostic}`,
+      subtitle: '',
+      detail: '',
+      status: category !== 'notSupported' && category !== 'incomplete' ? 'fail' : '',
       durationText: '',
       category: '',
       enabled: item.source.enabled,
@@ -609,8 +786,6 @@ function appendErrorAndLogRows(
       actionBusy: false,
     });
   }
-  if (!includeLogs) return;
-  const logs = item.outcome?.logs ?? [];
   for (let i = 0; i < logs.length; i += 1) {
     const log = logs[i];
     rows.push({
@@ -731,7 +906,8 @@ function buildSingleSourceRows(params: SourceCheckSheetBuildParams): SourceCheck
     });
   }
 
-  appendErrorAndLogRows(rows, env, 'single', item, category, passed, done, true);
+  appendErrorAndLogRows(rows, env, 'single', item, category, passed, done, params.mode,
+    params.logsExpandedId === sourceId, true);
 
   if (done) {
     rows.push({
@@ -885,33 +1061,8 @@ export function buildSourceCheckSheetRows(params: SourceCheckSheetBuildParams): 
       });
     }
 
-    if (logs.length > 0) {
-      const logsOpen = params.logsExpandedId === sourceId;
-      rows.push({
-        id: `batch-log-toggle:${sourceId}`,
-        kind: 'log-toggle',
-        sourceId,
-        title: logsOpen ? '收起日志' : `展开日志 (${logs.length})`,
-        subtitle: '',
-        detail: '',
-        status: '',
-        durationText: '',
-        category: '',
-        enabled: item.source.enabled,
-        expanded: logsOpen,
-        active: false,
-        done: true,
-        isFirst: false,
-        isLast: false,
-        logCount: logs.length,
-        scheme: env.scheme,
-        reduceMotion: env.reduceMotion,
-        batchMode: env.batchMode,
-        actionBlocked: false,
-        actionBusy: false,
-      });
-    }
-    appendErrorAndLogRows(rows, env, 'batch', item, category, passed, true, params.logsExpandedId === sourceId);
+    appendErrorAndLogRows(rows, env, 'batch', item, category, passed, true, params.mode,
+      params.logsExpandedId === sourceId, true);
 
     rows.push({
       id: `batch-actions:${sourceId}`,

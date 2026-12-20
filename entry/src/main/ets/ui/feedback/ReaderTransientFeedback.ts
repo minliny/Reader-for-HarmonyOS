@@ -19,6 +19,7 @@ interface ReaderTransientActionRegistration {
   readonly generation: number;
   readonly label: string;
   readonly onAction: () => void;
+  readonly expiresAt: number;
 }
 
 interface ReaderTransientHostRegistration { id: number; priority: number; }
@@ -186,6 +187,15 @@ export function createReaderTransientToastState(): ReaderTransientToastState {
  * UIContext. The normal page owners still use ReaderTransientFeedback.show.
  * This adapter is intentionally message-only and does not own navigation or
  * refresh work. */
+function isProtectedActionToastActive(now: number): boolean {
+  const registration = transientActionRegistration;
+  if (registration === undefined || now >= registration.expiresAt) return false;
+  const current = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
+  return current?.visible === true &&
+    current.generation === registration.generation &&
+    (current.actionLabel?.trim().length ?? 0) > 0;
+}
+
 export function publishReaderTransientFeedbackFromHost(message: string, duration: 2000 | 2200,
   key: string = message): boolean {
   try {
@@ -193,6 +203,7 @@ export function publishReaderTransientFeedbackFromHost(message: string, duration
     const normalized = message.trim();
     if (normalized.length === 0 || normalized.length > 4096) return false;
     const now = Date.now();
+    if (isProtectedActionToastActive(now)) return false;
     if (hostPublishedKey === key && now >= hostPublishedAt && now - hostPublishedAt < READER_FEEDBACK_DEDUPE_MS) return false;
     const previous = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY) ??
       createReaderTransientToastState();
@@ -244,6 +255,8 @@ export class ReaderTransientFeedback {
         createReaderTransientToastState();
       const generation = Number.isSafeInteger(previous.generation) ? previous.generation + 1 : 1;
       const actionLabel = options.action?.label.trim() ?? '';
+      const tone = options.tone ?? 'info';
+      if (actionLabel.length === 0 && tone !== 'error' && isProtectedActionToastActive(now)) return false;
       const duration = options.duration ?? (actionLabel.length > 0 ? READER_FEEDBACK_ACTION_MS : READER_FEEDBACK_BRIEF_MS);
       const previousText = transientTextRegistration;
       const previousAction = transientActionRegistration;
@@ -251,7 +264,7 @@ export class ReaderTransientFeedback {
         { generation, durationMs: duration, observer: options.textObserver };
       const actionRegistration: ReaderTransientActionRegistration | undefined =
         actionLabel.length > 0 && options.action !== undefined
-          ? { generation, label: actionLabel, onAction: options.action.onAction }
+          ? { generation, label: actionLabel, onAction: options.action.onAction, expiresAt: now + duration }
           : undefined;
       transientTextRegistration = registration;
       transientActionRegistration = actionRegistration;
