@@ -2439,3 +2439,99 @@ test('R5-10: SourceJourneySurface keeps raw write barriers while allowing pane o
   assert.ok(rowText.includes('const blocked = snapshot.original?.blocked === true;') &&
     rowText.includes('awaitingToggleConfirmation: this.awaitingToggleConfirmation(snapshot)'));
 });
+
+test('R5-12/13: SharedDownloadScene unifies icon header action, pins select-all mutation, and gates dock pause/delete on primaryActionBusy', () => {
+  const tree = source('features/downloads/ui/SharedDownloadScene');
+  const scene = findNodes(tree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SharedDownloadScene')[0];
+  assert.ok(scene, 'missing SharedDownloadScene struct');
+
+  const trailingMethod = method(scene, 'headerTrailing');
+  assert.equal(findNodes(trailingMethod, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderButton').length, 0,
+  'headerTrailing must use icon actions for both idle and selecting states');
+  const groups = findNodes(trailingMethod, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderSecondaryActionGroup');
+  assert.equal(groups.length, 1);
+  const groupProps = nodeProperties(groups[0].arguments[0]);
+  assert.equal(groupProps['actions'], 'this.headerActions()');
+  assert.equal(groupProps['widthLimit'], '44');
+  assert.equal(groupProps['nativeTitle'], 'false');
+  assert.equal(groupProps['active'], 'this.active && !this.covered && this.sheet.length === 0');
+
+  const pageHeader = method(scene, 'pageHeader');
+  const backBars = findNodes(pageHeader, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'PageBackBar');
+  assert.equal(backBars.length, 1);
+  assert.equal(nodeProperties(backBars[0].arguments[0])['trailingWidthVp'], '44');
+
+  const headerActions = method(scene, 'headerActions');
+  const actionObjects = findNodes(headerActions, node => ts.isObjectLiteralExpression(node));
+  const selectAllObj = actionObjects.find(obj =>
+    obj.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' &&
+      p.initializer.getText() === "'reader-download:select-all'"));
+  assert.ok(selectAllObj, 'missing reader-download:select-all action object');
+  const selectOnActionProp = selectAllObj.properties.find(p =>
+    ts.isPropertyAssignment(p) && p.name.getText() === 'onAction');
+  assert.ok(selectOnActionProp && ts.isArrowFunction(selectOnActionProp.initializer));
+  const selectStmts = selectOnActionProp.initializer.body.statements;
+  assert.equal(selectStmts.length, 1);
+  assert.ok(ts.isIfStatement(selectStmts[0]));
+  assert.equal(selectStmts[0].expression.getText(), 'this.current() && this.selecting');
+  assert.ok(ts.isExpressionStatement(selectStmts[0].thenStatement));
+  assert.equal(selectStmts[0].thenStatement.expression.getText(), 'this.toggleSelectAllBooks()',
+    'select-all onAction must invoke toggleSelectAllBooks() directly rather than a query or no-op');
+
+  const toggleStmts = method(scene, 'toggleSelectAllBooks').body.statements;
+  assert.equal(toggleStmts.length, 4, 'toggleSelectAllBooks must have no extra early return before mutating selectedBooks');
+  assert.equal(toggleStmts[0].getText(), 'if (!this.current()) return;');
+  assert.equal(toggleStmts[1].getText(), 'const keys = this.visibleSelectableBookKeys();');
+  assert.equal(toggleStmts[2].getText(), 'if (keys.length === 0) return;');
+  assert.ok(ts.isExpressionStatement(toggleStmts[3]) &&
+    toggleStmts[3].expression.getText() === 'this.selectedBooks = toggleVisibleSelectAllBookKeys(keys, this.selectedBooks)');
+
+  assert.equal(method(scene, 'dockPauseEnabled').body.statements[0].getText(),
+    'return !this.primaryActionBusy && this.actionCapabilities().canPause;');
+  assert.equal(method(scene, 'dockDeleteEnabled').body.statements[0].getText(),
+    'return !this.primaryActionBusy && this.visibleSelectedBookCount() > 0 && this.actionCapabilities().canDelete;');
+  const delStmts = method(scene, 'requestSelectedBooksDelete').body.statements;
+  assert.equal(delStmts[0].getText(), 'if (!this.current() || (this.listSelecting() && this.primaryActionBusy)) return;',
+    'non-selecting actions sheet delete must not be silently blocked by exited dock primaryActionBusy');
+
+  const performStmts = method(scene, 'performDockAction').body.statements;
+  assert.equal(performStmts.length, 6, 'performDockAction must keep exact guarded busy lifecycle');
+  assert.equal(performStmts[0].getText(), 'if (!this.current() || !this.listSelecting()) return;');
+  assert.equal(performStmts[1].getText(), "const enabled = action === 'pause' ? this.dockPauseEnabled() : this.dockPrimaryEnabled(action);");
+  assert.equal(performStmts[2].getText(), 'if (!enabled) return;');
+  assert.equal(performStmts[3].getText(), 'const identity = this.identity;');
+  assert.equal(performStmts[4].getText(), 'this.primaryActionBusy = true;');
+  const tryStmt = performStmts[5];
+  assert.ok(ts.isTryStatement(tryStmt) && tryStmt.finallyBlock, 'performDockAction must reset primaryActionBusy in finally');
+  assert.deepEqual(tryStmt.tryBlock.statements.map(s => s.getText()),
+    ["await this.dispatchAction(action, action !== 'pause');"]);
+  assert.deepEqual(tryStmt.finallyBlock.statements.map(s => s.getText()),
+    ['if (this.mounted && this.identity === identity) this.primaryActionBusy = false;']);
+
+  const dockButtons = findNodes(method(scene, 'selectionDockContent'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderButton');
+  const pauseObj = dockButtons.find(b =>
+    nodeProperties(b.arguments[0])['focusId'] === "'reader-download:dock-pause'").arguments[0];
+  const pauseProps = nodeProperties(pauseObj);
+  assert.equal(pauseProps['actionEnabled'], 'this.dockPauseEnabled()');
+  const pauseAction = pauseObj.properties.find(p => ts.isPropertyAssignment(p) && p.name.getText() === 'onAction');
+  assert.ok(pauseAction && ts.isArrowFunction(pauseAction.initializer));
+  assert.deepEqual(pauseAction.initializer.body.statements.map(s => s.getText()),
+    ["void this.performDockAction('pause');"]);
+  const deleteObj = dockButtons.find(b =>
+    nodeProperties(b.arguments[0])['focusId'] === "'reader-download:dock-delete'").arguments[0];
+  const deleteProps = nodeProperties(deleteObj);
+  assert.equal(deleteProps['actionEnabled'], 'this.dockDeleteEnabled()');
+  const deleteAction = deleteObj.properties.find(p => ts.isPropertyAssignment(p) && p.name.getText() === 'onAction');
+  assert.ok(deleteAction && ts.isArrowFunction(deleteAction.initializer));
+  assert.deepEqual(deleteAction.initializer.body.statements.map(s => s.getText()),
+    ['this.requestSelectedBooksDelete();']);
+});
