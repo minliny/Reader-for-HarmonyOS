@@ -373,7 +373,7 @@ export struct ReaderControlSearchContent {
           .height(this.searchHeight()).padding({ left: 14, right: 14 }).borderRadius(this.searchHeight() / 2)
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).fontWeight(FontWeight.Medium)
           .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme), radius: this.searchHeight() / 2 })
           .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_STRIP', this.appScheme),
             this.appScheme, this.searchHeight() / 2, this.searchHeight() / 2, this.cancelAvailable(),
             this.pressTarget?.key === 'cancel', false))

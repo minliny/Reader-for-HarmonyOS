@@ -457,7 +457,7 @@ test('shipping reader entry points bind a cancellable paid chapter decision befo
     call.arguments.some(arg => arg.getText() === 'this.ctx.route.confirmChapterPay')));
 
   const manga = source('features/manga/ui/MangaReadingSurface');
-  for (const [entryPoint, read] of [['open', 'open'], ['openAdjacent', 'chapter'], ['refreshCurrentChapter', 'refreshChapter']]) {
+  for (const [entryPoint, read] of [['open', 'open'], ['openAdjacent', 'chapter'], ['performChapterRefresh', 'refreshChapter']]) {
     const body = method(manga, entryPoint);
     assert.ok(findNodes(body, node => attributeName(node) === read).some(call =>
       call.arguments.some(arg => arg.getText() === 'this.confirmChapterPay')), entryPoint);
@@ -920,7 +920,7 @@ test('Batch 6: grabber stays 36x4 with sub-module tap-to-More, auto-brightness p
   const grip = method(host, 'Grip');
   const grabberRows = componentAttributes(grip, 'Row')
     .filter(({ attributes }) => attributes.get('id')?.text === 'reader-control-island-grabber');
-  assert.equal(grabberRows.length, 2);
+  assert.equal(grabberRows.length, 1);
   for (const { attributes } of grabberRows) {
     assert.equal(attributes.get('width')?.getText(), '36');
     assert.equal(attributes.get('height')?.getText(), '4');
@@ -1807,7 +1807,7 @@ test('P1-A #3 SourceJourneySurface and SourceCheckSheet unify filter chips, tags
   const [catalogSearch] = componentAttributes(filterSection, 'TextInput');
   assert.match(catalogSearch.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('searchField'/);
 
-  const filterSheet = method(journeyTree, 'groupSelectorSheetHeader');
+  const filterSheet = method(journeyTree, 'groupSelectorSheetBody');
   const [groupSearch] = componentAttributes(filterSheet, 'TextInput');
   assert.match(groupSearch.attributes.get('height')?.getText() ?? '', /resolveSourceControlHeight\('searchField'/);
 
@@ -1919,9 +1919,9 @@ test('P1-B #5 SourceJourneySurface filter trigger restores press feedback and fi
     .find(node => propertyValue(node.arguments[0], 'nativeId')?.getText() === "'reader-source-filter-sheet'");
   assert.ok(filterSheetCall, 'reader-source-filter-sheet ReaderBottomSheet must exist');
   const sheetOpts = filterSheetCall.arguments[0];
-  assert.equal(propertyValue(sheetOpts, 'scrollable')?.getText(), 'false');
+  assert.equal(propertyValue(sheetOpts, 'scrollable')?.getText(), 'true');
   assert.equal(propertyValue(sheetOpts, 'hasHeader')?.getText(), 'true');
-  assert.equal(propertyValue(sheetOpts, 'hasFooter')?.getText(), 'true');
+  assert.equal(propertyValue(sheetOpts, 'hasFooter')?.getText(), '!this.editorKeyboardVisible()');
   assert.equal(propertyValue(sheetOpts, 'fillSurfaceHeight'), undefined,
     'filter sheet must keep native FIT_CONTENT and classic cover sheet modes intact');
   assert.ok(propertyValue(sheetOpts, 'maxSurfaceHeight')?.getText().includes('groupFilterSheetLayout'));
@@ -1931,16 +1931,17 @@ test('P1-B #5 SourceJourneySurface filter trigger restores press feedback and fi
 
   const headerMethod = method(journeyTree, 'groupSelectorSheetHeader');
   assert.equal(componentsInNode(headerMethod, 'ReaderBoundedSurfaceHeader').length, 1);
-  assert.equal(componentsInNode(headerMethod, 'TextInput').length, 1);
+  assert.equal(componentsInNode(headerMethod, 'TextInput').length, 0);
 
   const bodyMethod = method(journeyTree, 'groupSelectorSheetBody');
+  assert.equal(componentsInNode(bodyMethod, 'TextInput').length, 1);
   assert.equal(componentsInNode(bodyMethod, 'Scroll').length, 0,
     'filter sheet body must not wrap LazyForEach in Scroll -> Column');
   const [groupList] = componentAttributes(bodyMethod, 'List');
   assert.ok(groupList, 'filter sheet body must render a virtualized List');
   assert.ok(componentsInNode(groupList.component, 'LazyForEach').length === 1);
   assert.ok(componentsInNode(groupList.component, 'ListItem').length >= 3);
-  assert.equal(groupList.attributes.get('scrollBar')?.getText(), 'BarState.Off');
+  assert.equal(groupList.attributes.get('scrollBar')?.getText(), 'BarState.Auto');
   assert.ok(groupList.attributes.has('cachedCount'), 'filter sheet List must configure cachedCount');
   assert.ok(
     groupList.attributes.get('constraintSize')?.getText().includes('groupFilterSheetLayout'),
@@ -1951,8 +1952,10 @@ test('P1-B #5 SourceJourneySurface filter trigger restores press feedback and fi
     'filter sheet must retain existing createSourceGroupCountsCache via groupSheetSummary()',
   );
 
+  const footerActionsMethod = method(journeyTree, 'groupSelectorSheetFooterActions');
+  assert.equal(componentsInNode(footerActionsMethod, 'SourceActionButton').length, 2);
   const footerMethod = method(journeyTree, 'groupSelectorSheetFooter');
-  assert.equal(componentsInNode(footerMethod, 'SourceActionButton').length, 2);
+  assert.ok(footerMethod.getText().includes('this.groupSelectorSheetFooterActions()'));
 });
 
 test('P1-C2 reverse handoff removes Blank onMorphActorVisible false-ready and shares real-actor readiness across AutoPage and TTS', () => {

@@ -96,6 +96,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/downloads/download-reading-boundary.test.ts',
   'tests/downloads/download-receipt-behavior.test.ts',
   'tests/downloads/download-restore-cleanup-interleaving.test.ts',
+  'tests/downloads/r5-offline-addedat-clear.test.ts',
   'tests/downloads/storage-ownership-recovery.test.ts',
   'tests/downloads/text-owner-projection-cleanup.test.ts',
   'tests/downloads/wave8-download-regressions.test.ts',

@@ -393,6 +393,7 @@ function makeBackgroundPorts(
         },
         async removePendingLocalImportFinalize() {},
         async reconcileAbandonedStagesWithCore() {},
+        async reconcileOrphanLocalBookAssetsWithCore() { return true; },
         setCoreStageReconciler(_reconciler: () => Promise<void>) {},
       },
     },

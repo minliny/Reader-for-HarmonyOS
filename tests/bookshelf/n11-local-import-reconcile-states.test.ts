@@ -109,6 +109,8 @@ function createRuntime(options: RuntimeOptions) {
     currentLibraryActivationChecker: () => () => true,
     isLibraryReplacementInProgress: () => false,
     localBooks: {
+      async selectLocalBookUris() { return undefined; },
+      async stageSelectedLocalBookUri() { throw new Error('unexpected stageSelectedLocalBookUri in pre-staged fixture'); },
       async selectLocalBookInputs() {
         return inputs.map(item => {
           const stagedPath = join(stagedDir, item.fileName);

@@ -317,7 +317,7 @@ test('U01: exiting reader back to detail keeps confirmed chapter, summary label,
     mangaProbes: {},
     __entryHost: {
       snapshot: () => ({ scopeId: 1 }),
-      loadDirectoryChapterIndex: async () => -1, // simulate stale/pending Core readback while write is in flight
+      loadDirectoryPosition: async () => ({ chapterIndex: -1, chapterProgress: -1 }), // simulate stale/pending Core readback while write is in flight
       bindReader() {},
     },
   };

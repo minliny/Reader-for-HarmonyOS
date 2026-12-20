@@ -105,6 +105,8 @@ export struct LocalBookDetail {
   @Prop groupNameKnown: boolean = true;
   @Prop downloadsEnabled: boolean = false;
   @Prop currentChapterIndex: number = -1;
+  @Prop readProgress: number = -1;
+  @Prop chapterProgress: number = -1;
   @Prop @Watch('refreshCacheLabel') readingEnabled: boolean = true;
   @Prop readingBlockedReason: string = '';
   @Prop inBookshelf: boolean = true;
@@ -425,7 +427,8 @@ export struct LocalBookDetail {
         canToggle: (): boolean => this.acceptsDetailInput() });
     }
     DetailDirectorySummary({
-      book: this.book, toc: this.toc, currentChapterIndex: this.currentChapterIndex, catalogBusy: this.catalogBusy,
+      book: this.book, toc: this.toc, currentChapterIndex: this.currentChapterIndex,
+      readProgress: this.readProgress, chapterProgress: this.chapterProgress, catalogBusy: this.catalogBusy,
       loadingMessage: this.loadingMessage, readingEnabled: this.readingEnabled, readingBlockedReason: this.readingBlockedReason,
       directoryFocusId: this.directoryFocusKey(), directoryEnabled: this.acceptsDetailInput() && !this.removing,
       chapterEnabled: this.readingEnabledNow() && this.acceptsDetailInput(),

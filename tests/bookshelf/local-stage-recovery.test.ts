@@ -77,6 +77,7 @@ test('closing the owner cancels each deferred import RPC and preserves unresolve
         reconciled = true;
         assert.equal(await inspect(bookId), undefined);
       },
+      reconcileOrphanLocalBookAssetsWithCore: async () => true,
     } };
     const runtime = {
       request: async (method: string, _params: JsonObject, options: RequestOptions) => {
@@ -252,6 +253,8 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
         },
         reconcileAbandonedStagesWithCore: (fn: (bookId: string) => Promise<boolean | undefined>) =>
           assets.reconcileAbandonedStagesWithCore(fn),
+        reconcileOrphanLocalBookAssetsWithCore: (fn: (bookId: string) => Promise<boolean | undefined>) =>
+          assets.reconcileOrphanLocalBookAssetsWithCore(fn),
       },
     };
 
@@ -281,7 +284,7 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
     assert.deepEqual(recoveryTimeouts.filter(([method]) =>
       method === 'import.finalize' || method === 'local_book.toc' || method === 'local_book.original.reclaim.verify'),
       [['import.finalize', 180_000], ['local_book.toc', 120_000], ['local_book.toc', 120_000],
-        ['local_book.original.reclaim.verify', 120_000]]);
+        ['local_book.original.reclaim.verify', 120_000], ['local_book.toc', 120_000]]);
 
     assert.equal(existsSync(persistedStage), false);
     assert.equal(await readFile(path.join(assetDir, `${persistedHash}.source`), 'utf8'), persistedContent);
@@ -337,6 +340,9 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
         reconcileAbandonedStagesWithCore: (
           fn: (bookId: string) => Promise<boolean | undefined>,
         ) => freshAssets.reconcileAbandonedStagesWithCore(fn),
+        reconcileOrphanLocalBookAssetsWithCore: (
+          fn: (bookId: string) => Promise<boolean | undefined>,
+        ) => freshAssets.reconcileOrphanLocalBookAssetsWithCore(fn),
       },
     } as never, cli as never, () => true));
     const rePrep = await freshAssets.prepareSystemLocalBookInput(`file://${reImportSourceFile}`);

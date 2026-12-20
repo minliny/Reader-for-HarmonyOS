@@ -1840,6 +1840,8 @@ export interface BookshelfDetailScenePorts {
 
 interface BookshelfDetailPaint {
   chapterIndex: number;
+  readProgress: number;
+  chapterProgress: number;
   mutationEnabled: boolean;
   admissionIdentity: string;
   headerTopSafeInset: number;
@@ -1920,6 +1922,8 @@ export struct BookshelfDetailScene {
     const admission = this.detail.admission(book), verdict = this.entry.verdict;
     this.bodyPaint = {
       chapterIndex: book.contentKind === 'manga' ? book.mangaPosition?.chapterIndex ?? -1 : this.entry.directoryCurrentChapterIndex,
+      readProgress: book.contentKind === 'manga' ? -1 : this.entry.directoryReadProgress,
+      chapterProgress: book.contentKind === 'manga' ? -1 : this.entry.directoryChapterProgress,
       mutationEnabled: this.mutationEnabled, admissionIdentity: this.identity, headerTopSafeInset: this.headerTopSafeInset,
       groupName: this.entry.detailGroupName, sourceSwitchEnabled: this.detail.sourceSwitchEnabled(book),
       readingEnabled: verdict === 'readable', readingBlockedReason: remoteContentVerdictLabel(verdict),
@@ -1975,6 +1979,8 @@ export struct BookshelfDetailScene {
         directoryFocusContext: this.detailBodyActive() ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
         toc: this.bodyToc,
         currentChapterIndex: this.bodyPaint!.chapterIndex,
+        readProgress: this.bodyPaint!.readProgress,
+        chapterProgress: this.bodyPaint!.chapterProgress,
         groupEnabled: this.bodyPaint!.inBookshelf && this.ports?.openGroup !== undefined,
         groupName: this.bodyPaint!.groupName ?? '',
         groupNameKnown: this.bodyPaint!.groupName !== undefined,

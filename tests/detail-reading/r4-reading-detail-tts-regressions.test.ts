@@ -55,6 +55,9 @@ const hooks = registerStrictHarmonyHooks({
         }
         replaceDirectory() {}
         deferredDirectoryProjection() { return undefined; }
+        loadDirectoryPosition(sourceId, bookId, isCurrent) {
+          return this.owner.__entryHost.loadDirectoryPosition(sourceId, bookId, isCurrent);
+        }
         snapshot() { return { scopeId: this.scopeId }; }
       }
     `,
@@ -265,6 +268,76 @@ test('U02: DetailDirectorySummaryPolicy and ReadingRenderState.controlProgress u
     toc, manga: false, currentChapterIndex: 2, readProgress: 2290,
   } as Parameters<typeof resolveDetailDirectorySummary>[0]);
   assert.equal(floorCheck.readingMetaText, '第 3 / 10 章 · 22%');
+});
+
+test('U02: ReadingEntryPresentation propagates shelf readProgress and fresh chapterProgress without stale zero masking', async () => {
+  const toc = Array.from({ length: 10 }, (_, idx) => chapterEntry(idx));
+  const entry = new ReadingEntryPresentation();
+  entry.book = { sourceId: 'local', sourceName: '本地', bookId: 'b1', title: '测试书', author: '', contentKind: 'text' };
+  entry.toc = toc;
+  const staleZeroBooks = [{
+    sourceId: 'local', bookId: 'b1', title: '测试书', author: '', addedAt: 1,
+    currentChapterIndex: 0, readProgress: 0, readingPosition: { chapterIndex: 0, chapterOffset: 0 },
+  }] as never;
+  const owner = {
+    downloads: { setDownloadReadingProtection() {} },
+    __entryHost: {
+      snapshot: () => ({ scopeId: 1 }),
+      loadDirectoryPosition: async () => ({ chapterIndex: 0, chapterProgress: 0.4 }),
+      bindReader() {},
+    },
+  };
+  entry.projectDetailDirectoryPosition(owner as never, staleZeroBooks, () => true);
+  await delayImmediate();
+  assert.equal(entry.directoryCurrentChapterIndex, 0);
+  assert.equal(entry.directoryReadProgress, -1, 'stale shelf readProgress=0 must not mask positive chapterProgress');
+  assert.equal(entry.directoryChapterProgress, 0.4);
+  const summary = resolveDetailDirectorySummary({
+    toc, manga: false, currentChapterIndex: entry.directoryCurrentChapterIndex,
+    readProgress: entry.directoryReadProgress >= 0 ? entry.directoryReadProgress : undefined,
+    chapterProgress: entry.directoryChapterProgress >= 0 ? entry.directoryChapterProgress : undefined,
+  });
+  assert.equal(summary.readingMetaText, '第 1 / 10 章 · 4%');
+
+  // Re-projection with stale readProgress=0 while Core read fails must keep chapterProgress=0.4 visible.
+  owner.__entryHost.loadDirectoryPosition = async () => { throw new Error('offline'); };
+  entry.projectDetailDirectoryPosition(owner as never, staleZeroBooks, () => true);
+  assert.equal(entry.directoryReadProgress, -1, 'synchronous re-projection must not overwrite -1 with stale 0');
+  await delayImmediate();
+  assert.equal(entry.directoryReadProgress, -1);
+  assert.equal(entry.directoryChapterProgress, 0.4);
+
+  // Positive shelf readProgress propagates when present on the matching chapter.
+  const positiveEntry = new ReadingEntryPresentation();
+  positiveEntry.book = { sourceId: 'local', sourceName: '本地', bookId: 'b2', title: '测试书2', author: '', contentKind: 'text' };
+  positiveEntry.toc = toc;
+  const positiveOwner = {
+    downloads: { setDownloadReadingProtection() {} },
+    __entryHost: {
+      snapshot: () => ({ scopeId: 1 }),
+      loadDirectoryPosition: async () => ({ chapterIndex: 0, chapterProgress: 0.08 }),
+      bindReader() {},
+    },
+  };
+  positiveEntry.projectDetailDirectoryPosition(
+    positiveOwner as never,
+    [{
+      sourceId: 'local', bookId: 'b2', title: '测试书2', author: '', addedAt: 1,
+      currentChapterIndex: 0, readProgress: 800, readingPosition: { chapterIndex: 0, chapterOffset: 0 },
+    }] as never,
+    () => true,
+  );
+  assert.equal(positiveEntry.directoryReadProgress, 800);
+  await delayImmediate();
+  assert.equal(positiveEntry.directoryReadProgress, 800);
+  assert.equal(
+    resolveDetailDirectorySummary({
+      toc, manga: false, currentChapterIndex: positiveEntry.directoryCurrentChapterIndex,
+      readProgress: positiveEntry.directoryReadProgress,
+      chapterProgress: positiveEntry.directoryChapterProgress,
+    }).readingMetaText,
+    '第 1 / 10 章 · 8%',
+  );
 });
 
 test('U02: ReadingRenderState.controlProgress preserves fractional precision for <1% and Math.floor', () => {

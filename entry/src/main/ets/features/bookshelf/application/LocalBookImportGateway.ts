@@ -76,26 +76,16 @@ export class LocalBookImportGateway {
   }
 
   async selectLocalBookUris(canOpenPicker: () => boolean): Promise<string[] | undefined> {
-    const picker = (this.runtimeOwner.localBooks as {
-      selectLocalBookUris?: (canOpen: () => boolean) => Promise<string[] | undefined>;
-    }).selectLocalBookUris;
-    if (typeof picker !== 'function') return undefined;
-    return picker.call(this.runtimeOwner.localBooks, canOpenPicker);
+    return this.runtimeOwner.localBooks.selectLocalBookUris(canOpenPicker);
   }
 
   async stageSelectedLocalBookBatch(uris: string[], isCurrent: () => boolean,
     onPrepared?: (completed: number) => void): Promise<LocalBookPreparation[]> {
-    const stager = (this.runtimeOwner.localBooks as {
-      stageSelectedLocalBookUri?: (uri: string) => Promise<LocalBookPreparation>;
-    }).stageSelectedLocalBookUri;
     const selections: LocalBookPreparation[] = [];
     try {
       for (const uri of uris) {
         if (!isCurrent()) break;
-        const prepared = typeof stager === 'function'
-          ? await stager.call(this.runtimeOwner.localBooks, uri)
-          : await this.runtimeOwner.localBooks.prepareSystemLocalBookInput(uri);
-        selections.push(prepared);
+        selections.push(await this.runtimeOwner.localBooks.stageSelectedLocalBookUri(uri));
         onPrepared?.(selections.length);
       }
       return selections;

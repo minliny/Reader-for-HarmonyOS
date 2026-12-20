@@ -310,14 +310,7 @@ export async function recoverPendingLocalImportFinalizes(
   };
   await host.localBooks.reconcileAbandonedStagesWithCore(inspectExpectedLocalBook);
   if (shouldCancel() || localBookIds === undefined) return;
-  const assetReconciler = (host.localBooks as {
-    reconcileOrphanLocalBookAssetsWithCore?: (
-      isBookExpected: (bookId: string) => Promise<boolean | undefined>,
-    ) => Promise<boolean>;
-  }).reconcileOrphanLocalBookAssetsWithCore;
-  if (typeof assetReconciler === 'function') {
-    await assetReconciler.call(host.localBooks, inspectExpectedLocalBook);
-  }
+  await host.localBooks.reconcileOrphanLocalBookAssetsWithCore(inspectExpectedLocalBook);
 }
 
 function isLocalBookNotMaterializedError(error: unknown, bookId: string): boolean {

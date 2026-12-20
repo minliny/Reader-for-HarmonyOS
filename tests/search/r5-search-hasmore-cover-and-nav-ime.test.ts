@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   STRICT_ARKUI_WINDOW_METRICS_STUB,
+  STRICT_OHOS_URL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   createRealCoreHarmonyIndexResolver,
   registerStrictHarmonyHooks,
@@ -14,7 +15,7 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
-    '@ohos.url': 'export default { URL: { parseURL: (v) => new URL(v) } };',
+    '@ohos.url': STRICT_OHOS_URL_STUB,
   },
   suffixes: {
     '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static currentOwner = undefined; static current() { return ReaderRuntimeOwner.currentOwner; } static isCurrent(o) { return o === ReaderRuntimeOwner.currentOwner; } }',

@@ -71,12 +71,16 @@ test('X-P1-11 static: ReaderBottomSheet unifies cover drag dismiss, nestedScroll
   const sourceSrc = readEts('features/source/ui/SourceJourneySurface.ets');
   const filterSheetBlock = sliceBetween(sourceSrc, "nativeId: 'reader-source-filter-sheet'", 'onRequestClose:');
   assert.match(filterSheetBlock, /scrollable:\s*true/);
+  assert.match(filterSheetBlock, /hasFooter:\s*!this\.editorKeyboardVisible\(\)/);
   const filterHeader = sliceBetween(sourceSrc, 'private groupSelectorSheetHeader()', 'private groupSelectorSheetBody()');
   assert.doesNotMatch(filterHeader, /TextInput\(/);
-  const filterBody = sliceBetween(sourceSrc, 'private groupSelectorSheetBody()', 'private groupSelectorSheetFooter()');
+  const filterBody = sliceBetween(sourceSrc, 'private groupSelectorSheetBody()', 'private groupSelectorSheetFooterActions()');
   assert.match(filterBody, /TextInput\(/);
-  assert.match(filterBody, /\.constraintSize\(\{ maxHeight: this\.groupFilterSheetLayout\(\)\.listMaxHeight \}\)/);
-  assert.doesNotMatch(filterBody, /Math\.max\(120,\s*this\.groupFilterSheetLayout\(\)\.listMaxHeight\)/);
+  assert.match(
+    filterBody,
+    /\.constraintSize\(\{\s*maxHeight:\s*this\.editorKeyboardVisible\(\)\s*\?\s*Math\.max\(120,\s*this\.groupFilterSheetLayout\(\)\.listMaxHeight\)\s*:\s*this\.groupFilterSheetLayout\(\)\.listMaxHeight,?\s*\}\)/,
+  );
+  assert.match(filterBody, /if \(this\.editorKeyboardVisible\(\)\) \{\s*Row\(\) \{\s*this\.groupSelectorSheetFooterActions\(\);/);
   assert.match(filterBody, /\.nestedScroll\(\{\s*scrollForward:\s*NestedScrollMode\.SELF_FIRST,\s*scrollBackward:\s*NestedScrollMode\.SELF_FIRST\s*\}\)/);
   assert.match(filterBody, /\.scrollBar\(BarState\.Auto\)/);
 });

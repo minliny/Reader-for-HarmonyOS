@@ -69,6 +69,8 @@ export interface ReaderJsonDocumentHost {
 /** Local-book picker, staging and retained-original facts only. */
 export interface ReaderLocalBookHost {
   selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]>;
+  selectLocalBookUris(canOpenPicker: () => boolean): Promise<string[] | undefined>;
+  stageSelectedLocalBookUri(uri: string): Promise<LocalBookPreparation>;
   prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation>;
   assertLocalBookImportReady?(input: LocalBookInput): Promise<void>;
   commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit>;

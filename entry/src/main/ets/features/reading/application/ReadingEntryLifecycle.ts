@@ -121,6 +121,11 @@ export interface ReadingEntryMembership {
 
 /** Page/reader facts and effects only. None of these callbacks selects a
  * candidate, validates a body or executes an acquisition/projection. */
+export interface DirectoryPositionProjection {
+  chapterIndex: number;
+  chapterProgress: number;
+}
+
 export interface ReadingEntryLease {
   isCurrent: () => boolean;
   projectionAllowed: () => boolean;
@@ -511,7 +516,11 @@ export class ReadingEntryHost {
     if (this.isCurrent(scope, lease)) lease.bookmarkAdmission?.(directory?.bookmarkWriteEnabled() ?? false);
   }
 
-  async loadDirectoryChapterIndex(sourceId: string, bookId: string, isCurrent: () => boolean): Promise<number | undefined> {
+  async loadDirectoryPosition(
+    sourceId: string,
+    bookId: string,
+    isCurrent: () => boolean,
+  ): Promise<DirectoryPositionProjection | undefined> {
     const lease = this.lease;
     const scope = this.state.scopeId;
     if (lease === undefined) return undefined;
@@ -519,7 +528,10 @@ export class ReadingEntryHost {
       this.state.book?.bookId === bookId && (this.state.book.contentKind === undefined || this.state.book.contentKind === 'text');
     if (!current()) return undefined;
     const state = await new ReadingPositionGateway(this.runtime).read({ sourceId, bookId }, current);
-    return current() ? (state.kind === 'restored' ? state.progress.chapterIndex : -1) : undefined;
+    if (!current()) return undefined;
+    return state.kind === 'restored'
+      ? { chapterIndex: state.progress.chapterIndex, chapterProgress: state.progress.chapterProgress }
+      : { chapterIndex: -1, chapterProgress: -1 };
   }
 
   acceptSession(session: RemoteReadingSession | undefined, readableRevision?: number,

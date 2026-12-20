@@ -26,7 +26,7 @@ import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteR
 import { readingFailureHint } from './ReadingFailurePresentation';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
-import { ReadingEntryHost, type ReadingEntryLease, type ReadingEntryMembership,
+import { ReadingEntryHost, type DirectoryPositionProjection, type ReadingEntryLease, type ReadingEntryMembership,
   type BookAcquisitionDetailProjection, type ReadingEntryLifecycleSnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds } from '../application/ReadingEntryLifecycle';
 
 const DOMAIN = 0x5244;
@@ -148,6 +148,8 @@ export class ReadingEntryPresentation {
   sessionActive: boolean = false;
   readyGeneration: number = 0;
   directoryCurrentChapterIndex: number = -1;
+  directoryReadProgress: number = -1;
+  directoryChapterProgress: number = -1;
   directoryChapterTitle: string = '';
   directoryPresentationGeneration: number = 0;
   detailDirectoryPresentationGeneration: number = 0;
@@ -328,9 +330,16 @@ export class ReadingEntryPresentation {
     return true;
   }
 
-  setDirectoryPosition(chapterIndex: number, chapterTitle: string): void {
+  setDirectoryPosition(
+    chapterIndex: number,
+    chapterTitle: string,
+    readProgress: number = -1,
+    chapterProgress: number = -1,
+  ): void {
     this.directoryCurrentChapterIndex = chapterIndex;
     this.directoryChapterTitle = chapterTitle;
+    this.directoryReadProgress = readProgress;
+    this.directoryChapterProgress = chapterProgress;
   }
 
   resetDirectoryPosition(): void {
@@ -668,20 +677,32 @@ export class ReadingEntryPresentation {
     const current = (): boolean => visible() && !this.sessionActive && this.detailDirectoryPresentationGeneration === opening &&
       this.book?.sourceId === sourceId && this.book?.bookId === bookId &&
       this.book.contentKind !== 'manga';
-    const publishChapter = (index: number): void => {
+    const publishChapter = (index: number, readProgress: number, chapterProgress: number): void => {
       const entry = this.toc.find((chapter: LocalReadingTocEntry): boolean => chapter.index === index);
-      this.setDirectoryPosition(index, entry?.title ?? '');
+      this.setDirectoryPosition(index, entry?.title ?? '', readProgress, chapterProgress);
     };
     const saved = books?.find((item: ShelfBook): boolean => item.sourceId === sourceId && item.bookId === bookId);
+    const savedReadProgress = typeof saved?.readProgress === 'number' && Number.isFinite(saved.readProgress) && saved.readProgress >= 0
+      ? saved.readProgress : -1;
+    const retainedSavedReadProgress = (chapterIndex: number, chapterProgress: number): number =>
+      chapterIndex >= 0 && savedReadProgress >= 0 &&
+        saved?.readingPosition?.chapterIndex === chapterIndex &&
+        !(savedReadProgress === 0 && chapterProgress > 0)
+        ? savedReadProgress : -1;
     const index = saved?.readingPosition?.chapterIndex ?? saved?.currentChapterIndex;
     if (this.directoryCurrentChapterIndex < 0) {
-      publishChapter(index !== undefined && Number.isSafeInteger(index) && index >= 0 ? index : -1);
+      publishChapter(index !== undefined && Number.isSafeInteger(index) && index >= 0 ? index : -1, savedReadProgress, -1);
+    } else if (this.directoryReadProgress < 0) {
+      const retained = retainedSavedReadProgress(this.directoryCurrentChapterIndex, this.directoryChapterProgress);
+      if (retained >= 0) this.directoryReadProgress = retained;
     }
     if (owner === undefined || !current()) return;
-    void this.currentHost(owner).loadDirectoryChapterIndex(sourceId, bookId, current)
-      .then((restored: number | undefined): void => {
-        if (current() && restored !== undefined && (restored >= 0 || this.directoryCurrentChapterIndex < 0)) {
-          publishChapter(restored);
+    void this.currentHost(owner).loadDirectoryPosition(sourceId, bookId, current)
+      .then((restored: DirectoryPositionProjection | undefined): void => {
+        if (current() && restored !== undefined && (restored.chapterIndex >= 0 || this.directoryCurrentChapterIndex < 0)) {
+          publishChapter(restored.chapterIndex,
+            retainedSavedReadProgress(restored.chapterIndex, restored.chapterProgress),
+            restored.chapterIndex >= 0 ? restored.chapterProgress : -1);
         }
       }).catch((): void => { /* Keep the exact shelf projection when the display read is unavailable. */ });
   }
