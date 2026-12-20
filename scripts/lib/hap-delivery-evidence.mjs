@@ -248,10 +248,13 @@ function physicalBootSample(query, now, monotonicNow) {
       return bootStart;
     },
     formatMilestone: text => text,
+    // Guest and host wall clocks may have a fixed offset (e.g. cellular NITZ /
+    // periodic mobile NTP skew). Check elapsed time within each clock domain;
+    // the two samples below still reject guest jumps, frozen time, changed
+    // boot/milestones and SceneBoard replacement.
     validateGuestWindow: ({ guestStart, guestEnd, hostStart, hostEnd, monotonicStart, monotonicEnd }) => {
-      if (guestEnd < guestStart || guestStart < hostStart - 1000 || guestStart > hostEnd + 1000 ||
-        guestEnd < hostStart - 1000 || guestEnd > hostEnd + 1000 ||
-        Math.abs(hostEnd - hostStart - (monotonicEnd - monotonicStart)) > 1000) {
+      if (guestEnd < guestStart || guestEnd - guestStart > monotonicEnd - monotonicStart + 1000 ||
+        Math.abs((hostEnd - hostStart) - (monotonicEnd - monotonicStart)) > 1000) {
         throw new Error('Physical guest/host clock or observation is inconsistent');
       }
     },
@@ -300,9 +303,7 @@ export function assertSameTargetBoot(initial, current) {
         (physical ? !physicalBootStartContinuous(first, sample) : Math.abs(sample.bootStart - first.bootStart) > 1000) ||
         sample.guestEnd < sample.guestStart || sample.hostEnd < sample.hostStart || sample.monotonicEnd < sample.monotonicStart ||
         sample.monotonicEnd - sample.monotonicStart > 10000 ||
-        (physical && (sample.guestStart < sample.hostStart - 1000 || sample.guestStart > sample.hostEnd + 1000 ||
-          sample.guestEnd < sample.hostStart - 1000 || sample.guestEnd > sample.hostEnd + 1000)) ||
-        (guestOnly && sample.guestEnd - sample.guestStart > sample.monotonicEnd - sample.monotonicStart + 1000) ||
+        sample.guestEnd - sample.guestStart > sample.monotonicEnd - sample.monotonicStart + 1000 ||
         Math.abs(sample.hostEnd - sample.hostStart - (sample.monotonicEnd - sample.monotonicStart)) > 1000 ||
         sample.guestEnd - first.guestStart > sample.monotonicEnd - first.monotonicStart + 2000 ||
         (sample !== first && sample.guestStart - first.guestEnd < sample.monotonicStart - first.monotonicEnd - 2000) ||
