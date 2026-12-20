@@ -2265,3 +2265,75 @@ test('WP-3A Settings module consumes panel availableWidth rather than global win
   assert.equal(props.availableWidth, '$$.scene.geometry.width()');
   assert.equal(props.availableHeight, '$$.scene.geometry.height()');
 });
+
+test('R5-01 (ETS SDK AST): launch stage matches strip tokens, removes dead voiceOptions, resets generation, reconciles appearance, and guards TTS/AutoPage actor retirement', () => {
+  const surfaceHostTree = source('features/reading/ui/ReaderReadingSurfaceHost');
+  const launchInvoke = findNodes(surfaceHostTree, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderSessionLaunchStage')[0];
+  assert.ok(launchInvoke, 'missing ReaderSessionLaunchStage invocation');
+  const launchProps = nodeProperties(launchInvoke.arguments[0]);
+  assert.equal(launchProps.sourceSurfaceColor, "readerAppColor('TOK_READ_STRIP', this.view!.scheme())");
+  assert.equal(launchProps.sourceBorderColor, "readerAppColor('TOK_READ_STRIP_LINE', this.view!.scheme())");
+  assert.equal(launchProps.sharpSource.includes('voiceOptions'), false);
+
+  const launchStageTree = source('features/reading/ui/ReaderSessionLaunchStage');
+  assert.equal(launchStageTree.getText().includes('voiceOptions'), false);
+
+  const panelSurfaceTree = source('features/reading/ui/ReaderControlPanelSurface');
+  const panelClass = findNodes(panelSurfaceTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'ReaderControlPanelRuntimeHost')[0];
+  assert.ok(panelClass, 'missing ReaderControlPanelRuntimeHost class');
+  assert.match(method(panelClass, 'unmount').getText(), /this\.capturedLaunchGeneration\s*=\s*0;/);
+  const sampleText = method(panelClass, 'onLaunchSampleChanged').getText();
+  const genIdx = sampleText.indexOf('const generation =');
+  assert.ok(genIdx > 0, 'missing const generation declaration in onLaunchSampleChanged');
+  assert.match(sampleText.slice(0, genIdx), /if \(sample === undefined\)[\s\S]*this\.capturedLaunchGeneration\s*=\s*0;/);
+
+  const prefsTree = source('features/reading/ui/ReaderViewportAndPrefsController');
+  const prefsClass = findNodes(prefsTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'ReaderViewportAndPrefsController')[0];
+  assert.ok(prefsClass, 'missing ReaderViewportAndPrefsController class');
+  assert.match(method(prefsClass, 'admitAppearanceSnapshot').getText(), /this\.effects\.reconcileLaunchLayout\?\.\(\);/);
+
+  const ttsTree = source('features/reading/ui/ReaderControlTtsContent');
+  const ttsStruct = findNodes(ttsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlTtsContent')[0];
+  assert.ok(ttsStruct, 'missing ReaderControlTtsContent struct');
+  const ttsWatches = findNodes(ttsTree, node =>
+    ts.isPropertyDeclaration(node) && node.getText().includes('readerWindowMetricsRevision') &&
+    node.getText().includes("Watch('updateActor')"));
+  assert.equal(ttsWatches.length, 1, 'ReaderControlTtsContent.ets must have exactly one readerWindowMetricsRevision @Watch(updateActor) binding');
+  assert.equal(ttsStruct.getText().includes('readerWindowMetricsRevision'), true);
+  assert.match(method(ttsStruct, 'updateActor').getText(), /this\.actorMetricsRevision !== this\.metricsRevision\)\s*return;/);
+  assert.match(method(ttsStruct, 'updateActor').getText(), /this\.mountedActorId\s*=\s*readerSessionMorphActorId\(kind\);/);
+  const playbackText = method(ttsStruct, 'playback').getText();
+  assert.match(playbackText, /toggleAccessibleLabel:\s*this\.visualState\(\)\.status === 'playing'/);
+  assert.match(playbackText, /this\.active\(this\.visualState\(\)\)/);
+  assert.match(method(ttsStruct, 'transportAvailable').getText(), /const state = this\.visualState\(\);/);
+  const ttsRetireText = method(ttsStruct, 'retireMountedActorIfDetached').getText();
+  assert.match(ttsRetireText, /this\.moreSheetMode/);
+  assert.match(ttsRetireText, /!this\.sourceDetached/);
+  assert.match(ttsRetireText, /this\.sourceTransferGeneration <= 0/);
+  assert.match(ttsRetireText, /this\.mountedActorId\.length === 0/);
+  assert.match(ttsRetireText, /this\.retiredActorGeneration === this\.sourceTransferGeneration/);
+  assert.match(method(ttsStruct, 'aboutToDisappear').getText(), /this\.retireMountedActorIfDetached\(\);/);
+  const ttsPlaybackCol = componentAttributes(method(ttsStruct, 'morphActorPlayback'), 'Column')[0];
+  assert.match(ttsPlaybackCol.attributes.get('onAppear')?.getText() ?? '', /this\.mountedActorId\s*=/);
+  assert.match(ttsPlaybackCol.attributes.get('onDisAppear')?.getText() ?? '', /this\.retireMountedActorIfDetached\(\);/);
+
+  const autoIslandTree = source('features/reading/ui/ReaderControlAutoPageIslandSection');
+  const autoIslandStruct = findNodes(autoIslandTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageIslandSection')[0];
+  assert.ok(autoIslandStruct, 'missing ReaderControlAutoPageIslandSection struct');
+  const autoRetireText = method(autoIslandStruct, 'retireMountedActorIfDetached').getText();
+  assert.match(autoRetireText, /!this\.sourceDetached/);
+  assert.match(autoRetireText, /this\.sourceTransferGeneration <= 0/);
+  assert.match(autoRetireText, /this\.mountedActorId\.length === 0/);
+  assert.match(autoRetireText, /this\.retiredActorGeneration === this\.sourceTransferGeneration/);
+  assert.match(method(autoIslandStruct, 'aboutToDisappear').getText(), /this\.retireMountedActorIfDetached\(\);/);
+  const autoPlaybackStack = componentAttributes(method(autoIslandStruct, 'islandPlayback'), 'Stack')[0];
+  assert.match(autoPlaybackStack.attributes.get('onAppear')?.getText() ?? '', /this\.mountedActorId\s*=\s*this\.actorIdValue/);
+  assert.match(autoPlaybackStack.attributes.get('onAreaChange')?.getText() ?? '', /this\.mountedActorId\s*=\s*this\.actorIdValue/);
+  assert.match(autoPlaybackStack.attributes.get('onDisAppear')?.getText() ?? '', /this\.retireMountedActorIfDetached\(\);/);
+});

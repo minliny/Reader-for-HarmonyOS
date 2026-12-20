@@ -249,6 +249,7 @@ export class ReaderControlPanelRuntimeHost {
     this.launchSourceVisibleGeneration = 0;
     this.launchSourceVisibleKind = undefined;
     this.launchSourceReadyGeneration = 0;
+    this.capturedLaunchGeneration = 0;
   }
 
   private hostTiming(): ReaderControlHostTiming {
@@ -650,6 +651,7 @@ export class ReaderControlPanelRuntimeHost {
       this.launchSourceVisibleGeneration = 0;
       this.launchSourceVisibleKind = undefined;
       this.launchSourceReadyGeneration = 0;
+      this.capturedLaunchGeneration = 0;
       return;
     }
     const generation = this.host.facts().launch.generation;

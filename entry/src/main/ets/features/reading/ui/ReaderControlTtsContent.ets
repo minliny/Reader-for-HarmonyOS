@@ -379,6 +379,7 @@ struct ReaderTtsVoiceRow {
 @Component
 export struct ReaderControlTtsContent {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
+  @StorageProp('readerWindowMetricsRevision') @Watch('updateActor') private metricsRevision: number = 0;
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
@@ -423,7 +424,10 @@ export struct ReaderControlTtsContent {
   private mounted = false;
   private actor: ReaderControlPlaybackMeasuredRect | undefined;
   private actorScrollY: number = 0;
+  private actorMetricsRevision: number = -1;
   private actorVisible = false;
+  private mountedActorId: string = '';
+  private retiredActorGeneration: number = 0;
   private rateIntent = 0;
   private pendingRate: number = -1;
   private draggingSeek: boolean = false;
@@ -476,9 +480,19 @@ export struct ReaderControlTtsContent {
     this.closeButtonMounts = 0;
     this.closeButtonMountGen++;
     this.mounted = false;
+    this.retireMountedActorIfDetached();
     this.actor = undefined;
     this.actorVisible = false;
+    this.mountedActorId = '';
     ++this.rateIntent;
+  }
+
+  private retireMountedActorIfDetached(): void {
+    if (this.moreSheetMode || !this.sourceDetached || this.sourceTransferGeneration <= 0 ||
+      this.mountedActorId.length === 0 || this.retiredActorGeneration === this.sourceTransferGeneration) return;
+    const actorId = this.mountedActorId;
+    this.retiredActorGeneration = this.sourceTransferGeneration;
+    this.onMorphActorRetired(this.sourceTransferGeneration, actorId);
   }
 
   private onInteractionChanged(): void {
@@ -587,6 +601,7 @@ export struct ReaderControlTtsContent {
     if (current.width <= 0 || current.height <= 0) return;
     this.actor = current;
     this.actorScrollY = this.readBodyScrollY();
+    this.actorMetricsRevision = this.metricsRevision;
     this.updateActor();
   }
 
@@ -599,10 +614,12 @@ export struct ReaderControlTtsContent {
   }
 
   private updateActor(): void {
-    if (!this.mounted || this.moreSheetMode || this.sourceDetached || this.actor === undefined) return;
+    if (!this.mounted || this.moreSheetMode || this.sourceDetached || this.actor === undefined ||
+      this.actorMetricsRevision !== this.metricsRevision) return;
     const rect = this.actor;
     const scroll = this.readBodyScrollY() - this.actorScrollY;
     const kind = readerControlPlaybackSourceKind('tts', this.form);
+    this.mountedActorId = readerSessionMorphActorId(kind);
     this.onMorphActorMeasured(kind, rect.left, rect.top - scroll, rect.width, rect.height);
     if (this.actorVisible && this.sourceHandoffPending) this.onMorphActorVisible(kind);
   }
@@ -613,10 +630,11 @@ export struct ReaderControlTtsContent {
   }
 
   private transportAvailable(action: PlaybackAction): boolean {
-    if (action === 'toggle') return this.speech.state.status !== 'probing' && this.speech.state.status !== 'stopping';
-    if (action === 'stop') return this.active();
-    return this.active() && this.speech.state.sliceIndex !== undefined &&
-      (action === 'previous' ? this.speech.state.sliceIndex > 0 : this.speech.state.totalSlices > 0);
+    const state = this.visualState();
+    if (action === 'toggle') return state.status !== 'probing' && state.status !== 'stopping';
+    if (action === 'stop') return this.active(state);
+    return this.active(state) && state.sliceIndex !== undefined &&
+      (action === 'previous' ? state.sliceIndex > 0 : state.totalSlices > 0);
   }
 
   private transport(action: PlaybackAction): void {
@@ -758,8 +776,8 @@ export struct ReaderControlTtsContent {
       previousAccessibleLabel: '上一段',
       stopAccessibleLabel: '停止',
       nextAccessibleLabel: '下一段',
-      toggleAccessibleLabel: this.speech.state.status === 'playing' ? '暂停' :
-        this.speech.state.status === 'preparing' ? '暂停朗读' : this.active() ? '继续' : '播放',
+      toggleAccessibleLabel: this.visualState().status === 'playing' ? '暂停' :
+        this.visualState().status === 'preparing' ? '暂停朗读' : this.active(this.visualState()) ? '继续' : '播放',
       onPrevious: (): void => this.transport('previous'),
       onToggle: (): void => this.transport('toggle'),
       onStop: (): void => this.transport('stop'),
@@ -1740,6 +1758,9 @@ export struct ReaderControlTtsContent {
     if (!this.sourceDetached) {
       Column() { this.playback(); }
         .id(readerSessionMorphActorId(readerControlPlaybackSourceKind('tts', this.form)))
+        .onAppear((): void => {
+          this.mountedActorId = readerSessionMorphActorId(readerControlPlaybackSourceKind('tts', this.form));
+        })
         .onAreaChange((_old: Area, area: Area): void => this.rememberActor(area))
         .onVisibleAreaChange([0, 0.01], (visible: boolean, ratio: number): void => {
           this.actorVisible = visible && ratio > 0;
@@ -1748,10 +1769,8 @@ export struct ReaderControlTtsContent {
         .onDisAppear((): void => {
           this.actor = undefined;
           this.actorVisible = false;
-          if (this.sourceDetached && this.sourceTransferGeneration > 0) {
-            this.onMorphActorRetired(this.sourceTransferGeneration,
-              readerSessionMorphActorId(readerControlPlaybackSourceKind('tts', this.form)));
-          }
+          this.retireMountedActorIfDetached();
+          this.mountedActorId = '';
         });
     } else {
       Blank().height(READER_ISLAND_C1_STRIP_HEIGHT);

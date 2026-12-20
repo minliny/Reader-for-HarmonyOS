@@ -650,8 +650,8 @@ export struct ReaderMountedReadingScene {
           ownsSourceRegion: this.overlayState.sessionLaunch.ownership === 'stage' ||
             this.overlayState.sessionLaunch.ownership === 'handoffPending',
           material: this.view!.sessionLaunchMaterial(),
-          sourceSurfaceColor: readerAppColor('TOK_READ_CARD_EMPHASIS', this.view!.scheme()),
-          sourceBorderColor: readerAppColor('TOK_LINE_STRONG', this.view!.scheme()),
+          sourceSurfaceColor: readerAppColor('TOK_READ_STRIP', this.view!.scheme()),
+          sourceBorderColor: readerAppColor('TOK_READ_STRIP_LINE', this.view!.scheme()),
           sourceBorderWidth: TOK_BORDER_W,
           themeScheme: this.view!.scheme(),
           sharpSource: {
@@ -675,7 +675,6 @@ export struct ReaderMountedReadingScene {
               engine: this.session.ttsEngine,
               language: this.session.ttsLanguage,
               person: this.session.ttsPerson,
-              voiceOptions: this.session.ttsVoiceOptions,
               followHighlight: this.session.ttsFollowHighlight,
             },
           },

@@ -681,6 +681,7 @@ export class ReaderAuxiliarySessionHost {
       this.syncLaunchChromeOverlayState();
       this.onLaunchChromeStateChanged();
     }
+    this.scheduleFrame(generation);
   }
 
   onOriginalSourceRetired(generation: number, actorId: string): void {
@@ -852,7 +853,7 @@ export class ReaderAuxiliarySessionHost {
         const transferred = this.launchController.snapshot();
         if (transferred !== undefined) this.ctx.renderState.overlay.sessionLaunch = transferred;
         if (result === 'waiting' || result === 'retireSource') {
-          // Next frame continues once the source retires or deadline fires.
+          this.scheduleFrame(generation);
           return;
         }
       }

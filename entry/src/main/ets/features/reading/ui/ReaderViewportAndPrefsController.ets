@@ -329,6 +329,7 @@ export class ReaderViewportAndPrefsController {
     this.ctx.renderState.chrome.appearanceSnapshot = copy;
     if (update === 'layout') this.layoutSnapshot();
     this.requestReaderWindowChrome();
+    this.effects.reconcileLaunchLayout?.();
     if (update === 'layout') {
       this.effects.invalidateTurn(true);
       this.effects.reprojectChapter(this.visibleScalar());
