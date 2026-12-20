@@ -615,7 +615,6 @@ struct BookshelfGroupDialogCard {
     return resolveBookshelfGroupSheetLayout({
       viewportHeight: viewport.viewport.height,
       keyboardActive,
-      fontScale: scale,
       editingForm: this.creating || this.editGroupId > 0,
       bottomPadding: readerBottomSheetBottomPadding(viewport.bottomSafeInset, spec.contentBottom),
       headerReserve,

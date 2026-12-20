@@ -957,6 +957,10 @@ export class MangaSessionController {
   async setTileWindow(items: MangaTileRequest[]): Promise<void> {
     const requested = new Map<string, MangaTileRequest>();
     for (const item of items) requested.set(this.key(item.ordinal, item.tileIndex), item);
+    // Budget checks the requested target window (plus still-native unrequested tiles).
+    // During zoom/fit transitions, old painted tiles stay in `active` until `inflight`
+    // replacements finish (transient overlap bounded per tile by MANGA_MAX_TILE_BYTES,
+    // immediately moved to `retained` or released on completion/cancel).
     let bytes = 0;
     for (const [key, tile] of this.active) {
       if (!requested.has(key) && this.native.has(key)) bytes += this.tileBudgetBytes(tile);
@@ -971,6 +975,7 @@ export class MangaSessionController {
         this.inflight.delete(key);
       }
     }
+    let swappedFromRetained = false;
     for (const [key, tile] of this.active) {
       const next = requested.get(key);
       if (next === undefined) {
@@ -985,6 +990,7 @@ export class MangaSessionController {
         this.active.set(key, cached);
         this.inflight.delete(key);
         if (tile.image !== undefined) this.retained.keep(this.retainedKey(tile), tile);
+        swappedFromRetained = true;
         continue;
       }
       if (tile.image === undefined) {
@@ -995,6 +1001,9 @@ export class MangaSessionController {
     if (requested.size === 0) {
       this.onChange?.();
       return;
+    }
+    if (swappedFromRetained) {
+      this.onChange?.();
     }
     if (this.loadingWindow === undefined) {
       this.loadingWindow = Promise.resolve().then((): Promise<void> => this.drainTileWindow());
@@ -1163,9 +1172,18 @@ export class MangaSessionController {
   async retryTile(ordinal: number, tileIndex: number, force: boolean = false): Promise<void> {
     const key = this.key(ordinal, tileIndex), tile = this.active.get(key);
     if (tile === undefined || (!force && tile.error === undefined)) return;
+    this.inflight.delete(key);
     this.active.delete(key);
     if (tile.image !== undefined) this.resources.release(tile.image);
-    await this.load({ ordinal, tileIndex, decodeWidth: tile.decodeWidth, decodeHeightLimit: tile.decodeHeightLimit }, false);
+    const request: MangaTileRequest = {
+      ordinal, tileIndex, decodeWidth: tile.decodeWidth, decodeHeightLimit: tile.decodeHeightLimit,
+    };
+    if (this.wanted.has(key) && !this.sameDecodeTarget(request, this.wanted.get(key))) {
+      const nextWanted = new Map(this.wanted);
+      nextWanted.set(key, request);
+      this.wanted = nextWanted;
+    }
+    await this.load(request, false);
   }
 
   private mapProgress(chapter: MangaChapterResult, progress: MangaProgressState, mapping?: MangaProgressMapping): MangaLocation | null {

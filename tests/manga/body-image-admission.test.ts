@@ -487,6 +487,57 @@ test('all 40 visible strips reach the decoder through the real bounded Runtime l
     for (const { tileIndex } of resized.slice(0, -2)) assert.equal(controller.tile(0, tileIndex), undefined);
     for (const { tileIndex } of resized.slice(-2)) assert.equal(controller.tile(0, tileIndex)?.image?.width, 96);
 
+    // 1. All tiles hitting `retained` synchronously in setTileWindow must still emit onChange.
+    let changeCount = 0;
+    controller.onChange = () => { changeCount += 1; };
+    const restored = resized.slice(-2).map(item => ({ ...item, decodeWidth: window.decodeWidth }));
+    controller.setNativeViewportTiles(restored);
+    await controller.setTileWindow(restored);
+    assert.ok(changeCount > 0, 'retained-only synchronous swap must notify UI via onChange');
+    for (const { tileIndex } of restored) assert.equal(controller.tile(0, tileIndex)?.image?.width, window.decodeWidth);
+
+    // 2. Failed replacement decode keeps the old painted tile intact and clears inflight so retry works.
+    const failed = restored.map(item => ({ ...item, decodeWidth: 128 }));
+    const failGate = Promise.withResolvers<void>();
+    const failStarted = Promise.withResolvers<void>();
+    platform.readerBodyFixture.sizeReady = failGate.promise;
+    platform.readerBodyOnSource = failStarted.resolve;
+    controller.setNativeViewportTiles(failed);
+    const failWindow = controller.setTileWindow(failed);
+    await failStarted.promise;
+    platform.readerBodyOnSource = undefined;
+    failGate.reject(new Error('DECODE_FAIL'));
+    await failWindow;
+    for (const { tileIndex } of failed) {
+      assert.equal(controller.tile(0, tileIndex)?.image?.width, window.decodeWidth);
+      assert.equal(controller.tile(0, tileIndex)?.error, undefined);
+    }
+    platform.readerBodyFixture.sizeReady = Promise.resolve();
+    await controller.setTileWindow(failed);
+    for (const { tileIndex } of failed) assert.equal(controller.tile(0, tileIndex)?.image?.width, 128);
+
+    // 3. Forced retryTile cancels an in-flight replacement decode so it cannot overwrite the retry result.
+    const retryTarget = [{ ordinal: 0, tileIndex: 39, decodeWidth: 144 }];
+    const staleGate = Promise.withResolvers<void>();
+    const staleStarted = Promise.withResolvers<void>();
+    platform.readerBodyFixture.sizeReady = staleGate.promise;
+    platform.readerBodyOnSource = staleStarted.resolve;
+    controller.setNativeViewportTiles(retryTarget);
+    const staleWindow = controller.setTileWindow(retryTarget);
+    let retryPromise: Promise<void> | undefined;
+    try {
+      await staleStarted.promise;
+      platform.readerBodyOnSource = undefined;
+      platform.readerBodyFixture.sizeReady = Promise.resolve();
+      // Start retryTile without awaiting before releasing staleGate so the bounded decode lane cannot deadlock.
+      retryPromise = controller.retryTile(0, 39, true);
+    } finally {
+      platform.readerBodyOnSource = undefined;
+      staleGate.resolve();
+      await Promise.all([retryPromise, staleWindow]);
+    }
+    assert.equal(controller.tile(0, 39)?.image?.width, 128, 'stale inflight decode must not overwrite forced retryTile');
+
   } finally { await controller.close(); }
 });
 

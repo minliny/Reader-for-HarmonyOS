@@ -1,7 +1,6 @@
 export interface BookshelfGroupSheetLayoutInput {
   readonly viewportHeight: number;
   readonly keyboardActive: boolean;
-  readonly fontScale: number;
   readonly editingForm: boolean;
   readonly bottomPadding: number;
   readonly headerReserve: number;

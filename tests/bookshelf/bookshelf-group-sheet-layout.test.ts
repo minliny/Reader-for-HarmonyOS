@@ -10,7 +10,6 @@ test('portrait and spacious landscape keep both header and footer pinned', () =>
   const portrait = resolveBookshelfGroupSheetLayout({
     viewportHeight: 844,
     keyboardActive: false,
-    fontScale: 1,
     editingForm: true,
     bottomPadding: 20,
     headerReserve: 64,
@@ -21,7 +20,6 @@ test('portrait and spacious landscape keep both header and footer pinned', () =>
   const landscapeNoKeyboard = resolveBookshelfGroupSheetLayout({
     viewportHeight: 400,
     keyboardActive: false,
-    fontScale: 1,
     editingForm: false,
     bottomPadding: 16,
     headerReserve: 64,
@@ -34,7 +32,6 @@ test('keyboard unpins footer first and keeps header when enough body room remain
   const layout = resolveBookshelfGroupSheetLayout({
     viewportHeight: 240,
     keyboardActive: true,
-    fontScale: 1,
     editingForm: true,
     bottomPadding: 0,
     headerReserve: 64,
@@ -53,7 +50,6 @@ test('landscape with soft keyboard scrolls header and footer with list instead o
       const layout = resolveBookshelfGroupSheetLayout({
         viewportHeight: remainingViewport,
         keyboardActive: true,
-        fontScale,
         editingForm: true,
         bottomPadding: 0,
         headerReserve,
