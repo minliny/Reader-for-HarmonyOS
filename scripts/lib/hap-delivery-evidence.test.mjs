@@ -25,6 +25,8 @@ function createPhysicalQueryHarness({
   fractionalDate = true,
   sampleAdvanceMs = 300,
   waitMs = 2200,
+  guestOffsetMs = 0,
+  guestIntraSampleJumpMs = 0,
 } = {}) {
   let clock = startMs;
   let mono = 10_000;
@@ -52,10 +54,10 @@ function createPhysicalQueryHarness({
     if (command.startsWith('set -e\n')) {
       const idx = Math.min(sampleIndex, bootStartTexts.length - 1);
       sampleIndex += 1;
-      const guestStart = formatEpoch(clock + 120, fractionalDate);
+      const guestStart = formatEpoch(clock + guestOffsetMs + 120, fractionalDate);
       clock += sampleAdvanceMs;
       mono += sampleAdvanceMs;
-      const guestEnd = formatEpoch(clock - 40, fractionalDate);
+      const guestEnd = formatEpoch(clock + guestOffsetMs - 40 + guestIntraSampleJumpMs, fractionalDate);
       return [
         guestStart,
         bootStartTexts[idx],
@@ -370,6 +372,79 @@ test('targetReadiness physical continuation skips wait, emits one sample, and pr
     wait: () => { waited = true; },
   });
   assert.throws(() => assertSameTargetBoot(initial, shifted), /target boot changed during storage admission/);
+});
+
+test('targetReadiness physical and assertSameTargetBoot allow fixed guest/host clock offsets while rejecting intra-sample jumps and reversals', () => {
+  for (const guestOffsetMs of [2500, -3500]) {
+    const harness = createPhysicalQueryHarness({
+      guestOffsetMs,
+      bootStartTexts: ['2026-11-23 19:00:05', '2026-11-23 19:00:05', '2026-11-23 19:00:05'],
+      milestonesList: [DEFAULT_MILESTONES, DEFAULT_MILESTONES, DEFAULT_MILESTONES],
+    });
+    const initial = targetReadiness({ targetKind: 'physical', ...harness });
+    assert.equal(initial.status, 'PASS');
+    const continuation = targetReadiness({
+      targetKind: 'physical',
+      prior: initial,
+      query: harness.query,
+      now: harness.now,
+      monotonicNow: harness.monotonicNow,
+      wait: () => {},
+    });
+    assert.doesNotThrow(() => assertSameTargetBoot(initial, continuation));
+  }
+
+  const forwardJump = createPhysicalQueryHarness({ guestIntraSampleJumpMs: 2000 });
+  assert.throws(
+    () => targetReadiness({ targetKind: 'physical', ...forwardJump }),
+    /Physical guest\/host clock or observation is inconsistent/,
+  );
+
+  const backwardJump = createPhysicalQueryHarness({ guestIntraSampleJumpMs: -500 });
+  assert.throws(
+    () => targetReadiness({ targetKind: 'physical', ...backwardJump }),
+    /Physical guest\/host clock or observation is inconsistent/,
+  );
+
+  const baseline = makePhysicalReadiness();
+  const validContinuationSample = {
+    bootStart: baseline.physicalBootWitness.samples[1].bootStart,
+    milestones: [...DEFAULT_MILESTONES],
+    guestStart: 1795890805500,
+    guestEnd: 1795890805800,
+    hostStart: 1795890805480,
+    hostEnd: 1795890805820,
+    monotonicStart: 6000,
+    monotonicEnd: 6340,
+  };
+  const validContinuation = makePhysicalReadiness({ samples: [validContinuationSample] });
+  assert.doesNotThrow(() => assertSameTargetBoot(baseline, validContinuation));
+
+  const intraSampleJumpWitness = makePhysicalReadiness({
+    samples: [
+      {
+        ...validContinuationSample,
+        guestEnd: validContinuationSample.guestStart + 1500,
+      },
+    ],
+  });
+  assert.throws(
+    () => assertSameTargetBoot(baseline, intraSampleJumpWitness),
+    /target boot changed during storage admission/,
+  );
+
+  const intraSampleReversalWitness = makePhysicalReadiness({
+    samples: [
+      {
+        ...validContinuationSample,
+        guestEnd: validContinuationSample.guestStart - 100,
+      },
+    ],
+  });
+  assert.throws(
+    () => assertSameTargetBoot(baseline, intraSampleReversalWitness),
+    /target boot changed during storage admission/,
+  );
 });
 
 test('verifyPublishedCoreGate accepts historical 18-stage receipt and rejects tampering or invalid stage lists', () => {

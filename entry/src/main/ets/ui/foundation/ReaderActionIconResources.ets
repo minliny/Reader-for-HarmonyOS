@@ -59,6 +59,9 @@ export function readerUiSymbol(kind: ReaderUiSymbolKind): Resource {
     case 'apply': return $r('sys.symbol.checkmark');
     case 'share': return $r('sys.symbol.share');
     case 'copy': return $r('sys.symbol.doc_text_on_doc_text');
+    case 'link': return $r('sys.symbol.link');
+    case 'picture': return $r('sys.symbol.picture');
+    case 'pictureDamage': return $r('sys.symbol.picture_damage');
   }
 }
 

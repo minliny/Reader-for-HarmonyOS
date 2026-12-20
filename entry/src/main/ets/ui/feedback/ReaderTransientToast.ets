@@ -312,6 +312,9 @@ export struct ReaderTransientToast {
       this.route === 'source' || this.route === 'sourceTools') {
       clearance = Math.max(clearance, bottomDock);
     }
+    if (this.route === 'detail') {
+      clearance = Math.max(clearance, TRANSIENT_TOAST_MIN_BOTTOM_OFFSET_VP);
+    }
     return clearance;
   }
 

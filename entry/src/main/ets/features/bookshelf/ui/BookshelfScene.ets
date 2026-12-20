@@ -114,6 +114,8 @@ import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetai
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReadingEntryPresentation, remoteContentVerdictLabel } from '../../reading/presentation/ReadingEntryPresentation';
 import { LocalBookDetail } from '../../reading/ui/LocalBookDetail';
+import type { CoverChangeScenePorts } from '../../reading/application/CoverChangeSession';
+import { resolveEffectiveCover } from '../../../common/reading/CoverChangePolicy';
 
 const SOURCE_FILTERS: ReaderOptionChoice[] = [
   { id: 'all', label: '全部来源' }, { id: 'local', label: '本地' }, { id: 'online', label: '在线' },
@@ -168,21 +170,28 @@ struct BookshelfBookCover {
   @Prop coverFailed: boolean = false;
   onCoverError: (coverUrl: string) => void = (_coverUrl: string): void => {};
 
+  private effectiveCoverUrl(): string | undefined {
+    return bookCoverDisplayUrl(resolveEffectiveCover(
+      this.book.sourceId, this.book.coverUrl, this.book.customCoverUrl, this.book.customCoverSourceId,
+      this.book.effectiveCoverUrl, this.book.effectiveCoverSourceId,
+    ).effectiveCoverUrl);
+  }
+
   private hasCover(): boolean {
-    return bookCoverDisplayUrl(this.book.coverUrl) !== undefined && !this.coverFailed;
+    return this.effectiveCoverUrl() !== undefined && !this.coverFailed;
   }
 
   build() {
     Stack() {
       if (this.hasCover()) {
-        Image(bookCoverDisplayUrl(this.book.coverUrl) ?? '')
+        Image(this.effectiveCoverUrl() ?? '')
           .width(this.coverWidth).height(this.coverHeight).objectFit(ImageFit.Cover).borderRadius(this.cornerRadius)
           .autoResize(true)
           .sourceSize({
             width: Math.max(1, Math.round(this.coverWidth)),
             height: Math.max(1, Math.round(this.coverHeight)),
           })
-          .onError((): void => { this.onCoverError(bookCoverDisplayUrl(this.book.coverUrl) ?? ''); });
+          .onError((): void => { this.onCoverError(this.effectiveCoverUrl() ?? ''); });
       } else {
         NoCoverCover({
           coverWidth: this.coverWidth, coverHeight: this.coverHeight, glyph: this.book.title,
@@ -577,7 +586,10 @@ struct BookshelfProjectionRow {
           feedbackEnabled: this.feedbackEnabled,
           pressed: this.feedbackEnabled && this.pressedKey === bookIdentity(book),
           reduceMotion: this.reduceMotion,
-          coverFailed: this.coverFailures.includes(bookCoverDisplayUrl(book.coverUrl) ?? ''),
+          coverFailed: this.coverFailures.includes(bookCoverDisplayUrl(resolveEffectiveCover(
+            book.sourceId, book.coverUrl, book.customCoverUrl, book.customCoverSourceId,
+            book.effectiveCoverUrl, book.effectiveCoverSourceId,
+          ).effectiveCoverUrl) ?? ''),
           onCoverError: this.onCoverError,
           onRowTouch: this.onRowTouch,
           onOpenBook: this.onOpenBook,
@@ -1195,7 +1207,14 @@ export struct BookshelfScene {
             coverWidth: 56,
             coverHeight: 78,
             cornerRadius: 6,
-            coverFailed: this.coverFailures.includes(bookCoverDisplayUrl(this.read.snapshot.continueReading!.coverUrl) ?? ''),
+            coverFailed: this.coverFailures.includes(bookCoverDisplayUrl(resolveEffectiveCover(
+              this.read.snapshot.continueReading!.sourceId,
+              this.read.snapshot.continueReading!.coverUrl,
+              this.read.snapshot.continueReading!.customCoverUrl,
+              this.read.snapshot.continueReading!.customCoverSourceId,
+              this.read.snapshot.continueReading!.effectiveCoverUrl,
+              this.read.snapshot.continueReading!.effectiveCoverSourceId,
+            ).effectiveCoverUrl) ?? ''),
             onCoverError: (coverUrl: string): void => this.recordCoverFailure(coverUrl),
           });
           if (this.systemFontScale >= 1.6) { this.continueButton(); }
@@ -1778,6 +1797,7 @@ export interface BookshelfDetailScenePorts {
   openDownloads?: () => void;
   openGroup?: (identity: string, focusId?: string) => void;
   registerMoreBack?: (handler: (() => boolean) | undefined, identity: string) => void;
+  coverChange?: CoverChangeScenePorts;
   back: () => void;
 }
 
@@ -1937,6 +1957,7 @@ export struct BookshelfDetailScene {
         isDetailActionCurrent: (): boolean => this.detailInputCurrent(),
         captureDocumentSave: (): (() => boolean) => this.captureDocumentSave(),
         retainedShareFile: this.ports?.retainedShareFile,
+        coverChangePorts: this.ports?.coverChange,
         onContinue: this.ports?.openReading ?? (() => {}),
         onSelectChapter: (chapterIndex: number): void => { if (this.detailInputCurrent()) this.ports?.openReading(chapterIndex); },
         onOpenDirectory: this.ports?.openDirectory ?? (() => {}),

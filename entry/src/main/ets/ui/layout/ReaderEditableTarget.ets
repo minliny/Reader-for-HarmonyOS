@@ -60,13 +60,6 @@ export class ReaderEditableTarget implements ReaderEditingTarget {
   }
   changed(): void { if (this.current()) this.host?.refresh(); }
   back(): void { this.host?.blur(this); }
-  revealText(): void {
-    try {
-      const caret = this.controller?.getCaretOffset();
-      if (caret !== undefined && caret !== null && Number.isInteger(caret.index) && caret.index >= 0)
-        this.controller?.scrollToVisible({ start: caret.index, end: caret.index });
-    } catch (_detached) { /* Text controller may be detached; caret reveal is best-effort. */ }
-  }
   afterLayout(action: () => void): boolean {
     const context = this.context, revision = this.revision;
     if (context === undefined) return false;
@@ -139,8 +132,9 @@ export class ReaderEditableInputModifier implements AttributeModifier<TextInputA
         this.target.changed();
       }
     });
-    instance.onTextSelectionChange((): void => { if (this.target.nativeCurrent(this.nativeId)) this.target.changed(); });
-    instance.onContentScroll((): void => { if (this.target.nativeCurrent(this.nativeId)) this.target.changed(); });
+    instance.onTextSelectionChange((start: number, end: number): void => {
+      if (start === end && this.target.nativeCurrent(this.nativeId)) this.target.changed();
+    });
     instance.onKeyPreIme((event: KeyEvent): boolean => {
       if (this.target.nativeCurrent(this.nativeId) && event.type === KeyType.Down && event.keyCode === KeyCode.KEYCODE_BACK) this.target.back();
       return false;

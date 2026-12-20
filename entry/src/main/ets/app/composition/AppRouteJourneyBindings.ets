@@ -547,6 +547,8 @@ export class AppRouteJourneyBindings {
         this.detailMoreBackIdentity = handler === undefined ? '' : identity;
         this.detailMoreBack = handler;
       },
+      openSourceManagement: (): void => this.sourceNavigation.openManagement(),
+      refreshBookshelf: (): void => this.shelfRead.refresh(),
       onBackPress: (): boolean => this.onBackPress(),
     });
     this.cachedRetainedReaderPorts = buildRetainedReaderPorts(this.readingPortHost());

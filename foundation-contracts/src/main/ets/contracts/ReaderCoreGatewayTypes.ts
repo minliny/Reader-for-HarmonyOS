@@ -19,6 +19,10 @@ export type ShelfBook = {
   /** Core media type, independent of format/genre and preserved in shelf display. */
   contentKind?: 'text' | 'manga' | 'audio';
   coverUrl?: string;
+  customCoverUrl?: string;
+  customCoverSourceId?: string;
+  effectiveCoverUrl?: string;
+  effectiveCoverSourceId?: string;
   intro?: string;
   lastChapter?: string;
   addedAt: number;

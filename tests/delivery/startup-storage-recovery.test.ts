@@ -135,7 +135,7 @@ test('readerStartupStorageFailurePreview admits exact debug tokens and rejects r
   assert.equal(readerStartupStorageFailurePreview(true, 'release', 'storage-schema-too-new'), undefined);
 });
 
-test('requireCoreStorageFormat admits managed libraries through Library50 and rejects unknown formats', () => {
+test('requireCoreStorageFormat admits managed libraries through Library51 and rejects unknown formats', () => {
   const fullCaps = {
     logicalExport: true,
     logicalRestore: true,
@@ -149,24 +149,26 @@ test('requireCoreStorageFormat admits managed libraries through Library50 and re
     resourceEvidenceOnly: true,
     externalFilesIncluded: false,
   };
-  for (const format of ['library47', 'library48', 'library49', 'library50']) {
+  for (const format of ['library47', 'library48', 'library49', 'library50', 'library51']) {
     const storage = { format, portableSnapshotSupported: true };
     assert.deepEqual(requireCoreStorageFormat(storage), storage);
     assert.deepEqual(requireCoreStorageFormat({ ...storage, capabilities: fullCaps }), { ...storage, capabilities: fullCaps });
   }
   assert.throws(
-    () => requireCoreStorageFormat({ format: 'library51', portableSnapshotSupported: true }),
+    () => requireCoreStorageFormat({ format: 'library52', portableSnapshotSupported: true }),
     /invalid storage format capability/,
   );
 });
 
-test('startup chooses Library50 for fresh storage while preserving existing storage admission', () => {
+test('startup chooses Library51 for managed storage while preserving explicit migration plans', () => {
   const dataDirectory = '/test/reader-core';
   const noMigration = { requiresMigration: false, explicitMigration: null };
   assert.deepEqual(readerCoreStartupConfig(dataDirectory, { ...noMigration, freshStorage: true }), {
-    dataDirectory, freshStorageFormat: 'library50',
+    dataDirectory, freshStorageFormat: 'library51',
   });
-  assert.deepEqual(readerCoreStartupConfig(dataDirectory, { ...noMigration, freshStorage: false }), { dataDirectory });
+  assert.deepEqual(readerCoreStartupConfig(dataDirectory, { ...noMigration, freshStorage: false }), {
+    dataDirectory, freshStorageFormat: 'library51',
+  });
   const explicitMigration = { sourceSchemaVersion: 38, targetSchemaVersion: 44 };
   assert.deepEqual(readerCoreStartupConfig(dataDirectory, {
     freshStorage: false, requiresMigration: true, explicitMigration,

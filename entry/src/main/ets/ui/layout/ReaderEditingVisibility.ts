@@ -12,7 +12,6 @@ export interface ReaderEditingTarget {
   id: string;
   current: () => boolean;
   measure: () => ReaderEditingTargetRect | undefined;
-  revealText: () => void;
   afterLayout: (action: () => void) => boolean;
   trace?: (event: string, detail: string) => void;
 }
@@ -112,11 +111,7 @@ export class ReaderEditingVisibility {
     this.dirty = false;
     this.queue(target, (): void => {
       if (!this.accepts(target, host, generation)) { this.release(generation); return; }
-      target.revealText();
-      this.queue(target, (): void => {
-        if (!this.accepts(target, host, generation)) { this.release(generation); return; }
-        this.reveal(target, host, generation, false);
-      });
+      this.reveal(target, host, generation, false);
     });
   }
   private reveal(target: ReaderEditingTarget, host: ReaderEditingHost, generation: number, verifying: boolean): void {

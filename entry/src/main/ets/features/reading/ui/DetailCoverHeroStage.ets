@@ -2,6 +2,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { COVER_CHANGE_PRESS_SCALE } from '../../../common/reading/CoverChangePolicy';
 import { resolveDetailCoverBackdropHeight, resolveDetailCoverDecodeSize, resolveDetailCoverHeroGeometry, resolveDetailCoverHeroMotion,
   type DetailCoverHeroGeometry, type DetailCoverHeroMotion } from '../presentation/DetailCoverHeroPolicy';
 
@@ -22,6 +23,8 @@ export struct DetailClippedCover {
   @Prop title: string = '';
   @Prop kindLabel: string = '';
   @Prop author: string = '';
+  @Prop pressed: boolean = false;
+  @Prop reduceMotion: boolean = false;
   onCoverRatio: (url: string, ratio: number) => void = (_url: string, _ratio: number): void => {};
   onCoverError: (url: string) => void = (_url: string): void => {};
 
@@ -61,8 +64,9 @@ export struct DetailClippedCover {
     .width(this.coverWidth).height(this.coverHeight)
     .backgroundColor(readerAppColor('app.cover.placeholder', this.scheme))
     .borderRadius(COVER_CORNER_RADIUS).clip(true)
+    .scale(this.pressed && !this.reduceMotion ? { x: COVER_CHANGE_PRESS_SCALE, y: COVER_CHANGE_PRESS_SCALE } : { x: 1, y: 1 })
     .shadow(readerSurfaceElevation('cover', this.scheme))
-    .hitTestBehavior(HitTestMode.None)
+    .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS)
     .accessibilityLevel('no-hide-descendants');
   }
 }
@@ -83,6 +87,7 @@ export struct DetailCoverHeroStage {
   @Prop effects: boolean = false;
   @Prop scrollOffset: number = 0;
   @Prop reduceMotion: boolean = false;
+  @Prop coverPressed: boolean = false;
   onCoverRatio: (url: string, ratio: number) => void = (_url: string, _ratio: number): void => {};
   onCoverError: (url: string) => void = (_url: string): void => {};
   @BuilderParam content: () => void = this.emptyContent;
@@ -142,13 +147,14 @@ export struct DetailCoverHeroStage {
     Stack() {
       DetailClippedCover({ coverUrl: this.coverUrl, naturalRatio: this.naturalRatio, coverWidth: this.geometry.coverWidth,
         coverHeight: this.geometry.coverHeight, title: this.title, kindLabel: this.kindLabel, author: this.author,
+        pressed: this.coverPressed, reduceMotion: this.reduceMotion,
         onCoverRatio: this.onCoverRatio, onCoverError: this.onCoverError });
     }
     .margin({ top: this.geometry.coverTop })
     .translate({ y: $$.motion.coverY })
     .scale({ x: $$.motion.coverScale, y: $$.motion.coverScale, centerY: 0 })
     .opacity($$.motion.coverOpacity)
-    .hitTestBehavior(HitTestMode.None)
+    .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS)
     .accessibilityLevel('no-hide-descendants');
   }
 

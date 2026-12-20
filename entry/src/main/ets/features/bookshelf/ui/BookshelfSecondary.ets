@@ -1,6 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import type { ShelfBook } from '@reader/foundation-contracts';
 import { bookCoverDisplayUrl, bookCoverKindLabel, rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
+import { resolveEffectiveCover } from '../../../common/reading/CoverChangePolicy';
 import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import { BookshelfViewModeHost, type BookshelfViewModeSnapshot } from '../application/BookshelfFlowGateway';
@@ -59,10 +60,17 @@ interface ShelfSelectionRow {
   progress: string;
 }
 
+function shelfEffectiveCoverUrl(book: ShelfBook): string | undefined {
+  return bookCoverDisplayUrl(resolveEffectiveCover(
+    book.sourceId, book.coverUrl, book.customCoverUrl, book.customCoverSourceId,
+    book.effectiveCoverUrl, book.effectiveCoverSourceId,
+  ).effectiveCoverUrl);
+}
+
 function selectionRowChanged(previous: ShelfSelectionRow, next: ShelfSelectionRow): boolean {
   return previous.selected !== next.selected || previous.progress !== next.progress ||
     previous.book.title !== next.book.title || previous.book.author !== next.book.author ||
-    previous.book.coverUrl !== next.book.coverUrl || previous.book.kind !== next.book.kind ||
+    shelfEffectiveCoverUrl(previous.book) !== shelfEffectiveCoverUrl(next.book) || previous.book.kind !== next.book.kind ||
     previous.book.contentKind !== next.book.contentKind;
 }
 
@@ -87,7 +95,7 @@ struct BookshelfMultiSelectRow {
   onToggle: () => void = (): void => {};
 
   private hasCover(): boolean {
-    return bookCoverDisplayUrl(this.book.coverUrl) !== undefined && !this.coverFailed;
+    return shelfEffectiveCoverUrl(this.book) !== undefined && !this.coverFailed;
   }
 
   build() {
@@ -95,11 +103,11 @@ struct BookshelfMultiSelectRow {
       Stack({ alignContent: Alignment.BottomEnd }) {
         Stack() {
           if (this.hasCover()) {
-            Image(bookCoverDisplayUrl(this.book.coverUrl) ?? '')
+            Image(shelfEffectiveCoverUrl(this.book) ?? '')
               .width(54).height(76).objectFit(ImageFit.Cover).borderRadius(6)
               .autoResize(true)
               .sourceSize({ width: 54, height: 76 })
-              .onError((): void => { this.onCoverError(bookCoverDisplayUrl(this.book.coverUrl) ?? ''); });
+              .onError((): void => { this.onCoverError(shelfEffectiveCoverUrl(this.book) ?? ''); });
           } else {
             NoCoverCover({
               coverWidth: 54, coverHeight: 76, glyph: this.book.title,
@@ -306,7 +314,7 @@ struct BookshelfMultiSelectPage {
           isPressed: this.inputAllowed() && this.pressed === selectionKey(book),
           reduceMotion: this.reduceMotion,
           scheme: this.scheme,
-          coverFailed: this.coverFailures.includes(bookCoverDisplayUrl(book.coverUrl) ?? ''),
+          coverFailed: this.coverFailures.includes(shelfEffectiveCoverUrl(book) ?? ''),
           onCoverError: (coverUrl: string): void => {
             if (coverUrl.length === 0) return;
             BookCoverFailureCache.recordFailure(coverUrl);

@@ -748,7 +748,12 @@ export class BookAcquisitionCoordinator {
       throw new Error('READING_PREPARATION_INVALID_BOOK');
     return { sourceId, bookId, title, author, detailUrl: bookId,
       contentKind: book['contentKind'] === 'text' || book['contentKind'] === 'manga' || book['contentKind'] === 'audio' ? book['contentKind'] : undefined,
-      coverUrl: stringValue(book['coverUrl']), intro: stringValue(book['intro']), kind: stringValue(book['kind']),
+      coverUrl: stringValue(book['coverUrl']),
+      customCoverUrl: stringValue(book['customCoverUrl']),
+      customCoverSourceId: stringValue(book['customCoverSourceId']),
+      effectiveCoverUrl: stringValue(book['effectiveCoverUrl']),
+      effectiveCoverSourceId: stringValue(book['effectiveCoverSourceId']),
+      intro: stringValue(book['intro']), kind: stringValue(book['kind']),
       lastChapter: stringValue(book['lastChapter']) };
   }
 
@@ -1249,7 +1254,12 @@ export class BookAcquisitionCoordinator {
         version : (seedDetailCurrent ? version : undefined),
       contentKind: seed.contentKind,
       title: stringValue(currentRow?.['name']) ?? seed.title, author: stringValue(currentRow?.['author']) ?? seed.author,
-      coverUrl: stringValue(currentRow?.['coverUrl']) ?? seed.coverUrl, intro: stringValue(currentRow?.['intro']) ?? seed.intro,
+      coverUrl: stringValue(currentRow?.['coverUrl']) ?? seed.coverUrl,
+      customCoverUrl: seed.customCoverUrl,
+      customCoverSourceId: seed.customCoverSourceId,
+      effectiveCoverUrl: seed.effectiveCoverUrl,
+      effectiveCoverSourceId: seed.effectiveCoverSourceId,
+      intro: stringValue(currentRow?.['intro']) ?? seed.intro,
       kind: stringValue(currentRow?.['kind']) ?? seed.kind, lastChapter: stringValue(currentRow?.['latestChapterTitle']) ?? seed.lastChapter,
       searchVariables: version !== undefined && seed.sourceVersion === version ? seed.searchVariables : [],
       sourceVersion: version };

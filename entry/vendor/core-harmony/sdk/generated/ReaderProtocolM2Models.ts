@@ -1,9 +1,9 @@
 // GENERATED FILE — DO NOT EDIT.
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
-//   protocol/reader-command.schema.json  0b5887cce393304e8072737b8e01bde0d1bd37fee505ee03d0d85345e208f0de
-//   protocol/reader-event.schema.json  0bc44a388283bde5f6e737d45faba7516941dcbefc5141fde10a752d3b7f6dce
-//   protocol/reader-runtime-config.schema.json  25a1d92ed101ee6710c23577a4e560f3e2af07f0edf811600d95d7ef538c5239
+//   protocol/reader-command.schema.json  0324f3dec38408a81bf3af0775ef0ddad4cd0fca79c99c270e59fce778a09a90
+//   protocol/reader-event.schema.json  70e1aeb5a823dd7b3f733b166864c66f3cb6c75f23c209ccb4253dfb8da8060e
+//   protocol/reader-runtime-config.schema.json  574a0741b16c8803b28a24c91f28e60084d99a6f8a052c66c9627391da22871e
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
 //   protocol/reader-m2-host.schema.json  f74615cd4fa59a1d5b284f36cc958fa05c55432e9d9d773a1540c2114de4ea98
 //   protocol/reader-m2-sources.schema.json  9c18d4b3f6f9d69fa1bfbc2652afca6d247b1f4660dce8a9afc766d041786e60
@@ -1145,6 +1145,10 @@ export interface M2BookshelfEntryData {
   readonly title: string;
   readonly author: string;
   readonly coverUrl?: string;
+  readonly customCoverUrl?: string;
+  readonly customCoverSourceId?: string;
+  readonly effectiveCoverUrl?: string;
+  readonly effectiveCoverSourceId?: string;
   readonly intro?: string;
   readonly kind?: string;
   readonly lastChapter?: string;
