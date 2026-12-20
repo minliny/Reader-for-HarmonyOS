@@ -69,16 +69,9 @@ export function setReaderSessionChromeOverlayActive(active: boolean): void {
 }
 
 export function formatReaderPageProgress(percent: number): string {
-  return `${Number.isFinite(percent) ? Math.round(Math.max(0, Math.min(100, percent))) : 0}%`;
-}
-
-export function formatReaderPageBottomProgress(
-  ordinal: ReaderPageOrdinal | undefined,
-  progressText: string,
-): string {
-  const page = pageLabel(ordinal, '/');
-  if (page.length === 0) return progressText;
-  return progressText.length > 0 && progressText !== '—' ? `${page} · ${progressText}` : page;
+  if (!Number.isFinite(percent)) return '0%';
+  const clamped = Math.max(0, Math.min(100, percent));
+  return clamped > 0 && clamped < 1 ? '<1%' : `${Math.floor(clamped)}%`;
 }
 
 export function formatReaderPageOrdinal(ordinal: ReaderPageOrdinal | undefined): string {

@@ -12,6 +12,8 @@ import type { ReadingGatewayImageCacheIdentity, ReadingGatewayImageChapterIdenti
 export { sha256Bytes, sha256Text } from './ReadingContentSha256';
 
 const MIB = 1024 * 1024;
+const DEFAULT_MANGA_CACHE_LIMIT_MB = 2048;
+const SYSTEM_RESERVE_BYTES = 512 * MIB;
 const WRITE_CHUNK_BYTES = MIB;
 export const MAX_READING_IMAGE_BYTES = 16 * MIB;
 const MAX_DEFERRED_WRITE_BYTES = 32 * MIB;
@@ -32,7 +34,7 @@ export interface MangaStorageAuthority {
   classifyBatch?(chapters: MangaStorageChapter[]): Promise<MangaStorageClass[]>;
   candidates(reason: MangaStorageReason, scope?: MangaStorageScope, expiry?: MangaExpiryGuard): Promise<MangaStorageChapter[]>;
   claim(chapter: MangaStorageChapter, expiry?: MangaExpiryGuard): Promise<MangaStorageGrant | undefined>;
-  complete(grant: MangaStorageGrant, removed: boolean): Promise<void>;
+  complete(grant: MangaStorageGrant, removed: boolean): Promise<boolean>;
   pending(): Promise<MangaStorageGrant[]>;
 }
 export type MangaExternalFile = { path: string; owners: MangaStorageChapter[]; live: boolean; };
@@ -868,9 +870,14 @@ export class ReadingImageDiskCache {
   private async names(dir: string): Promise<string[]> {
     return (await statIfPresent(dir))?.isDirectory() === true ? fileIo.listFile(dir) : [];
   }
+  private sortJsonLast<T extends { path: string }>(files: T[]): T[] {
+    const rank = (path: string): number => path.endsWith('/manga-identity.json') ? 2 : path.endsWith('.json') ? 1 : 0;
+    return files.slice().sort((a, b) => rank(a.path) - rank(b.path));
+  }
   private async unlink(files: ReadingImageCleanupFile[], current: () => boolean, capacity?: MangaEvictionCheck): Promise<boolean> {
-    // Directory metadata remains available on restart until the payloads are gone.
-    const ordered = files.slice().sort((a, b) => Number(a.path.endsWith('.json')) - Number(b.path.endsWith('.json')));
+    // Directory metadata remains available on restart until the payloads are gone,
+    // and manga-identity.json stays last so interrupted corrupt-dir cleanup remains identifiable.
+    const ordered = this.sortJsonLast(files);
     for (const file of ordered) {
       let permit = await capacity?.();
       if (capacity !== undefined && permit === undefined) return false;
@@ -919,12 +926,14 @@ export class ReadingImageDiskCache {
       const marker = `${dir}/manga-identity.json`;
       let corrupt = false;
       if (entries.includes('manga-identity.json')) {
-        const owner = await this.json<MangaStorageChapter>(marker, current, false, background);
-        if (owner !== undefined && typeof owner === 'object' && owner !== null && !Array.isArray(owner) &&
-          typeof owner.chapterId === 'string' && typeof owner.contentVersion === 'string' &&
-          dir === `${this.root}/images-v2/${await sha256Text(pair(owner))}/.manga/${await sha256Text(owner.chapterId)}/${await sha256Text(owner.contentVersion)}`)
-          owners.push(owner);
-        else corrupt = true;
+        const verified = await this.verifyMangaIdentity(dir, await this.json<MangaStorageChapter>(marker, current, false, background));
+        if (verified !== undefined) {
+          owners.push(verified);
+        } else {
+          const recovered = await this.recoverMangaOwnerFromManifest(dir, entries, current, background);
+          if (recovered !== undefined) owners.push(recovered);
+          else corrupt = true;
+        }
       } else if (!dir.includes('/.manga/')) {
         for (const file of entries.filter(name => ['manifest.json', 'text-identity.json', 'manifest-script-bgra-v2.json'].includes(name))) {
           const record = await this.manifest(`${dir}/${file}`, current, file !== 'manifest-script-bgra-v2.json', background);
@@ -943,6 +952,157 @@ export class ReadingImageDiskCache {
     }
     if (includeDisplay) for (const file of await this.display?.inventory(background) ?? []) await add(file, true);
     return files;
+  }
+  private isCanonicalMangaVersionDir(dir: string): boolean {
+    const prefix = `${this.root}/images-v2/`;
+    if (!dir.startsWith(prefix)) return false;
+    const parts = dir.slice(prefix.length).split('/');
+    return parts.length === 4 && SHA.test(parts[0]) && parts[1] === '.manga' && SHA.test(parts[2]) && SHA.test(parts[3]);
+  }
+  private isMangaVersionArtifact(name: string): boolean {
+    return name === 'manga-identity.json' || name === 'manifest.json' || name === 'manifest-script-bgra-v2.json' ||
+      /^[0-9a-f]{64}\.bin(?:\.sha256)?$/.test(name) || /\.tmp-\d+$/.test(name);
+  }
+  private async verifyMangaIdentity(dir: string, owner: MangaStorageChapter | undefined): Promise<MangaStorageChapter | undefined> {
+    if (owner === undefined || typeof owner !== 'object' || owner === null || Array.isArray(owner)) return undefined;
+    if (![owner.sourceId, owner.bookId, owner.chapterId, owner.contentVersion]
+      .every(part => typeof part === 'string' && part.trim().length > 0)) return undefined;
+    const expected = `${this.root}/images-v2/${await sha256Text(pair(owner))}/.manga/${await sha256Text(owner.chapterId)}/${await sha256Text(owner.contentVersion)}`;
+    return dir === expected ? { sourceId: owner.sourceId, bookId: owner.bookId, chapterId: owner.chapterId, contentVersion: owner.contentVersion } : undefined;
+  }
+  private async recoverMangaOwnerFromManifest(dir: string, entries: string[], current: () => boolean,
+    background: boolean): Promise<MangaStorageChapter | undefined> {
+    for (const name of ['manifest.json', 'manifest-script-bgra-v2.json']) {
+      if (!entries.includes(name)) continue;
+      const record = await this.manifest(`${dir}/${name}`, current, false, background);
+      if (record?.formatVersion !== 2 || record.manga !== true || record.chapterId === undefined) continue;
+      const recovered = await this.verifyMangaIdentity(dir, {
+        sourceId: record.sourceId,
+        bookId: record.bookId,
+        chapterId: record.chapterId,
+        contentVersion: record.contentVersion,
+      });
+      if (recovered !== undefined) return recovered;
+    }
+    return undefined;
+  }
+  private async isUnrecoverableCorruptMangaDir(dir: string, current: () => boolean, background: boolean): Promise<boolean> {
+    if (!this.isCanonicalMangaVersionDir(dir) || !this.mangaUsable() || !current() || this.busy.size > 0 || this.pins.size > 0) return false;
+    const entries = await this.names(dir);
+    if (!entries.includes('manga-identity.json')) return false;
+    const verified = await this.verifyMangaIdentity(dir, await this.json<MangaStorageChapter>(`${dir}/manga-identity.json`, current, false, background));
+    if (verified !== undefined) return false;
+    return await this.recoverMangaOwnerFromManifest(dir, entries, current, background) === undefined;
+  }
+  private async removeEmptyDirIfIdle(dir: string, current: () => boolean): Promise<boolean> {
+    if ((await this.names(dir)).length !== 0) return false;
+    if (!this.mangaUsable() || !current() || this.busy.size > 0 || this.pins.size > 0) return false;
+    try {
+      await fileIo.rmdir(dir);
+      return true;
+    } catch (error) {
+      const code = (error as Error & { code?: number | string }).code;
+      if (code === NO_ENTRY || code === 'ENOENT') return true;
+      if (code === 13900034 || code === 'ENOTEMPTY') return false;
+      throw error;
+    }
+  }
+  private async pruneVersionHashDirs(parentDir: string, current: () => boolean): Promise<void> {
+    for (const versionHash of await this.names(parentDir)) {
+      if (!SHA.test(versionHash)) continue;
+      const versionDir = `${parentDir}/${versionHash}`;
+      if ((await statIfPresent(versionDir))?.isDirectory() === true) await this.removeEmptyDirIfIdle(versionDir, current);
+    }
+    await this.removeEmptyDirIfIdle(parentDir, current);
+  }
+  private async pruneEmptyHashDirectories(current: () => boolean): Promise<void> {
+    const v2Root = `${this.root}/images-v2`;
+    for (const bookName of await this.names(v2Root)) {
+      if (!SHA.test(bookName) || !this.mangaUsable() || !current() || this.busy.size > 0 || this.pins.size > 0) continue;
+      const bookDir = `${v2Root}/${bookName}`;
+      if ((await statIfPresent(bookDir))?.isDirectory() !== true) continue;
+      for (const child of await this.names(bookDir)) {
+        const childDir = `${bookDir}/${child}`;
+        if ((await statIfPresent(childDir))?.isDirectory() !== true) continue;
+        if (child === '.manga') {
+          for (const chapterHash of await this.names(childDir)) {
+            if (!SHA.test(chapterHash)) continue;
+            const chapterDir = `${childDir}/${chapterHash}`;
+            if ((await statIfPresent(chapterDir))?.isDirectory() === true) await this.pruneVersionHashDirs(chapterDir, current);
+          }
+          await this.removeEmptyDirIfIdle(childDir, current);
+        } else if (/^[0-9]+$/.test(child)) {
+          await this.pruneVersionHashDirs(childDir, current);
+        }
+      }
+      await this.removeEmptyDirIfIdle(bookDir, current);
+    }
+  }
+  private async sampleMangaCapacity(forCache: boolean, background: boolean): Promise<MangaCapacitySnapshot> {
+    const revision = this.revision, reservations = this.reservationRevision;
+    const capacity = await this.mangaStorageCapacity();
+    let budget = Number.MAX_SAFE_INTEGER;
+    if (forCache) {
+      const files = (await this.getInventory(true, background))
+        .filter(file => file.owners.length > 0 || file.external || file.path.includes('/.manga/'));
+      const classes = await this.classes(files);
+      const counted = Array.from(this.group(files).values()).filter(aliases => aliases.every(file =>
+        file.external || file.owners.length === 0 ||
+        file.owners.every(item => classes.get(ownerKey(item)) !== 'download')));
+      budget = capacity.cacheBudgetBytes - counted.reduce((sum, aliases) => sum + aliases[0].size, 0);
+    }
+    return { revision, reservations, free: capacity.freeBytes - capacity.systemReserveBytes, budget, forCache };
+  }
+  private createCapacityCheck(wanted: number, forCache: boolean | (() => Promise<boolean>), background: boolean): MangaEvictionCheck {
+    return async (): Promise<(() => boolean) | undefined> => {
+      for (let sample = 0; sample < 8 && this.mangaUsable(); sample++) {
+        const checkCache = typeof forCache === 'function' ? await forCache() : forCache;
+        const latest = await this.sampleMangaCapacity(checkCache, background);
+        if (this.mangaUsable() && latest.revision === this.revision && latest.reservations === this.reservationRevision) {
+          const fits = latest.free >= wanted + this.reserved && (!latest.forCache || latest.budget >= wanted + this.cachedReserved);
+          return fits ? undefined : (): boolean => this.mangaUsable() && latest.revision === this.revision && latest.reservations === this.reservationRevision;
+        }
+      }
+      return undefined;
+    };
+  }
+  private async evictDownloadDerived(scope: MangaStorageScope | undefined, capacity: MangaEvictionCheck | undefined,
+    current: () => boolean, background: boolean): Promise<void> {
+    if (this.display === undefined || !this.mangaUsable() || !current()) return;
+    const candidates = (await this.getInventory(true, background)).filter(file =>
+      file.external && !file.live && file.owners.length === 1 &&
+      sameBook(file.owners[0], scope) && !this.pins.has(ownerKey(file.owners[0])));
+    if (candidates.length === 0) return;
+    const classes = await this.classes(candidates);
+    const groups = new Map<string, { key: string; owner: MangaStorageChapter; mtime: bigint; files: ReadingInventoryFile[] }>();
+    for (const file of candidates) {
+      const owner = file.owners[0];
+      if (classes.get(ownerKey(owner)) !== 'download') continue;
+      const name = file.path.slice(file.path.lastIndexOf('/') + 1);
+      const tileKey = /^reading-body-manga-([0-9a-f]{64})-/.exec(name)?.[1];
+      const sidecarKey = /^manga-display-([0-9a-f]{64})\.json$/.exec(name)?.[1];
+      const suffix = tileKey ?? sidecarKey;
+      const key = suffix === undefined ? `${ownerKey(owner)}:${file.path}` : `${ownerKey(owner)}:tile:${suffix}`;
+      const mtime = /^-?\d+$/.test(file.mtime) ? BigInt(file.mtime) : 0n;
+      const existing = groups.get(key);
+      if (existing === undefined) groups.set(key, { key, owner, mtime, files: [file] });
+      else {
+        existing.files.push(file);
+        if (mtime > existing.mtime) existing.mtime = mtime;
+      }
+    }
+    const ordered = Array.from(groups.values())
+      .sort((a, b) => (a.mtime < b.mtime ? -1 : a.mtime > b.mtime ? 1 : a.key.localeCompare(b.key)));
+    for (const group of ordered) {
+      if (!this.mangaUsable() || !current() || (capacity !== undefined && await capacity() === undefined)) return;
+      const key = ownerKey(group.owner);
+      if (this.pins.has(key) || group.files.some(file => this.display?.isLive(file.path) === true)) continue;
+      const files = this.sortJsonLast(group.files);
+      await this.display.remove(group.owner, files, {
+        current: (): boolean => this.mangaUsable() && current() && !this.pins.has(key),
+        capacity, background, onUnlinked: this.onDisplayUnlinked,
+      });
+    }
   }
   private physicalKey(stat: fileIo.Stat): string { return `${this.volume}:${stat.ino}`; }
   private samePhysical(left: string, right: string): boolean {
@@ -1156,20 +1316,9 @@ export class ReadingImageDiskCache {
     let ordinary = false;
     try {
       const wanted = bytes + (priority === 'background' ? 32 * MIB : 0);
-      const available = async (): Promise<MangaCapacitySnapshot> => {
-        const revision = this.revision, reservations = this.reservationRevision;
-        const forCache = kind === 'derived' || await this.classifyOwner(owner) !== 'download';
-        const capacity = await this.mangaStorageCapacity();
-        let budget = Number.MAX_SAFE_INTEGER;
-        if (forCache) {
-          const files = (await this.getInventory(true, priority === 'background')).filter(file => file.owners.length > 0);
-          const classes = await this.classes(files);
-          const counted = Array.from(this.group(files).values()).filter(aliases => aliases.every(file => file.external ||
-            file.owners.every(item => classes.get(ownerKey(item)) !== 'download')));
-          budget = capacity.cacheBudgetBytes - counted.reduce((sum, aliases) => sum + aliases[0].size, 0);
-        }
-        return { revision, reservations, free: capacity.freeBytes - capacity.systemReserveBytes, budget, forCache };
-      };
+      const isForCache = async (): Promise<boolean> => kind === 'derived' || await this.classifyOwner(owner) !== 'download';
+      const available = async (): Promise<MangaCapacitySnapshot> =>
+        this.sampleMangaCapacity(await isForCache(), priority === 'background');
       const fresh = (capacity: MangaCapacitySnapshot): boolean =>
         capacity.revision === this.revision && capacity.reservations === this.reservationRevision;
       const fits = (capacity: MangaCapacitySnapshot): boolean =>
@@ -1189,15 +1338,9 @@ export class ReadingImageDiskCache {
         }
         if (triedEviction) break;
         triedEviction = true;
-        await this.grants.enqueue(() => this.evict('capacity', undefined, async (): Promise<(() => boolean) | undefined> => {
-          for (let sample = 0; sample < 8 && this.mangaUsable(); sample++) {
-            const latest = await available();
-            if (this.mangaUsable() && fresh(latest)) {
-              return fits(latest) ? undefined : (): boolean => this.mangaUsable() && fresh(latest);
-            }
-          }
-          return undefined;
-        }, undefined, this.mangaUsable, priority === 'background'));
+        await this.grants.enqueue(() => this.evict('capacity', undefined,
+          this.createCapacityCheck(wanted, isForCache, priority === 'background'),
+          undefined, this.mangaUsable, priority === 'background'));
       }
       if (!granted) throw new ReadingOfflineMaterializationError('storage_full', 'MANGA_CACHE_STORAGE_FULL');
     } catch (error) { release(); throw error; }
@@ -1215,9 +1358,10 @@ export class ReadingImageDiskCache {
     const freeBytes = await this.freeSpace.getFreeBytes(this.volume), totalBytes = await this.freeSpace.getTotalBytes?.(this.volume);
     if (!Number.isSafeInteger(freeBytes) || freeBytes < 0 ||
       (totalBytes !== undefined && (!Number.isSafeInteger(totalBytes) || totalBytes < 0))) throw new Error('MANGA_CACHE_STORAGE_CAPACITY_INVALID');
-    const systemReserveBytes = totalBytes === undefined ? 512 * MIB : Math.min(512 * MIB, Math.max(64 * MIB, Math.floor(totalBytes / 10)));
+    const systemReserveBytes = SYSTEM_RESERVE_BYTES;
     const limits = await this.limits();
-    const cacheBudgetBytes = Math.min(limits.capacityBytes ?? 10240 * MIB, totalBytes === undefined ? Number.MAX_SAFE_INTEGER : Math.max(0, totalBytes - systemReserveBytes));
+    const cacheBudgetBytes = Math.min(limits.capacityBytes ?? DEFAULT_MANGA_CACHE_LIMIT_MB * MIB,
+      totalBytes === undefined ? Number.MAX_SAFE_INTEGER : Math.max(0, totalBytes - systemReserveBytes));
     return { freeBytes, totalBytes, systemReserveBytes, cacheBudgetBytes };
   }
   async clearMangaRebuildableCache(scope?: MangaStorageScope): Promise<MangaStorageCleanup> {
@@ -1240,14 +1384,44 @@ export class ReadingImageDiskCache {
     captured?: Set<string>, current: () => boolean = this.mangaUsable, background: boolean = true): Promise<void> {
     const authority = this.authority;
     if (!this.mangaUsable() || authority === undefined) return;
-    const expiry: MangaExpiryGuard | undefined = reason === 'expiry' ?
-      { nowSeconds: Math.floor(Date.now() / 1000), ttlSeconds: (await this.limits()).expiryDays * 86400 } : undefined;
-    const candidates = new Map<string, MangaStorageChapter>();
-    for (const owner of await authority.candidates(reason, scope, expiry)) candidates.set(ownerKey(owner), owner);
-    for (const pending of this.pending.values()) if (pending !== null) candidates.set(ownerKey(pending), pending);
-    for (const owner of candidates.values()) {
-      if (!this.mangaUsable() || !current() || (capacity !== undefined && await capacity() === undefined)) return;
-      if (sameBook(owner, scope)) await this.deleteOwned(owner, current, expiry, captured, capacity, background);
+    let expiry: MangaExpiryGuard | undefined;
+    if (reason === 'expiry') {
+      const expiryDays = (await this.limits()).expiryDays;
+      if (!Number.isSafeInteger(expiryDays) || expiryDays < 1) {
+        throw new Error('MANGA_CACHE_STORAGE_POLICY_INVALID');
+      }
+      expiry = { nowSeconds: Math.floor(Date.now() / 1000), ttlSeconds: expiryDays * 86400 };
+    }
+    const maintenanceCapacity = reason === 'capacity' && capacity === undefined;
+    const effectiveCapacity = maintenanceCapacity ? this.createCapacityCheck(0, true, background) : capacity;
+    // Retry already-tombstoned pending grants first. Maintenance capacity runs retry them
+    // even when disk space is plentiful so L-P0-4 settles within the same process.
+    const attemptedPending = new Set<string>();
+    const pendingList = Array.from(this.pending.values());
+    for (const pending of pendingList) {
+      if (pending === null || !sameBook(pending, scope)) continue;
+      if (!this.mangaUsable() || !current()) return;
+      if (!maintenanceCapacity && effectiveCapacity !== undefined && await effectiveCapacity() === undefined) return;
+      attemptedPending.add(ownerKey(pending));
+      await this.deleteOwned(pending, current, expiry, captured, maintenanceCapacity ? undefined : effectiveCapacity, background);
+    }
+    // Reclaim unleased rebuildable derived PNGs of downloaded chapters by LRU before
+    // evicting any original chapter bytes, while leaving downloaded originals untouched.
+    if (captured === undefined && (reason === 'capacity' || reason === 'clear')) {
+      await this.evictDownloadDerived(scope, effectiveCapacity, current, background);
+    }
+    const needsCandidates = effectiveCapacity === undefined || await effectiveCapacity() !== undefined;
+    if (needsCandidates) {
+      for (const owner of await authority.candidates(reason, scope, expiry)) {
+        if (!this.mangaUsable() || !current() || (effectiveCapacity !== undefined && await effectiveCapacity() === undefined)) {
+          if (!maintenanceCapacity) return;
+          break;
+        }
+        if (attemptedPending.has(ownerKey(owner)) || !sameBook(owner, scope)) continue;
+        await this.deleteOwned(owner, current, expiry, captured, effectiveCapacity, background);
+      }
+    } else if (!maintenanceCapacity) {
+      return;
     }
     if (scope !== undefined || !this.mangaUsable() || (capacity !== undefined && await capacity() === undefined)) return;
     await this.display?.clearOrphans?.({
@@ -1255,7 +1429,8 @@ export class ReadingImageDiskCache {
     });
     if (this.busy.size > 0 || this.pins.size > 0) return;
     const files = await this.getInventory(true, background);
-    const orphaned = Array.from(this.group(files).values()).filter(aliases => aliases.length === 1).map(aliases => aliases[0])
+    const groups = Array.from(this.group(files).values());
+    const orphaned = groups.filter(aliases => aliases.length === 1).map(aliases => aliases[0])
       .filter(file => {
         if (file.external || file.live || file.identityCorrupt || file.owners.length > 0) return false;
         if (file.path.includes('/.manga/')) return true;
@@ -1264,6 +1439,34 @@ export class ReadingImageDiskCache {
         return /^[0-9a-f]{64}\.bin(?:\.sha256)?$/.test(name) || /\.tmp-\d+$/.test(name);
       });
     await this.unlink(orphaned, (): boolean => this.mangaUsable() && this.busy.size === 0 && this.pins.size === 0, capacity);
+    // Clean canonical .manga version directories only when manga-identity.json is still
+    // corrupt and no valid manifest can recover ownership.
+    const corruptDirs = new Map<string, ReadingInventoryFile[]>();
+    const dirHasSharedOrLive = new Set<string>();
+    for (const aliases of groups) {
+      for (const file of aliases) {
+        if (!file.identityCorrupt || file.external || file.owners.length > 0) continue;
+        const dir = file.path.slice(0, file.path.lastIndexOf('/'));
+        if (!this.isCanonicalMangaVersionDir(dir)) continue;
+        if (aliases.length !== 1 || file.live) { dirHasSharedOrLive.add(dir); continue; }
+        const list = corruptDirs.get(dir) ?? [];
+        list.push(file);
+        corruptDirs.set(dir, list);
+      }
+    }
+    for (const [dir, dirFiles] of corruptDirs) {
+      if (dirHasSharedOrLive.has(dir)) continue;
+      if (!this.mangaUsable() || !current() || (capacity !== undefined && await capacity() === undefined)) return;
+      if (!await this.isUnrecoverableCorruptMangaDir(dir, current, background)) continue;
+      const artifacts = dirFiles.filter(file => this.isMangaVersionArtifact(file.path.slice(file.path.lastIndexOf('/') + 1)));
+      if (artifacts.length > 0) {
+        await this.unlink(artifacts, (): boolean => this.mangaUsable() && current() && this.busy.size === 0 && this.pins.size === 0, capacity);
+      }
+    }
+    if (this.mangaUsable() && current() && this.busy.size === 0 && this.pins.size === 0 &&
+      (capacity === undefined || await capacity() !== undefined)) {
+      await this.pruneEmptyHashDirectories(current);
+    }
   }
   async deleteMangaVersion(owner: MangaStorageChapter, current: () => boolean = this.mangaUsable): Promise<boolean> {
     await this.readPending();
@@ -1318,8 +1521,20 @@ export class ReadingImageDiskCache {
       if (removed) this.cachedClasses.delete(key);
       return removed || deferred();
     } finally {
-      await authority.complete(grant, removed);
-      this.pending.delete(key);
+      let completed = false;
+      try {
+        completed = (await authority.complete(grant, removed)) === true;
+      } finally {
+        if (completed) {
+          this.pending.delete(key);
+        } else {
+          this.pending.set(key, grant);
+          if (removed) {
+            this.activeAuthorityReadSeq++;
+            this.authorityReady = undefined;
+          }
+        }
+      }
     }
   }
 

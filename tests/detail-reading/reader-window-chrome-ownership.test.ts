@@ -230,6 +230,7 @@ function makeControllerContext(flags: {
       }),
     },
     shared: {
+      brightnessSession: { cancel: () => {}, restore: () => {}, refresh: () => {} },
       replaceRuntime: {},
       pageGeometry: { sessionLayout: () => layout },
       controlDirectory: { visualSession: () => state.chrome.controlSession },

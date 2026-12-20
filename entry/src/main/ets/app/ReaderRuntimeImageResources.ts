@@ -110,7 +110,8 @@ export class ReaderRuntimeImageResources {
         return results.map((result: JsonObject) => result['status'] as 'cache' | 'download' | 'protected' | 'unknown' | 'missing');
       },
       candidates: async (reason, scope, expiry) => {
-        if (reason === 'expiry' && expiry === undefined) throw new Error('MANGA_CACHE_EXPIRY_POLICY_REQUIRED');
+        if (reason === 'expiry' && (expiry === undefined || !Number.isSafeInteger(expiry.ttlSeconds) || expiry.ttlSeconds <= 0))
+          throw new Error('MANGA_CACHE_EXPIRY_POLICY_REQUIRED');
         const data = (await this.ports.request('manga.cache.evict', { nowSeconds: expiry?.nowSeconds ?? Math.floor(Date.now() / 1000),
           ttlSeconds: reason === 'expiry' ? expiry!.ttlSeconds : 0 })).data;
         return (data['candidates'] as JsonObject[]).map(projectChapter)
@@ -122,7 +123,10 @@ export class ReaderRuntimeImageResources {
         const grant = (await this.ports.request('manga.cache.eviction.claim', input)).data['grant'];
         return grant === null ? undefined : projectGrant(grant as JsonObject);
       },
-      complete: async (grant, removed): Promise<void> => { await this.ports.request('manga.cache.eviction.complete', { token: grant.grantToken, removed }); },
+      complete: async (grant, removed): Promise<boolean> => {
+        const data = (await this.ports.request('manga.cache.eviction.complete', { token: grant.grantToken, removed })).data;
+        return data['completed'] === true;
+      },
       pending: async () => ((await this.ports.request('manga.cache.eviction.pending')).data['grants'] as JsonObject[]).map(projectGrant),
     });
     const body = ReadingBodyImageHost.instance;

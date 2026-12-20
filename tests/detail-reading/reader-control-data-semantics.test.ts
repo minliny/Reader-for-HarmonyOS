@@ -1213,6 +1213,7 @@ test('ReaderPlaybackAndControlController.setTtsRate drives the full 31-step TTS 
           offer: () => undefined,
           scheduleResume: () => undefined,
           invalidate: () => undefined,
+          isDetached: () => false,
           positioning: undefined,
         },
       },

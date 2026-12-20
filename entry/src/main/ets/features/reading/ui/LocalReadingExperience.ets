@@ -792,7 +792,7 @@ export struct ReadingExperience {
       applyDeferredChapterSelection: (selection): void => this.chapterSession.applyDeferredChapterSelection(selection),
       renderPage: (prepared): ReaderPageTurnRenderPage => this.turnRenderPage(prepared),
       scheduleSpeechFollow: (): void => this.playbackAndControl.scheduleTtsFollow(),
-      invalidateSpeechFollow: (): void => this.playbackAndControl.invalidateSpeechFollow(),
+      invalidateSpeechFollow: (detachManual?: boolean): void => this.playbackAndControl.invalidateSpeechFollow(detachManual),
       onPageTurnCommitted: (): void => this.playbackAndControl.onPageTurnCommitted(),
       openControl: (): void => this.playbackAndControl.openControl(),
       stepContinuous: (direction) => this.pageChromeAndContinuous.stepContinuousPage(direction),

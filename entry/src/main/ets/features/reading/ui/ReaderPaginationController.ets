@@ -569,63 +569,68 @@ export class ReaderPaginationController {
     if (pending.targetChapterIndex !== pending.originalChapterIndex && ranges.length > 0 &&
       emptyReadingChapterEnd(chapter.content, map) === undefined) {
       const tailTarget = lastMeasurableParagraphScalar(chapter.content, map, ranges);
-      if (!pending.prepareOnly) {
+      const chapterKey = this.chapterKey(chapter.chapterIndex, chapter.contentVersion);
+      const hasMatchingDraft = this.physicalPagination.draft !== undefined &&
+        this.physicalPagination.draft.matches(chapterKey);
+      if (!pending.prepareOnly && (tailTarget <= CANONICAL_RECOVERY_WINDOW_LIMIT || hasMatchingDraft)) {
         this.work.previousChapterMeasurement = undefined;
         const reverseCommit: PendingReverseCommit = { chapterChanged: true };
         this.measureAndPublishFirstPage(chapter, tailTarget, 1, selectionToken, lifecycleToken, undefined, true,
           reverseCommit);
         return;
       }
-      const origin = pending.origin ?? this.published.materializedContext() as ReaderMaterializedChapterContext;
-      const preparation = new ReaderPageTurnPreparation(
-        'previous',
-        origin,
-        pending.originalChapterIndex,
-        pending.originalChapterOffset,
-        pending.pageTurnGeneration,
-      );
-      const target = new ReaderPageTurnTarget(chapter.chapterIndex, 0);
-      this.work.previousChapterMeasurement = undefined;
-      this.work.pendingAdjacentJob = {
-        target,
-        direction: 'previous',
-        preparation,
-        selectionToken,
-        lifecycleToken,
-        canonicalEndWalk: true,
-        onReady: (prepared: PreparedReaderPageTurn): void => {
-          this.effects.onReversePrepared(
-            prepared.page,
-            prepared.context,
-            prepared.key,
-            prepared.originChapterIndex,
-            prepared.originPageStartScalar,
-            prepared.generation,
-            selectionToken,
-            lifecycleToken,
-          );
-        },
-        onError: (error: Error): void => {
-          this.recoverPreviousChapterMeasurement(error, lifecycleToken);
-        },
-      };
-      this.activeMeasurementGeneration += 1;
-      this.work.activeChapter = chapter;
-      this.activeLayoutMap = map;
-      this.activeRanges = ranges;
-      this.activeOffset = 0;
-      this.activeRequestScalar = tailTarget;
-      this.activeCanonicalize = true;
-      this.activeCanonicalAnchor = -1;
-      this.activeCanonicalFrameScalars = 0;
-      this.activeEnumeratePredecessor = false;
-      this.activeKnownEnd = undefined;
-      this.activeSelectionToken = selectionToken;
-      this.activeLifecycleToken = lifecycleToken;
-      this.imageResources.indexChapter(chapter);
-      if (this.work.pendingAdjacentJob?.preparation !== preparation) return;
-      this.beginMeasurement(lifecycleToken);
-      return;
+      if (pending.prepareOnly) {
+        const origin = pending.origin ?? this.published.materializedContext() as ReaderMaterializedChapterContext;
+        const preparation = new ReaderPageTurnPreparation(
+          'previous',
+          origin,
+          pending.originalChapterIndex,
+          pending.originalChapterOffset,
+          pending.pageTurnGeneration,
+        );
+        const target = new ReaderPageTurnTarget(chapter.chapterIndex, 0);
+        this.work.previousChapterMeasurement = undefined;
+        this.work.pendingAdjacentJob = {
+          target,
+          direction: 'previous',
+          preparation,
+          selectionToken,
+          lifecycleToken,
+          canonicalEndWalk: true,
+          onReady: (prepared: PreparedReaderPageTurn): void => {
+            this.effects.onReversePrepared(
+              prepared.page,
+              prepared.context,
+              prepared.key,
+              prepared.originChapterIndex,
+              prepared.originPageStartScalar,
+              prepared.generation,
+              selectionToken,
+              lifecycleToken,
+            );
+          },
+          onError: (error: Error): void => {
+            this.recoverPreviousChapterMeasurement(error, lifecycleToken);
+          },
+        };
+        this.activeMeasurementGeneration += 1;
+        this.work.activeChapter = chapter;
+        this.activeLayoutMap = map;
+        this.activeRanges = ranges;
+        this.activeOffset = 0;
+        this.activeRequestScalar = tailTarget;
+        this.activeCanonicalize = true;
+        this.activeCanonicalAnchor = -1;
+        this.activeCanonicalFrameScalars = 0;
+        this.activeEnumeratePredecessor = false;
+        this.activeKnownEnd = undefined;
+        this.activeSelectionToken = selectionToken;
+        this.activeLifecycleToken = lifecycleToken;
+        this.imageResources.indexChapter(chapter);
+        if (this.work.pendingAdjacentJob?.preparation !== preparation) return;
+        this.beginMeasurement(lifecycleToken);
+        return;
+      }
     }
     this.activeMeasurementGeneration += 1;
     this.work.activeChapter = chapter;

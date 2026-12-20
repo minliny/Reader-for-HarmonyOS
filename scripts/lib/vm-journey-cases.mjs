@@ -1348,7 +1348,14 @@ export const journeys = {
     await openReadingDirectory(ui);
     await ui.key('阅读目录 → 阅读控制', 'Back', { route: 'reading', all: [readerDirectory], none: [readerDirectoryContent] });
     await ui.key('阅读控制 → 原正文', 'Back', steadyReader(mode));
-    await ui.key('退出本地正文返回详情', 'Back', { route: 'detail', all: [readBook] });
+    await ui.key('退出本地正文返回详情', 'Back', {
+      route: 'detail',
+      all: [
+        { ...readBook, text: '继续阅读' },
+        { id: 'reader-detail-reading-label', text: '正在阅读' },
+        { id: 'reader-detail-reading-meta', text: /^第 \d+ \/ \d+ 章 · (?:<1|\d+)%$/u },
+      ],
+    });
     await ui.key('回到书架以进入在线书正文', 'Back', bookshelfReady);
     await search(ui, SHELF_NOVEL, true);
     await ui.tap('从搜索结果打开在线书详情', searchRow(SHELF_NOVEL), {
@@ -1362,7 +1369,14 @@ export const journeys = {
     });
     await ui.tap('关闭正文换源并恢复原触点', switchClose, { route: 'reading', all: [trigger], none: [switchClose] });
     await ui.key('收起换源后的阅读控制', 'Back', { route: 'reading', all: [readingStage], none: [trigger] });
-    await ui.key('回到在线书详情', 'Back', { route: 'detail', all: [readBook] });
+    await ui.key('回到在线书详情', 'Back', {
+      route: 'detail',
+      all: [
+        { ...readBook, text: '继续阅读' },
+        { id: 'reader-detail-reading-label', text: '正在阅读' },
+        { id: 'reader-detail-reading-meta', text: /^第 \d+ \/ \d+ 章 · (?:<1|\d+)%$/u },
+      ],
+    });
     await ui.key('回到搜索', 'Back', { route: 'search', all: [searchField] });
     await ui.key('回到书架', 'Back', bookshelfHome);
     await revealShelfItem(ui, text(LOCAL_TXT));

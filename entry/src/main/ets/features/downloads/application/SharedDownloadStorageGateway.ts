@@ -1188,7 +1188,7 @@ export class SharedDownloadStorageGateway {
             const status = facts.mangaClass(owner);
             if (status === undefined || status === 'unknown' || status === 'missing') classificationKnown = false;
             if (!file.external && status === 'download') keep = true;
-            if (status !== 'cache') release = false;
+            if (!(status === 'cache' || (file.external && status === 'download'))) release = false;
           }
         } else {
           release = false;

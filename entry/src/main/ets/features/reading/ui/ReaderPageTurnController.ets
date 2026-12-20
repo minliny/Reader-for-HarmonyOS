@@ -156,7 +156,7 @@ export interface ReaderPageTurnEffects {
   readonly applyDeferredChapterSelection: (selection: ReaderDeferredChapterSelection) => void;
   readonly renderPage: (prepared?: PreparedReaderPageTurn) => ReaderPageTurnRenderPage;
   readonly scheduleSpeechFollow: () => void;
-  readonly invalidateSpeechFollow: () => void;
+  readonly invalidateSpeechFollow: (detachManual?: boolean) => void;
   readonly onPageTurnCommitted: () => void;
   readonly openControl: () => void;
   readonly stepContinuous: (direction: ReaderPageTurnDirection) => ReaderPageTurnOutcome;
@@ -506,14 +506,47 @@ export class ReaderPageTurnController {
     );
   }
 
-  canTurnPage(): boolean {
+  canTurnPage(direction?: ReaderPageTurnDirection): boolean {
     const published = this.ctx.renderState.published;
+    const preparing = this.preparing() && !this.canAllowReadyForwardOverReverseSpeculation(direction);
     return this.coordinator.canAdmitPageTurn({
       ready: published.ready, loadingChapter: this.ctx.renderState.session.loadingChapterIndex !== undefined,
       hasCurrentPage: published.currentPage !== undefined, selectionPublished: published.selectionPublished(this.ctx.route.chapterSelectionToken()),
-      writeActive: this.ctx.shared.exitProgress.writeActive, preparing: this.preparing(), inputEnabled: this.pageInputEnabled(),
+      writeActive: this.ctx.shared.exitProgress.writeActive, preparing, inputEnabled: this.pageInputEnabled(),
       windowPolicyPending: this.ctx.renderState.chrome.readerWindowPolicyPending, settlementActive: this.ctx.renderState.pageTurn.pageTurnSettlementActive,
     });
+  }
+
+  private hasOnlySpeculativeReversePreparation(): boolean {
+    const work = this.ctx.renderState.published.paginationWork;
+    if (!work.busy) return false;
+    const activeDir = this.activePreparation?.direction;
+    if (activeDir !== undefined && activeDir !== 'previous') return false;
+    const pendingJob = work.pendingAdjacentJob;
+    if (pendingJob !== undefined && pendingJob.direction !== 'previous') return false;
+    const prevMeasurement = work.previousChapterMeasurement;
+    if (prevMeasurement !== undefined && !prevMeasurement.prepareOnly) return false;
+    if (work.activeChapter !== undefined && prevMeasurement?.prepareOnly !== true &&
+      pendingJob?.direction !== 'previous') {
+      return false;
+    }
+    return prevMeasurement?.prepareOnly === true || pendingJob?.direction === 'previous' ||
+      activeDir === 'previous';
+  }
+
+  private canAllowReadyForwardOverReverseSpeculation(direction?: ReaderPageTurnDirection): boolean {
+    return direction === 'next' && this.prepared('next') !== undefined &&
+      this.hasOnlySpeculativeReversePreparation();
+  }
+
+  private interruptSpeculativeReverseForForward(direction: ReaderPageTurnDirection): void {
+    // Only interrupt active/pending measurement; leave an idle in-flight loadAdjacent alive
+    // so rollback can resume it and promotion retires it (preserving a05 deferral invariants).
+    const work = this.ctx.renderState.published.paginationWork;
+    if (direction === 'next' && this.hasOnlySpeculativeReversePreparation() &&
+      (work.activeChapter !== undefined || work.pendingAdjacentJob !== undefined)) {
+      this.interruptAdjacentMeasurement();
+    }
   }
 
   beginControlOpen(): boolean {
@@ -1090,7 +1123,7 @@ export class ReaderPageTurnController {
   }
 
   canStart(direction: ReaderPageTurnDirection): boolean {
-    if (!this.canTurnPage()) return false;
+    if (!this.canTurnPage(direction)) return false;
     if (this.ctx.renderState.continuousActive()) return true;
     const candidate = this.prepared(direction);
     if (candidate === undefined) return false;
@@ -1270,6 +1303,7 @@ export class ReaderPageTurnController {
       const commit = candidate !== undefined && this.coordinator.canStagePrepared(this.preparedIsFresh(candidate), width);
       this.bridge.phase = commit ? 'settling' : 'rollback';
       if (commit && candidate !== undefined) {
+        this.interruptSpeculativeReverseForForward(candidate.direction);
         this.captureOriginReceipt();
         this.settlement.stage(candidate);
       }
@@ -1300,7 +1334,7 @@ export class ReaderPageTurnController {
   private rapidHost(origin: ReaderPageTurnOrigin = 'manual'): ReaderRapidPageTurnHost {
     return {
       invalidateSpeechFollow: (): void => {
-        if (origin !== 'ttsFollow') this.effects.invalidateSpeechFollow();
+        if (origin !== 'ttsFollow') this.effects.invalidateSpeechFollow(origin === 'manual');
       },
       lifecycleActive: (): boolean =>
         this.ctx.renderState.published.mounted && !this.ctx.renderState.published.exiting,
@@ -1309,8 +1343,9 @@ export class ReaderPageTurnController {
       pointerHeld: (): boolean => this.pointerDown,
       workInFlight: (): boolean =>
         this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
-        this.ctx.renderState.published.paginationWork.busy,
-      canTurnPage: (): boolean => this.canTurnPage(),
+        (this.ctx.renderState.published.paginationWork.busy &&
+          !this.canAllowReadyForwardOverReverseSpeculation(this.coordinator.direction())),
+      canTurnPage: (): boolean => this.canTurnPage(this.coordinator.direction()),
       continuous: (): boolean => this.ctx.renderState.continuousActive(),
       requiresPreparedPage: (): boolean =>
         !this.usesNoAnimationPageTurnRuntime() &&
@@ -1407,7 +1442,9 @@ export class ReaderPageTurnController {
     if (this.ctx.renderState.continuousActive()) {
       return this.effects.stepContinuous(direction);
     }
-    if (this.ctx.renderState.pageTurn.pageTurnSettlementActive || this.ctx.renderState.published.paginationWork.busy) {
+    if (this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
+      (this.ctx.renderState.published.paginationWork.busy &&
+        !this.canAllowReadyForwardOverReverseSpeculation(direction))) {
       return { kind: 'busy' };
     }
     const boundary = this.knownBoundary(direction, origin === 'manual');
@@ -1576,6 +1613,7 @@ export class ReaderPageTurnController {
         currentChapter.chapterIndex,
       );
     }
+    this.interruptSpeculativeReverseForForward(direction);
     this.activePreparedOrigin = origin;
     this.activePreparedAutoGeneration = autoGeneration;
     this.coordinator.generation += 1;

@@ -1,0 +1,245 @@
+{
+  "generatedBy": "Reader-Core reader_runtime_remote::remote::manga::b2c_tests (dispatch_remote)",
+  "coreParentSha": "68214b6bf6bb57512fdc7615b2c35fcce7f49cd1",
+  "inspect": {
+    "jpegProgressive800x15000": {
+      "bytes": 609,
+      "decodeProfile": {
+        "allocationClass": "fullFrame",
+        "encodedHeight": 15000,
+        "encodedWidth": 800,
+        "format": "jpeg"
+      },
+      "orientation": null,
+      "sha256": "39b6cf03f5b0b9f90a0c1a5e4ee947f44f8195dbf97f04c5c36c1d74374e4413",
+      "status": "absent",
+      "transferId": "b2c-jpeg"
+    },
+    "pngSpread4097x2896": {
+      "bytes": 89,
+      "decodeProfile": {
+        "allocationClass": "scanline",
+        "encodedHeight": 2896,
+        "encodedWidth": 4097,
+        "format": "png"
+      },
+      "orientation": null,
+      "sha256": "f9a8257fcd9324e31ef0741c36330e31e3271cd9027603b3e36f875a7e6b7dcd",
+      "status": "absent",
+      "transferId": "b2c-png"
+    },
+    "webp800x15000": {
+      "bytes": 30,
+      "decodeProfile": {
+        "allocationClass": "fullFrame",
+        "encodedHeight": 15000,
+        "encodedWidth": 800,
+        "format": "webp"
+      },
+      "orientation": null,
+      "sha256": "794e9f2e07e91c3b02fa359cab2117de86bfc7485815aef4a798d1970308074f",
+      "status": "absent",
+      "transferId": "b2c-webp"
+    }
+  },
+  "m03": {
+    "afterReimport": {
+      "cached": true,
+      "chapterIndex": 0,
+      "chapterTitle": "Ch 1",
+      "manifest": {
+        "chapter": {
+          "bookId": "/book/1",
+          "chapterId": "https://manga.b2c.test/c/1",
+          "sourceId": "b2c-src"
+        },
+        "decodeRevision": "identity-v1",
+        "manifestVersion": "manga-v1-1797767805464",
+        "pages": [
+          {
+            "identity": {
+              "kind": "request",
+              "value": "caca3a8f9f83c790fb6817f69180f2edfd94f64e5b72b0adb421c05736f12ef1"
+            },
+            "ordinal": 0,
+            "pageId": "mp1:ca918879a8a974c0b605249a15d872398217ddde68f58e49888194fcc815a4a3",
+            "resourceRef": "manga:mp1:ca918879a8a974c0b605249a15d872398217ddde68f58e49888194fcc815a4a3"
+          },
+          {
+            "identity": {
+              "kind": "request",
+              "value": "843ab3358ae76dfb4aa836e5e99b6aa4511bd58d69e0da7a6d52224639224514"
+            },
+            "ordinal": 1,
+            "pageId": "mp1:f320bf033d194759dd0d6af3d3bcf1d8c5af127b165497b9f32495c01d426459",
+            "resourceRef": "manga:mp1:f320bf033d194759dd0d6af3d3bcf1d8c5af127b165497b9f32495c01d426459"
+          }
+        ],
+        "sourceRuleVersion": "7a9301358e2471896b86b9a792a1641b785ff4b9a319fa85065055eff9aeda03"
+      },
+      "resources": []
+    },
+    "changedInserted": {
+      "cached": false,
+      "chapterIndex": 0,
+      "chapterTitle": "Ch 1",
+      "manifest": {
+        "chapter": {
+          "bookId": "/book/1",
+          "chapterId": "https://manga.b2c.test/c/1",
+          "sourceId": "b2c-src"
+        },
+        "decodeRevision": "identity-v1",
+        "manifestVersion": "manga-v1-1797767805475",
+        "pages": [
+          {
+            "identity": {
+              "kind": "request",
+              "value": "7b0fb2ef31cdfce4b3e35061131123bd0536bc25bd3a0d1e698a1bc32199d812"
+            },
+            "ordinal": 0,
+            "pageId": "mp1:5696f63b68f3aa55ee4b846be66debf513a0908aa71cce6fdbc67799bfbc9aae",
+            "resourceRef": "manga:mp1:5696f63b68f3aa55ee4b846be66debf513a0908aa71cce6fdbc67799bfbc9aae"
+          },
+          {
+            "identity": {
+              "kind": "request",
+              "value": "caca3a8f9f83c790fb6817f69180f2edfd94f64e5b72b0adb421c05736f12ef1"
+            },
+            "ordinal": 1,
+            "pageId": "mp1:d7c0febd73e8d04a524642c96367ecc278640af23767f95d9c6d2bf684580ba2",
+            "resourceRef": "manga:mp1:d7c0febd73e8d04a524642c96367ecc278640af23767f95d9c6d2bf684580ba2"
+          },
+          {
+            "identity": {
+              "kind": "request",
+              "value": "843ab3358ae76dfb4aa836e5e99b6aa4511bd58d69e0da7a6d52224639224514"
+            },
+            "ordinal": 2,
+            "pageId": "mp1:881cb1c16cd59a3273516b629acb1ff362c13dd1af3c1dc7a034cf8cb7ea398a",
+            "resourceRef": "manga:mp1:881cb1c16cd59a3273516b629acb1ff362c13dd1af3c1dc7a034cf8cb7ea398a"
+          }
+        ],
+        "sourceRuleVersion": "7a9301358e2471896b86b9a792a1641b785ff4b9a319fa85065055eff9aeda03"
+      },
+      "resources": [
+        {
+          "request": {
+            "url": "https://img.b2c.test/0.jpg"
+          },
+          "resourceRef": "manga:mp1:5696f63b68f3aa55ee4b846be66debf513a0908aa71cce6fdbc67799bfbc9aae"
+        },
+        {
+          "request": {
+            "url": "https://img.b2c.test/1.jpg"
+          },
+          "resourceRef": "manga:mp1:d7c0febd73e8d04a524642c96367ecc278640af23767f95d9c6d2bf684580ba2"
+        },
+        {
+          "request": {
+            "url": "https://img.b2c.test/2.jpg"
+          },
+          "resourceRef": "manga:mp1:881cb1c16cd59a3273516b629acb1ff362c13dd1af3c1dc7a034cf8cb7ea398a"
+        }
+      ]
+    },
+    "initial": {
+      "cached": false,
+      "chapterIndex": 0,
+      "chapterTitle": "Ch 1",
+      "manifest": {
+        "chapter": {
+          "bookId": "/book/1",
+          "chapterId": "https://manga.b2c.test/c/1",
+          "sourceId": "b2c-src"
+        },
+        "decodeRevision": "identity-v1",
+        "manifestVersion": "manga-v1-1797767805464",
+        "pages": [
+          {
+            "identity": {
+              "kind": "request",
+              "value": "caca3a8f9f83c790fb6817f69180f2edfd94f64e5b72b0adb421c05736f12ef1"
+            },
+            "ordinal": 0,
+            "pageId": "mp1:ca918879a8a974c0b605249a15d872398217ddde68f58e49888194fcc815a4a3",
+            "resourceRef": "manga:mp1:ca918879a8a974c0b605249a15d872398217ddde68f58e49888194fcc815a4a3"
+          },
+          {
+            "identity": {
+              "kind": "request",
+              "value": "843ab3358ae76dfb4aa836e5e99b6aa4511bd58d69e0da7a6d52224639224514"
+            },
+            "ordinal": 1,
+            "pageId": "mp1:f320bf033d194759dd0d6af3d3bcf1d8c5af127b165497b9f32495c01d426459",
+            "resourceRef": "manga:mp1:f320bf033d194759dd0d6af3d3bcf1d8c5af127b165497b9f32495c01d426459"
+          }
+        ],
+        "sourceRuleVersion": "7a9301358e2471896b86b9a792a1641b785ff4b9a319fa85065055eff9aeda03"
+      },
+      "resources": [
+        {
+          "request": {
+            "url": "https://img.b2c.test/1.jpg"
+          },
+          "resourceRef": "manga:mp1:ca918879a8a974c0b605249a15d872398217ddde68f58e49888194fcc815a4a3"
+        },
+        {
+          "request": {
+            "url": "https://img.b2c.test/2.jpg"
+          },
+          "resourceRef": "manga:mp1:f320bf033d194759dd0d6af3d3bcf1d8c5af127b165497b9f32495c01d426459"
+        }
+      ]
+    },
+    "renewed": {
+      "cached": false,
+      "chapterIndex": 0,
+      "chapterTitle": "Ch 1",
+      "manifest": {
+        "chapter": {
+          "bookId": "/book/1",
+          "chapterId": "https://manga.b2c.test/c/1",
+          "sourceId": "b2c-src"
+        },
+        "decodeRevision": "identity-v1",
+        "manifestVersion": "manga-v1-1797767805472",
+        "pages": [
+          {
+            "identity": {
+              "kind": "request",
+              "value": "caca3a8f9f83c790fb6817f69180f2edfd94f64e5b72b0adb421c05736f12ef1"
+            },
+            "ordinal": 0,
+            "pageId": "mp1:bc0f3768d1994ae118e6f12a05677d041d6f886453572d7efcecb86b97d22784",
+            "resourceRef": "manga:mp1:bc0f3768d1994ae118e6f12a05677d041d6f886453572d7efcecb86b97d22784"
+          },
+          {
+            "identity": {
+              "kind": "request",
+              "value": "843ab3358ae76dfb4aa836e5e99b6aa4511bd58d69e0da7a6d52224639224514"
+            },
+            "ordinal": 1,
+            "pageId": "mp1:711530f9d1a72058cc27887f7b22a9c1c3b5ed4293d317433bbce6145fdecb86",
+            "resourceRef": "manga:mp1:711530f9d1a72058cc27887f7b22a9c1c3b5ed4293d317433bbce6145fdecb86"
+          }
+        ],
+        "sourceRuleVersion": "7a9301358e2471896b86b9a792a1641b785ff4b9a319fa85065055eff9aeda03"
+      },
+      "resources": [
+        {
+          "request": {
+            "url": "https://img.b2c.test/1.jpg"
+          },
+          "resourceRef": "manga:mp1:bc0f3768d1994ae118e6f12a05677d041d6f886453572d7efcecb86b97d22784"
+        },
+        {
+          "request": {
+            "url": "https://img.b2c.test/2.jpg"
+          },
+          "resourceRef": "manga:mp1:711530f9d1a72058cc27887f7b22a9c1c3b5ed4293d317433bbce6145fdecb86"
+        }
+      ]
+    }
+  }
+}

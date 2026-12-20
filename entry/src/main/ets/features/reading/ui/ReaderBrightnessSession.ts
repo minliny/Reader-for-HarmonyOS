@@ -159,6 +159,7 @@ export class ReaderBrightnessSession {
 
   restore(): void {
     this.brightnessRequestGeneration += 1;
+    this.brightnessAutomaticIntent = undefined;
     const owner = this.brightnessOwner;
     this.brightnessOwner = 0;
     if (owner === 0) return;

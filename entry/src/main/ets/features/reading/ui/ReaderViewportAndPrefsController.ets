@@ -844,6 +844,12 @@ export class ReaderViewportAndPrefsController {
     this.rearmScreenAwake();
     this.updateSmartGestureMonitor();
     this.applyWindowPolicyForChromeOwner();
+    if (!this.ctx.route.windowChromeActive()) {
+      this.ctx.shared.brightnessSession.restore();
+    } else if (this.ctx.route.appForeground() && this.ctx.renderState.published.mounted &&
+      !this.ctx.renderState.published.exiting) {
+      this.ctx.shared.brightnessSession.refresh();
+    }
   }
 
   attachSystemEvents(): void {
@@ -1072,6 +1078,6 @@ export class ReaderViewportAndPrefsController {
     this.appearanceSaveUnsubscribe = undefined;
     this.releaseWindowPolicyOwnership();
     setReaderTopInfoSuppressed(false);
-    this.ctx.shared.brightnessSession.cancel();
+    this.ctx.shared.brightnessSession.restore();
   }
 }

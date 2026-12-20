@@ -236,13 +236,13 @@ export class ReadingEntryPresentation {
     this.endReading(owner);
     this.resetChapterRequest();
     this.requestedBookmarkAnchor = undefined;
-    this.resetDirectoryPosition();
   }
 
   leaveDetail(owner: ReaderRuntimeOwner | undefined): void {
     const book = this.book, session = this.session;
     this.bookmarkWriteEnabled = false;
     this.finishReading(owner);
+    this.resetDirectoryPosition();
     this.toc = [];
     this.book = undefined;
     // Keep only the exact remote catalog as optional input for re-admission.
@@ -675,11 +675,15 @@ export class ReadingEntryPresentation {
     };
     const saved = books?.find((item: ShelfBook): boolean => item.sourceId === sourceId && item.bookId === bookId);
     const index = saved?.readingPosition?.chapterIndex ?? saved?.currentChapterIndex;
-    publishChapter(index !== undefined && Number.isSafeInteger(index) && index >= 0 ? index : -1);
+    if (this.directoryCurrentChapterIndex < 0) {
+      publishChapter(index !== undefined && Number.isSafeInteger(index) && index >= 0 ? index : -1);
+    }
     if (owner === undefined || !current()) return;
     void this.currentHost(owner).loadDirectoryChapterIndex(sourceId, bookId, current)
       .then((restored: number | undefined): void => {
-        if (current() && restored !== undefined) publishChapter(restored);
+        if (current() && restored !== undefined && (restored >= 0 || this.directoryCurrentChapterIndex < 0)) {
+          publishChapter(restored);
+        }
       }).catch((): void => { /* Keep the exact shelf projection when the display read is unavailable. */ });
   }
 
@@ -989,6 +993,9 @@ export class ReadingEntryPresentation {
       this.book?.bookId !== snapshot.book?.bookId) {
       this.groupReadGeneration += 1;
       this.detailGroupName = undefined;
+    }
+    if (this.book?.sourceId !== snapshot.book?.sourceId || this.book?.bookId !== snapshot.book?.bookId) {
+      this.resetDirectoryPosition();
     }
     this.published = snapshot;
     this.scopeId = snapshot.scopeId;

@@ -339,7 +339,17 @@ export class ReadingSessionProgressOwner {
       if (record === undefined) throw new BookRequestNotDispatchedError('READING_RETAINED_RECENCY_NOT_DISPATCHED');
       intent.anchor.deviceId = await record.currentDeviceId();
     }
-    const current = await this.position.read(this.identity, canPrepare);
+    let current: LocalReadingProgressState;
+    try {
+      current = await this.position.read(this.identity, canPrepare);
+    } catch (error) {
+      if (intent.background && intent.sourceSwitch === undefined &&
+        intent.anchor.retainedProgressReceipt === undefined &&
+        this.isTransientPrepareError(error) && canPrepare()) {
+        intent.awaitingAdmission = true;
+      }
+      throw error;
+    }
     if (!canPrepare()) throw new Error('READING_PRESENTED_PROGRESS_SUPERSEDED');
     const revision = current.progressRevision;
     if (!revision) throw new Error('READING_PRESENTED_PROGRESS_REVISION_MISSING');
@@ -369,6 +379,15 @@ export class ReadingSessionProgressOwner {
     };
     intent.request = request;
     return request;
+  }
+
+  private isTransientPrepareError(error: unknown): boolean {
+    if (readingProgressWriteDidNotExecute(error)) return true;
+    const failure = readingProgressWriteFailure(error);
+    if (failure === undefined) return false;
+    if (failure.retryable === true) return true;
+    const code = failure.code;
+    return code === 'BUSY' || code === 'TIMEOUT' || code === 'RESOURCE_EXHAUSTED' || code === 'TRANSACTION_PENDING';
   }
 
   private async writeSourceSwitch(intent: PresentedProgressIntent, request: ReadingPositionSaveRequest,

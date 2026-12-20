@@ -715,6 +715,7 @@ test('ReaderPlaybackAndControlController consumes only its narrow session capabi
     },
     ttsFollow: {
       invalidate: (...args: unknown[]): void => { calls.push(['followInvalidate', ...args]); },
+      isDetached: () => false,
       positioning: undefined as unknown,
       scheduleResume: (...args: unknown[]): void => { calls.push(['followSchedule', ...args]); },
       offer: (...args: unknown[]): void => { calls.push(['followOffer', ...args]); },
