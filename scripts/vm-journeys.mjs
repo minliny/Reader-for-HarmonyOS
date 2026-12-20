@@ -8,8 +8,8 @@ import { parseArgs } from 'node:util';
 import { applyVmJourneyProfile, journeySupportedDimensions, journeys, sourceSwitchJourneys } from './lib/vm-journey-cases.mjs';
 import { auditDumpLayout } from './lib/layout-size-budget-audit.mjs';
 import { renderVisualReview } from './lib/vm-visual-review.mjs';
-import { filterProfilesForJourney, journeyFocusWindow, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions,
-  nativeInputMethodVisible, records, shareReports, sizeBudgetReceiptProblem,
+import { filterProfilesForJourney, isCleanMeasuredLayoutReport, journeyFocusWindow, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions,
+  nativeInputMethodVisible, observedLayoutFeaturesProblem, records, shareReports, sizeBudgetReceiptProblem,
   supportedVmDimensions, transitionReceiptProblem, transitionReports, transitionWatermark, verticalSwipeLane,
   ttsAuditionReports, vmJourneyMatrix } from './lib/vm-journey-evidence.mjs';
 import { openProbe } from '../tools/ui-contract/collectors/harmonyos/transport.mjs';
@@ -177,7 +177,8 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
 
   async function layoutLog() {
     const log = await probe.command({ op: 'journeyLayoutLog' });
-    return { seq: log.seq, sample: layoutReports(log.stdout, processId).at(-1) };
+    const reports = layoutReports(log.stdout, processId);
+    return { seq: log.seq, reports, sample: reports.at(-1) };
   }
 
   async function transitionLog() {
@@ -289,8 +290,19 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
           (!recoverModal || observed.observedRules?.includes('R6') === true)) {
         const missingDuring = (outcome.requireObserved ?? []).filter(selector => !observedDuring.has(selector));
         demand(missingDuring.length === 0, `Native surface not witnessed during ${description}: ${missingDuring.map(showSelector).join(', ')}`);
+        const reportsSince = afterLog.reports.filter(row => row.sequence > priorSequence && row.sequence <= observed.sequence);
+        const observedFeaturesProblem = observedLayoutFeaturesProblem(reportsSince, outcome.observedFeatures ?? []);
+        demand(!observedFeaturesProblem, `${description}: ${observedFeaturesProblem}`);
         const step = { step: description, elapsedMs: Math.round(performance.now() - stepStart), actionSeq: input?.seq ?? null,
           layout: { seq: raw.seq, received: raw.received, sha256: raw.sha256, file: raw.file }, reportSeq: afterLog.seq, report: observed };
+        if (outcome.observedFeatures?.length) {
+          step.observedFeatures = outcome.observedFeatures.map(featureId => {
+            const matched = reportsSince.find(row => isCleanMeasuredLayoutReport(row) &&
+              Array.isArray(row.features) && row.features.some(feature => feature.id === featureId && feature.state === 'pass'));
+            const detail = matched?.features?.find(feature => feature.id === featureId)?.detail;
+            return { id: featureId, sequence: matched?.sequence ?? null, detail };
+          });
+        }
         if (observedDuring.size > 0) step.observedDuring = [...observedDuring.values()];
         if (outcome.keyboardVisible !== undefined) step.keyboardVisible = observedKeyboard;
         if (textValues !== undefined) step.matchedText = textValues[0]?.[0];

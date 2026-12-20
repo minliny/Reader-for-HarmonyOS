@@ -245,16 +245,30 @@ function validLaunchBounds(bounds) {
     [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) && bounds.width > 0 && bounds.height > 0;
 }
 
+function reportHasViolations(report) {
+  return (Array.isArray(report?.violations) && report.violations.length > 0) ||
+    (typeof report?.violationCount === 'number' && report.violationCount > 0) ||
+    report?.violationsTruncated === true;
+}
+
+function reportHasMissing(report) {
+  return (Array.isArray(report?.missing) && report.missing.length > 0) ||
+    (typeof report?.missingCount === 'number' && report.missingCount > 0) ||
+    report?.missingTruncated === true;
+}
+
+export function isCleanMeasuredLayoutReport(report) {
+  return report?.status === 'measured' &&
+    report?.frameScanTruncated !== true &&
+    Array.isArray(report?.violations) && !reportHasViolations(report) &&
+    Array.isArray(report?.missing) && !reportHasMissing(report) &&
+    report?.nativeAudit?.complete === true;
+}
+
 export function layoutReceiptProblem(receipt, outcome) {
   if (receipt?.frameScanTruncated === true) return '原生树扫描被截断，未完成全量审计';
-  const hasViolations = (Array.isArray(receipt?.violations) && receipt.violations.length > 0) ||
-    (typeof receipt?.violationCount === 'number' && receipt.violationCount > 0) ||
-    receipt?.violationsTruncated === true;
-  const hasMissing = (Array.isArray(receipt?.missing) && receipt.missing.length > 0) ||
-    (typeof receipt?.missingCount === 'number' && receipt.missingCount > 0) ||
-    receipt?.missingTruncated === true;
-  if (receipt?.status !== 'measured' || !Array.isArray(receipt.violations) || hasViolations ||
-    !Array.isArray(receipt.missing) || hasMissing) return '原生布局回执存在违规或缺失';
+  if (receipt?.status !== 'measured' || !Array.isArray(receipt.violations) || reportHasViolations(receipt) ||
+    !Array.isArray(receipt.missing) || reportHasMissing(receipt)) return '原生布局回执存在违规或缺失';
   const rules = outcome.requiredRules ?? [];
   if (!Array.isArray(receipt.observedRules) || rules.some(rule => !receipt.observedRules.includes(rule))) return '缺少要求的 R 规则';
   if (rules.includes('R13') && receipt.nativeAudit?.complete !== true) return '缺少已完成的原生树扫描';
@@ -262,6 +276,24 @@ export function layoutReceiptProblem(receipt, outcome) {
   if (features.length && (!Array.isArray(receipt.features) ||
     features.some(id => !receipt.features.some(feature => feature.id === id && feature.state === 'pass')))) {
     return '缺少要求的原生功能强断言';
+  }
+  return '';
+}
+
+export function observedLayoutFeaturesProblem(reports, requiredFeatures = []) {
+  if (!requiredFeatures.length) return '';
+  for (const report of reports ?? []) {
+    if (reportHasViolations(report) || reportHasMissing(report) ||
+      (Array.isArray(report?.features) &&
+        report.features.some(feature => requiredFeatures.includes(feature.id) && feature.state === 'fail'))) {
+      return '过程原生布局回执存在违规或缺失';
+    }
+  }
+  for (const id of requiredFeatures) {
+    const witnessed = (reports ?? []).some(report => isCleanMeasuredLayoutReport(report) &&
+      Array.isArray(report?.features) &&
+      report.features.some(feature => feature.id === id && feature.state === 'pass'));
+    if (!witnessed) return `过程原生功能断言未在当前步骤帧中观测到: ${id}`;
   }
   return '';
 }

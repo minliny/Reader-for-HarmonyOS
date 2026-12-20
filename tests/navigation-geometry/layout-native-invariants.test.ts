@@ -10,6 +10,7 @@ import { evaluateLayoutAndNativeInvariants, measureMountedTextEvidence, measured
   type LayoutInvariantSurfaceAudit }
   from '../../entry/src/main/ets/app/diagnostics/LayoutInvariantNativeAudit.ts';
 import { inspectReaderNativeMaterialPaint } from '../../entry/src/main/ets/ui/layout/ReaderNativeMaterialPaint.ts';
+import { createDefaultReaderWindowMetrics } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import { resolveSourceCatalogRowHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
 import { ReaderNativeTextSliceAudit, readerNativeTextSliceAudit } from '../../entry/src/main/ets/ui/layout/ReaderNativeTextSliceAudit.ts';
 import { STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
@@ -1173,4 +1174,85 @@ test('evaluateLayoutAndNativeInvariants handles native: undefined and combines R
     },
   });
   assert.deepEqual(combinedViolations.violations.map(issue => issue.rule), ['R1', 'R8']);
+});
+
+test('ReaderNativeLayoutAudit requires detail switching to stay bound inside its own source-switch drawer', async () => {
+  const hooks = registerStrictHarmonyHooks({
+    loadEts: true,
+    specifiers: { '@kit.ArkGraphics2D': 'export const text = {};' },
+  });
+  const { ReaderNativeLayoutAudit } = await import('../../entry/src/main/ets/app/diagnostics/ReaderNativeLayoutAudit.ets')
+    .finally(() => hooks.deregister());
+  const oldHitModes = globalThis.HitTestMode;
+  const oldAppStorage = globalThis.AppStorage;
+  globalThis.HitTestMode = { Default: 0, Block: 1, Transparent: 2, None: 3, BLOCK_DESCENDANTS: 4 };
+  globalThis.AppStorage = { get: () => undefined };
+  try {
+    const screen = rect(0, 0, 360, 780);
+    const drawerBounds = rect(0, 180, 360, 600);
+    const baseMetrics = createDefaultReaderWindowMetrics();
+    const metrics = {
+      ...baseMetrics,
+      ready: true,
+      windowRect: { left: 0, top: 0, width: screen.width, height: screen.height },
+      densityPixels: 3,
+      fontScale: 1,
+    };
+    const build = (mode: 'valid' | 'screen-clip' | 'unrelated-bounded' | 'outside' | 'mismatched-scope' |
+      'missing-close' | 'with-progress' | 'overflow-clipped-bounds' | 'disjoint-clip') => {
+      const collector = new ReaderNativeLayoutAudit();
+      const nativeFrame = (nodeId: number) => ({
+        getInspectorInfo: () => ({ $ID: nodeId, $attrs: { enabled: true, hitTestBehavior: 0 } }),
+        getCustomProperty: () => undefined,
+      });
+      const bounded = collector.record({}, nativeFrame(1), 1, 'reader-transition-bounded:8', 'Column', 1, drawerBounds,
+        screen, screen, undefined, false);
+      const boundedOwner = { key: bounded.key, type: bounded.type, bounds: drawerBounds, scrollClip: false,
+        suppressInput: false, inputSubtreeDisabled: false, insideDock: false };
+      const drawer = collector.record({}, nativeFrame(2), 2, 'reader-source-drawer:2:3:0', 'Column', 1, drawerBounds,
+        screen, screen, boundedOwner, false);
+      const drawerOwner = { key: drawer.key, type: drawer.type, bounds: drawerBounds, scrollClip: false,
+        suppressInput: false, inputSubtreeDisabled: false, insideDock: false };
+      if (mode !== 'missing-close') {
+        collector.record({}, nativeFrame(3), 3, 'reader-source-close:2:3:0', 'Button', 1, rect(300, 196, 32, 32),
+          drawerBounds, drawerBounds, drawerOwner, true);
+      }
+      const switchingId = mode === 'mismatched-scope' ? 'reader-source-detail-switching:1' : 'reader-source-detail-switching:2';
+      const switchingParent = mode === 'unrelated-bounded' ? boundedOwner : mode === 'outside' ? undefined : drawerOwner;
+      const switchingBounds = mode === 'overflow-clipped-bounds' ? rect(0, 100, 360, 700) : rect(16, 280, 328, 120);
+      const switchingClip = mode === 'screen-clip' ? screen :
+        mode === 'disjoint-clip' ? rect(0, 0, 360, 100) : drawerBounds;
+      collector.record({}, nativeFrame(4), 4, switchingId, 'Column', 1, switchingBounds,
+        switchingClip, switchingClip, switchingParent, false);
+      if (mode === 'with-progress') {
+        collector.record({}, nativeFrame(5), 5, 'reader-source-progress:2:3:0', 'Column', 1, screen,
+          screen, screen, undefined, false);
+      }
+      const sample = collector.build(metrics, 'detail', [], true, 'day');
+      return evaluateLayoutAndNativeInvariants({
+        safeTopVp: 30, fontScale: 1, nodes: [], scanComplete: sample.complete,
+        requiresHeader: false, requiresControl: false, requiresFirstContent: false,
+        modalOpen: true, recoveryPending: false, checkRecovery: false,
+        native: { ...sample, viewport, safeViewport, dockBounds: [rect(0, 518, 320, 54)], expectDock: true,
+          surfaces: [panel()],
+          density: [{ id: 'search-lane', specId: 'library-search-lane', bounds: rect(0, 80, 320, 48), contentBounds: rect(20, 84, 280, 40) }] },
+      });
+    };
+    for (const passing of ['valid', 'screen-clip'] as const) {
+      const checked = build(passing);
+      assert.deepEqual(checked.violations, [], `expected no violations for ${passing}`);
+      assert.ok(checked.observedRules.includes('R14'));
+    }
+    for (const faulty of ['unrelated-bounded', 'outside', 'mismatched-scope', 'missing-close', 'with-progress',
+      'overflow-clipped-bounds', 'disjoint-clip'] as const) {
+      const checked = build(faulty);
+      assert.ok(checked.violations.some(issue => issue.rule === 'R14' && issue.nodeId === 'source-switch-detail-inline'),
+        `expected R14 violation for ${faulty}`);
+    }
+  } finally {
+    if (oldHitModes === undefined) delete globalThis.HitTestMode;
+    else globalThis.HitTestMode = oldHitModes;
+    if (oldAppStorage === undefined) delete globalThis.AppStorage;
+    else globalThis.AppStorage = oldAppStorage;
+  }
 });

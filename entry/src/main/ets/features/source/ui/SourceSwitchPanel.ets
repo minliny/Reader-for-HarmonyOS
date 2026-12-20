@@ -885,7 +885,10 @@ export struct SourceSwitchPanel {
             if (this.state.kind === 'switching') {
               ReaderPageState({ padded: false, title: '正在更换书源', loading: true, message: this.progressSourceName() })
                 .id(`reader-source-detail-switching:${$$.scopeId}`)
-                .padding({ top: 24, bottom: 24 });
+                .padding({ top: 24, bottom: 24 })
+                .onAppear((): void => {
+                  if (typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD) readerLayoutInvariantChanged();
+                });
             } else if (this.state.kind === 'discovering') {
               ReaderPageState({ padded: false, title: '正在查找书源', loading: true,
                 message: this.state.sweep === undefined ? '' : `已检查 ${this.state.sweep.checked} / ${this.state.sweep.total}` }).padding({ top: 24, bottom: 24 });
@@ -924,6 +927,7 @@ export struct SourceSwitchPanel {
         })
         .onScrollStop((): void => { if ($$.attachment === this.attachment) this.scrolling = false; });
     }.width('100%').height('100%').alignItems(HorizontalAlign.Center)
+      .id(`reader-source-drawer:${$$.scopeId}:${$$.attachment}:0`)
       .padding({
         left: this.sideDrawer() ? 16 : Math.max(16, readerInteractiveSafeLeft(ReaderWindowCoordinator.metrics())),
         top: this.sideDrawer() ? Math.max(12, this.consumeTopInset ? readerStableInteractiveSafeTop(ReaderWindowCoordinator.metrics()) : 0) : 4,

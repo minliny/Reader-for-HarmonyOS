@@ -34,6 +34,9 @@ function expectJ2ShelfAction(outcome, action, phase) {
 async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = false, forbiddenPhase = '') {
   const routes = [];
   const externalCoverage = [];
+  let drawerTransitions = 0;
+  let drawerFilmstrips = 0;
+  let inlineFeatures = 0;
   let switchedToB = false;
   let clearedSearch = false;
   let candidateVisible = !candidateBelowFold;
@@ -47,6 +50,12 @@ async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = 
     observedReadingMode() {},
     externalCoverage(step, reason) { externalCoverage.push({ step, reason }); },
     environment: () => ({ nativeChrome: false, widthVp: 390, fontScale: 1 }),
+    value: (selector, attribute = 'text') => {
+      if (attribute === 'id' && selector.id instanceof RegExp && selector.id.source.includes('reader-source-close')) {
+        return 'reader-source-close:2:3:0';
+      }
+      return undefined;
+    },
     has: selector => {
       if (isCandidate(selector)) return candidateVisible;
       if (selector.text === 'ReaderNovelA') return !switchedToB;
@@ -54,12 +63,14 @@ async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = 
       if (selector.id?.toString?.().includes('reader-control-entry')) return false;
       return true;
     },
-    async wait() {},
+    async wait(_description, outcome) {
+      assert.equal(outcome.transition, undefined, 'static wait step must not demand mount transition');
+    },
     async input() {},
     scrollPosition: () => String(candidateVisible),
     async swipe(_description, viewport, direction) {
       assert.equal(viewport.type, 'List');
-      assert.match('reader-transition-bounded:8', viewport.within.id);
+      assert.match('reader-source-drawer:2:3:0', viewport.within.id);
       assert.match('reader-source-close:2:3:0', viewport.within.nearestContaining.id);
       assert.equal(direction, 'up');
       candidateVisible = true;
@@ -68,6 +79,12 @@ async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = 
     async tap(description, selector, outcome) {
       const key = String(selector.id ?? selector.label ?? selector.text ?? 'unknown');
       routes.push({ action: key, route: outcome.route });
+      if (selector.id instanceof RegExp && selector.id.source.includes('detail-source')) {
+        assert.deepEqual(outcome.transition, { kind: 'surface', action: 'mount', subject: 'source-switch-drawer', rules: ['T1'] },
+          `J2 must assert drawer mount transition on ${description}`);
+        drawerTransitions++;
+        if (outcome.filmstrip) drawerFilmstrips++;
+      }
       if (description.startsWith('重新打开换源')) {
         assert.ok(outcome.all.every(ui.has), 'the candidate is not yet within the drawer viewport');
       }
@@ -77,25 +94,49 @@ async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = 
         switchedToB = true;
         assert.equal(outcome.route, 'detail');
         expectJ2ShelfAction(outcome, pendingAction, 'before reading');
+        assert.deepEqual(outcome.observedFeatures, ['source-switch-detail-inline'],
+          `J2 must witness native inline switching on ${description}`);
+        inlineFeatures++;
         if (selector.label.source.includes('ReaderNovelB')) {
           assert.ok(outcome.forbidObserved.some(target => target.id instanceof RegExp &&
             target.id.source === '^reader-source-progress:'), 'J2 must forbid full-screen source progress overlay');
-          assert.ok(outcome.forbidObserved.some(target => target.id instanceof RegExp &&
-            target.id.source === '^reader-source-detail-switching:' &&
-            target.notWithin?.id instanceof RegExp &&
-            target.notWithin.id.source === '^reader-transition-bounded:\\d+$'),
-          'J2 must forbid outside-drawer detail switching overlay');
-          const progress = {
+          assert.equal(outcome.forbidObserved.some(target =>
+            target.notWithin?.id instanceof RegExp && target.notWithin.id.source === '^reader-transition-bounded:\\d+$'),
+          false, 'J2 must not exclude outside-drawer switching using shared reader-transition-bounded ID');
+          const switchingScope2 = {
+            attributes: { type: 'Column', id: 'reader-source-detail-switching:2', visible: 'true',
+              bounds: '[100,100][420,180]' },
+          };
+          const switchingScope1 = {
             attributes: { type: 'Column', id: 'reader-source-detail-switching:1', visible: 'true',
               bounds: '[100,100][420,180]' },
           };
-          const drawer = {
+          const switchingMalformed = {
+            attributes: { type: 'Column', id: 'reader-source-detail-switching:bad', visible: 'true',
+              bounds: '[100,100][420,180]' },
+          };
+          const ownClose = {
+            attributes: { type: 'Button', id: 'reader-source-close:2:3:0', visible: 'true',
+              bounds: '[1100,120][1180,200]' },
+          };
+          const unrelatedBounded = {
             attributes: { type: 'Column', id: 'reader-transition-bounded:8', visible: 'true',
               bounds: '[0,90][1280,2832]' },
-            children: forbiddenPhase === 'outside-drawer' ? [] : [progress],
+            children: forbiddenPhase === 'unrelated-bounded-surface' ? [switchingScope2] : [],
+          };
+          const drawerChildren = [];
+          if (forbiddenPhase !== 'missing-close-anchor') drawerChildren.push(ownClose);
+          if (forbiddenPhase === 'mismatched-scope') drawerChildren.push(switchingScope1);
+          else if (forbiddenPhase === 'malformed-scope') drawerChildren.push(switchingMalformed);
+          else if (!['outside-drawer', 'unrelated-bounded-surface'].includes(forbiddenPhase)) drawerChildren.push(switchingScope2);
+          const ownDrawer = {
+            attributes: { type: 'Column', id: 'reader-source-drawer:2:3:0', visible: 'true',
+              bounds: '[0,90][1280,2832]' },
+            children: drawerChildren,
           };
           const frame = { attributes: { bounds: '[0,0][1280,2832]' },
-            children: forbiddenPhase === 'outside-drawer' ? [drawer, progress] : [drawer] };
+            children: forbiddenPhase === 'outside-drawer' ? [unrelatedBounded, ownDrawer, switchingScope2] :
+              [unrelatedBounded, ownDrawer] };
           assert.deepEqual(findForbiddenJourneyNodes(frame, outcome.forbidObserved), [],
             'unexpected outside-drawer detail switching overlay');
           assert.ok(outcome.all.some(target => target.text === '详情已切换至 ReaderNovelB'));
@@ -157,8 +198,11 @@ async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = 
   ]);
   assert.equal(clearedSearch, true);
   assert.equal(candidateSwipes, Number(candidateBelowFold));
-  assert.ok(externalCoverage.some(entry => entry.step === '换源等待过程逐帧采集' &&
-    entry.reason.includes('reader-source-detail-switching')), 'J2 must record fast-fixture transient phase as external coverage');
+  assert.equal(drawerTransitions, 3, 'J2 must verify drawer mount transition on open and reopens');
+  assert.ok(drawerFilmstrips >= 1, 'J2 must capture drawer mount transition filmstrip');
+  assert.equal(inlineFeatures, 2, 'J2 must verify inline switching frame audit on both switches');
+  assert.equal(externalCoverage.some(entry => entry.step === '换源等待过程逐帧采集'), false,
+    'J2 must verify switching transition natively instead of deferring to externalCoverage');
 }
 
 test('J2 verifies the detail removal action remains available before and after first reading', async () => {
@@ -181,6 +225,10 @@ test('J2 flags a sampled full-screen detail overlay and a repeated reading notif
   const finalized = shelfActionNode('移除书架', true);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'detail'), /unexpected full-screen progress in detail/);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'outside-drawer'), /unexpected outside-drawer detail switching overlay/);
+  await assert.rejects(runJ2Switch(finalized, finalized, false, 'unrelated-bounded-surface'), /unexpected outside-drawer detail switching overlay/);
+  await assert.rejects(runJ2Switch(finalized, finalized, false, 'mismatched-scope'), /unexpected outside-drawer detail switching overlay/);
+  await assert.rejects(runJ2Switch(finalized, finalized, false, 'malformed-scope'), /unexpected outside-drawer detail switching overlay/);
+  await assert.rejects(runJ2Switch(finalized, finalized, false, 'missing-close-anchor'), /unexpected outside-drawer detail switching overlay/);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'reading'), /unexpected 书源已切换 on entering reader/);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'reading-progress'), /unexpected 正在切换书源 on entering reader/);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'directory-reading'), /unexpected source switch on directory entry/);
