@@ -468,9 +468,17 @@ test('all 40 visible strips reach the decoder through the real bounded Runtime l
     try {
       const entered = await Promise.race([oldDecodeStarted.promise.then(() => true), oldWindow.then(() => false)]);
       assert.ok(entered, 'the old viewport must have entered decode');
+      for (const { tileIndex } of resized) {
+        assert.equal(controller.tile(0, tileIndex)?.image?.width, window.decodeWidth,
+          `tile ${tileIndex} must keep displaying old resolution while replacement decode is pending`);
+      }
       const latest = resized.slice(-2).map(item => ({ ...item, decodeWidth: 96 }));
       controller.setNativeViewportTiles(latest);
       latestWindow = controller.setTileWindow(latest);
+      for (const { tileIndex } of latest) {
+        assert.equal(controller.tile(0, tileIndex)?.image?.width, window.decodeWidth,
+          `tile ${tileIndex} must keep old resolution until the newest decode completes`);
+      }
     } finally {
       platform.readerBodyOnSource = undefined;
       decodeGate.resolve();

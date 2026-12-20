@@ -68,6 +68,17 @@ export function bookshelfImportDialogPendingActionLabel(phase: BookshelfImportDi
   return '';
 }
 
+/** Shows blockMessage only while selecting files so background shelf refreshes
+ * cannot transiently inflate result/progress dialogs and shift buttons under a tap. */
+export function resolveBookshelfImportVisibleMessage(
+  phase: BookshelfImportDialogPhase,
+  failureMessage: string,
+  blockMessage: string,
+): string {
+  if (failureMessage !== '') return failureMessage;
+  return phase === 'fileSelection' ? blockMessage : '';
+}
+
 function fileSelectionSlotHeight(scale: number): number {
   const content = 36 + 44 + 8 +
     (Math.ceil(19.5 * scale) + 2 + Math.ceil(16.5 * scale)) +

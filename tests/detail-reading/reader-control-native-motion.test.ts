@@ -125,6 +125,9 @@ test('native sheet dismissal keeps the binding mounted and avoids starting a sec
     new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelSurface.ets', import.meta.url), 'utf8',
   );
   const build = host.slice(host.indexOf('  build() {'));
-  assert.match(build, /if \(this\.usesNativeDirectSheet\(\)\) this\.NativeDirectSheet\(\);\s*if \(this\.motionPaint\.controlActorsRetained/);
+  assert.match(build, /if \(this\.shouldMountNativeDirectSheet\(\)\) this\.NativeDirectSheet\(\);\s*if \(this\.motionPaint\.controlActorsRetained/);
+  const nativeSheet = host.slice(host.indexOf('  private NativeDirectSheet('), host.indexOf('  private currentFacts('));
+  assert.match(nativeSheet, /drainPendingClose:\s*true/);
+  assert.match(nativeSheet, /onClosed:\s*\(\):\s*void => \{[\s\S]*?if \(this\.nativeDirectSheetRequested\(\)\) return;[\s\S]*?this\.nativeDirectSheetMounted = false;/);
   assert.match(runtime, /if \(nativeSheetExit\) \{[\s\S]*?this\.syncSettledVisualState\(settled, true\);[\s\S]*?return;[\s\S]*?this\.runNativeMotion\(/);
 });

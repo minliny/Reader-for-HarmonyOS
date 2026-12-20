@@ -7,6 +7,7 @@ import {
   BOOKSHELF_IMPORT_RESULT_GAP,
   bookshelfImportDialogPendingActionLabel,
   resolveBookshelfImportDialogLayout,
+  resolveBookshelfImportVisibleMessage,
   type BookshelfImportDialogFrame,
   type BookshelfImportDialogLayout,
   type BookshelfImportDialogPhase,
@@ -162,4 +163,17 @@ test('the large-text import budget fits both native heading lines and the visibl
   assert.equal(2 * FRAME.padding + FRAME.headerGap + nativeHeading + selection.bodyViewportHeight +
     FRAME.bodyActionsGap + selection.actionsSlotHeight + 2 * FRAME.border, height);
   assert.equal(selection.bodyScrollable, true);
+});
+
+test('import dialog suppresses shelf blockMessage outside fileSelection while keeping explicit failureMessage', () => {
+  const block = '上次书架操作仍在处理，请稍候。';
+  const fail = '导入文件失败，请重试。';
+  assert.equal(resolveBookshelfImportVisibleMessage('fileSelection', '', block), block);
+  assert.equal(resolveBookshelfImportVisibleMessage('pickerOpening', '', block), '');
+  assert.equal(resolveBookshelfImportVisibleMessage('importing', '', block), '');
+  assert.equal(resolveBookshelfImportVisibleMessage('result', '', block), '');
+  for (const phase of PHASES) {
+    assert.equal(resolveBookshelfImportVisibleMessage(phase, fail, block), fail);
+    assert.equal(resolveBookshelfImportVisibleMessage(phase, '', ''), '');
+  }
 });

@@ -162,6 +162,7 @@ export struct ReaderControlPanel {
   @State private directSheetEditingOffsetY: number = 0;
   @State private nativeDirectSheetBodyWidth: number = 0;
   @State private nativeDirectSheetBodyHeight: number = 0;
+  @State private nativeDirectSheetMounted: boolean = false;
   @StorageProp('readerControlAlignment') @Watch('refreshDockPlacement') private manualControlAlignment: string = 'center';
   @StorageProp('readerAppForeground') @Watch('refreshDockPlacement') private gripForeground: boolean = true;
   @StorageProp('readerWindowMetricsRevision') @Watch('onEditingWindowChanged') private editingMetricsRevision: number = 0;
@@ -423,6 +424,20 @@ export struct ReaderControlPanel {
     return !this.currentFacts().geometry.obscured && target.level === 'secondary' && readerControlIsDirectSheet(target.module);
   }
 
+  private shouldMountNativeDirectSheet(): boolean {
+    return this.usesNativeDirectSheet() && (this.nativeDirectSheetRequested() || this.nativeDirectSheetMounted);
+  }
+
+  private syncNativeDirectSheetMount(): void {
+    if (!this.usesNativeDirectSheet()) {
+      this.nativeDirectSheetMounted = false;
+      return;
+    }
+    if (this.nativeDirectSheetRequested() && !this.nativeDirectSheetMounted) {
+      this.nativeDirectSheetMounted = true;
+    }
+  }
+
   private nativeDirectSheetContentHeight(): number {
     this.editingMetricsRevision;
     const spec = resolveSheetSpec('reader-control-details');
@@ -463,6 +478,7 @@ export struct ReaderControlPanel {
       scheme: this.appScheme,
       surfaceWidth: this.geometry.directSheetLayoutFrame().shell.width,
       maxSurfaceHeight: this.geometry.directSheetHeight(), fillSurfaceHeight: true, scrollable: false,
+      drainPendingClose: true,
       hasHeader: true, hostTransientToast: true,
       reduceMotion: this.currentFacts().geometry.reduceMotion,
       header: (): void => { this.nativeDirectSheetHeader(); },
@@ -476,6 +492,7 @@ export struct ReaderControlPanel {
       },
       onClosed: (): void => {
         if (this.nativeDirectSheetRequested()) return;
+        this.nativeDirectSheetMounted = false;
         this.nativeDirectSheetBodyWidth = 0;
         this.nativeDirectSheetBodyHeight = 0;
       },
@@ -496,6 +513,7 @@ export struct ReaderControlPanel {
 
   private onControlSessionChanged(): void {
     this.motion.onControlSessionChanged();
+    this.syncNativeDirectSheetMount();
     const target = readerControlTargetLocation(this.controlSession);
     if (target.level === 'hidden' || this.geometry.directSheetVisible()) {
       this.clearQuickOrModulePress();
@@ -510,6 +528,7 @@ export struct ReaderControlPanel {
     this.deliveredFrame = this.panelFrame;
     this.lastDismissRevision = this.panelFrame.geometry.temporary.dismissRevision;
     this.lastRetireRevision = this.panelFrame.geometry.temporary.retireRevision;
+    this.syncNativeDirectSheetMount();
     this.motion.mount();
   }
 
@@ -518,6 +537,7 @@ export struct ReaderControlPanel {
     this.closeMoreSheet();
     this.finishMoreSheet(this.moreSheetGeneration);
     this.cachedMoreSheetPresentation = undefined;
+    this.nativeDirectSheetMounted = false;
     this.topBarOwner.clearPress();
     this.motion.unmount();
   }
@@ -971,7 +991,7 @@ export struct ReaderControlPanel {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.usesNativeDirectSheet()) this.NativeDirectSheet();
+      if (this.shouldMountNativeDirectSheet()) this.NativeDirectSheet();
       if (this.motionPaint.controlActorsRetained || this.motionPaint.controlPresented || this.currentFacts().launch.sample !== undefined) {
         ReaderControlTopBar({ owner: this.topBarOwner })
         this.Dock({ frame: this.geometry.baseLayoutFrame(), direct: false })

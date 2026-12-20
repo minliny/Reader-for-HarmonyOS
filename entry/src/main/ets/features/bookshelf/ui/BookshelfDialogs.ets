@@ -31,14 +31,23 @@ import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/ReaderDialogSurface';
 import { resolveDialogSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
+import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
+import { readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry';
+import { readerBottomSheetBottomPadding, readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
 import type { BookGroup } from '../application/BookshelfManagementGateway';
 import { BookRemovalDialogPresentation, type BookRemovalOpening, BookshelfManagementPresentation,
   BookshelfMutationPresentation } from '../presentation/BookshelfPresentations';
+import {
+  resolveBookshelfGroupSheetLayout,
+  type BookshelfGroupSheetLayout,
+} from '../presentation/BookshelfGroupSheetLayout';
 import {
   BOOKSHELF_IMPORT_BODY_GAP,
   BOOKSHELF_IMPORT_RESULT_GAP,
   bookshelfImportDialogPendingActionLabel,
   resolveBookshelfImportDialogLayout,
+  resolveBookshelfImportVisibleMessage,
   type BookshelfImportDialogLayout,
 } from '../presentation/BookshelfImportDialogLayout';
 import type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
@@ -110,6 +119,8 @@ export struct BookRemovalDialogHost {
 @Component
 struct BookshelfGroupDialogCard {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @State private pressed: string = '';
   private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
     readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key; });
@@ -585,24 +596,77 @@ struct BookshelfGroupDialogCard {
     }.width('100%');
   }
 
+  private sheetHorizontalInset(): number {
+    return resolveSheetSpec('bookshelf-book-action').horizontalInset;
+  }
+
+  private sheetChromeLayout(): BookshelfGroupSheetLayout {
+    this.metricsRevision;
+    const spec = resolveSheetSpec('bookshelf-book-action');
+    const metrics = readerWindowMetrics();
+    const viewport = readerBottomSheetViewport(metrics);
+    const keyboard = readerKeyboardViewport(metrics, viewport.viewport);
+    const keyboardActive = keyboard.occluded || (!keyboard.known && metrics.keyboardInsets.bottom > 0);
+    const scale = this.systemFontScale;
+    const headerReserve = spec.handleTop + spec.handleHeight + spec.handleBottom + spec.titleBottom +
+      Math.max(spec.closeSize, spec.titleHeight, Math.ceil(spec.titleLineHeight * scale));
+    const buttonHeight = readerScaledControlHeight(44, 20, scale);
+    const footerReserve = TOK_SPACE_SM + buttonHeight * (scale >= 1.6 ? 2 : 1) + (scale >= 1.6 ? 14 : 0);
+    return resolveBookshelfGroupSheetLayout({
+      viewportHeight: viewport.viewport.height,
+      keyboardActive,
+      fontScale: scale,
+      editingForm: this.creating || this.editGroupId > 0,
+      bottomPadding: readerBottomSheetBottomPadding(viewport.bottomSafeInset, spec.contentBottom),
+      headerReserve,
+      footerReserve,
+    });
+  }
+
   @Builder
   private dialogBody() {
     List({ space: TOK_SPACE_SM }) {
+      if (!this.sheetChromeLayout().pinHeader) {
+        ListItem() { this.sheetHeader(); }
+      }
       if (this.mode === 'manage') {
-        ListItem() { this.manageGroups(); }
+        ListItem() {
+          Column() { this.manageGroups(); }
+            .width('100%')
+            .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
+        }
         LazyForEach(this.groups, (group: BookGroup): void => {
-          ListItem() { this.manageRow(group); }
+          ListItem() {
+            Column() { this.manageRow(group); }
+              .width('100%')
+              .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
+          }
         }, (group: BookGroup): string => this.groups.renderKey(group));
       } else {
-        ListItem() { this.choices(); }
-        ListItem() { this.choice(''); }
+        ListItem() {
+          Column() { this.choices(); }
+            .width('100%')
+            .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
+        }
+        ListItem() {
+          Column() { this.choice(''); }
+            .width('100%')
+            .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
+        }
         LazyForEach(this.groups, (group: BookGroup): void => {
-          ListItem() { this.choice(group.groupName); }
+          ListItem() {
+            Column() { this.choice(group.groupName); }
+              .width('100%')
+              .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
+          }
         }, (group: BookGroup): string => this.groups.renderKey(group));
       }
+      if (!this.sheetChromeLayout().pinFooter) {
+        ListItem() { this.sheetFooter(); }
+      }
     }.width('100%')
-      .padding({ left: resolveSheetSpec('bookshelf-book-action').horizontalInset,
-        right: resolveSheetSpec('bookshelf-book-action').horizontalInset })
+      .constraintSize(!this.sheetChromeLayout().pinHeader && !this.sheetChromeLayout().pinFooter &&
+        this.sheetChromeLayout().listMaxHeight > 0 ? { maxHeight: this.sheetChromeLayout().listMaxHeight } : {})
       .scrollBar(BarState.Auto)
       .onScrollStart((): void => this.clearPress());
   }
@@ -645,8 +709,8 @@ struct BookshelfGroupDialogCard {
       scheme: this.scheme,
       reduceMotion: this.reduceMotion,
       scrollable: false,
-      hasHeader: true,
-      hasFooter: true,
+      hasHeader: this.sheetChromeLayout().pinHeader,
+      hasFooter: this.sheetChromeLayout().pinFooter,
       hostTransientToast: true,
       nativeId: `reader-shelf-group:${this.identity}:card`,
       onRequestClose: (): void => { this.closeDialog(); },
@@ -749,6 +813,14 @@ struct BookshelfImportDialogCard {
     return this.presentation.snapshot.importPresentation?.batch;
   }
 
+  private visibleImportMessage(): string {
+    return resolveBookshelfImportVisibleMessage(
+      this.currentState(),
+      this.presentation.snapshot.importFailureMessage,
+      this.presentation.importBlockMessage(),
+    );
+  }
+
   private importLayout(): BookshelfImportDialogLayout {
     const spec = resolveDialogSpec('local-import');
     return resolveBookshelfImportDialogLayout({
@@ -756,7 +828,7 @@ struct BookshelfImportDialogCard {
       fontScale: this.systemFontScale,
       viewportHeight: this.containerHeightVp,
       itemCount: this.currentBatch()?.items.length ?? 0,
-      messageVisible: this.presentation.snapshot.importFailureMessage !== '' || this.presentation.importBlockMessage() !== '',
+      messageVisible: this.visibleImportMessage() !== '',
       recoveryVisible: this.presentation.importRecovery().visible,
       frame: {
         padding: spec.padding,
@@ -936,10 +1008,10 @@ struct BookshelfImportDialogCard {
         }, (phase: LocalImportDialogState): string => phase);
       }.width('100%').alignItems(HorizontalAlign.Start)
         .constraintSize({ minHeight: this.importLayout().phaseSlotHeight });
-        if (this.presentation.snapshot.importFailureMessage !== '' || this.presentation.importBlockMessage() !== '') {
+        if (this.visibleImportMessage() !== '') {
           Column() {
             ReaderPageState({ variant: 'inline', padded: false,
-              message: this.presentation.snapshot.importFailureMessage || this.presentation.importBlockMessage() });
+              message: this.visibleImportMessage() });
           }.width('100%').justifyContent(FlexAlign.Center)
             .constraintSize({ minHeight: this.importLayout().messageSlotHeight });
         }

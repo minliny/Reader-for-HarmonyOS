@@ -241,8 +241,11 @@ export struct MangaReadingSurface {
   @State private activePress: ReaderPressTarget | undefined = undefined;
   @State private controls: boolean = false;
   @State private more: boolean = false;
-  @State private modeSheet: boolean = false;
-  @State private settingsSheet: boolean = false;
+  @State @Watch('syncSheetMounts') private modeSheet: boolean = false;
+  @State @Watch('syncSheetMounts') private settingsSheet: boolean = false;
+  @State private directorySheetMounted: boolean = false;
+  @State private modeSheetMounted: boolean = false;
+  @State private settingsSheetMounted: boolean = false;
   @State private chapterTitle: string = '';
   @State private horizontal: boolean = false;
   @State private fit: boolean = false;
@@ -255,7 +258,7 @@ export struct MangaReadingSurface {
   @State private bottomDockHeight: number = 0;
   @State private viewportWidth: number = 1;
   @State private viewportHeight: number = 1;
-  @State private directory: boolean = false;
+  @State @Watch('syncSheetMounts') private directory: boolean = false;
   @State private directoryDismissRevision: number = 0;
   @State private query: string = '';
   @State private ascending: boolean = true;
@@ -333,6 +336,9 @@ export struct MangaReadingSurface {
     this.activePress = undefined;
     this.sliderPreviewPage = -1;
     this.mounted = false; this.generation++;
+    this.directorySheetMounted = false;
+    this.modeSheetMounted = false;
+    this.settingsSheetMounted = false;
     this.savingPageImage = false;
     this.releaseBrightness();
     this.prefsCoordinator.reset();
@@ -967,6 +973,12 @@ export struct MangaReadingSurface {
     this.dismissDirectorySearch();
     this.syncWindow();
   }
+  private syncSheetMounts(): void {
+    if (this.directory && this.viewportWidth < 600 && !this.directorySheetMounted) this.directorySheetMounted = true;
+    if (this.modeSheet && !this.modeSheetMounted) this.modeSheetMounted = true;
+    if (this.settingsSheet && !this.settingsSheetMounted) this.settingsSheetMounted = true;
+  }
+
   private toggleDirectory(): void {
     if (this.directory) {
       this.closeDirectory();
@@ -2657,54 +2669,73 @@ export struct MangaReadingSurface {
 
       if (this.directory) this.catalog();
 
-      ReaderBottomSheet({
-        visible: this.directory && this.viewportWidth < 600,
-        specId: 'bookshelf-book-action',
-        scheme: this.scheme,
-        reduceMotion: this.reduceMotion,
-        nativeId: 'reader-manga-directory-sheet',
-        maxSurfaceHeight: Math.max(360, Math.round(this.viewportHeight * 0.78)),
-        fillSurfaceHeight: true,
-        hasHeader: true,
-        scrollable: false,
-        hostTransientToast: true,
-        header: (): void => { this.catalogHeader(); },
-        content: (): void => { this.catalogBody(); },
-        onRequestClose: (): void => { this.closeDirectory(); },
-      });
+      if ((this.directory && this.viewportWidth < 600) || this.directorySheetMounted) {
+        ReaderBottomSheet({
+          visible: this.directory && this.viewportWidth < 600,
+          drainPendingClose: true,
+          specId: 'bookshelf-book-action',
+          scheme: this.scheme,
+          reduceMotion: this.reduceMotion,
+          nativeId: 'reader-manga-directory-sheet',
+          maxSurfaceHeight: Math.max(360, Math.round(this.viewportHeight * 0.78)),
+          fillSurfaceHeight: true,
+          hasHeader: true,
+          scrollable: false,
+          hostTransientToast: true,
+          header: (): void => { this.catalogHeader(); },
+          content: (): void => { this.catalogBody(); },
+          onRequestClose: (): void => { this.closeDirectory(); },
+          onClosed: (): void => {
+            if (!(this.directory && this.viewportWidth < 600)) this.directorySheetMounted = false;
+          },
+        });
+      }
 
-      ReaderBottomSheet({
-        visible: this.modeSheet,
-        specId: 'bookshelf-book-action',
-        scheme: this.scheme,
-        reduceMotion: this.reduceMotion,
-        nativeId: 'reader-manga-mode-sheet',
-        hasHeader: true,
-        scrollable: true,
-        hostTransientToast: true,
-        header: (): void => { this.modeSheetHeader(); },
-        content: (): void => { this.modeSheetBody(); },
-        onRequestClose: (): void => { this.modeSheet = false; this.syncWindow(); },
-      });
+      if (this.modeSheet || this.modeSheetMounted) {
+        ReaderBottomSheet({
+          visible: this.modeSheet,
+          drainPendingClose: true,
+          specId: 'bookshelf-book-action',
+          scheme: this.scheme,
+          reduceMotion: this.reduceMotion,
+          nativeId: 'reader-manga-mode-sheet',
+          hasHeader: true,
+          scrollable: true,
+          hostTransientToast: true,
+          header: (): void => { this.modeSheetHeader(); },
+          content: (): void => { this.modeSheetBody(); },
+          onRequestClose: (): void => { this.modeSheet = false; this.syncWindow(); },
+          onClosed: (): void => {
+            if (!this.modeSheet) this.modeSheetMounted = false;
+          },
+        });
+      }
 
-      ReaderBottomSheet({
-        visible: this.settingsSheet,
-        specId: 'bookshelf-book-action',
-        scheme: this.scheme,
-        reduceMotion: this.reduceMotion,
-        nativeId: 'reader-manga-settings-sheet',
-        hasHeader: true,
-        scrollable: true,
-        hostTransientToast: true,
-        header: (): void => { this.settingsSheetHeader(); },
-        content: (): void => { this.settingsSheetBody(); },
-        onRequestClose: (): void => { this.settingsSheet = false; this.syncWindow(); },
-      });
+      if (this.settingsSheet || this.settingsSheetMounted) {
+        ReaderBottomSheet({
+          visible: this.settingsSheet,
+          drainPendingClose: true,
+          specId: 'bookshelf-book-action',
+          scheme: this.scheme,
+          reduceMotion: this.reduceMotion,
+          nativeId: 'reader-manga-settings-sheet',
+          hasHeader: true,
+          scrollable: true,
+          hostTransientToast: true,
+          header: (): void => { this.settingsSheetHeader(); },
+          content: (): void => { this.settingsSheetBody(); },
+          onRequestClose: (): void => { this.settingsSheet = false; this.syncWindow(); },
+          onClosed: (): void => {
+            if (!this.settingsSheet) this.settingsSheetMounted = false;
+          },
+        });
+      }
     }.width('100%').height('100%').backgroundColor(this.paper())
       .onAreaChange((_old: Area, area: Area): void => {
         const prevWidth = this.viewportWidth, prevHeight = this.viewportHeight;
         this.viewportWidth = Math.max(1, readerPageAreaLength(area.width));
         this.viewportHeight = Math.max(1, readerPageAreaLength(area.height));
+        this.syncSheetMounts();
         this.clampPan(this.panX);
         if (prevWidth !== this.viewportWidth || prevHeight !== this.viewportHeight) this.refreshTileResolution();
         if (this.directory && (prevWidth >= 600) !== (this.viewportWidth >= 600)) {

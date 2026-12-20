@@ -289,7 +289,7 @@ const ZERO_TIMING = { showDurationMs: 0, dismissDurationMs: 0, morphDurationMs: 
 
 function createPanelFacts(temporary: { dismissRevision: number; retireRevision: number; layer: string }) {
   return new ReaderControlPanelFrame({
-    geometry: { inputEnabled: true, obscured: false, temporary },
+    geometry: { inputEnabled: true, obscured: false, temporary, layout: { isExpanded: (): boolean => false } },
     launch: {},
     document: { bookmarks: {}, catalog: {}, recovery: {} },
     preferences: { brightness: {} },

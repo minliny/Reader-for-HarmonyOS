@@ -755,6 +755,7 @@ export class MangaSessionController {
   private readonly facts: Map<number, MangaManifestPage> = new Map<number, MangaManifestPage>();
   private readonly requests: Map<string, MangaResourceRequest> = new Map<string, MangaResourceRequest>();
   private readonly active: Map<string, MangaTileAttempt> = new Map<string, MangaTileAttempt>();
+  private readonly inflight: Map<string, MangaTileAttempt> = new Map<string, MangaTileAttempt>();
   private readonly geometries: Map<number, MangaPageGeometry> = new Map<number, MangaPageGeometry>();
   private native: Set<string> = new Set<string>();
   private wanted: Map<string, MangaTileRequest> = new Map<string, MangaTileRequest>();
@@ -964,11 +965,32 @@ export class MangaSessionController {
     if (bytes > this.viewportTileBudget()) throw new Error('MANGA_TILE_WINDOW_BUDGET');
     if (requested.size !== this.wanted.size || Array.from(requested.entries()).some(([key, item]): boolean =>
       !this.sameDecodeTarget(item, this.wanted.get(key)))) this.wanted = requested;
+    for (const [key, pendingTile] of this.inflight) {
+      const next = requested.get(key);
+      if (next === undefined || !this.sameDecodeTarget(pendingTile, next)) {
+        this.inflight.delete(key);
+      }
+    }
     for (const [key, tile] of this.active) {
       const next = requested.get(key);
-      if (next === undefined ? this.native.has(key) : this.sameDecodeTarget(tile, next)) continue;
-      this.active.delete(key);
-      this.retained.keep(this.retainedKey(tile), tile);
+      if (next === undefined) {
+        if (this.native.has(key)) continue;
+        this.active.delete(key);
+        this.retained.keep(this.retainedKey(tile), tile);
+        continue;
+      }
+      if (this.sameDecodeTarget(tile, next)) continue;
+      const cached = this.retained.take(this.retainedKey(next));
+      if (cached !== undefined) {
+        this.active.set(key, cached);
+        this.inflight.delete(key);
+        if (tile.image !== undefined) this.retained.keep(this.retainedKey(tile), tile);
+        continue;
+      }
+      if (tile.image === undefined) {
+        this.active.delete(key);
+      }
+      // Keep painted old-resolution tiles in `active` until replacement decodes finish.
     }
     if (requested.size === 0) {
       this.onChange?.();
@@ -986,12 +1008,18 @@ export class MangaSessionController {
     try {
       for (;;) {
         const window = this.wanted;
-        const items = Array.from(window.values()).filter(item => !this.active.has(this.key(item.ordinal, item.tileIndex)));
+        const items = Array.from(window.values()).filter((item): boolean => {
+          const key = this.key(item.ordinal, item.tileIndex);
+          const active = this.active.get(key);
+          const inflight = this.inflight.get(key);
+          return (active === undefined || !this.sameDecodeTarget(active, item)) &&
+            (inflight === undefined || !this.sameDecodeTarget(inflight, item));
+        });
         for (let offset = 0; offset < items.length && window === this.wanted; offset += 2) {
           await Promise.all(items.slice(offset, offset + 2).map(item => this.loadWindowTile(item)));
         }
         if (window !== this.wanted) continue;
-        await Promise.all(Array.from(window.keys()).map(key => this.active.get(key)?.pending));
+        await Promise.all(Array.from(window.keys()).flatMap(key => [this.active.get(key)?.pending, this.inflight.get(key)?.pending]));
         if (window === this.wanted) return;
       }
     } finally {
@@ -1003,10 +1031,26 @@ export class MangaSessionController {
   private async loadWindowTile(item: MangaTileRequest): Promise<void> {
     const key = this.key(item.ordinal, item.tileIndex);
     const existing = this.active.get(key);
-    if (existing !== undefined) { await existing.pending; return; }
+    if (existing !== undefined && this.sameDecodeTarget(existing, item)) {
+      await existing.pending;
+      return;
+    }
+    const inflight = this.inflight.get(key);
+    if (inflight !== undefined && this.sameDecodeTarget(inflight, item)) {
+      await inflight.pending;
+      return;
+    }
     const retained = this.retained.take(this.retainedKey(item));
-    if (retained !== undefined) this.active.set(key, retained);
-    else await this.load(item, true);
+    if (retained !== undefined) {
+      if (existing !== undefined && existing.image !== undefined) {
+        this.retained.keep(this.retainedKey(existing), existing);
+      }
+      this.active.set(key, retained);
+      this.inflight.delete(key);
+      this.onChange?.();
+      return;
+    }
+    await this.load(item, true);
   }
 
   private load(item: MangaTileRequest, reuse: boolean): Promise<void> {
@@ -1019,10 +1063,16 @@ export class MangaSessionController {
     const target: MangaTileDecodeTarget | undefined = item.decodeWidth === undefined && item.decodeHeightLimit === undefined
       ? undefined : { width: item.decodeWidth, heightLimit: item.decodeHeightLimit };
     const reservedBytes = this.tileBudgetBytes(item);
-    this.active.set(key, attempt);
+    const previousActive = this.active.get(key);
+    const replacing = previousActive?.image !== undefined && !this.sameDecodeTarget(previousActive, item);
+    if (replacing) this.inflight.set(key, attempt);
+    else this.active.set(key, attempt);
     const generation = this.generation;
-    const current = (): boolean => this.generation === generation && this.active.get(key) === attempt &&
-      this.contentCurrent() && this.candidateCurrent?.() !== false && (this.wanted.has(key) || this.native.has(key));
+    const current = (): boolean => this.generation === generation &&
+      (replacing ? this.inflight.get(key) === attempt : this.active.get(key) === attempt) &&
+      this.contentCurrent() && this.candidateCurrent?.() !== false &&
+      (this.wanted.has(key) || this.native.has(key)) &&
+      (!this.wanted.has(key) || this.sameDecodeTarget(item, this.wanted.get(key)));
     const descriptor = this.requests.get(fact.resourceRef);
     const page = mangaDescriptor(fact, descriptor);
     const position = geometry === undefined ? 0 : item.tileIndex * geometry.tileHeight / geometry.height;
@@ -1090,9 +1140,20 @@ export class MangaSessionController {
         attempt.image = image;
         if (geometry === undefined && item.tileIndex === 0) this.geometries.set(item.ordinal,
           { width: image.intrinsicWidth ?? image.width, height: image.intrinsicHeight ?? image.height, tileHeight: image.height });
+        if (replacing) {
+          const previous = this.active.get(key);
+          this.active.set(key, attempt);
+          this.inflight.delete(key);
+          if (previous !== undefined && previous !== attempt && previous.image !== undefined) {
+            this.retained.keep(this.retainedKey(previous), previous);
+          }
+        }
       } catch (error) {
-        if (current()) attempt.error = mangaErrorCodeOf(error);
-      } finally { if (current()) this.onChange?.(); }
+        if (current()) {
+          if (replacing) this.inflight.delete(key);
+          else attempt.error = mangaErrorCodeOf(error);
+        }
+      } finally { if (current() || (replacing && this.active.get(key) === attempt)) this.onChange?.(); }
     })();
     attempt.pending = pending;
     return pending;
@@ -1215,7 +1276,8 @@ export class MangaSessionController {
   private releaseView(): void {
     this.generation++; this.pageGeneration++;
     for (const tile of this.active.values()) if (tile.image !== undefined) this.resources.release(tile.image);
-    this.active.clear(); this.retained.clear(); this.facts.clear(); this.requests.clear(); this.geometries.clear();
+    for (const tile of this.inflight.values()) if (tile.image !== undefined) this.resources.release(tile.image);
+    this.active.clear(); this.inflight.clear(); this.retained.clear(); this.facts.clear(); this.requests.clear(); this.geometries.clear();
     this.wanted = new Map<string, MangaTileRequest>(); this.native.clear(); this.resources.endDisplaySession();
     this.chapterData = undefined; this.progress = undefined; this.restored = null; this.pendingReplacement = undefined;
     this.candidateCurrent = undefined; this.adjacentViewport = false; this.confirmedChapter = undefined; this.requiresRecovery = false; this.total = 0; this.ordinal = 0;

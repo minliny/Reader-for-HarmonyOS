@@ -683,7 +683,7 @@ export const journeys = {
     });
     const detailDirectory = { ...enabled(/^reader-detail-directory:\[/u), label: '完整目录' };
     const detailScroll = { type: 'Scroll', nearestContaining: id('reader-detail-directory-summary') };
-    const directoryChapter = { ...label(SECOND_REMOTE_CHAPTER), type: 'Row' };
+    const directoryChapter = { ...label(SECOND_REMOTE_CHAPTER), type: 'Button' };
     const repeatedSwitch = [text('正在切换书源'), { label: '正在切换书源' }, text('书源已切换')];
     await reveal(ui, detailDirectory, detailScroll, '详情目录入口');
     await ui.tap('从换源后的详情打开完整目录', detailDirectory, {
