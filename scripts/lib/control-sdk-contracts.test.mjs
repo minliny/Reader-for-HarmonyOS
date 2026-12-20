@@ -2681,8 +2681,33 @@ test('R5-FB5: rules rejections, subscription editor, and group sheet isolate err
 
   const subBodyIfs = findNodes(method(surface, 'subscriptionDialogBody'), ts.isIfStatement);
   assert.ok(subBodyIfs.some(node =>
-    node.expression.getText() === "this.subscriptions.editorBlocked || this.snapshot().original?.blocked === true"),
-  'subscriptionDialogBody must branch on blocked state before rendering inline editorError');
+    node.expression.getText() ===
+      'this.subscriptions.editorBlocked || sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds)'),
+  'subscriptionDialogBody must gate recovery banner on sourceToggleNeedsRecovery rather than raw original?.blocked');
+  assert.ok(subBodyIfs.some(node =>
+    node.expression.getText() === 'this.awaitingToggleConfirmation(this.snapshot())'),
+  'subscriptionDialogBody must show in-flight toggle notice instead of false recovery error');
+
+  const bannerIfs = findNodes(method(surface, 'groupSheetBannerMessage'), ts.isIfStatement);
+  assert.ok(bannerIfs.some(node =>
+    node.expression.getText() === 'sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds)'),
+  'groupSheetBannerMessage must gate recovery banner on sourceToggleNeedsRecovery rather than raw original?.blocked');
+  assert.ok(!method(surface, 'groupSheetBannerMessage').getText().includes('original?.blocked'),
+    'groupSheetBannerMessage must not check raw original?.blocked during in-flight toggles');
+
+  for (const name of ['saveEditingGroup', 'saveQuickGroupCreate']) {
+    assert.equal(method(surface, name).body.statements[0].getText(), 'if (this.busy) return;',
+      `${name} must guard against busy re-entry`);
+  }
+  for (const name of ['groupEditDialog', 'quickGroupDialog']) {
+    const dialogSurface = findNodes(method(surface, name), node =>
+      (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderDialogSurface')[0];
+    const onActionProp = dialogSurface?.arguments[0]?.properties?.find(p =>
+      ts.isPropertyAssignment(p) && p.name.getText() === 'onAction');
+    assert.equal(onActionProp?.initializer?.body?.statements?.[0]?.getText(), 'if (this.busy) return;',
+      `${name} onAction must guard against busy re-entry`);
+  }
 
   const sheetBody = method(surface, 'groupSelectorSheetBody');
   assert.ok(!sheetBody.getText().includes('this.pageMessage()'),

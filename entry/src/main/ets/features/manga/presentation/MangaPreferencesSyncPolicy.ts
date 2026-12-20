@@ -41,7 +41,7 @@ export function mangaPreferencesFromSettings(
   return {
     horizontal: snapshot?.mangaDirection === 'horizontal',
     fitMode,
-    fit: resolveEffectiveMangaFit(fitMode, displayHintsFit === undefined ? undefined : { fit: displayHintsFit }) === 'contain',
+    fit: resolveEffectiveMangaFit(fitMode, displayHintsFit === undefined ? undefined : { sourceImageStyle: '', fit: displayHintsFit }) === 'contain',
     showPageNumbers: snapshot?.mangaPageNumbers ?? true,
   };
 }

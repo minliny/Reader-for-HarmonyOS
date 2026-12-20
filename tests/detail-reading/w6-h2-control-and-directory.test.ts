@@ -280,7 +280,7 @@ test('module switch motion restores translate/opacity and skips no-op animation'
   const surface = readSource('ReaderControlPanelSurface.ets');
   assert.match(surface, /@Track moduleMotionX: number = 0;/);
   assert.match(surface, /@Track moduleMotionY: number = 0;/);
-  const motion = block(surface, /private updateModuleMotion\(session: ReaderControlSessionState\): void \{/, /\n  \}\n/);
+  const motion = block(surface, /private updateModuleMotion\(session: ReaderControlSessionState, nativeSheetExit: boolean = false\): void \{/, /\n  \}\n/);
   assert.match(motion, /const remainder = Math\.max\(0, 1 - transition\.progress\);/);
   assert.match(motion, /from\.level === 'secondary' && target\.level === 'secondary'/);
   assert.match(motion, /!fromDirect && !toDirect && from\.module !== target\.module/);
@@ -288,7 +288,7 @@ test('module switch motion restores translate/opacity and skips no-op animation'
   assert.match(motion, /const lift = from\.level !== target\.level && !fromDirect && !toDirect;/);
   assert.match(motion, /paint\.moduleMotionY = lift \? \(target\.level === 'home' \? -14 : 14\) \* remainder : 0;/);
   assert.match(motion, /paint\.moduleMotionOpacity = lift \? 1 - remainder \* 0\.24 : 1;/);
-  assert.match(motion, /if \(fromDirect \|\| toDirect\) \{/);
+  assert.match(motion, /if \(fromDirect \|\| toDirect \|\| nativeSheetExit\) \{/);
   assert.match(motion, /previous\.length > 0 && previous !== active/);
   assert.match(motion, /this\.clearModuleMotion\(\);/);
   assert.match(surface, /private clearModuleMotion\(\): void \{/);

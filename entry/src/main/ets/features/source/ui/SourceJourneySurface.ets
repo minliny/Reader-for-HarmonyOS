@@ -2648,6 +2648,7 @@ export struct SourceJourneySurface {
   }
 
   private saveEditingGroup(): void {
+    if (this.busy) return;
     const groupId = this.editingGroup;
     if (groupId === undefined) return;
     const draft = this.groupDraftState();
@@ -2695,6 +2696,7 @@ export struct SourceJourneySurface {
           'reader-source-v9-group-save'),
       ],
       onAction: (action: string): void => {
+        if (this.busy) return;
         if (action === 'cancel') this.closeGroupEditor();
         else if (action === 'save') this.saveEditingGroup();
       },
@@ -2736,10 +2738,15 @@ export struct SourceJourneySurface {
   @Builder
   private subscriptionDialogBody() {
     Column({ space: 10 }) {
-      if (this.subscriptions.editorBlocked || this.snapshot().original?.blocked === true) {
+      if (this.subscriptions.editorBlocked || sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds)) {
         Text(`${this.recoveryNotice().message}（请先关闭此弹窗并核对上次操作结果）`)
           .fontSize(12).lineHeight('16fp')
           .fontColor(readerAppColor('TOK_DANGER', this.scheme))
+          .width('100%');
+      } else if (this.awaitingToggleConfirmation(this.snapshot())) {
+        Text('正在确认书源开关状态，请稍候…')
+          .fontSize(12).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme))
           .width('100%');
       } else if (this.subscriptions.editorError.trim().length > 0) {
         Text(this.subscriptions.editorError).fontSize(12).lineHeight('16fp')
@@ -2842,6 +2849,7 @@ export struct SourceJourneySurface {
   }
 
   private saveQuickGroupCreate(): void {
+    if (this.busy) return;
     const draft = this.quickGroupDraftState();
     if (!draft.canSave) return;
     this.closeQuickGroupCreate();
@@ -2891,6 +2899,7 @@ export struct SourceJourneySurface {
           'reader-source-filter-group-save'),
       ],
       onAction: (action: string): void => {
+        if (this.busy) return;
         if (action === 'cancel') this.closeQuickGroupCreate();
         else if (action === 'save') this.saveQuickGroupCreate();
       },
@@ -3000,7 +3009,7 @@ export struct SourceJourneySurface {
   }
 
   private groupSheetBannerMessage(): string {
-    if (this.snapshot().original?.blocked === true) {
+    if (sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds)) {
       return `${this.recoveryNotice().message}（请先关闭此面板并核对上次操作结果）`;
     }
     return this.grouping.quickGroupError;
