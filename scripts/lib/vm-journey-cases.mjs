@@ -184,9 +184,14 @@ export async function checkPublicSourceReport(ui, description, sourceName) {
   await ui.tap(description, start, {
     ...reportLayout,
     all: [sourceCheckReport, { ...text(sourceName), within: sourceCheckReport },
+      { ...text('失败 · 网络请求失败'), within: sourceCheckReport },
+      { ...text(/^建议：/u), within: sourceCheckReport },
+      { label: /^展开技术细节 \(\d+\)$/u, type: 'Button', within: sourceCheckReport }],
+    none: [
+      start,
+      { ...text('fail · network'), within: sourceCheckReport },
       { ...text(/PUBLIC_FIXTURE_NETWORK_DISABLED$/u), within: sourceCheckReport },
-      { ...text('fail · network'), within: sourceCheckReport }],
-    none: [start],
+    ],
   });
   const sheetScroll = { type: 'Scroll', within: id(/^reader-layout-overlay:bottom-sheet:\d+$/u) };
   if (!ui.has(repeat) && ui.has(sheetScroll)) {
@@ -987,8 +992,16 @@ export const journeys = {
     await ui.tap('打开搜索以核对无结果态', searchEntry, { route: 'search', all: [searchField] });
     await ui.input('填写公开无匹配关键词', searchField, NO_MATCH, { route: 'search', all: [searchField] });
     await ui.tap('提交搜索并核对无结果态', searchSubmit, {
-      route: 'search', all: [text('没有找到相关书籍'), text(`已搜索 0 个书源，未找到「${NO_MATCH}」的相关结果`)],
-      none: [id(/^reader-search-result:/)], requiredRules: ['R7', 'R12'], screenCapture: true,
+      route: 'search',
+      all: [
+        text('无可用在线书源'),
+        text('请前往管理书源启用支持搜索的在线书源'),
+        { id: 'reader-search-retry', enabled: 'true', label: '重新搜索' },
+        label('管理书源'),
+      ],
+      none: [id(/^reader-search-result:/), text('没有找到相关书籍'), text(/已搜索 0 个书源/u)],
+      requiredRules: ['R7', 'R12'],
+      screenCapture: true,
     });
     await ui.key('从无结果态返回书架并保留本地书列表项', 'Back', {
       ...localShelf, all: [...localShelf.all, shelfRowLocalMore],
@@ -1377,9 +1390,13 @@ export const journeys = {
     await ui.key('退出本地正文返回详情', 'Back', {
       route: 'detail',
       all: [
-        { ...readBook, text: '继续阅读' },
+        { ...readBook, label: '继续阅读' },
         { id: 'reader-detail-reading-label', text: '正在阅读' },
-        { id: 'reader-detail-reading-meta', text: /^第 \d+ \/ \d+ 章 · (?:<1|\d+)%$/u },
+        { id: 'reader-detail-reading-meta', text: /^第 \d+ \/ \d+ 章 · (?:<1|[1-9]\d*)%$/u },
+      ],
+      none: [
+        { ...readBook, label: '开始阅读' },
+        { id: 'reader-detail-reading-meta', text: /· 0%$/u },
       ],
     });
     await ui.key('回到书架以进入在线书正文', 'Back', bookshelfReady);
@@ -1398,9 +1415,13 @@ export const journeys = {
     await ui.key('回到在线书详情', 'Back', {
       route: 'detail',
       all: [
-        { ...readBook, text: '继续阅读' },
+        { ...readBook, label: '继续阅读' },
         { id: 'reader-detail-reading-label', text: '正在阅读' },
-        { id: 'reader-detail-reading-meta', text: /^第 \d+ \/ \d+ 章 · (?:<1|\d+)%$/u },
+        { id: 'reader-detail-reading-meta', text: /^第 \d+ \/ \d+ 章 · (?:<1|[1-9]\d*)%$/u },
+      ],
+      none: [
+        { ...readBook, label: '开始阅读' },
+        { id: 'reader-detail-reading-meta', text: /· 0%$/u },
       ],
     });
     await ui.key('回到搜索', 'Back', { route: 'search', all: [searchField] });

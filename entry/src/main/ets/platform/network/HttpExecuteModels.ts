@@ -52,6 +52,8 @@ export interface HttpAssetSink {
   operationId: number;
 }
 
+export type HttpControlErrorCode = 'CANCELLED' | 'TIMEOUT';
+
 export type DeadlineState = {
   binarySink?: BinaryResponseSink;
   responseMaxBytes?: number;
@@ -66,6 +68,7 @@ export type DeadlineState = {
   allowInsecureWebDavTls?: boolean;
   rawBinaryPayload?: ArrayBuffer;
   cancelled: boolean;
+  failureCode?: HttpControlErrorCode;
   failureReason?: string;
   activeRcpCancel?: (() => void) | null;
   timer: number | undefined;
@@ -136,6 +139,20 @@ export function isProxyTransportFailureCode(platformCode: number | undefined): b
   return platformCode !== undefined &&
     (platformCode === 2300005 || platformCode === 2300007 || platformCode === 2300097 ||
       platformCode === 1007900005 || platformCode === 1007900007 || platformCode === 1007900097);
+}
+
+export class HttpExecuteControlError extends Error {
+  readonly code: HttpControlErrorCode;
+  readonly retryable: boolean;
+  readonly details: JsonObject;
+
+  constructor(code: HttpControlErrorCode, message: string, retryable: boolean = code === 'TIMEOUT') {
+    super(message);
+    this.name = 'HttpExecuteControlError';
+    this.code = code;
+    this.retryable = retryable;
+    this.details = { category: code, phase: 'transport' };
+  }
 }
 
 /** Every native request rejection is transport evidence, not a rule verdict. */

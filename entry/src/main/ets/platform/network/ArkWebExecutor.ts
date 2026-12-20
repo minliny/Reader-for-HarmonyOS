@@ -1,4 +1,9 @@
-import { NetworkEnvironmentError, prepareNetworkTarget, type NetworkTarget } from './NetworkRoutePolicy';
+import {
+  NetworkEnvironmentError,
+  prepareNetworkTarget,
+  registerNetworkMetadataInvalidatedListener,
+  type NetworkTarget,
+} from './NetworkRoutePolicy';
 import { httpUrlHostname, redactedHttpUrl } from './HttpTransportPolicy';
 import { approvedInteractiveSubresourceUrls, isBlockedInteractiveHost } from './InteractiveNetworkPolicy';
 import { arkWebEvaluationReady, arkWebMatchesLoadedHtml, arkWebUrlDisposition, ArkWebJobQueue, ArkWebProxyAdmission, type ArkWebProxyAttempt } from './ArkWebAdmission';
@@ -195,6 +200,34 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   private readonly jobQueue = new ArkWebJobQueue<JsonObject>();
   private presentationListener: ((presentation: ArkWebPresentation) => void) | undefined = undefined;
   private diagnosticObserver: ((event: ArkWebDiagnosticEvent) => void) | undefined = undefined;
+
+  constructor() {
+    registerNetworkMetadataInvalidatedListener((): void => {
+      this.handleNetworkMetadataInvalidated();
+    });
+  }
+
+  private isProxyLeaseRetired(lease: ArkWebProxyLease): boolean {
+    return lease.admission.phase === 'retired';
+  }
+
+  private handleNetworkMetadataInvalidated(): void {
+    try {
+      this.clearOwnedDnsPin();
+    } catch (_) {
+      // Keep failed pins retained so the next run retries clearHostIP or TTL expiry removes them.
+    }
+    const lease = this.proxyLease;
+    if (lease === undefined) return;
+    if (this.isProxyLeaseRetired(lease)) {
+      this.proxyLease = undefined;
+      return;
+    }
+    this.releaseProxyLease(lease);
+    if (this.proxyLease === lease && this.isProxyLeaseRetired(lease)) {
+      this.proxyLease = undefined;
+    }
+  }
 
   disableForPublicFixture(): void {
     this.publicFixture = true;
@@ -880,6 +913,9 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       lease.error = error;
       lease.restoreFailed = restoring && error !== undefined;
       if (!restoring && lease.releaseRequested) this.releaseProxyLease(lease);
+      if (restoring && error === undefined && this.proxyLease === lease && this.isProxyLeaseRetired(lease)) {
+        this.proxyLease = undefined;
+      }
       this.notifyProxyLease(lease);
     };
     const timer = setTimeout((): void => settle(new NetworkEnvironmentError('route',

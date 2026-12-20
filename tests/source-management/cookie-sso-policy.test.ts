@@ -96,6 +96,7 @@ const hooks = registerStrictHarmonyHooks({
         constructor(kind, message) { super(message); this.kind = kind; }
         static fromPlatform(_kind, message) { return new NetworkEnvironmentError('dns', message); }
       }
+      export function registerNetworkMetadataInvalidatedListener() { return () => {}; }
       export async function prepareNetworkTarget(rawUrl) {
         const host = new URL(rawUrl).hostname;
         s.dnsLookups.push(host);

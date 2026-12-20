@@ -1803,8 +1803,14 @@ for (const scenario of withdrawalScenarios) {
       `<li><a href="${url}">Chapter ${index}</a></li>`).join('') + '</ol>';
     const toc = await cli.request('book.toc', { sourceId: book.sourceId, bookId: book.bookId, tocUrl: session.detailUrl, tocResponse });
     assert.equal(toc.data.catalogInstalled, true);
-    if (scenario.sourceAfterDelete) await cli.request('bookshelf.add', { sourceId: book.sourceId, bookId: book.bookId,
-      title: book.title, author: book.author });
+    let targetBook = book;
+    if (scenario.sourceAfterDelete) {
+      await cli.request('bookshelf.add', { sourceId: book.sourceId, bookId: book.bookId,
+        title: book.title, author: book.author });
+      const stored = (await cli.request('bookshelf.get', { sourceId: book.sourceId, bookId: book.bookId })).data.book as typeof book | null;
+      assert.ok(stored !== null);
+      targetBook = { ...book, addedAt: stored.addedAt };
+    }
     session.entries.forEach((entry, index) => { entry.url = chapterUrls[index]; });
 
     const ranges: Payload[] = [];
@@ -1921,9 +1927,9 @@ for (const scenario of withdrawalScenarios) {
         coordinator = new SharedDownloadCoordinator(runtime, () => true);
         assert.equal(coordinator.job(book.sourceId, book.bookId), undefined);
       }
-      const prior = scenario.waiting === 'submitBook' ? coordinator.submitBook(book, [1, 4]) :
+      const prior = scenario.waiting === 'submitBook' ? coordinator.submitBook(targetBook, [1, 4]) :
         scenario.waiting === 'submit' ? coordinator.submit(session as never, [1]) :
-          scenario.waiting === 'resume' ? coordinator.operate('resume', { book, chapterIndexes: [1] }) : undefined;
+          scenario.waiting === 'resume' ? coordinator.operate('resume', { book: targetBook, chapterIndexes: [1] }) : undefined;
       const admission = prior === undefined ? undefined : Promise.allSettled([prior]);
       if (admission !== undefined) await waitingRead.promise;
       const indexes = scenario.full ? Array.from({ length: rangeEnd }, (_, index) => index) : [0];
@@ -1932,7 +1938,7 @@ for (const scenario of withdrawalScenarios) {
         await replayEntered.promise;
       }
       const wholeBook = scenario.full && scenario.action === 'delete' && !scenario.clearFailure && !waitingTail;
-      const control = coordinator.operate(scenario.action, { book, chapterIndexes: wholeBook ? undefined : indexes });
+      const control = coordinator.operate(scenario.action, { book: targetBook, chapterIndexes: wholeBook ? undefined : indexes });
       if (scenario.liveOwner || restoreDuringRecovery) {
         await assert.rejects(control, (error: unknown) => scenario.liveOwner ? error === ownerBusy :
           error instanceof ReaderCoreRequestError && error.event.error.code === 'BUSY');
@@ -1947,7 +1953,7 @@ for (const scenario of withdrawalScenarios) {
         assert.deepEqual(successfulSettles, [first.operationId]);
       } else if (scenario.interruptedPause) {
         await assert.rejects(control, (error: unknown) => error === receiptIo);
-        await coordinator.operate('pause', { book, chapterIndexes: [2, 3] });
+        await coordinator.operate('pause', { book: targetBook, chapterIndexes: [2, 3] });
       } else if (scenario.receiptIo) {
         await assert.rejects(control, (error: unknown) => error === receiptIo);
         assert.equal(coordinator.job(book.sourceId, book.bookId)?.status, scenario.hasTail ? 'queued' : 'cancelled');
@@ -1991,7 +1997,7 @@ for (const scenario of withdrawalScenarios) {
             if (ranges.length > 1 && (jobs[0]?.status === 'failed' || jobs[0]?.status === 'completed')) retried.resolve();
           });
           try {
-            await coordinator.operate('resume', { book, chapterIndexes: [1] });
+            await coordinator.operate('resume', { book: targetBook, chapterIndexes: [1] });
             await retried.promise;
           } finally { stop(); }
           assert.deepEqual(ranges.map(params => params.chapterRange), [[0, 4], [1, 2]]);
