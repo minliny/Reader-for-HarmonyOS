@@ -184,9 +184,9 @@ test('WP-3A QuickHome production natural heights (1.0x/1.3x/1.6x/2.0x) cross-ver
     1, 0, 390, READER_CONTROL_REGULAR_DOCK_HEIGHT, 0, READER_CONTROL_REGULAR_DOCK_HEIGHT, undefined, 'home', false,
   );
   const slotHeight = frame.brightness.height;
-  assert.equal(slotHeight, 214);
+  assert.equal(slotHeight, 194);
 
-  // 1.0x natural baseline: 76 + 10 + 108 = 194vp, brightness capped to 194vp bottom baseline.
+  // 1.0x natural baseline: 76 + 10 + 108 = 194vp, exact fit in the 194vp slot.
   const owner1x = quickHomeOwnerFor(slotHeight, 1.0);
   assert.equal(owner1x.homeChapterCardHeight(), 108);
   assert.equal(owner1x.homeContentMinimumHeight(), 194);
@@ -195,9 +195,9 @@ test('WP-3A QuickHome production natural heights (1.0x/1.3x/1.6x/2.0x) cross-ver
 
   const expectedByScale: Array<[number, number, number, number, number, number]> = [
     [1.0, 108, 36, 34, 36, 194],
-    [1.3, 124, 44, 34, 44, 210],
-    [1.6, 126, 44, 36, 44, 212],
-    [2.0, 132, 44, 42, 44, 214],
+    [1.3, 124, 44, 34, 44, 194],
+    [1.6, 126, 44, 36, 44, 194],
+    [2.0, 132, 44, 42, 44, 194],
   ];
 
   for (const [scale, cardH, titleH, bookmarkH, progressH, brightH] of expectedByScale) {

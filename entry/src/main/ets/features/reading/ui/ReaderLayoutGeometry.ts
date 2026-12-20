@@ -20,6 +20,10 @@ export const READER_CONTROL_TOP_BAR_HEIGHT = 54;
 export const READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE = 140;
 export const READER_CONTROL_MOTION_CONTENT_INSET_MAX = 13;
 export const READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE = 48;
+export const READER_CONTROL_MOTION_ISLAND_TOP = 30;
+export const READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP = 15;
+export const READER_CONTROL_MOTION_NAVIGATION_HEIGHT = 78;
+export const READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN = 13;
 
 export { READER_EXPANDED_MIN_WIDTH, type ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
 export { createReaderWindowMetricsLayoutKey } from '../application/ReadingMeasurementPipeline.ts';
@@ -747,9 +751,19 @@ export function resolveReaderControlLayout(
       brightnessAutoHeightVp: measured.chrome.brightnessAutoHeightVp,
       brightnessAutoWidthVp: measured.chrome.brightnessAutoWidthVp };
   } else {
-    const navigationHeightVp = scale <= 1 ? 64 : Math.max(64, Math.ceil(42 + 3 + 14 * scale + 6));
+    const navigationHeightVp = scale <= 1
+      ? READER_CONTROL_MOTION_NAVIGATION_HEIGHT
+      : Math.max(READER_CONTROL_MOTION_NAVIGATION_HEIGHT, Math.ceil(42 + 3 + 14 * scale + 6));
     const headerHeightVp = Math.max(30, Math.ceil(22 * scale + 8));
-    const quickContentHeightVp = Math.max(0, quickPanelHeight - (26 + 13 + navigationHeightVp + 13));
+    const quickContentHeightVp = Math.max(
+      0,
+      quickPanelHeight - (
+        READER_CONTROL_MOTION_ISLAND_TOP +
+        READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP +
+        navigationHeightVp +
+        READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN
+      ),
+    );
     const fullContentHeightVp = Math.max(0, availablePanelHeight - (19 + headerHeightVp + 8 + 13));
     const brightnessAutoSize = Math.max(20, Math.ceil(14 * scale + 6));
     snapshot.minimumKey = `${width}x${height}:${widthClass}:${scale}`;
