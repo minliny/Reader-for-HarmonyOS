@@ -6,7 +6,7 @@ import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPr
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
-import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderThemeRegistry';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
@@ -180,7 +180,7 @@ export struct SharedDownloadBookRow {
     });
   }
 
-  private statusLineColor(tone: 'good' | 'muted' | 'danger'): string {
+  private statusLineColor(tone: 'good' | 'muted' | 'danger'): ReaderAppColorRole {
     if (tone === 'good') return 'app.status.good';
     if (tone === 'danger') return 'app.action.destructive';
     return 'app.text.secondary';
