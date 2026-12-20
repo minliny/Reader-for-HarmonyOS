@@ -414,13 +414,15 @@ export class SyncLibraryBackupCoordinator {
         const publishedBooks = new Set<string>();
         for (const book of captured.books) {
           if (publishedBooks.has(book.sha256)) continue;
-          let bookMode: WebDavBookVerificationMode = 'contentVerified';
+          let bookReused = 0;
           const encryptedSha256 = await provider.transport.publishBookArchive(
             book.sha256, book.sourceFormat, book.path, book.byteLength,
             provider.config.backupPassword, workDir,
-            (mode: WebDavBookVerificationMode): void => { bookMode = mode; },
+            (mode: WebDavBookVerificationMode): void => {
+              bookReused = mode === 'metadataReused' ? 1 : 0;
+            },
           );
-          if (bookMode === 'metadataReused') reusedOriginals += 1;
+          reusedOriginals += bookReused;
           originalArchives.push({ bookSha256: book.sha256, encryptedSha256 });
           publishedBooks.add(book.sha256);
         }
