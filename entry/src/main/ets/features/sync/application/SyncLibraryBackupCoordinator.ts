@@ -3,6 +3,7 @@ import fileIo from '@ohos.file.fs';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { LocalRecoveryGateway as LocalRecoveryClient, WebDavMetadataCapture } from '../../bookshelf/application/LocalRecoveryGateway';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { isReaderLocalBookFileName } from '../../../app/ReaderLocalBookFormatAdmission';
 import {
   compressToZip,
   decompressFromZip,
@@ -73,11 +74,51 @@ import {
   type WebDavMetaDocument,
 } from './SyncWebDavCodec';
 
+const MAX_RECOVERY_HEADER_BYTES = 28 * 1024 * 1024;
+const MAX_RECOVERY_ORIGINAL_BYTES = 64 * 1024 * 1024;
+
+interface RecoverySizeRow {
+  bookId: string;
+  original: { sha256: string; byteLength: number; sourceFormat: string } | null;
+  included: boolean;
+}
+
+interface RecoverySizeEstimate {
+  headerBytes: number;
+  totalBytes: number;
+}
+
+function canMaterializeRecoveryOriginal(byteLength: number, sourceFormat: string): boolean {
+  return Number.isSafeInteger(byteLength) && byteLength > 0 && byteLength <= MAX_RECOVERY_ORIGINAL_BYTES &&
+    isReaderLocalBookFileName(`book.${sourceFormat}`);
+}
+
+function estimateRecoveryArchiveSize(
+  content: string,
+  packageSha256: string,
+  rows: ReadonlyArray<RecoverySizeRow>,
+): RecoverySizeEstimate {
+  const headerBytes = recoveryUtf8(JSON.stringify({ content, packageSha256, rows })).length;
+  const originals: WebDavBackupOriginalSizeEntry[] = [];
+  for (const row of rows) {
+    if (row.included && row.original !== null) {
+      originals.push({ sha256: row.original.sha256, byteLength: row.original.byteLength });
+    }
+  }
+  const totalBytes = computeSequentialRecoveryTotalBytes(
+    headerBytes,
+    originals,
+    WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES,
+  );
+  return { headerBytes, totalBytes };
+}
+
 interface OriginalCoverageReport {
   expectedOriginals: number;
   included: number;
   missing: number;
   missingOriginals: string[];
+  rawOriginals: WebDavInspectLocalOriginalEntry[];
 }
 
 interface RemoteRecoveryPointCheck {
@@ -88,6 +129,7 @@ interface RemoteRecoveryPointCheck {
   expectedWriterInstanceId?: string;
   capturedPackageSha256: string;
   effectiveIncludeOriginals: boolean;
+  expectedBookShas: string[];
   matchesBusiness: boolean;
 }
 
@@ -104,21 +146,36 @@ interface MetadataPublicationRequest {
   originalVerification?: WebDavBookVerificationMode;
 }
 
+interface LibraryOwnerState {
+  operating: boolean;
+  sweeping: boolean;
+  staging: boolean;
+  orphanSweepAt: Map<string, number>;
+}
+
 /**
  * Coordinates foreground and automatic WebDAV book-library backups, previews,
  * archive listing/removal, and inactive staging cleanup.
  */
 export class SyncLibraryBackupCoordinator {
-  private static readonly libraryOperations: WeakSet<ReaderRuntimeOwner> = new WeakSet<ReaderRuntimeOwner>();
-  private static readonly librarySweeps: WeakSet<ReaderRuntimeOwner> = new WeakSet<ReaderRuntimeOwner>();
-  private static readonly libraryStaging: WeakSet<ReaderRuntimeOwner> = new WeakSet<ReaderRuntimeOwner>();
+  private static readonly ownerStates: WeakMap<ReaderRuntimeOwner, LibraryOwnerState> =
+    new WeakMap<ReaderRuntimeOwner, LibraryOwnerState>();
 
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly credentials: WebDavConfiguration;
   private libraryPreview: SyncLibraryProvider | undefined;
 
+  private static stateFor(owner: ReaderRuntimeOwner): LibraryOwnerState {
+    let state = SyncLibraryBackupCoordinator.ownerStates.get(owner);
+    if (state === undefined) {
+      state = { operating: false, sweeping: false, staging: false, orphanSweepAt: new Map<string, number>() };
+      SyncLibraryBackupCoordinator.ownerStates.set(owner, state);
+    }
+    return state;
+  }
+
   static isOperationActive(owner: ReaderRuntimeOwner): boolean {
-    return SyncLibraryBackupCoordinator.libraryOperations.has(owner);
+    return SyncLibraryBackupCoordinator.ownerStates.get(owner)?.operating === true;
   }
 
   constructor(runtimeOwner: ReaderRuntimeOwner, credentials: WebDavConfiguration) {
@@ -234,10 +291,11 @@ export class SyncLibraryBackupCoordinator {
   }
 
   async sweepLibraryPayloads(expectedIdentity: string, current: () => boolean): Promise<SyncLibrarySweepStatus> {
-    if (!current() || !this.isOwner() || SyncLibraryBackupCoordinator.librarySweeps.has(this.runtimeOwner)) {
+    const ownerState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner);
+    if (!current() || !this.isOwner() || ownerState.sweeping) {
       return 'cancelled';
     }
-    SyncLibraryBackupCoordinator.librarySweeps.add(this.runtimeOwner);
+    ownerState.sweeping = true;
     try {
       const saved = await this.credentials.loadSerializedState();
       if (libraryProviderIdentity(saved) !== expectedIdentity) return 'cancelled';
@@ -245,24 +303,23 @@ export class SyncLibraryBackupCoordinator {
     } catch (_) {
       return current() && this.isOwner() ? 'pending' : 'cancelled';
     } finally {
-      SyncLibraryBackupCoordinator.librarySweeps.delete(this.runtimeOwner);
+      ownerState.sweeping = false;
     }
   }
 
   backupLibrary(recovery: LocalRecoveryClient, includeOriginals: boolean,
-    current: () => boolean): Promise<SyncLibraryBackupResult> {
-    return this.runCapture(recovery, includeOriginals, current);
+    current: () => boolean, verifyRemoteOriginals: boolean = false): Promise<SyncLibraryBackupResult> {
+    return this.runCapture(recovery, includeOriginals, current, verifyRemoteOriginals);
   }
 
   async runAutoLibraryBackup(trigger: 'foreground' | 'background', recovery: LocalRecoveryClient,
     current: () => boolean, retryAttemptAt?: number, recordAttempt?: (at: number) => void): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
-    if (!current() || !this.isOwner() ||
-      SyncLibraryBackupCoordinator.libraryOperations.has(this.runtimeOwner) ||
-      SyncLibraryBackupCoordinator.libraryStaging.has(this.runtimeOwner)) {
+    const ownerState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner);
+    if (!current() || !this.isOwner() || ownerState.operating || ownerState.staging) {
       return 'skipped';
     }
-    SyncLibraryBackupCoordinator.libraryOperations.add(this.runtimeOwner);
-    SyncLibraryBackupCoordinator.libraryStaging.add(this.runtimeOwner);
+    ownerState.operating = true;
+    ownerState.staging = true;
     try {
       const context = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
       let auto: WebDavAutoBackupState;
@@ -286,25 +343,26 @@ export class SyncLibraryBackupCoordinator {
       if (result.state === 'exported' || result.state === 'unchanged') return result.state;
       return result.state === 'cancelled' ? 'skipped' : 'failed';
     } finally {
-      SyncLibraryBackupCoordinator.libraryStaging.delete(this.runtimeOwner);
-      SyncLibraryBackupCoordinator.libraryOperations.delete(this.runtimeOwner);
+      ownerState.staging = false;
+      ownerState.operating = false;
     }
   }
 
   private runCapture(recovery: LocalRecoveryClient, includeOriginals: boolean, current: () => boolean,
-    auto?: WebDavAutoBackupState): Promise<SyncLibraryBackupResult> {
+    verifyRemoteOriginals: boolean = false, auto?: WebDavAutoBackupState): Promise<SyncLibraryBackupResult> {
     return this.runLibraryOperation(current, (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> =>
-      this.executeCapture(provider, recovery, includeOriginals, current, auto), 'staging');
+      this.executeCapture(provider, recovery, includeOriginals, current, auto, verifyRemoteOriginals), 'staging');
   }
 
   private runCaptureGuarded(recovery: LocalRecoveryClient, includeOriginals: boolean, current: () => boolean,
     auto: WebDavAutoBackupState): Promise<SyncLibraryBackupResult> {
     return this.runGuardedLibraryOperation(current, (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> =>
-      this.executeCapture(provider, recovery, includeOriginals, current, auto));
+      this.executeCapture(provider, recovery, includeOriginals, current, auto, false));
   }
 
   private async executeCapture(provider: SyncLibraryProvider, recovery: LocalRecoveryClient, includeOriginals: boolean,
-    current: () => boolean, auto?: WebDavAutoBackupState): Promise<SyncLibraryBackupResult> {
+    current: () => boolean, auto?: WebDavAutoBackupState,
+    verifyRemoteOriginals: boolean = false): Promise<SyncLibraryBackupResult> {
     const context = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
     let effectiveIncludeOriginals = includeOriginals;
     if (auto !== undefined) {
@@ -346,19 +404,44 @@ export class SyncLibraryBackupCoordinator {
       const expectedLibraryId = captured.libraryId ?? identity?.libraryId;
       const expectedWriterInstanceId = identity?.writerInstanceId;
       let coverage: OriginalCoverageReport | undefined;
-      if (effectiveIncludeOriginals) {
-        try {
-          coverage = await this.measureOriginalCoverage(captured.content, provider.config.backupPassword, captured.books);
-        } catch (error) {
-          if (isPackageRejectedError(error)) return { state: 'passphraseError' };
-          throw error;
+      let rawOriginalsForSizing: WebDavInspectLocalOriginalEntry[] = [];
+      try {
+        if (effectiveIncludeOriginals) {
+          coverage = await this.measureOriginalCoverage(
+            captured.content,
+            provider.config.backupPassword,
+            captured.books,
+            captured.skippedOriginals,
+          );
+          rawOriginalsForSizing = coverage.rawOriginals;
+        } else {
+          // Restore preview and LocalRecoveryGateway.writeArchive serialize every localOriginals row
+          // (with included: false) into the header even for metadata-only backups.
+          const inspect = await this.runtimeOwner.request('library.package.inspect', {
+            content: captured.content,
+            password: provider.config.backupPassword,
+            includeLocalOriginals: true,
+          });
+          rawOriginalsForSizing = Array.isArray(inspect.data['localOriginals']) ?
+            inspect.data['localOriginals'] as WebDavInspectLocalOriginalEntry[] : [];
         }
+      } catch (error) {
+        if (isPackageRejectedError(error)) return { state: 'passphraseError' };
+        throw error;
       }
-      const totalBytes = computeWebDavBackupTotalBytes(
-        recoveryUtf8(captured.content).length + WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES,
+      if (effectiveIncludeOriginals &&
+        computeWebDavBackupTotalBytes(
+          recoveryUtf8(captured.content).length + WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES,
+          captured.books,
+        ) > LOCAL_RECOVERY_MAX_BYTES) {
+        return { state: 'tooLarge', tooLargeScope: 'total' };
+      }
+      const sizeRows = this.buildUploadSizeRows(
+        rawOriginalsForSizing,
         effectiveIncludeOriginals ? captured.books : [],
       );
-      if (totalBytes > LOCAL_RECOVERY_MAX_BYTES) {
+      const sizeEstimate = estimateRecoveryArchiveSize(captured.content, captured.packageSha256, sizeRows);
+      if (sizeEstimate.headerBytes > MAX_RECOVERY_HEADER_BYTES || sizeEstimate.totalBytes > LOCAL_RECOVERY_MAX_BYTES) {
         return { state: 'tooLarge', tooLargeScope: 'total' };
       }
       const originalDigests = effectiveIncludeOriginals
@@ -383,6 +466,7 @@ export class SyncLibraryBackupCoordinator {
           expectedWriterInstanceId,
           capturedPackageSha256: captured.packageSha256,
           effectiveIncludeOriginals,
+          expectedBookShas: originalDigests,
           matchesBusiness,
         });
         if (verifiedArchive !== undefined) {
@@ -422,6 +506,7 @@ export class SyncLibraryBackupCoordinator {
             (mode: WebDavBookVerificationMode): void => {
               bookReused = mode === 'metadataReused' ? 1 : 0;
             },
+            verifyRemoteOriginals && auto === undefined ? { verifyContent: true } : undefined,
           );
           reusedOriginals += bookReused;
           originalArchives.push({ bookSha256: book.sha256, encryptedSha256 });
@@ -483,10 +568,60 @@ export class SyncLibraryBackupCoordinator {
     }
   }
 
+  private buildSizeRowsFromInspect(
+    rawOriginals: ReadonlyArray<WebDavInspectLocalOriginalEntry>,
+    isIncluded: (original: { sha256: string; byteLength: number; sourceFormat: string }) => boolean,
+    onIncluded?: (sha256: string) => void,
+  ): RecoverySizeRow[] {
+    const rows: RecoverySizeRow[] = [];
+    for (const entry of rawOriginals) {
+      const bookId = typeof (entry as { bookId?: unknown }).bookId === 'string'
+        ? (entry as { bookId: string }).bookId
+        : '';
+      const original = entry.original;
+      if (original === null || original === undefined ||
+        typeof original.sha256 !== 'string' || typeof original.byteLength !== 'number' ||
+        typeof original.sourceFormat !== 'string') {
+        rows.push({ bookId, original: null, included: false });
+        continue;
+      }
+      const descriptor = { sha256: original.sha256, byteLength: original.byteLength, sourceFormat: original.sourceFormat };
+      const included = isIncluded(descriptor);
+      if (included) onIncluded?.(descriptor.sha256);
+      rows.push({ bookId, original: descriptor, included });
+    }
+    return rows;
+  }
+
+  private buildUploadSizeRows(
+    rawOriginals: ReadonlyArray<WebDavInspectLocalOriginalEntry>,
+    capturedBooks: ReadonlyArray<{ sha256: string; byteLength: number; sourceFormat: string }>,
+  ): RecoverySizeRow[] {
+    const capturedSet = new Set<string>(capturedBooks.map((book): string => book.sha256));
+    const seenCaptured = new Set<string>();
+    const rows = this.buildSizeRowsFromInspect(
+      rawOriginals,
+      (original): boolean => capturedSet.has(original.sha256) &&
+        canMaterializeRecoveryOriginal(original.byteLength, original.sourceFormat),
+      (sha256: string): void => { seenCaptured.add(sha256); },
+    );
+    for (const book of capturedBooks) {
+      if (seenCaptured.has(book.sha256)) continue;
+      seenCaptured.add(book.sha256);
+      rows.push({
+        bookId: `local:${book.sha256}`,
+        original: { sha256: book.sha256, byteLength: book.byteLength, sourceFormat: book.sourceFormat },
+        included: canMaterializeRecoveryOriginal(book.byteLength, book.sourceFormat),
+      });
+    }
+    return rows;
+  }
+
   private async measureOriginalCoverage(
     content: string,
     backupPassword: string,
     capturedBooks: ReadonlyArray<{ sha256: string }>,
+    skippedOriginals?: ReadonlyArray<{ sha256: string; sourceFormat: string; reason: string }>,
   ): Promise<OriginalCoverageReport> {
     const inspect = await this.runtimeOwner.request('library.package.inspect', {
       content,
@@ -496,6 +631,10 @@ export class SyncLibraryBackupCoordinator {
     const rawOriginals = Array.isArray(inspect.data['localOriginals']) ?
       inspect.data['localOriginals'] as WebDavInspectLocalOriginalEntry[] : [];
     const expectedMap = new Map<string, string>();
+    const reasonMap = new Map<string, string>();
+    for (const skipped of skippedOriginals ?? []) {
+      if (!reasonMap.has(skipped.sha256)) reasonMap.set(skipped.sha256, skipped.reason);
+    }
     for (const entry of rawOriginals) {
       const original = entry.original;
       if (original === null || original === undefined ||
@@ -503,7 +642,9 @@ export class SyncLibraryBackupCoordinator {
         expectedMap.has(original.sha256)) {
         continue;
       }
-      expectedMap.set(original.sha256, `${original.sha256.slice(0, 8)}.${original.sourceFormat}`);
+      const label = `${original.sha256.slice(0, 8)}.${original.sourceFormat}`;
+      const skipReason = reasonMap.get(original.sha256);
+      expectedMap.set(original.sha256, skipReason === undefined ? label : `${label}（${skipReason}）`);
     }
     const capturedSet = new Set<string>(capturedBooks.map((book): string => book.sha256));
     const missingOriginals: string[] = [];
@@ -516,6 +657,7 @@ export class SyncLibraryBackupCoordinator {
       included,
       missing: missingOriginals.length,
       missingOriginals,
+      rawOriginals,
     };
   }
 
@@ -534,14 +676,41 @@ export class SyncLibraryBackupCoordinator {
       }
       return probe.packageSha256 === check.capturedPackageSha256;
     };
+    const booksPresent = async (probe: WebDavArchiveMetaProbe): Promise<boolean> => {
+      if (!check.effectiveIncludeOriginals || check.expectedBookShas.length === 0) return true;
+      if (probe.version === 4) {
+        const refs = new Map<string, string>();
+        for (const ref of probe.originalArchives ?? []) {
+          refs.set(ref.bookSha256, ref.encryptedSha256);
+        }
+        for (const bookSha of check.expectedBookShas) {
+          const encSha = refs.get(bookSha);
+          if (encSha === undefined) return false;
+          if (!await check.transport.hasBookArchive(bookSha, encSha)) return false;
+        }
+        return true;
+      }
+      for (const bookSha of check.expectedBookShas) {
+        if (!await check.transport.hasBookArchive(bookSha)) return false;
+      }
+      return true;
+    };
     if (check.auto.lastRemoteArchiveName !== undefined) {
       const probe = await check.transport.readArchiveMeta(check.auto.lastRemoteArchiveName, check.workDir);
-      return matchesProbe(probe) ? check.auto.lastRemoteArchiveName : undefined;
+      return matchesProbe(probe) && await booksPresent(probe) ? check.auto.lastRemoteArchiveName : undefined;
     }
-    const rows = await check.transport.listArchives();
+    let rows: WebDavArchiveRow[];
+    try {
+      rows = await check.transport.listArchives();
+    } catch (error) {
+      if (error instanceof WebDavLibraryBackupError && error.reason === 'missing') {
+        return undefined;
+      }
+      throw error;
+    }
     for (const row of rows) {
       const probe = await check.transport.readArchiveMeta(row.fileName, check.workDir);
-      if (matchesProbe(probe)) return row.fileName;
+      if (matchesProbe(probe) && await booksPresent(probe)) return row.fileName;
     }
     return undefined;
   }
@@ -673,8 +842,12 @@ export class SyncLibraryBackupCoordinator {
         const rawOriginals = Array.isArray(inspect.data['localOriginals']) ?
           inspect.data['localOriginals'] as WebDavInspectLocalOriginalEntry[] : [];
         const candidates: Array<{ sha256: string; byteLength: number; sourceFormat: string; version?: string }> = [];
-        const sequentialSizeEntries: WebDavBackupOriginalSizeEntry[] = [];
         const seenShas = new Set<string>();
+        const sizeRows = this.buildSizeRowsFromInspect(
+          rawOriginals,
+          (original): boolean => (meta.version !== 4 || versions.has(original.sha256)) &&
+            canMaterializeRecoveryOriginal(original.byteLength, original.sourceFormat),
+        );
         for (const entry of rawOriginals) {
           const original = entry.original;
           if (original === null || original === undefined ||
@@ -684,10 +857,6 @@ export class SyncLibraryBackupCoordinator {
           }
           const version = versions.get(original.sha256);
           if (meta.version === 4 && version === undefined) continue;
-          // `.readerbackup` emits one payload per included row without SHA-256 deduplication;
-          // `meta.content` is a conservative lower bound (omits JSON `rows` wrapper), and
-          // `LocalRecoveryGateway.writeArchive()` enforces the exact header + `!canMaterialize()` check.
-          sequentialSizeEntries.push({ sha256: original.sha256, byteLength: original.byteLength });
           if (seenShas.has(original.sha256)) continue;
           seenShas.add(original.sha256);
           candidates.push({
@@ -697,11 +866,8 @@ export class SyncLibraryBackupCoordinator {
             version,
           });
         }
-        if (computeSequentialRecoveryTotalBytes(
-          recoveryUtf8(meta.content).length,
-          sequentialSizeEntries,
-          WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES,
-        ) > LOCAL_RECOVERY_MAX_BYTES) {
+        const previewSize = estimateRecoveryArchiveSize(meta.content, meta.packageSha256, sizeRows);
+        if (previewSize.headerBytes > MAX_RECOVERY_HEADER_BYTES || previewSize.totalBytes > LOCAL_RECOVERY_MAX_BYTES) {
           return { state: 'tooLarge', tooLargeScope: 'total' };
         }
         const availableOriginals = new Map<string, string>();
@@ -834,17 +1000,17 @@ export class SyncLibraryBackupCoordinator {
     operation: 'remote' | 'staging' = 'remote',
   ): Promise<SyncLibraryBackupResult> {
     const usesStaging = operation === 'staging';
-    if (!current() || SyncLibraryBackupCoordinator.libraryOperations.has(this.runtimeOwner) ||
-      (usesStaging && SyncLibraryBackupCoordinator.libraryStaging.has(this.runtimeOwner))) {
+    const ownerState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner);
+    if (!current() || ownerState.operating || (usesStaging && ownerState.staging)) {
       return { state: 'cancelled' };
     }
-    SyncLibraryBackupCoordinator.libraryOperations.add(this.runtimeOwner);
-    if (usesStaging) SyncLibraryBackupCoordinator.libraryStaging.add(this.runtimeOwner);
+    ownerState.operating = true;
+    if (usesStaging) ownerState.staging = true;
     try {
       return await this.runGuardedLibraryOperation(current, action);
     } finally {
-      if (usesStaging) SyncLibraryBackupCoordinator.libraryStaging.delete(this.runtimeOwner);
-      SyncLibraryBackupCoordinator.libraryOperations.delete(this.runtimeOwner);
+      if (usesStaging) ownerState.staging = false;
+      ownerState.operating = false;
     }
   }
 
@@ -861,21 +1027,29 @@ export class SyncLibraryBackupCoordinator {
       if (identity === undefined) return { state: 'notConfigured' };
       const config: StoredWebDavConfig = validateStoredWebDavConfig(saved.config);
       allowInsecureTls = config.allowInsecureTls === true;
-      const assertCurrent = async (): Promise<void> => {
-        this.assertAdmission(current);
+      const assertProviderCurrent = async (): Promise<void> => {
+        this.assertOwner();
         await this.credentials.requireConfigSettled();
         const actual = await this.credentials.loadSerializedState();
         if (libraryProviderIdentity(actual) !== identity || actual.savePayloadHash !== saved.savePayloadHash) {
           throw new SyncLibraryProviderChanged();
         }
+        this.assertOwner();
+      };
+      const assertCurrent = async (): Promise<void> => {
+        this.assertAdmission(current);
+        await assertProviderCurrent();
         this.assertAdmission(current);
       };
+      const sweepState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner).orphanSweepAt;
       const transport = new WebDavLibraryBackup(
         this.runtimeOwner,
         config,
         buildWebDavAuthorization(config),
         assertCurrent,
         (): boolean => !this.isOwner() || !current(),
+        assertProviderCurrent,
+        sweepState,
       );
       return await action({ config, identity, assertCurrent, transport });
     } catch (error) {
@@ -926,7 +1100,7 @@ export class SyncLibraryBackupCoordinator {
     if (!rootStat.isDirectory()) return 'pending';
     let pending = false;
     for (const identity of await fileIo.listFile(root)) {
-      if (!current() || !this.isOwner() || SyncLibraryBackupCoordinator.libraryStaging.has(this.runtimeOwner)) {
+      if (!current() || !this.isOwner() || SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner).staging) {
         return 'cancelled';
       }
       if (identity === saved.saveOperationId) {
@@ -950,9 +1124,8 @@ export class SyncLibraryBackupCoordinator {
     saved: StoredWebDavState,
     current: () => boolean,
   ): Promise<boolean> {
-    if (!current() || !this.isOwner() ||
-      SyncLibraryBackupCoordinator.libraryOperations.has(this.runtimeOwner) ||
-      SyncLibraryBackupCoordinator.libraryStaging.has(this.runtimeOwner)) {
+    const ownerState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner);
+    if (!current() || !this.isOwner() || ownerState.operating || ownerState.staging) {
       return false;
     }
     if (!(await this.libraryLocalStat(directory))?.isDirectory()) return true;
@@ -971,10 +1144,11 @@ export class SyncLibraryBackupCoordinator {
     saved: StoredWebDavState,
     current: () => boolean,
   ): Promise<boolean> {
-    if (!current() || !this.isOwner() || SyncLibraryBackupCoordinator.libraryStaging.has(this.runtimeOwner)) {
+    const ownerState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner);
+    if (!current() || !this.isOwner() || ownerState.staging) {
       return false;
     }
-    SyncLibraryBackupCoordinator.libraryStaging.add(this.runtimeOwner);
+    ownerState.staging = true;
     try {
       const directory = this.libraryDirectory(identity);
       if (!(await this.libraryLocalStat(directory))?.isDirectory()) return true;
@@ -994,7 +1168,7 @@ export class SyncLibraryBackupCoordinator {
       await recoveryWithFile(directory, fileIo.OpenMode.READ_ONLY, (file): Promise<void> => fileIo.fsync(file.fd));
       return true;
     } finally {
-      SyncLibraryBackupCoordinator.libraryStaging.delete(this.runtimeOwner);
+      ownerState.staging = false;
     }
   }
 

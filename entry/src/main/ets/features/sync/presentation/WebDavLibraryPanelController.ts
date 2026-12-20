@@ -15,7 +15,7 @@ import {
 } from '../application/SyncWebDavCodec';
 import { formatWebDavBackupDisplayTime, type WebDavAutoBackupFrequency } from '../application/WebDavAutoBackupPolicy';
 
-export type WebDavLibraryAction = 'export' | 'list' | 'inspect' | 'apply' | 'remove';
+export type WebDavLibraryAction = 'export' | 'exportVerified' | 'list' | 'inspect' | 'apply' | 'remove';
 export type WebDavLibrarySheet = 'archives' | 'schedule';
 
 export interface WebDavLibraryPanelPorts {
@@ -278,7 +278,8 @@ export class WebDavLibraryPanelController {
 
   async run(action: WebDavLibraryAction, row?: SyncLibraryArchiveRow): Promise<void> {
     if (!this.canUseServer() || (this.preview !== undefined) !== (action === 'apply')) return;
-    if (action === 'export' && (this.preferencesReadError || this.confirmedIncludeOriginals === undefined)) {
+    if ((action === 'export' || action === 'exportVerified') &&
+      (this.preferencesReadError || this.confirmedIncludeOriginals === undefined)) {
       this.ports.onNotice(SCOPE_UNVERIFIED_MESSAGE);
       return;
     }
@@ -307,6 +308,8 @@ export class WebDavLibraryPanelController {
       switch (action) {
         case 'export': outcome = await library.backupLibrary(
           this.ports.recovery, this.confirmedIncludeOriginals === true, current); break;
+        case 'exportVerified': outcome = await library.backupLibrary(
+          this.ports.recovery, this.confirmedIncludeOriginals === true, current, true); break;
         case 'list': outcome = await library.listLibraryArchives(current); break;
         case 'inspect': outcome = await library.previewLibraryBackup(this.ports.recovery, current, row); break;
         case 'apply': outcome = await library.restoreLibraryBackup(this.ports.recovery, current); break;
@@ -338,7 +341,7 @@ export class WebDavLibraryPanelController {
         this.deletionUnavailable = true;
       }
       if (outcome.state !== 'listed') this.ports.onNotice(formatLibraryOutcomeNotice(outcome));
-      shouldReloadConfig = (action === 'export' && outcome.state === 'exported') ||
+      shouldReloadConfig = ((action === 'export' || action === 'exportVerified') && outcome.state === 'exported') ||
         (action === 'remove' && outcome.state === 'retirementCompleted');
       shouldRefreshArchives = action === 'remove' && outcome.state === 'retirementCompleted';
     } catch (_) {

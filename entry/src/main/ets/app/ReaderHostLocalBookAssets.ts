@@ -136,6 +136,24 @@ export class ReaderHostLocalBookAssets {
     return ReaderHostLocalBookAssets.activeStageNames.get(directory)?.has(stageName) === true;
   }
 
+  private static hasActiveOrDeferredStageForHash(directory: string, hash: string): boolean {
+    const suffixSource = `-${hash}.source`;
+    const suffixEpub = `-${hash}.epub`;
+    const active = ReaderHostLocalBookAssets.activeStageNames.get(directory);
+    if (active !== undefined) {
+      for (const name of active) {
+        if (name.endsWith(suffixSource) || name.endsWith(suffixEpub)) return true;
+      }
+    }
+    const deferred = ReaderHostLocalBookAssets.deferredStages.get(directory);
+    if (deferred !== undefined) {
+      for (const name of deferred) {
+        if (name.endsWith(suffixSource) || name.endsWith(suffixEpub)) return true;
+      }
+    }
+    return false;
+  }
+
   private static resetIdleCachesFor(directory: string, filesDir: string): void {
     ReaderHostLocalBookAssets.stageRecoveries.delete(directory);
     ReaderHostLocalBookAssets.deferredStages.delete(directory);
@@ -204,19 +222,11 @@ export class ReaderHostLocalBookAssets {
     return retryable;
   }
 
-  async selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
+  async selectLocalBookUris(canOpenPicker: () => boolean): Promise<string[] | undefined> {
     this.requireNewWork();
     const pickerWindowEpoch = ReaderDocumentPickerActivity.windowEpoch();
     if (this.fixtureDirectory !== undefined && this.publicSearchHttpFixture === 'vm-journeys') {
-      const current = (): boolean => canOpenPicker() && this.publicSearchHttpIsCurrent?.() === true;
-      if (!current()) throw new Error('Public local-book selection is no longer current');
-      const source = `${this.fixtureDirectory}/reader-import/books/${READER_VM_LOCAL_SHA256}.source`;
-      const input = await this.stageLocalBook(fileUri.getUriFromPath(source), `${READER_VM_LOCAL_TITLE}.txt`);
-      if (input.bookId !== `local:${READER_VM_LOCAL_SHA256}` || !current()) {
-        await this.discardLocalBookInput(input);
-        throw new Error('Public local-book selection identity changed');
-      }
-      return [{ state: 'ready', input }];
+      return undefined;
     }
     if (typeof canIUse === 'function' && !canIUse('SystemCapability.FileManagement.UserFileService')) {
       throw new Error('Local book picker is unavailable');
@@ -239,8 +249,47 @@ export class ReaderHostLocalBookAssets {
     for (const uri of uris) {
       if (typeof uri !== 'string' || uri.length === 0) throw new LocalBookSelectionFailure('invalidSelection');
     }
-    const selectedUris = uris;
-    if (selectedUris.length === 0) return [];
+    return uris;
+  }
+
+  async stageSelectedLocalBookUri(uri: string): Promise<LocalBookPreparation> {
+    this.requireNewWork();
+    // Filename parsing is part of the per-item boundary. A malformed
+    // provider URI must become one failed row, not reject Promise.all
+    // and discard the outcomes of other selected files.
+    let fileName = '未命名文件';
+    try {
+      fileName = requireSelectedDocumentFileName(uri);
+      // A document provider may ignore the picker suffix filter. Check
+      // each returned file before allocating space or reading its bytes.
+      if (!isReaderLocalBookFileName(fileName)) throw new Error('Unsupported local book format');
+      return {
+        state: 'ready',
+        input: await this.stageLocalBook(uri, fileName),
+      };
+    } catch (error) {
+      const message = errorMessageOf(error);
+      hilog.error(LOG_DOMAIN, 'Reader', 'Local file staging failed for %{private}s: %{private}s',
+        fileName, message);
+      return { state: 'failed', fileName, failure: localImportFailure(message) };
+    }
+  }
+
+  async selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
+    this.requireNewWork();
+    if (this.fixtureDirectory !== undefined && this.publicSearchHttpFixture === 'vm-journeys') {
+      const current = (): boolean => canOpenPicker() && this.publicSearchHttpIsCurrent?.() === true;
+      if (!current()) throw new Error('Public local-book selection is no longer current');
+      const source = `${this.fixtureDirectory}/reader-import/books/${READER_VM_LOCAL_SHA256}.source`;
+      const input = await this.stageLocalBook(fileUri.getUriFromPath(source), `${READER_VM_LOCAL_TITLE}.txt`);
+      if (input.bookId !== `local:${READER_VM_LOCAL_SHA256}` || !current()) {
+        await this.discardLocalBookInput(input);
+        throw new Error('Public local-book selection identity changed');
+      }
+      return [{ state: 'ready', input }];
+    }
+    const selectedUris = await this.selectLocalBookUris(canOpenPicker);
+    if (selectedUris === undefined || selectedUris.length === 0) return [];
     const prepared: LocalBookPreparation[] = new Array<LocalBookPreparation>(selectedUris.length);
     let nextIndex = 0;
     const workers: Promise<void>[] = [];
@@ -250,26 +299,7 @@ export class ReaderHostLocalBookAssets {
         while (nextIndex < selectedUris.length) {
           const index = nextIndex;
           nextIndex += 1;
-          const uri = selectedUris[index];
-          // Filename parsing is part of the per-item boundary. A malformed
-          // provider URI must become one failed row, not reject Promise.all
-          // and discard the outcomes of other selected files.
-          let fileName = '未命名文件';
-          try {
-            fileName = requireSelectedDocumentFileName(uri);
-            // A document provider may ignore the picker suffix filter. Check
-            // each returned file before allocating space or reading its bytes.
-            if (!isReaderLocalBookFileName(fileName)) throw new Error('Unsupported local book format');
-            prepared[index] = {
-              state: 'ready',
-              input: await this.stageLocalBook(uri, fileName),
-            };
-          } catch (error) {
-            const message = errorMessageOf(error);
-            hilog.error(LOG_DOMAIN, 'Reader', 'Local file staging failed for %{private}s: %{private}s',
-              fileName, message);
-            prepared[index] = { state: 'failed', fileName, failure: localImportFailure(message) };
-          }
+          prepared[index] = await this.stageSelectedLocalBookUri(selectedUris[index]);
         }
       })());
     }
@@ -309,27 +339,32 @@ export class ReaderHostLocalBookAssets {
     const stageName = stagedPath.slice(directory.length + 1);
     await ensureReaderHostDirectory(this.localBookAssetDirectory());
     const finalPath = `${this.localBookAssetDirectory()}/${hash}.source`;
-    try {
-      await this.assertRecoveredOriginal(directory, hash, stagedPath);
-      if (await fileIo.access(finalPath)) {
-        await this.discardLocalBookInput(input);
-        return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: false };
-      }
+    await this.assertRecoveredOriginal(directory, hash, stagedPath);
+    const lane = ReaderHostLocalBookAssets.stageScanLaneFor(directory);
+    lane.pending += 1;
+    return lane.serial.enqueue(async (): Promise<LocalBookAssetCommit> => {
       try {
-        await fileIo.moveFile(stagedPath, finalPath);
-        return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: true };
-      } catch (error) {
-        // A second, identical import may have committed between access and
-        // move. Accept only the concrete final file and discard our stage.
         if (await fileIo.access(finalPath)) {
           await this.discardLocalBookInput(input);
           return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: false };
         }
-        throw error;
+        try {
+          await fileIo.moveFile(stagedPath, finalPath);
+          return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: true };
+        } catch (error) {
+          // A second, identical import may have committed between access and
+          // move. Accept only the concrete final file and discard our stage.
+          if (await fileIo.access(finalPath)) {
+            await this.discardLocalBookInput(input);
+            return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: false };
+          }
+          throw error;
+        }
+      } finally {
+        ReaderHostLocalBookAssets.clearStageActive(directory, stageName);
+        lane.pending -= 1;
       }
-    } finally {
-      ReaderHostLocalBookAssets.clearStageActive(directory, stageName);
-    }
+    });
   }
 
   /** Optional parser-upgrade input, confined to the retained immutable archive.
@@ -742,6 +777,70 @@ export class ReaderHostLocalBookAssets {
         return true;
       }
       return false;
+    });
+  }
+
+  /** Scan retained `books/<hash>.source` files and remove only fail-closed reclaim-verified orphans. */
+  async reconcileOrphanLocalBookAssetsWithCore(
+    isBookExpected: (bookId: string) => Promise<boolean | undefined>,
+  ): Promise<boolean> {
+    const stageDirectory = this.localBookStageDirectory();
+    const assetDirectory = this.localBookAssetDirectory();
+    const lane = ReaderHostLocalBookAssets.stageScanLaneFor(stageDirectory);
+    lane.pending += 1;
+    return lane.serial.enqueue(async (): Promise<boolean> => {
+      try {
+        const pendingIntentBookIds = await this.readPendingLocalImportIntentBookIds();
+        if (pendingIntentBookIds === undefined) return false;
+        let entries: string[];
+        try { entries = await fileIo.listFile(assetDirectory); }
+        catch (error) {
+          if (!this.isMissingFile(error)) throw error;
+          return true;
+        }
+        let allClean = true;
+        for (const name of entries) {
+          const match = /^([0-9a-f]{64})\.source$/.exec(name);
+          if (match === null) continue;
+          const hash = match[1];
+          const bookId = `local:${hash}`;
+          const assetPath = `${assetDirectory}/${name}`;
+          if (pendingIntentBookIds.has(bookId) ||
+            ReaderHostLocalBookAssets.hasActiveOrDeferredStageForHash(stageDirectory, hash)) {
+            allClean = false;
+            continue;
+          }
+          try {
+            const stat = await fileIo.lstat(assetPath);
+            if (!stat.isFile()) {
+              allClean = false;
+              continue;
+            }
+            const expected = await isBookExpected(bookId);
+            if (expected === false) {
+              const latestPending = await this.readPendingLocalImportIntentBookIds();
+              if (latestPending === undefined || latestPending.has(bookId) ||
+                ReaderHostLocalBookAssets.hasActiveOrDeferredStageForHash(stageDirectory, hash)) {
+                allClean = false;
+                continue;
+              }
+              await this.unlinkIfPresent(assetPath);
+            } else if (expected === undefined) {
+              allClean = false;
+            }
+          } catch (error) {
+            try {
+              if (this.isMissingFile(error) && !(await fileIo.access(assetPath))) continue;
+            } catch (_) { /* Keep original failure logged and deferred. */ }
+            allClean = false;
+            hilog.warn(LOG_DOMAIN, 'Reader', 'Local-book asset reconciliation deferred for %{private}s: %{private}s',
+              name, errorMessageOf(error));
+          }
+        }
+        return allClean;
+      } finally {
+        lane.pending -= 1;
+      }
     });
   }
 
