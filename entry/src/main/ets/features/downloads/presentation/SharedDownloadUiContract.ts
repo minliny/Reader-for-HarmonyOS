@@ -65,8 +65,9 @@ export function resolveDownloadBookRowTrackState(input: SharedDownloadBookRowTra
     return { phase: 'hidden', reservesSlot: false, heightVp: 0, value: 0, total: 1 };
   }
   const readyWithChapters = input.ready && input.totalCount > 0;
+  const hasKnownTotal = input.totalCount > 0;
   const hasJobProgress = input.jobTotalChapters > 0;
-  if (!readyWithChapters && !hasJobProgress) {
+  if (!readyWithChapters && !hasKnownTotal && !hasJobProgress) {
     return {
       phase: input.ready ? 'progress' : 'placeholder',
       reservesSlot: true,
@@ -75,8 +76,8 @@ export function resolveDownloadBookRowTrackState(input: SharedDownloadBookRowTra
       total: 1,
     };
   }
-  const total = readyWithChapters ? input.totalCount : input.jobTotalChapters;
-  const rawValue = readyWithChapters ? input.savedCount : input.jobProcessedChapters;
+  const total = hasKnownTotal ? input.totalCount : input.jobTotalChapters;
+  const rawValue = hasKnownTotal ? input.savedCount : input.jobProcessedChapters;
   return {
     phase: 'progress',
     reservesSlot: true,
@@ -84,6 +85,54 @@ export function resolveDownloadBookRowTrackState(input: SharedDownloadBookRowTra
     value: Math.min(total, Math.max(0, rawValue)),
     total: Math.max(1, total),
   };
+}
+
+export interface SharedDownloadBookRowStatusLineInput {
+  readonly jobStatus: 'queued' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled' | undefined;
+  readonly jobProcessedChapters: number;
+  readonly jobTotalChapters: number;
+  readonly jobError: string;
+  readonly hasQueued: boolean;
+  readonly hasInProgress: boolean;
+  readonly hasPaused: boolean;
+  readonly hasFailed: boolean;
+}
+
+export interface SharedDownloadBookRowStatusLine {
+  readonly text: string;
+  readonly tone: 'good' | 'muted' | 'danger';
+}
+
+export function resolveDownloadBookRowStatusLine(
+  input: SharedDownloadBookRowStatusLineInput,
+): SharedDownloadBookRowStatusLine | undefined {
+  const hasJobTotal = input.jobTotalChapters > 0;
+  if (input.jobStatus === 'downloading') {
+    return {
+      text: hasJobTotal ? `下载中 · 本次任务 ${input.jobProcessedChapters} / ${input.jobTotalChapters} 章` : '下载中',
+      tone: 'good',
+    };
+  }
+  if (input.jobStatus === 'queued') {
+    return {
+      text: hasJobTotal ? `等待中 · 本次任务 ${input.jobProcessedChapters} / ${input.jobTotalChapters} 章` : '等待中',
+      tone: 'muted',
+    };
+  }
+  if (input.jobStatus === 'paused') {
+    return {
+      text: hasJobTotal ? `已暂停 · 本次任务 ${input.jobProcessedChapters} / ${input.jobTotalChapters} 章` : '已暂停',
+      tone: 'muted',
+    };
+  }
+  if (input.jobStatus === 'failed') {
+    return { text: input.jobError.length > 0 ? input.jobError : '下载失败', tone: 'danger' };
+  }
+  if (input.hasInProgress) return { text: '下载中', tone: 'good' };
+  if (input.hasQueued) return { text: '等待中', tone: 'muted' };
+  if (input.hasPaused) return { text: '已暂停', tone: 'muted' };
+  if (input.hasFailed) return { text: '下载失败', tone: 'danger' };
+  return undefined;
 }
 
 export interface SharedDownloadViewState {

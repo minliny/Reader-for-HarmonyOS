@@ -5,6 +5,7 @@ import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPubl
 import { matchesLibraryActivation, readLibraryActivationState } from '../../../common/ReaderRuntimeOwnerPort';
 import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
+import { diagnosticCodeOf, errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderOperationRuntimePort } from '../../../common/ReaderRuntimeOwnerPort';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectTextOwner } from '../../../platform/reading-resources/ReadingImageDiskCache';
@@ -106,6 +107,22 @@ interface StorageView {
   bindings: SharedDownloadStorageBindings;
   current: () => boolean;
 }
+export interface PendingDownloadQueueEntry {
+  readonly sourceId: string;
+  readonly bookId: string;
+  readonly addedAt: number;
+  readonly contentKind?: 'text' | 'manga' | 'audio';
+  readonly catalogVersion?: string;
+  readonly title: string;
+  readonly author?: string;
+  readonly remainingIndexes: number[];
+}
+interface PendingDownloadQueueFile {
+  version: 1;
+  libraryId?: string;
+  writerInstanceId?: string;
+  entries: PendingDownloadQueueEntry[];
+}
 interface StoredLimits { version: number; limitMb?: number; cleanupAfterDays: number; }
 
 const MIB = 1024 * 1024;
@@ -122,6 +139,8 @@ export class SharedDownloadStorageGateway {
   private images?: StorageView;
   private limits?: Promise<StoredLimits>;
   private acknowledged?: SettingsTextCleanupJournal;
+  private pendingQueueTail: Promise<void> = Promise.resolve();
+  private pendingQueueRevision: number = 0;
 
   private readonly runtime: SharedDownloadStorageRuntime;
   private readonly disk: ReadingImageDiskCache;
@@ -144,6 +163,7 @@ export class SharedDownloadStorageGateway {
       this.acknowledged = undefined;
       this.maintenanceAt = 0;
       this.revision += 1;
+      this.pendingQueueRevision += 1;
     }, runtime);
   }
 
@@ -171,6 +191,132 @@ export class SharedDownloadStorageGateway {
     return `${readerHostFilesDirectory(context.filesDir)}/${name}`;
   }
   private policyPath(): string { return this.privatePath('reader-offline/storage-policy.json'); }
+  private pendingQueuePath(): string { return this.privatePath('reader-offline/pending-download-queue-v1.json'); }
+  private hasWritableFilesDir(): boolean {
+    const dir = this.runtime.getUIAbilityContext?.()?.filesDir;
+    return typeof dir === 'string' && dir.trim().length > 0;
+  }
+  private normalizePendingQueueEntry(raw: unknown): PendingDownloadQueueEntry | undefined {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const item = raw as Record<string, unknown>;
+    const sourceId = item['sourceId'];
+    const bookId = item['bookId'];
+    const addedAt = item['addedAt'];
+    const title = item['title'];
+    const author = item['author'];
+    const contentKind = item['contentKind'];
+    const catalogVersion = item['catalogVersion'];
+    const rawIndexes = item['remainingIndexes'];
+    if (typeof sourceId !== 'string' || sourceId.length === 0 || typeof bookId !== 'string' || bookId.length === 0 ||
+      typeof addedAt !== 'number' || !Number.isSafeInteger(addedAt) || typeof title !== 'string' ||
+      !Array.isArray(rawIndexes)) return undefined;
+    const remainingIndexes = Array.from(new Set(
+      rawIndexes.filter((value: unknown): value is number =>
+        typeof value === 'number' && Number.isSafeInteger(value) && value >= 0),
+    )).sort((left: number, right: number): number => left - right);
+    if (remainingIndexes.length === 0 || remainingIndexes.length > 100000) return undefined;
+    const normalizedKind = contentKind === 'text' || contentKind === 'manga' || contentKind === 'audio'
+      ? contentKind : undefined;
+    return {
+      sourceId,
+      bookId,
+      addedAt,
+      contentKind: normalizedKind,
+      catalogVersion: typeof catalogVersion === 'string' && catalogVersion.length > 0 ? catalogVersion : undefined,
+      title,
+      author: typeof author === 'string' ? author : undefined,
+      remainingIndexes,
+    };
+  }
+  private async readPendingQueueFile(): Promise<PendingDownloadQueueFile | undefined> {
+    const path = this.pendingQueuePath();
+    const dir = path.slice(0, path.lastIndexOf('/'));
+    if (this.runtime.readLibraryBackupIdentity !== undefined) {
+      const state = await readLibraryActivationState(this.runtime);
+      if (state.status !== 'ok' || state.identity === undefined) {
+        return undefined;
+      }
+      let parsed: PendingDownloadQueueFile | undefined;
+      try { parsed = await this.readJson<PendingDownloadQueueFile>(path, false); }
+      catch (error) {
+        if (!(error instanceof SyntaxError)) {
+          console.warn(`Pending download queue read unavailable: ${diagnosticCodeOf(errorMessageOf(error))}`);
+          return undefined;
+        }
+        await quarantineCorruptSnapshotFile(path, dir, 'corrupt-pending-queue').catch((qError: unknown): void => {
+          console.warn(`Pending download queue quarantine unavailable: ${diagnosticCodeOf(errorMessageOf(qError))}`);
+        });
+        return { version: 1, libraryId: state.identity.libraryId, writerInstanceId: state.identity.writerInstanceId, entries: [] };
+      }
+      if (parsed !== undefined && matchesLibraryActivation(parsed, state) !== 'match') {
+        return { version: 1, libraryId: state.identity.libraryId, writerInstanceId: state.identity.writerInstanceId, entries: [] };
+      }
+      const entries = parsed?.version === 1 && Array.isArray(parsed.entries)
+        ? parsed.entries.map(row => this.normalizePendingQueueEntry(row)).filter((row): row is PendingDownloadQueueEntry => row !== undefined)
+        : [];
+      return { version: 1, libraryId: state.identity.libraryId, writerInstanceId: state.identity.writerInstanceId, entries };
+    }
+    const parsed = await this.readJson<PendingDownloadQueueFile>(path, true);
+    const entries = parsed?.version === 1 && Array.isArray(parsed.entries)
+      ? parsed.entries.map(row => this.normalizePendingQueueEntry(row)).filter((row): row is PendingDownloadQueueEntry => row !== undefined)
+      : [];
+    return { version: 1, entries };
+  }
+  private runPendingQueueTask<T>(task: () => Promise<T>): Promise<T> {
+    const work = this.pendingQueueTail.then(task);
+    const settle = (): void => {};
+    this.pendingQueueTail = work.then(settle, settle);
+    return work;
+  }
+  loadPendingQueueEntry(book: { sourceId: string; bookId: string; addedAt: number; contentKind?: 'text' | 'manga' | 'audio' }):
+    Promise<PendingDownloadQueueEntry | undefined> {
+    if (!this.hasWritableFilesDir()) return Promise.resolve(undefined);
+    const revision = this.pendingQueueRevision;
+    return this.runPendingQueueTask(async (): Promise<PendingDownloadQueueEntry | undefined> => {
+      if (revision !== this.pendingQueueRevision || !this.hasWritableFilesDir()) return undefined;
+      const file = await this.readPendingQueueFile();
+      if (file === undefined) return undefined;
+      return file.entries.find(entry => entry.sourceId === book.sourceId && entry.bookId === book.bookId &&
+        entry.addedAt === book.addedAt &&
+        (entry.contentKind === undefined || book.contentKind === undefined || entry.contentKind === book.contentKind));
+    });
+  }
+  savePendingQueueEntry(entry: PendingDownloadQueueEntry): Promise<void> {
+    if (!this.hasWritableFilesDir()) return Promise.resolve();
+    const normalized = this.normalizePendingQueueEntry(entry);
+    if (normalized === undefined) return this.removePendingQueueEntry(entry.sourceId, entry.bookId);
+    const revision = this.pendingQueueRevision;
+    return this.runPendingQueueTask(async (): Promise<void> => {
+      if (revision !== this.pendingQueueRevision || !this.hasWritableFilesDir()) return;
+      const file = await this.readPendingQueueFile();
+      if (file === undefined) return;
+      const nextEntries = file.entries.filter(row => row.sourceId !== normalized.sourceId || row.bookId !== normalized.bookId);
+      nextEntries.push(normalized);
+      await this.writeJson(this.pendingQueuePath(), {
+        version: 1,
+        libraryId: file.libraryId,
+        writerInstanceId: file.writerInstanceId,
+        entries: nextEntries,
+      });
+    });
+  }
+  removePendingQueueEntry(sourceId: string, bookId: string): Promise<void> {
+    if (!this.hasWritableFilesDir()) return Promise.resolve();
+    const revision = this.pendingQueueRevision;
+    return this.runPendingQueueTask(async (): Promise<void> => {
+      if (revision !== this.pendingQueueRevision || !this.hasWritableFilesDir()) return;
+      const file = await this.readPendingQueueFile();
+      if (file === undefined) return;
+      const nextEntries = file.entries.filter(row => row.sourceId !== sourceId || row.bookId !== bookId);
+      if (nextEntries.length === file.entries.length) return;
+      await this.writeJson(this.pendingQueuePath(), {
+        version: 1,
+        libraryId: file.libraryId,
+        writerInstanceId: file.writerInstanceId,
+        entries: nextEntries,
+      });
+    });
+  }
   private async readJson<T>(path: string, damagedAsEmpty: boolean = false): Promise<T | undefined> {
     let content: string;
     try {
