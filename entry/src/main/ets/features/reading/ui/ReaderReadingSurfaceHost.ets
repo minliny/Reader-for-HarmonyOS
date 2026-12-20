@@ -563,6 +563,7 @@ export struct ReaderMountedReadingScene {
       viewportWidth: this.chrome.viewportWidth,
       viewportHeight: this.chrome.viewportHeight,
       allowTextSelection: this.view!.textSelectionAllowed(),
+      textSelectionActive: this.pageTurn.textSelectionActive,
       systemGestureLeftInset: this.actors!.viewport.readerSystemGestureLeftInset(),
       systemGestureRightInset: this.actors!.viewport.readerSystemGestureRightInset(),
       systemGestureBottomInset: this.actors!.viewport.readerSystemGestureBottomInset(),

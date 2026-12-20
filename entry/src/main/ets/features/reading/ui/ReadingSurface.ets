@@ -356,8 +356,10 @@ export struct ReadingSurface {
   private dynamicHighlightBlend(): BlendMode {
     const start = this.ttsHighlightStart;
     const end = this.ttsHighlightEnd;
-    return start !== undefined && end !== undefined && Number.isFinite(start) &&
-      Number.isFinite(end) && end > start ? BlendMode.SRC_OVER : BlendMode.MULTIPLY;
+    if (start !== undefined && end !== undefined && Number.isFinite(start) &&
+      Number.isFinite(end) && end > start) return BlendMode.SRC_OVER;
+    return readerAppearanceChromeTone(this.appearance.activeTheme) === 'light'
+      ? BlendMode.SRC_OVER : BlendMode.MULTIPLY;
   }
 
   private drawDynamicHighlights(): void {

@@ -1,12 +1,19 @@
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderNativeParagraphController, ReaderNativeParagraphRecipe, ReaderNativeParagraphResource, ReaderNativeParagraphPosition, readerNativeParagraphResource } from './ReaderNativeParagraph';
-import { ReaderDynamicHighlightRect, readerHighlightCanvasColor, readerLocalHighlightProjection } from './ReaderDynamicHighlight';
+import { ReaderDynamicHighlightRect, readerHighlightCanvasColor, readerHighlightColor, readerLocalHighlightProjection } from './ReaderDynamicHighlight';
 import { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import { readerSelectedOriginalText } from './ReaderTextSelectionPolicy';
 import { readerSelectionShareAnchor, readerShareMessage, readerSystemShareActions } from './ReaderSharePresentation';
 import { copyReaderSelection } from '../application/ReadingPlatformBridge';
 import { readerNativeTextGeometryKey } from './ReaderNativeTextMeasurement';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
+
+export function readerHighlightUsesSrcOver(underline: boolean, inkColor: ResourceColor): boolean {
+  if (underline) return true;
+  if (typeof inkColor !== 'string' || !/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(inkColor)) return false;
+  const rgba = readerHighlightColor(inkColor);
+  return 0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2] >= 0.5;
+}
 
 /** A shaped paragraph stays intact through pagination, selection and TTS. */
 @Component
@@ -51,6 +58,7 @@ export struct ReaderNativeParagraphView {
   private localCanvas: CanvasRenderingContext2D | undefined;
   private localRects: ReaderDynamicHighlightRect[] = [];
   private paintedHighlightLayoutKey: string = '';
+  private lastHighlightSrcOver: boolean = false;
   @State private localHighlightTop: number = 0;
   @State private localHighlightHeight: number = 0;
 
@@ -89,11 +97,18 @@ export struct ReaderNativeParagraphView {
         return this.recipe.startScalar + this.map.scalarForUtf16(this.controller.lineStartForY(yVp));
       },
     });
+    this.lastHighlightSrcOver = readerHighlightUsesSrcOver(this.underline, this.inkColor);
     this.updateInk(); this.updateSelection(); this.updateHighlight();
   }
 
   private updateInk(): void {
-    if (this.mounted) this.controller.color(this.inkColor);
+    if (!this.mounted) return;
+    this.controller.color(this.inkColor);
+    const srcOver = readerHighlightUsesSrcOver(this.underline, this.inkColor);
+    if (srcOver !== this.lastHighlightSrcOver) {
+      this.lastHighlightSrcOver = srcOver;
+      this.updateHighlight();
+    }
   }
 
   private updateSelection(): void {
@@ -132,6 +147,7 @@ export struct ReaderNativeParagraphView {
 
   private updateHighlight(): void {
     if (!this.mounted) return;
+    this.lastHighlightSrcOver = readerHighlightUsesSrcOver(this.underline, this.inkColor);
     // Font changes can retain the same fragment and scalar range.  Invalidate
     // the old Canvas rects immediately, then measure against the new native
     // Text layout in the owner's frame.  Otherwise the old underline remains
@@ -157,7 +173,7 @@ export struct ReaderNativeParagraphView {
           const bottom = this.y + context.px2vp(rect.bottom);
           rects.push({ left: this.x + context.px2vp(rect.left), right: this.x + context.px2vp(rect.right),
             top: this.underline ? bottom - 1.5 : this.y + context.px2vp(rect.top), bottom,
-            color: this.highlightColor, multiply: !this.underline });
+            color: this.highlightColor, multiply: !readerHighlightUsesSrcOver(this.underline, this.inkColor) });
         }
       }
       this.onHighlightGeometry(rects);
@@ -203,7 +219,7 @@ export struct ReaderNativeParagraphView {
       if (this.localHighlights && this.localHighlightHeight > 0) {
         Canvas(this.highlightCanvas()).width('100%').height(this.localHighlightHeight)
           .translate({ y: this.localHighlightTop })
-          .blendMode(this.underline ? BlendMode.SRC_OVER : BlendMode.MULTIPLY)
+          .blendMode(readerHighlightUsesSrcOver(this.underline, this.inkColor) ? BlendMode.SRC_OVER : BlendMode.MULTIPLY)
           .hitTestBehavior(HitTestMode.None)
           .onAreaChange((): void => this.drawLocalHighlights())
           .onReady((): void => this.drawLocalHighlights());

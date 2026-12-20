@@ -427,12 +427,11 @@ test('X-P1-3: continuous reload keeps continuousVisibleScalar, previousChapter r
 
   sessionController.reloadCurrentChapter('conversion');
   sessionController.reloadCurrentChapter('replace');
-  sessionController.requestChapterReloadForExpansion(1);
   sessionController.previousChapter();
 
-  assert.equal(sampled, 3);
+  assert.equal('requestChapterReloadForExpansion' in sessionController, false);
+  assert.equal(sampled, 2);
   assert.deepEqual(deferred, [
-    { chapterIndex: 1, chapterOffset: 1234, requireChapterStart: false, requestedProgress: undefined },
     { chapterIndex: 1, chapterOffset: 1234, requireChapterStart: false, requestedProgress: undefined },
     { chapterIndex: 1, chapterOffset: 1234, requireChapterStart: false, requestedProgress: undefined },
     { chapterIndex: 0, chapterOffset: 0, requireChapterStart: false, requestedProgress: 1 },

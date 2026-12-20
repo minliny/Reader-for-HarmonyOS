@@ -407,7 +407,7 @@ struct Index {
     if (!this.primaryBottomNavigationInputAllowed() || key !== this.route ||
       !this.settingsPresentation.snapshot.tapBottomScrollTop) return;
     if (key === 'bookshelf') this.shelfRead.scrollTopToken += 1;
-    else if (key === 'settings' && !this.expandedLayout()) this.settingsHomeScrollTopRequest += 1;
+    else if (key === 'settings') this.settingsHomeScrollTopRequest += 1;
   }
 
   private recordPrimaryTabFooter(area: Area): void {

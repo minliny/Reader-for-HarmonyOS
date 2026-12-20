@@ -720,10 +720,6 @@ export class ReaderChapterSessionController {
     this.openChapterByIndex(chapterIndex, this.currentAnchorScalar(), 'reload');
   }
 
-  requestChapterReloadForExpansion(chapterIndex: number): void {
-    this.openChapterByIndex(chapterIndex, this.currentAnchorScalar(), 'expand');
-  }
-
   // ---- Initial hydration host & persisted entry ----
 
   private async tryRestorePersistedFirstFrame(lifecycle: number): Promise<ReadingFirstBuild> {
