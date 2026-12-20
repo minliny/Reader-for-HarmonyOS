@@ -1126,7 +1126,7 @@ export class AppRouteJourneyBindings {
       this.transientFeedback.show((): Object => this.getUIContext(),
         { message: '已加入书架', key: 'reader-shelf-add' },
         (): boolean => this.searchAppForeground && current());
-    }).catch((error: unknown): void => {
+    }).catch((error: Object): void => {
       const duplicate = error instanceof ReaderCoreRequestError && error.event.error.code === 'BOOK_ALREADY_ON_SHELF';
       if (duplicate) this.refreshBookshelfAfterAdd(owner);
       if (!current()) return;
