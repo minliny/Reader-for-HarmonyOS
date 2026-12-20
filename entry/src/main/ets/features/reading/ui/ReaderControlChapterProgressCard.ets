@@ -20,6 +20,7 @@ import {
   type ReaderBookmarkEntryPresentation,
   type ReaderPageBookmarkStateKind,
 } from '../presentation/ReaderBookmarkProjection';
+import { formatReaderPageProgress } from '../presentation/ReaderPageChromeModel';
 import {
   READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_STEP,
   readerControlBookmarkPillHitBounds,
@@ -237,7 +238,7 @@ export struct ReaderControlChapterProgressCard {
   private progressRow() {
     Row() {
       // Keep the slider origin stable across 0–100% at the effective system scale.
-      Text(`${Math.round(this.progressPercent)}%`)
+      Text(formatReaderPageProgress(this.progressPercent))
         .width(Math.max(32 * Math.max(1, this.sessionFontScale), this.progressLabelWidth))
         .fontFamily(TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL.fontFamily)
         .fontWeight(TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL.fontWeight)
@@ -273,7 +274,7 @@ export struct ReaderControlChapterProgressCard {
       .enabled(this.sliderEnabled)
       .hitTestBehavior(this.sliderEnabled ? HitTestMode.Default : HitTestMode.None)
       .accessibilityText('阅读进度')
-      .accessibilityDescription(this.sliderEnabled ? `当前${Math.round(this.progressPercent)}%` : '当前不可调节')
+      .accessibilityDescription(this.sliderEnabled ? `当前${formatReaderPageProgress(this.progressPercent)}` : '当前不可调节')
       .attributeModifier(this.paperMaterial)
       .onChange(this.boundProgressChangeHandler())
       .layoutWeight(1)

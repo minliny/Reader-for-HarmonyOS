@@ -869,7 +869,7 @@ export class ReaderPlaybackAndControlController {
     const chapter = render.published.currentChapter;
     if (chapter === undefined || target.chapterIndex !== chapter.chapterIndex ||
       target.contentVersion !== chapter.contentVersion) {
-      this.effects.advanceSpeechChapter(target.chapterIndex, render.continuousActive() ? target.scalar : 0);
+      this.effects.advanceSpeechChapter(target.chapterIndex, target.scalar);
       return;
     }
     this.scheduleTtsFollow();

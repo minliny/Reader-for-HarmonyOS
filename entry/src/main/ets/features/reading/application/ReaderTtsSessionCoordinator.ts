@@ -246,6 +246,7 @@ export class ReaderTtsSessionCoordinator {
   private timer = -1;
   private watchdog = -1;
   private timerRevision = 0;
+  private pausedTimerRemainingMs: number | undefined = undefined;
   private control = 0;
   private desired = true;
   private disposed = false;
@@ -394,12 +395,14 @@ export class ReaderTtsSessionCoordinator {
     if (!this.current(session)) return;
     this.session = undefined;
     const control = this.retireRequest();
+    this.pausedTimerRemainingMs = undefined;
     this.clearTimer();
     this.resetMediaMetadata();
     this.host.publishPlaybackState('error');
     this.publish({ status: 'error', stopReason: reason, errorMessage: message, requestId: undefined,
       sliceIndex: undefined, charStart: undefined, charEnd: undefined, totalSlices: 0,
-      pauseReason: undefined, timerDeadlineMs: undefined, audioStarted: false });
+      pauseReason: undefined, ...this.clearedTimerFields(),
+      audioStarted: false });
     await this.stopHostTransportImmediately();
     await this.stopQueue(session);
     try { await this.release(); }
@@ -482,8 +485,10 @@ export class ReaderTtsSessionCoordinator {
         if (!this.current(session)) return;
         if (!selected || !probe.available) {
           this.session = undefined;
+          this.pausedTimerRemainingMs = undefined;
           this.clearTimer();
-          this.publish({ status: 'unavailable', stopReason: 'engineUnavailable', timerDeadlineMs: undefined,
+          this.publish({ status: 'unavailable', stopReason: 'engineUnavailable',
+            ...this.clearedTimerFields(),
             errorMessage: probe.reason ?? '当前朗读引擎不可用' });
           this.settleStart(false);
           return;
@@ -537,6 +542,18 @@ export class ReaderTtsSessionCoordinator {
     const index = this.state.sliceIndex;
     const control = this.retireRequest();
     this.interruption = reason === 'user' ? undefined : reason;
+    if (this.timer >= 0 && this.state.timerDeadlineMs !== undefined) {
+      const remaining = Math.max(0, this.state.timerDeadlineMs - Date.now());
+      this.clearTimer();
+      if (remaining > 0) {
+        this.pausedTimerRemainingMs = remaining;
+        this.publish({ timerDeadlineMs: undefined, timerPaused: true, timerRemainingMs: remaining });
+      } else {
+        this.pausedTimerRemainingMs = undefined;
+        this.publish(this.clearedTimerFields());
+        return this.stop('timer');
+      }
+    }
     this.projectQueue(session, reason === 'user' ? 'paused' : 'interrupted', reason);
     const stopped = this.stopHostTransportImmediately();
     const task = this.enqueue(async (): Promise<void> => {
@@ -565,7 +582,12 @@ export class ReaderTtsSessionCoordinator {
         await this.options?.waitForLaunchMotion?.();
         if (!this.current(session, control)) return;
         await this.prepareCursor(session, this.state.sliceIndex, false, control);
-        if (this.current(session, control)) await this.playCurrent(session);
+        if (this.current(session, control)) {
+          if (this.pausedTimerRemainingMs !== undefined) {
+            this.armTimer(this.pausedTimerRemainingMs);
+          }
+          await this.playCurrent(session);
+        }
       } catch (error) {
         if (this.current(session, control)) await this.fail(session, 'utteranceFailed', errorMessageOf(error));
       }
@@ -765,18 +787,40 @@ export class ReaderTtsSessionCoordinator {
 
   setTimer(duration: number | undefined): void {
     const activeDuration = this.session === undefined ? undefined : duration;
-    const deadline = activeDuration === undefined ? undefined : Date.now() + activeDuration;
-    if (activeDuration !== undefined &&
-      (!Number.isSafeInteger(activeDuration) || activeDuration <= 0 || !Number.isSafeInteger(deadline))) {
+    if (activeDuration === undefined) {
+      this.pausedTimerRemainingMs = undefined;
+      this.clearTimer();
+      this.publish(this.clearedTimerFields());
+      return;
+    }
+    if (!Number.isSafeInteger(activeDuration) || activeDuration <= 0) {
       throw new Error('定时停止时长无效');
     }
+    if (this.paused()) {
+      this.clearTimer();
+      this.pausedTimerRemainingMs = activeDuration;
+      this.publish({ timerDeadlineMs: undefined, timerPaused: true, timerRemainingMs: activeDuration });
+      return;
+    }
+    this.armTimer(activeDuration);
+  }
+
+  private clearedTimerFields(): Partial<ReaderTtsState> {
+    return { timerDeadlineMs: undefined, timerPaused: false, timerRemainingMs: undefined };
+  }
+
+  private armTimer(durationMs: number): void {
+    const deadline = Date.now() + durationMs;
+    if (!Number.isSafeInteger(durationMs) || durationMs <= 0 || !Number.isSafeInteger(deadline)) {
+      throw new Error('定时停止时长无效');
+    }
+    this.pausedTimerRemainingMs = undefined;
     this.clearTimer();
-    this.publish({ timerDeadlineMs: deadline });
-    if (activeDuration === undefined) return;
+    this.publish({ timerDeadlineMs: deadline, timerPaused: false, timerRemainingMs: undefined });
     const revision = this.timerRevision;
     this.timer = setTimeout((): void => {
       if (revision === this.timerRevision && !this.disposed) this.voidLogged(this.stop('timer'), 'timer');
-    }, activeDuration);
+    }, durationMs);
   }
 
   private clearTimer(): void {
@@ -791,11 +835,13 @@ export class ReaderTtsSessionCoordinator {
     this.session = undefined;
     const control = this.retireRequest();
     const stopped = this.stopHostTransportImmediately();
+    this.pausedTimerRemainingMs = undefined;
     this.clearTimer();
     if (reason !== 'lifecycle') this.latestProgress = undefined;
     this.settleStart(false);
     this.interruption = undefined;
-    this.publish({ status: 'stopping', stopReason: reason, requestId: undefined, timerDeadlineMs: undefined,
+    this.publish({ status: 'stopping', stopReason: reason, requestId: undefined,
+      ...this.clearedTimerFields(),
       sessionGeneration: this.state.sessionGeneration + 1 });
     this.resetMediaMetadata();
     this.host.publishPlaybackState('stopped');
@@ -998,10 +1044,12 @@ export class ReaderTtsSessionCoordinator {
     if (next === undefined || transition.next === undefined || transition.drainBehavior !== 'advance-to-next') {
       this.session = undefined;
       this.retireRequest();
+      this.pausedTimerRemainingMs = undefined;
       this.clearTimer();
       this.resetMediaMetadata();
       this.host.publishPlaybackState('completed');
-      this.publish({ status: 'completed', stopReason: 'completed', timerDeadlineMs: undefined, requestId: undefined });
+      this.publish({ status: 'completed', stopReason: 'completed',
+        ...this.clearedTimerFields(), requestId: undefined });
       await this.release();
       this.settleStart(false);
       return;

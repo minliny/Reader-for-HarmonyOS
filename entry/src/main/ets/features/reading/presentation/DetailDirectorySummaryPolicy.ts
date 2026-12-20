@@ -1,5 +1,6 @@
 import { MangaBookPresentation, type MangaBookPosition } from '../../../common/MangaBookPresentation.ts';
 import { LOCAL_SOURCE_ID, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes.ts';
+import { formatReaderPageProgress } from './ReaderPageChromeModel.ts';
 
 const DETAIL_LATEST_CHAPTER_LIMIT = 10;
 
@@ -8,6 +9,10 @@ export interface DetailDirectorySummaryInput {
   manga: boolean;
   currentChapterIndex: number;
   mangaPosition?: MangaBookPosition;
+  /** Whole-book Core read progress in basis points (0..10000). */
+  readProgress?: number;
+  /** Fallback intra-chapter progress ratio (0..1) when Core readProgress is absent. */
+  chapterProgress?: number;
 }
 
 export interface DetailDirectorySummaryTarget {
@@ -81,16 +86,32 @@ export function resolveDetailDirectorySummary(input: DetailDirectorySummaryInput
   let reading: DetailDirectorySummaryTarget = { title: '请在完整目录中定位' };
   if (current !== undefined) reading = chapterTarget(current, currentRank + 1, position?.chapterTitle);
   else if (!started && first !== undefined) reading = chapterTarget(first, 1);
-  // A chapter position establishes the chapters before it, never completion of the current one.
+  // Prefer Core whole-book progress, then weighted chapter progress, over equal-weight chapter rank.
   let percent: number | undefined;
+  let progressText: string | undefined;
   if (!input.manga && first !== undefined) {
-    if (!started) percent = 0;
-    else if (currentRank >= 0) percent = Math.floor(currentRank * 100 / readable.length);
+    if (!started) {
+      percent = 0;
+      progressText = '0%';
+    } else if (typeof input.readProgress === 'number' && Number.isFinite(input.readProgress) && input.readProgress >= 0) {
+      const clampedPercent = Math.max(0, Math.min(100, input.readProgress / 100));
+      percent = Math.floor(clampedPercent);
+      progressText = formatReaderPageProgress(clampedPercent);
+    } else if (currentRank >= 0) {
+      const chapterRatio = typeof input.chapterProgress === 'number' && Number.isFinite(input.chapterProgress)
+        ? Math.max(0, Math.min(1, input.chapterProgress))
+        : 0;
+      const clampedPercent = Math.max(0, Math.min(100, (currentRank + chapterRatio) * 100 / readable.length));
+      percent = Math.floor(clampedPercent);
+      progressText = formatReaderPageProgress(clampedPercent);
+    }
   }
   const positionText = input.manga && position !== undefined ? MangaBookPresentation.label(position) :
     !started ? '未开始阅读' : current === undefined ? '暂无法定位阅读进度' : '';
-  const readingMetaText = !input.manga && first !== undefined && percent !== undefined
-    ? (!started ? `第 1 / ${readable.length} ${unit} · 0%` : `第 ${currentRank + 1} / ${readable.length} ${unit} · ${percent}%`)
+  const readingMetaText = !input.manga && first !== undefined && progressText !== undefined
+    ? (!started ? `第 1 / ${readable.length} ${unit} · 0%`
+      : currentRank >= 0 ? `第 ${currentRank + 1} / ${readable.length} ${unit} · ${progressText}`
+      : progressText)
     : positionText;
   const latestCount = Math.min(readable.length, DETAIL_LATEST_CHAPTER_LIMIT);
   const latestOrderText = readable.length > latestCount ? `倒序 · 近 ${latestCount} ${unit}` : '倒序';

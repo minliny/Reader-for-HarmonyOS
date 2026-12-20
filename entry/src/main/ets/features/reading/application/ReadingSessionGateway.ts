@@ -1788,6 +1788,10 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     return this.sourceSwitchTransactionId === undefined ? this.progressOwner.pendingProgress() : undefined;
   }
 
+  releaseProgressOwnerIfIdle(): void {
+    this.progressOwner.releaseIfIdle();
+  }
+
   private assertBook(bookId: string): void {
     if (bookId !== this.bookId) {
       throw new Error('reading session book identity mismatch');

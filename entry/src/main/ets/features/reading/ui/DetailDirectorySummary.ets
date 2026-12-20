@@ -58,6 +58,8 @@ export struct DetailDirectorySummary {
   @Prop @Watch('refreshSummary') book: ReadingBookDetail;
   @Prop @Watch('refreshSummary') toc: LocalReadingTocEntry[] = [];
   @Prop @Watch('refreshSummary') currentChapterIndex: number = -1;
+  @Prop @Watch('refreshSummary') readProgress: number = -1;
+  @Prop @Watch('refreshSummary') chapterProgress: number = -1;
   @Prop @Watch('cancelPress') catalogBusy: boolean = false;
   @Prop loadingMessage: string = '';
   @Prop readingEnabled: boolean = true;
@@ -78,7 +80,9 @@ export struct DetailDirectorySummary {
   private refreshSummary(): void {
     this.cancelPress();
     this.summary = resolveDetailDirectorySummary({ toc: this.toc, manga: this.book.contentKind === 'manga',
-      currentChapterIndex: this.currentChapterIndex, mangaPosition: this.book.mangaPosition });
+      currentChapterIndex: this.currentChapterIndex, mangaPosition: this.book.mangaPosition,
+      readProgress: this.readProgress >= 0 ? this.readProgress : undefined,
+      chapterProgress: this.chapterProgress >= 0 ? this.chapterProgress : undefined });
   }
 
   private isCurrentChapter(target: DetailDirectorySummaryTarget): boolean {

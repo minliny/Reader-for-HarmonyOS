@@ -727,7 +727,8 @@ export struct ReadingExperience {
     active: (): boolean => this.renderState.published.mounted && !this.renderState.published.exiting && this.appForeground,
     ready: (): boolean => this.renderState.published.ready,
     canResumeTurn: (): boolean => !this.pageTurnState.pageTurnSettlementActive &&
-      !this.renderState.published.paginationWork.busy && this.pageTurn.canTurnPage() &&
+      (!this.renderState.published.paginationWork.busy || this.pageTurn.hasOnlySpeculativeReversePreparation()) &&
+      this.pageTurn.canTurnPage('next') &&
       this.renderState.pageInteractionEnabled(this.route) && !this.chromeState.readerWindowPolicyPending,
     turn: () => this.pageTurn.perform('next', 'autoTimer', this.autoPage.snapshot().generation),
     changed: (): void => {
@@ -864,8 +865,8 @@ export struct ReadingExperience {
       this.pagination.admitExpandedEntryWindow(chapter, expanded, ranges, map),
     indexVisibleChapterImages: (chapter): void => this.pagination.indexChapterImages(chapter),
     reprojectRestoredChapter: (scalar): void => this.reprojectVisibleChapter(scalar),
-    invalidateChapterTurn: (): void => {
-      this.pageTurn.invalidate(false);
+    invalidateChapterTurn: (preserveTtsFollow?: boolean): void => {
+      this.pageTurn.invalidate(false, false, preserveTtsFollow);
       this.pagination.invalidateMeasurements();
     },
     discardCatalogPreparations: (): void => this.pageTurn.invalidate(true, true, true),
@@ -1354,7 +1355,8 @@ export struct ReadingExperience {
       case 'prepare': this.pageTurn.enqueuePreparation(plan.direction); break;
       case 'turn': this.pageTurn.perform(plan.direction, 'ttsFollow', 0, target); break;
       case 'position':
-        if (this.ttsFollow.positioning === target || facts.paginationWork.busy) return;
+        if (this.ttsFollow.positioning === target ||
+          (facts.paginationWork.busy && !this.pageTurn.hasOnlySpeculativeReversePreparation())) return;
         this.ttsFollow.positioning = target;
         this.pagination.measureAndPublishFirstPage(chapter, target.scalar, 0, this.chapterSelectionToken, facts.lifecycleGeneration,
           (): boolean => this.renderState.isTtsFollowCurrent(target));

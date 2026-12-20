@@ -90,6 +90,12 @@ export class ReaderAutoPageCoordinator {
     this.publish(stopReaderAutoPage(this.state, reason));
     this.resetSessionDuration();
   }
+  endAtBookEnd(): void {
+    if (this.state.status !== 'running') return;
+    this.turnPending = false;
+    this.clearPageTimer(); this.clearSessionTimer();
+    this.publish(endReaderAutoPageAtBookEnd(this.state, this.state.generation));
+  }
   dispose(): void {
     this.cancelStart(); this.turnPending = false;
     this.clearPageTimer(); this.clearSessionTimer();

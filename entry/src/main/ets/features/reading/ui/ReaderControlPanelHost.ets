@@ -851,13 +851,8 @@ export struct ReaderControlPanel {
   @Builder
   private Grip($$: ReaderPanelFrameProps) {
     if (this.grabberMoreModule() !== undefined) {
-      Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Stack({ alignContent: Alignment.Top }) {
-          Row().width(36).height(4).borderRadius(2).backgroundColor(readerAppColor('TOK_READ_HANDLE', this.appScheme))
-            .margin({ top: 11 })
-            .id('reader-control-island-grabber');
-        }.width('100%').height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
-      }.width(Math.min(120, Math.max(44, $$.frame.shell.width * 0.4))).height(26).padding(0).backgroundColor(Color.Transparent)
+      Button({ type: ButtonType.Normal, stateEffect: false }) {}
+        .width(Math.min(120, Math.max(44, $$.frame.shell.width * 0.4))).height(26).padding(0).backgroundColor(Color.Transparent)
         .position({ x: ($$.frame.shell.width - Math.min(120, Math.max(44, $$.frame.shell.width * 0.4))) / 2, y: $$.frame.shell.y })
         .responseRegion({ x: 0, y: -15, width: '100%', height: 44 })
         .zIndex(3)
@@ -868,11 +863,13 @@ export struct ReaderControlPanel {
           const target = this.grabberMoreModule();
           if (target !== undefined && this.motion.contentInputEnabled()) this.openMoreSheet(target);
         }));
-    } else {
-      Row().width(36).height(4).borderRadius(2).backgroundColor(readerAppColor('TOK_READ_HANDLE', this.appScheme))
-        .position({ x: ($$.frame.shell.width - 36) / 2, y: $$.frame.shell.y + 11 })
-        .id('reader-control-island-grabber').zIndex(3).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
     }
+    Row().width(36).height(4).borderRadius(2).backgroundColor(readerAppColor('TOK_READ_HANDLE', this.appScheme))
+      .position({ x: ($$.frame.shell.width - 36) / 2, y: $$.frame.shell.y + 11 })
+      .id('reader-control-island-grabber')
+      .zIndex(this.grabberMoreModule() !== undefined ? 4 : 3)
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no');
   }
 
   @Builder
