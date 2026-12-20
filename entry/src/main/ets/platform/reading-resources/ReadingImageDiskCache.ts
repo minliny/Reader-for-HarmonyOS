@@ -41,7 +41,7 @@ export type MangaExternalFile = { path: string; owners: MangaStorageChapter[]; l
 export interface MangaExternalStorage {
   inventory(background?: boolean): Promise<MangaExternalFile[]>;
   isLive(path: string): boolean;
-  remove(grant: MangaStorageGrant, files: MangaExternalFile[], guard: MangaDisplayRemoval): Promise<boolean>;
+  remove(owner: MangaStorageChapter, files: MangaExternalFile[], guard: MangaDisplayRemoval): Promise<boolean>;
   clearOrphans?(guard: MangaDisplayRemoval): Promise<number>;
 }
 /** A live permit is available only while the sampled capacity remains insufficient. */
