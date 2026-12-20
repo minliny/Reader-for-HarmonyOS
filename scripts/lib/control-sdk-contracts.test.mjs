@@ -2421,3 +2421,21 @@ test('R5-06/07: AppRouteJourneyBindings wires isDetailDirectoryRoute and fullscr
   assert.ok(progressArgs['topInset']?.startsWith('readerStableInteractiveSafeTop('),
     'fullscreen SourceSwitchProgress must align topInset with SourceSwitchPanel using readerStableInteractiveSafeTop');
 });
+
+test('R5-10: SourceJourneySurface keeps raw write barriers while allowing pane openers during in-flight toggle confirmation', () => {
+  const tree = source('features/source/ui/SourceJourneySurface');
+  const surface = findNodes(tree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SourceJourneySurface')[0];
+  assert.ok(surface, 'missing SourceJourneySurface struct');
+  const helperText = method(surface, 'awaitingToggleConfirmation').getText();
+  assert.ok(helperText.includes('snapshot.original?.blocked === true') &&
+    helperText.includes('!sourceToggleNeedsRecovery(snapshot.original, this.pendingSourceIds)'));
+  const footerText = method(surface, 'footerState').getText();
+  assert.ok(footerText.includes('blocked: snapshot.original?.blocked === true'),
+    'footerState must keep raw blocked for write actions');
+  assert.ok(footerText.includes('awaitingToggleConfirmation: this.awaitingToggleConfirmation(snapshot)'),
+    'footerState must expose awaitingToggleConfirmation for import/create openers');
+  const rowText = method(surface, 'rowActionState').getText();
+  assert.ok(rowText.includes('const blocked = snapshot.original?.blocked === true;') &&
+    rowText.includes('awaitingToggleConfirmation: this.awaitingToggleConfirmation(snapshot)'));
+});

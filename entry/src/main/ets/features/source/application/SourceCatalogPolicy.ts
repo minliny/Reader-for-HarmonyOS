@@ -204,6 +204,7 @@ export interface SourceFooterState {
   ungrouped: boolean;
   busy: boolean;
   blocked: boolean;
+  awaitingToggleConfirmation?: boolean;
   catalogReady: boolean;
   visible: number;
   selected: number;
@@ -219,7 +220,8 @@ export function sourceFooterEnabled(state: SourceFooterState, action: SourceFoot
     if (action === 'batch') return state.visible > 0;
     if (action === 'more') return !state.detail;
     if (action === 'addMembers') return state.detail && !state.ungrouped && state.catalogReady && !state.blocked;
-    return (action === 'import' || action === 'create') && !state.blocked && state.catalogReady;
+    const canOpen = !state.blocked || state.awaitingToggleConfirmation === true;
+    return (action === 'import' || action === 'create') && canOpen && state.catalogReady;
   }
   if (action === 'cancel') return true;
   if (action === 'all') return state.visible > 0;

@@ -710,8 +710,11 @@ export class SourceOrchestrator {
           }
           if (current()) {
             this.applyConfirmedSourceToggle([id], enabled, updatedVersions);
-            this.listReadError = undefined;
-            this.publish('idle', '');
+            if (this.listReadError === undefined && this.status.recoveryWarning !== true) {
+              this.publish('idle', '');
+            } else {
+              this.publishSnapshot();
+            }
           } else if (this.lease === undefined) {
             this.applyConfirmedSourceToggle([id], enabled, updatedVersions);
           } else {
@@ -722,7 +725,6 @@ export class SourceOrchestrator {
           this.observe('source.toggle', identity, updatedIds.length);
           const previous = this.consumePendingToggleRefresh();
           const actionRevision = ++this.explicitActionRevision;
-          this.listReadError = undefined;
           this.pendingToggleRefresh = {
             lease,
             actionRevision,
@@ -745,7 +747,9 @@ export class SourceOrchestrator {
         const blocked = this.gateway.originalMutationSnapshot()?.blocked === true;
         const message = this.formatToggleError(error);
         if (current()) {
-          this.publishUserStatus(blocked ? 'warning' : 'error', message, blocked);
+          if (!this.shouldPreserveBlockedRecoveryWarning(blocked)) {
+            this.publishUserStatus(blocked ? 'warning' : 'error', message, blocked);
+          }
           if (updatedIds.length > 0) {
             this.clearScheduledRefresh();
             const reloadOutcome = await this.performReload(identity, this.explicitActionRevision, { preserveExistingStatusOnError: true });
@@ -2200,11 +2204,17 @@ export class SourceOrchestrator {
       } catch (error) {
         if (current()) {
           const blocked = this.gateway.originalMutationSnapshot()?.blocked === true;
-          this.publishUserStatus(blocked ? 'warning' : 'error', errorMessageOf(error), blocked);
+          if (!this.shouldPreserveBlockedRecoveryWarning(blocked)) {
+            this.publishUserStatus(blocked ? 'warning' : 'error', errorMessageOf(error), blocked);
+          }
         }
         return undefined;
       }
     });
+  }
+
+  private shouldPreserveBlockedRecoveryWarning(blocked: boolean): boolean {
+    return blocked && this.status.recoveryWarning === true && this.status.message.length > 0;
   }
 
   private publishUserStatus(kind: SourceManagementStatusKind, message: string, recoveryWarning: boolean = false,

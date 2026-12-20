@@ -1928,7 +1928,7 @@ export struct SourceJourneySurface {
     return {
       busy: this.busy,
       blocked,
-      awaitingToggleConfirmation: blocked && !sourceToggleNeedsRecovery(snapshot.original, this.pendingSourceIds),
+      awaitingToggleConfirmation: this.awaitingToggleConfirmation(snapshot),
       catalogReady: snapshot.catalog !== undefined,
       detail: this.pane === 'group-detail',
       group: this.grouping.group,
@@ -2438,12 +2438,18 @@ export struct SourceJourneySurface {
       .onDidScroll((): void => this.updateTopFade(this.listScroller));
   }
 
+  private awaitingToggleConfirmation(snapshot: SourceManagementSnapshot): boolean {
+    return snapshot.original?.blocked === true && !sourceToggleNeedsRecovery(snapshot.original, this.pendingSourceIds);
+  }
+
   private footerState(): SourceFooterState {
     const snapshot = this.snapshot();
     return {
       batch: this.grouping.batch, detail: this.pane === 'group-detail', adding: this.grouping.addingGroupMembers,
       ungrouped: this.grouping.group === 'ungrouped', busy: this.busy || snapshot.statusKind === 'loading',
-      blocked: snapshot.original?.blocked === true, catalogReady: snapshot.catalog !== undefined,
+      blocked: snapshot.original?.blocked === true,
+      awaitingToggleConfirmation: this.awaitingToggleConfirmation(snapshot),
+      catalogReady: snapshot.catalog !== undefined,
       visible: this.visibleCount, selected: this.grouping.selection.length, canEnable: this.canEnable,
       canDisable: this.canDisable,
     };

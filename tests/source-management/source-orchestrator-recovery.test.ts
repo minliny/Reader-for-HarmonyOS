@@ -4678,3 +4678,160 @@ test('Subscription review apply validates the rendered plan independently, keeps
     fixture.nextCatalog = previousCatalog;
   }
 });
+
+test('R5-10: single-row toggle ACK preserves listReadError until deferred readback succeeds', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let loadCalls = 0;
+  let failReload = true;
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      ++loadCalls;
+      if (loadCalls === 1) {
+        return [
+          { sourceId: 'a', name: 'Source A', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false },
+          { sourceId: 'b', name: 'Source B', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false },
+        ];
+      }
+      if (failReload) throw new Error('readback down');
+      return [
+        { sourceId: 'a', name: 'Source A', enabled: false, sourceVersion: 'v2-a', group: '', hasExplore: false },
+        { sourceId: 'b', name: 'Source B', enabled: false, sourceVersion: 'v2-b', group: '', hasExplore: false },
+      ];
+    },
+    async updateSource(sourceId: string) {
+      return `v2-${sourceId}`;
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('r5-10-readback', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    await host.setEnabled('r5-10-readback', ['a'], false, false, { a: 'v1' }, false);
+    t.mock.timers.tick(150);
+    await flushAsyncReads();
+    assert.equal(host.current().listReadFailed, true);
+    assert.match(host.current().statusMessage, /readback down/);
+
+    failReload = false;
+    await host.setEnabled('r5-10-readback', ['b'], false, false, { b: 'v1' }, false);
+    assert.equal(host.current().sources.find(row => row.sourceId === 'b')?.enabled, false,
+      'B must reflect confirmed toggle immediately before reload settles');
+    assert.equal(host.current().listReadFailed, true,
+      'prior listReadError must stay active until deferred readback confirms success');
+    assert.match(host.current().statusMessage, /readback down/);
+
+    t.mock.timers.tick(150);
+    await flushAsyncReads();
+    assert.equal(host.current().listReadFailed, false);
+    assert.equal(host.current().statusKind, 'success');
+    assert.doesNotMatch(host.current().statusMessage, /readback down/);
+  } finally {
+    host.detach('r5-10-readback');
+  }
+});
+
+test('R5-10: suppressSuccessStatus toggle clears prior non-recovery error status on ACK', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      return [{ sourceId: 'a', name: 'Source A', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false }];
+    },
+    async updateSource(sourceId: string) {
+      if (sourceId === 'missing') throw new Error('prior toggle failed');
+      return 'v2';
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('r5-10-clear-stale-status', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    await host.setEnabled('r5-10-clear-stale-status', ['missing'], false, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.equal(host.current().statusMessage, 'prior toggle failed');
+
+    await host.setEnabled('r5-10-clear-stale-status', ['a'], false, true, { a: 'v1' }, true);
+    assert.equal(host.current().statusKind, 'idle');
+    assert.equal(host.current().statusMessage, '');
+    assert.equal(host.current().listReadFailed, false);
+  } finally {
+    host.detach('r5-10-clear-stale-status');
+  }
+});
+
+test('R5-10: queued non-toggle mutation hitting blocked gateway preserves A exact recovery message', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const releaseA = Promise.withResolvers<void>();
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      return [{ sourceId: 'a', name: 'Source A', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false }];
+    },
+    async updateSource() {
+      await releaseA.promise;
+      currentSnapshot = { blocked: true, method: 'source.update', message: '源 A 写入结果待核对' };
+      throw new Error('源 A 写入结果待核对');
+    },
+    async saveEditableSource() {
+      throw new Error('请先核对当前规则操作');
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('r5-10-blocked-nontoggle', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const toggleA = host.setEnabled('r5-10-blocked-nontoggle', ['a'], false, false, { a: 'v1' }, false);
+    const editQueued = host.saveEditor('r5-10-blocked-nontoggle', 'a', '{}');
+    await flushAsyncReads();
+    releaseA.resolve();
+    await Promise.all([toggleA, editQueued]);
+    assert.equal(host.current().statusMessage, '源 A 写入结果待核对',
+      'queued non-toggle mutation must not overwrite A recovery warning with generic blocked text');
+    assert.equal(host.current().recoveryWarning, true);
+  } finally {
+    releaseA.resolve();
+    host.detach('r5-10-blocked-nontoggle');
+  }
+});
+
+test('R5-10: queued toggle B hitting blocked gateway preserves A exact recovery message', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const releaseA = Promise.withResolvers<void>();
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      return [
+        { sourceId: 'a', name: 'Source A', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false },
+        { sourceId: 'b', name: 'Source B', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false },
+      ];
+    },
+    async updateSource(sourceId: string) {
+      if (sourceId === 'a') {
+        await releaseA.promise;
+        currentSnapshot = { blocked: true, method: 'source.update', message: '源 A 写入结果待核对' };
+        throw new Error('源 A 写入结果待核对');
+      }
+      throw new Error('请先核对当前规则操作');
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('r5-10-blocked', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const toggleA = host.setEnabled('r5-10-blocked', ['a'], false, false, { a: 'v1' }, false);
+    const toggleB = host.setEnabled('r5-10-blocked', ['b'], false, false, { b: 'v1' }, false);
+    await flushAsyncReads();
+    releaseA.resolve();
+    const [resA, resB] = await Promise.all([toggleA, toggleB]);
+    assert.equal(resA.blocked, true);
+    assert.equal(resB.blocked, true);
+    assert.equal(host.current().statusMessage, '源 A 写入结果待核对',
+      'queued toggle B must not overwrite A recovery warning with generic blocked text');
+    assert.equal(host.current().recoveryWarning, true);
+  } finally {
+    releaseA.resolve();
+    host.detach('r5-10-blocked');
+  }
+});
