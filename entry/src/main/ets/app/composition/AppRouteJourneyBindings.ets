@@ -576,6 +576,7 @@ export class AppRouteJourneyBindings {
       readingEntry: this.readingEntry,
       refreshBookshelf: (): void => this.shelfRead.refresh(),
       groupBlocked: (): boolean => this.appModalBlocksBookshelfGroup(),
+      isDetailDirectoryRoute: (): boolean => this.isDetailDirectoryRoute(),
     };
   }
 

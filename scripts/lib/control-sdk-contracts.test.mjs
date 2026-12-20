@@ -2393,3 +2393,31 @@ test('R5-04/05 (ETS SDK AST): native direct sheet watches scheme/prefs and reset
   assert.ok(method(navStruct, 'retireSelection').getText().includes('this.clearPendingNode()'));
   assert.ok(method(navStruct, 'textRow').getText().includes('this.isResolvingNode(node)'));
 });
+
+test('R5-06/07: AppRouteJourneyBindings wires isDetailDirectoryRoute and fullscreen SourceSwitchProgress uses stable topInset', () => {
+  const bindingsTree = source('app/composition/AppRouteJourneyBindings');
+  const bindingsClass = findNodes(bindingsTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'AppRouteJourneyBindings')[0];
+  assert.ok(bindingsClass, 'missing AppRouteJourneyBindings class');
+  const overlayHostMethod = method(bindingsClass, 'overlayDialogHost');
+  const returnedObj = findNodes(overlayHostMethod, node => ts.isObjectLiteralExpression(node))[0];
+  assert.ok(returnedObj, 'overlayDialogHost must return an object literal');
+  const props = nodeProperties(returnedObj);
+  assert.equal(props['isDetailDirectoryRoute'], '(): boolean => this.isDetailDirectoryRoute()',
+    'overlayDialogHost must wire isDetailDirectoryRoute to this.isDetailDirectoryRoute()');
+  const isDetailDirText = method(bindingsClass, 'isDetailDirectoryRoute').getText();
+  assert.ok(isDetailDirText.includes("this.route === 'directory'") &&
+    isDetailDirText.includes("this.directoryReturnTarget === 'detail'"),
+    'isDetailDirectoryRoute must require both directory route and detail return target');
+
+  const surfaceTree = source('features/reading/ui/ReaderReadingSurfaceHost');
+  const progressCalls = findNodes(surfaceTree, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'SourceSwitchProgress');
+  assert.equal(progressCalls.length, 1, 'expected one fullscreen SourceSwitchProgress in ReaderReadingSurfaceHost');
+  const progressArgs = nodeProperties(progressCalls[0].arguments[0]);
+  assert.equal(progressArgs['active'], 'this.windowChromeActive',
+    'fullscreen SourceSwitchProgress must preserve active: this.windowChromeActive');
+  assert.ok(progressArgs['topInset']?.startsWith('readerStableInteractiveSafeTop('),
+    'fullscreen SourceSwitchProgress must align topInset with SourceSwitchPanel using readerStableInteractiveSafeTop');
+});

@@ -12,6 +12,7 @@ import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 import {
   readerInteractiveSafeBottom,
   readerInteractiveSafeLeft,
+  readerStableInteractiveSafeTop,
   readerVisualSafeTop,
   type ReaderWindowMetricsSnapshot,
 } from '../../../ui/foundation/ReaderWindowMetrics';
@@ -742,7 +743,7 @@ export struct ReaderMountedReadingScene {
           statusText: '正在载入章节…',
           reduceMotion: this.reduceMotion,
           active: this.windowChromeActive,
-          topInset: readerVisualSafeTop(windowMetricsForRevision(this.metricsRevision)),
+          topInset: readerStableInteractiveSafeTop(windowMetricsForRevision(this.metricsRevision)),
           bottomInset: readerInteractiveSafeBottom(windowMetricsForRevision(this.metricsRevision)),
           rollbackBusy: this.sourceSwitchRollbackInFlight,
           focusId: this.switchSourceFocusId() ?? '',
