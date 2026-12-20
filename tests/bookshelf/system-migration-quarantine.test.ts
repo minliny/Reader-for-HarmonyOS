@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -40,6 +40,7 @@ const hooks = registerStrictHarmonyHooks({
 
 const {
   clearQuarantinedSystemMigrationManifest,
+  reclaimStaleSystemMigrationArtifacts,
   stageSystemMigration,
   systemMigrationPendingDirectory,
 } = await import('../../entry/src/main/ets/backup/ReaderSystemMigrationFiles.ts');
@@ -89,6 +90,62 @@ test('N07c staging blocks while .corrupt manifest exists and escape hatch clears
     await writeFile(join(pending, 'manifest.json'), '{"valid":true}');
     assert.equal(await clearQuarantinedSystemMigrationManifest(pending), false);
     assert.deepEqual(await readdir(pending), ['manifest.json']);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('S10 reclaimStaleSystemMigrationArtifacts sweeps aged outbound/stage files while preserving fresh and active/quarantined inbound archives', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-s10-migration-reclaim-'));
+  const moduleDir = join(root, 'module-files');
+  const outbound = join(root, 'reader-system-migration-v1');
+  const workDir = join(moduleDir, 'reader-system-migration-export-work');
+  const pending = systemMigrationPendingDirectory(root);
+  await mkdir(outbound, { recursive: true });
+  await mkdir(workDir, { recursive: true });
+  await mkdir(pending, { recursive: true });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const oldTime = new Date((nowSec - 2 * 24 * 3600) * 1000);
+  const freshTime = new Date((nowSec - 60) * 1000);
+  try {
+    const staleManifest = join(outbound, 'manifest.json');
+    const stalePayload = join(outbound, 'library.readerbackup');
+    const staleStage = join(outbound, 'library-abc123.stage');
+    const freshStage = join(outbound, 'library-fresh.stage');
+    const staleWorkFile = join(workDir, 'tmp.part');
+    const staleInboundStage = join(pending, 'payload-old.stage');
+    const freshInboundStage = join(pending, 'payload-fresh.stage');
+    const staleOrphanBackup = join(pending, `${'c'.repeat(64)}.readerbackup`);
+    for (const p of [staleManifest, stalePayload, staleStage, freshStage, staleWorkFile, staleInboundStage, freshInboundStage, staleOrphanBackup]) {
+      await writeFile(p, 'data');
+    }
+    for (const p of [staleManifest, stalePayload, staleStage, staleWorkFile, staleInboundStage, staleOrphanBackup]) {
+      await utimes(p, oldTime, oldTime);
+    }
+    await utimes(workDir, oldTime, oldTime);
+    await utimes(freshStage, freshTime, freshTime);
+    await utimes(freshInboundStage, freshTime, freshTime);
+
+    // 1. With no active manifest or corrupt marker in pending, stale orphan backup is reclaimed too.
+    await reclaimStaleSystemMigrationArtifacts(root, moduleDir, nowSec * 1000);
+    assert.deepEqual(await readdir(outbound), ['library-fresh.stage']);
+    assert.deepEqual(await readdir(pending), ['payload-fresh.stage']);
+    assert.equal((await readdir(moduleDir)).includes('reader-system-migration-export-work'), false);
+
+    // 2. Active manifest protects an aged .readerbackup in pending.
+    const activeBackup = join(pending, `${'d'.repeat(64)}.readerbackup`);
+    const activeManifest = join(pending, 'manifest.json');
+    await writeFile(activeBackup, 'active');
+    await writeFile(activeManifest, '{}');
+    await utimes(activeBackup, oldTime, oldTime);
+    await reclaimStaleSystemMigrationArtifacts(root, moduleDir, nowSec * 1000);
+    assert.equal((await readdir(pending)).includes(`${'d'.repeat(64)}.readerbackup`), true);
+
+    // 3. Corrupt marker also protects an aged .readerbackup in pending.
+    await rm(activeManifest);
+    await writeFile(join(pending, 'manifest.json.corrupt-1700000000000'), '{bad');
+    await reclaimStaleSystemMigrationArtifacts(root, moduleDir, nowSec * 1000);
+    assert.equal((await readdir(pending)).includes(`${'d'.repeat(64)}.readerbackup`), true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

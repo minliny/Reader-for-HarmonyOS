@@ -2,9 +2,10 @@ import type { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
 import { LocalRecoveryGateway } from '../features/bookshelf/application/LocalRecoveryGateway';
 import {
   clearQuarantinedSystemMigrationManifest, copySystemMigrationPayload, finishSystemMigration,
-  hasQuarantinedSystemMigrationManifest, quarantineCorruptSystemMigrationManifest,
-  readerSystemMigrationNeedsRecovery, readSystemMigrationManifest, systemMigrationPendingDirectory,
-  systemMigrationPendingPayload,
+  hasQuarantinedSystemMigrationManifest, isSystemMigrationManifestCorruptError,
+  quarantineCorruptSystemMigrationManifest, readerSystemMigrationNeedsRecovery,
+  readSystemMigrationManifest, reclaimStaleSystemMigrationArtifacts,
+  systemMigrationPendingDirectory, systemMigrationPendingPayload,
 } from './ReaderSystemMigrationFiles';
 export { readerSystemMigrationNeedsRecovery };
 import type { ReaderSystemMigrationManifest } from './ReaderSystemMigrationPolicy';
@@ -13,22 +14,22 @@ export type ReaderSystemMigrationStartupResult = 'none' | 'restored' | 'restored
 
 /** Called after the app's storage admission, before publishing reading settings. */
 export async function resumeReaderSystemMigration(applicationFilesDir: string, owner: ReaderRuntimeOwner,
-  current: () => boolean): Promise<ReaderSystemMigrationStartupResult> {
+  current: () => boolean, moduleFilesDir?: string): Promise<ReaderSystemMigrationStartupResult> {
   const directory = systemMigrationPendingDirectory(applicationFilesDir);
   let manifest: ReaderSystemMigrationManifest | undefined;
   try {
     if (await hasQuarantinedSystemMigrationManifest(directory)) return 'interrupted';
     manifest = await readSystemMigrationManifest(directory);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof SyntaxError || message.includes('SYSTEM_MIGRATION_MANIFEST') ||
-      message.includes('SYSTEM_MIGRATION_DIRECTORY') || message.includes('JSON')) {
+    if (isSystemMigrationManifestCorruptError(error)) {
       try { await quarantineCorruptSystemMigrationManifest(directory); } catch (_) { /* Keep interrupted state even if rename fails. */ }
-      return 'interrupted';
     }
     return 'interrupted';
   }
-  if (manifest === undefined) return 'none';
+  if (manifest === undefined) {
+    if (current()) await reclaimStaleSystemMigrationArtifacts(applicationFilesDir, moduleFilesDir).catch((): void => {});
+    return 'none';
+  }
   try {
     if (!current()) return 'interrupted';
     const resolved = manifest;
@@ -39,6 +40,7 @@ export async function resumeReaderSystemMigration(applicationFilesDir: string, o
       }, current);
     if ((outcome.state !== 'restored' && outcome.state !== 'restoredHistorical') || !current()) return 'interrupted';
     await finishSystemMigration(directory, resolved, current);
+    await reclaimStaleSystemMigrationArtifacts(applicationFilesDir, moduleFilesDir).catch((): void => {});
     return outcome.state;
   } catch (_) { return 'interrupted'; }
 }
@@ -56,12 +58,10 @@ export async function discardQuarantinedReaderSystemMigration(applicationFilesDi
     await readSystemMigrationManifest(directory);
     return false;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof SyntaxError || message.includes('SYSTEM_MIGRATION_MANIFEST') ||
-      message.includes('SYSTEM_MIGRATION_DIRECTORY') || message.includes('JSON')) {
+    if (isSystemMigrationManifestCorruptError(error)) {
       await quarantineCorruptSystemMigrationManifest(directory);
       return clearQuarantinedSystemMigrationManifest(directory);
     }
-    throw error as Error;
+    throw error;
   }
 }

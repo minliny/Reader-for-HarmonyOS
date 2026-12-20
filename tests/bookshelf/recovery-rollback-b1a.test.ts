@@ -539,3 +539,49 @@ test('S02: truncated restore.json quarantines once across two restarts, preserve
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('S10 clearPreview reclaims idle pending.readerbackup when no journal or quarantine exists', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-s10-clear-preview-'));
+  const recoveryDir = join(root, 'reader-local-recovery');
+  await mkdir(recoveryDir, { recursive: true });
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir: root }),
+    request: async () => ({ data: {} }),
+  };
+  try {
+    const gateway = new LocalRecoveryGateway(runtime as never, {
+      filesDir: root,
+      capture: async () => ({ content: '{}', packageSha256: '0'.repeat(64), localOriginals: [] }),
+      retainedLocalBookSourcePath: async () => undefined,
+    });
+    const pendingPath = join(recoveryDir, 'pending.readerbackup');
+    const candidatePath = join(recoveryDir, 'candidate.readerbackup');
+    await writeFile(pendingPath, 'unaccepted-preview');
+    await writeFile(candidatePath, 'unaccepted-candidate');
+    gateway.clearPreview();
+    for (let i = 0; i < 40 && (await readdir(recoveryDir)).length > 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.deepEqual(await readdir(recoveryDir), []);
+
+    // Active restore.json must protect pending.readerbackup from clearPreview().
+    // Await idle cleanup deterministically via performOwned() (returns interrupted on active journal).
+    await writeFile(pendingPath, 'active-restore-bundle');
+    await writeFile(join(recoveryDir, 'restore.json'), '{"schemaVersion":1}');
+    gateway.clearPreview();
+    assert.deepEqual(await gateway.applyPackage(''), { state: 'interrupted' });
+    assert.deepEqual((await readdir(recoveryDir)).sort(), ['pending.readerbackup', 'restore.json']);
+
+    // Quarantined restore.json.corrupt-* must also protect pending.readerbackup.
+    await rm(join(recoveryDir, 'restore.json'));
+    await writeFile(join(recoveryDir, 'restore.json.corrupt-1700000000000'), '{corrupt');
+    gateway.clearPreview();
+    assert.deepEqual(await gateway.applyPackage(''), { state: 'interrupted' });
+    assert.deepEqual(
+      (await readdir(recoveryDir)).sort(),
+      ['pending.readerbackup', 'restore.json.corrupt-1700000000000'],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

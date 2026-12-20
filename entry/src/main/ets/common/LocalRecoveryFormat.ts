@@ -1,5 +1,17 @@
 export const LOCAL_RECOVERY_ENCRYPTED_MAGIC = 'ReaderLocalRecovery/1\n';
 export const LOCAL_RECOVERY_PLAIN_MAGIC = 'ReaderLocalRecovery/1-plain\n';
+export const LOCAL_RECOVERY_HEADER_LENGTH_BYTES = 4;
+export const LOCAL_RECOVERY_SALT_BYTES = 16;
+export const LOCAL_RECOVERY_IV_BYTES = 12;
+export const LOCAL_RECOVERY_TAG_BYTES = 16;
+export const LOCAL_RECOVERY_PLAIN_DIGEST_BYTES = 32;
+/** Total framing overhead of an encrypted `.readerbackup` stream (magic + salt + iv + tag + 4B header length = 70 B). */
+export const LOCAL_RECOVERY_ENCRYPTED_ENVELOPE_BYTES =
+  LOCAL_RECOVERY_ENCRYPTED_MAGIC.length + LOCAL_RECOVERY_SALT_BYTES + LOCAL_RECOVERY_IV_BYTES +
+  LOCAL_RECOVERY_TAG_BYTES + LOCAL_RECOVERY_HEADER_LENGTH_BYTES;
+/** Total framing overhead of a plain `.readerbackup` stream (magic + sha256 digest + 4B header length = 64 B). */
+export const LOCAL_RECOVERY_PLAIN_ENVELOPE_BYTES =
+  LOCAL_RECOVERY_PLAIN_MAGIC.length + LOCAL_RECOVERY_PLAIN_DIGEST_BYTES + LOCAL_RECOVERY_HEADER_LENGTH_BYTES;
 export const LOCAL_RECOVERY_PLAIN_CORE_PASSPHRASE = 'reader.local.recovery.plain.v1';
 export const HISTORICAL_RECOVERY_MESSAGE = '这次恢复已被后续操作替代。';
 

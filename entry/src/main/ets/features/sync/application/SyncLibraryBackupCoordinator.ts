@@ -51,6 +51,7 @@ import {
 import { WebDavRecordFormatError } from './WebDavCredentialStore';
 import {
   buildWebDavAuthorization,
+  computeSequentialRecoveryTotalBytes,
   computeWebDavBackupTotalBytes,
   DEFAULT_WEBDAV_DIRECTORY,
   isPackageRejectedError,
@@ -672,16 +673,22 @@ export class SyncLibraryBackupCoordinator {
         const rawOriginals = Array.isArray(inspect.data['localOriginals']) ?
           inspect.data['localOriginals'] as WebDavInspectLocalOriginalEntry[] : [];
         const candidates: Array<{ sha256: string; byteLength: number; sourceFormat: string; version?: string }> = [];
+        const sequentialSizeEntries: WebDavBackupOriginalSizeEntry[] = [];
         const seenShas = new Set<string>();
         for (const entry of rawOriginals) {
           const original = entry.original;
           if (original === null || original === undefined ||
             typeof original.sha256 !== 'string' || typeof original.byteLength !== 'number' ||
-            typeof original.sourceFormat !== 'string' || seenShas.has(original.sha256)) {
+            typeof original.sourceFormat !== 'string') {
             continue;
           }
           const version = versions.get(original.sha256);
           if (meta.version === 4 && version === undefined) continue;
+          // `.readerbackup` emits one payload per included row without SHA-256 deduplication;
+          // `meta.content` is a conservative lower bound (omits JSON `rows` wrapper), and
+          // `LocalRecoveryGateway.writeArchive()` enforces the exact header + `!canMaterialize()` check.
+          sequentialSizeEntries.push({ sha256: original.sha256, byteLength: original.byteLength });
+          if (seenShas.has(original.sha256)) continue;
           seenShas.add(original.sha256);
           candidates.push({
             sha256: original.sha256,
@@ -690,11 +697,10 @@ export class SyncLibraryBackupCoordinator {
             version,
           });
         }
-        const sizeEntries: WebDavBackupOriginalSizeEntry[] = candidates.map((item): WebDavBackupOriginalSizeEntry =>
-          ({ sha256: item.sha256, byteLength: item.byteLength }));
-        if (computeWebDavBackupTotalBytes(
-          recoveryUtf8(meta.content).length + WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES,
-          sizeEntries,
+        if (computeSequentialRecoveryTotalBytes(
+          recoveryUtf8(meta.content).length,
+          sequentialSizeEntries,
+          WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES,
         ) > LOCAL_RECOVERY_MAX_BYTES) {
           return { state: 'tooLarge', tooLargeScope: 'total' };
         }

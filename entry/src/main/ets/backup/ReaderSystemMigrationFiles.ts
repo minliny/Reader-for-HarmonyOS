@@ -2,68 +2,101 @@ import fileIo from '@ohos.file.fs';
 import util from '@ohos.util';
 import { replaceReaderAtomicSnapshot } from '../app/ReaderAtomicSnapshotFile';
 import {
+  applicationSystemMigrationExportDirectory,
+  applicationSystemMigrationPendingDirectory,
+} from '../platform/storage/ReaderSandboxTopology';
+import {
   recoveryCopyBytes, recoveryOutput, recoveryRead, recoveryReserve, recoveryText,
   recoveryVisitFile, recoveryWithFile,
 } from '../platform/backup/LocalRecoveryFile';
 import {
-  READER_SYSTEM_MIGRATION_MANIFEST, READER_SYSTEM_MIGRATION_PAYLOAD,
-  READER_SYSTEM_MIGRATION_PENDING_DIRECTORY, readReaderSystemMigrationManifest, sameReaderSystemMigration,
+  READER_SYSTEM_MIGRATION_EXPORT_WORK_DIRECTORY,
+  READER_SYSTEM_MIGRATION_MANIFEST, READER_SYSTEM_MIGRATION_OUTBOUND_STAGE_PATTERN,
+  READER_SYSTEM_MIGRATION_PAYLOAD,
+  readReaderSystemMigrationManifest, sameReaderSystemMigration,
   type ReaderSystemMigrationManifest,
 } from './ReaderSystemMigrationPolicy';
 
 const MANIFEST_MAX_BYTES = 2048;
+const INBOUND_STAGE_PATTERN = /^payload-[a-zA-Z0-9-]+\.stage$/;
+const MILLIS_THRESHOLD = 10_000_000_000;
+export const SYSTEM_MIGRATION_STALE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 let stagingTail: Promise<void> = Promise.resolve();
 
-export async function ensureSystemMigrationDirectory(directory: string): Promise<void> {
+function isMissingFileError(error: unknown): boolean {
+  const code = (error as { code?: number | string } | undefined)?.code;
+  return code === 13900002 || code === 'ENOENT';
+}
+
+async function unlinkIfPresent(path: string): Promise<void> {
   try {
-    if (!(await fileIo.access(directory))) await fileIo.mkdir(directory, true);
-    if (!(await fileIo.lstat(directory)).isDirectory()) throw new Error('SYSTEM_MIGRATION_DIRECTORY_INVALID');
+    await fileIo.unlink(path);
   } catch (error) {
-    throw error as Error;
+    if (!isMissingFileError(error)) throw error;
   }
 }
 
-export async function readSystemMigrationManifest(directory: string): Promise<ReaderSystemMigrationManifest | undefined> {
-  try {
-    if (!(await fileIo.access(directory))) return undefined;
-    if (!(await fileIo.lstat(directory)).isDirectory()) throw new Error('SYSTEM_MIGRATION_DIRECTORY_INVALID');
-    const path = `${directory}/${READER_SYSTEM_MIGRATION_MANIFEST}`;
-    if (!(await fileIo.access(path))) return undefined;
-    return await recoveryWithFile(path, fileIo.OpenMode.READ_ONLY | fileIo.OpenMode.NOFOLLOW, async (file): Promise<ReaderSystemMigrationManifest> => {
-      try {
-        const info = await fileIo.stat(file.fd);
-        if (!info.isFile() || info.size <= 0 || info.size > MANIFEST_MAX_BYTES) throw new Error('SYSTEM_MIGRATION_MANIFEST_INVALID');
-        const raw = recoveryText(await recoveryRead(file.fd, info.size));
-        if (await fileIo.read(file.fd, new ArrayBuffer(1)) !== 0) throw new Error('SYSTEM_MIGRATION_MANIFEST_INVALID');
-        return readReaderSystemMigrationManifest(JSON.parse(raw) as ReaderSystemMigrationManifest);
-      } catch (error) {
-        throw error as Error;
-      }
-    });
-  } catch (error) {
-    throw error as Error;
+export function isSystemMigrationManifestCorruptError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return error instanceof SyntaxError ||
+    message.includes('SYSTEM_MIGRATION_MANIFEST') ||
+    message.includes('SYSTEM_MIGRATION_DIRECTORY') ||
+    message.includes('JSON');
+}
+
+function statMtimeMs(stat: { mtime?: number; mtimeNs?: bigint }): number | undefined {
+  if (typeof stat.mtimeNs === 'bigint' && stat.mtimeNs > 0n) {
+    return Number(stat.mtimeNs / 1_000_000n);
   }
+  const raw = stat.mtime;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return undefined;
+  return raw < MILLIS_THRESHOLD ? raw * 1000 : raw;
+}
+
+async function unlinkIfStaleFile(path: string, nowMs: number, maxAgeMs: number): Promise<void> {
+  try {
+    const info = await fileIo.lstat(path);
+    if (!info.isFile()) return;
+    const mtime = statMtimeMs(info);
+    if (mtime === undefined || nowMs - mtime < maxAgeMs) return;
+    await unlinkIfPresent(path);
+  } catch (error) {
+    if (!isMissingFileError(error)) {
+      /* Best-effort startup cleanup leaves unreadable entries untouched. */
+    }
+  }
+}
+
+export async function ensureSystemMigrationDirectory(directory: string): Promise<void> {
+  if (!(await fileIo.access(directory))) await fileIo.mkdir(directory, true);
+  if (!(await fileIo.lstat(directory)).isDirectory()) throw new Error('SYSTEM_MIGRATION_DIRECTORY_INVALID');
+}
+
+export async function readSystemMigrationManifest(directory: string): Promise<ReaderSystemMigrationManifest | undefined> {
+  if (!(await fileIo.access(directory))) return undefined;
+  if (!(await fileIo.lstat(directory)).isDirectory()) throw new Error('SYSTEM_MIGRATION_DIRECTORY_INVALID');
+  const path = `${directory}/${READER_SYSTEM_MIGRATION_MANIFEST}`;
+  if (!(await fileIo.access(path))) return undefined;
+  return recoveryWithFile(path, fileIo.OpenMode.READ_ONLY | fileIo.OpenMode.NOFOLLOW, async (file): Promise<ReaderSystemMigrationManifest> => {
+    const info = await fileIo.stat(file.fd);
+    if (!info.isFile() || info.size <= 0 || info.size > MANIFEST_MAX_BYTES) throw new Error('SYSTEM_MIGRATION_MANIFEST_INVALID');
+    const raw = recoveryText(await recoveryRead(file.fd, info.size));
+    if (await fileIo.read(file.fd, new ArrayBuffer(1)) !== 0) throw new Error('SYSTEM_MIGRATION_MANIFEST_INVALID');
+    return readReaderSystemMigrationManifest(JSON.parse(raw) as ReaderSystemMigrationManifest);
+  });
 }
 
 export async function copySystemMigrationPayload(source: string, destination: string, manifest: ReaderSystemMigrationManifest,
   current: () => boolean): Promise<void> {
   await recoveryWithFile(source, fileIo.OpenMode.READ_ONLY | fileIo.OpenMode.NOFOLLOW, async (file): Promise<void> => {
-    try {
-      const info = await fileIo.stat(file.fd);
-      if (!info.isFile() || info.size !== manifest.packageBytes) throw new Error('SYSTEM_MIGRATION_PAYLOAD_INVALID');
-      await recoveryOutput(destination, async (emit): Promise<void> => {
-        try {
-          if (await recoveryCopyBytes(file.fd, info.size, emit, current) !== manifest.packageSha256 ||
-            await fileIo.read(file.fd, new ArrayBuffer(1)) !== 0) {
-            throw new Error('SYSTEM_MIGRATION_PAYLOAD_CHANGED');
-          }
-        } catch (error) {
-          throw error as Error;
-        }
-      });
-    } catch (error) {
-      throw error as Error;
-    }
+    const info = await fileIo.stat(file.fd);
+    if (!info.isFile() || info.size !== manifest.packageBytes) throw new Error('SYSTEM_MIGRATION_PAYLOAD_INVALID');
+    await recoveryOutput(destination, async (emit): Promise<void> => {
+      if (await recoveryCopyBytes(file.fd, info.size, emit, current) !== manifest.packageSha256 ||
+        await fileIo.read(file.fd, new ArrayBuffer(1)) !== 0) {
+        throw new Error('SYSTEM_MIGRATION_PAYLOAD_CHANGED');
+      }
+    });
   });
   if (await recoveryVisitFile(destination, async (): Promise<void> => {}, current, manifest.packageBytes) !== manifest.packageSha256) {
     throw new Error('SYSTEM_MIGRATION_READBACK_INVALID');
@@ -71,7 +104,7 @@ export async function copySystemMigrationPayload(source: string, destination: st
 }
 
 export function systemMigrationPendingDirectory(applicationFilesDir: string): string {
-  return `${applicationFilesDir}/${READER_SYSTEM_MIGRATION_PENDING_DIRECTORY}`;
+  return applicationSystemMigrationPendingDirectory(applicationFilesDir);
 }
 
 export function systemMigrationPayload(directory: string): string {
@@ -98,12 +131,11 @@ async function stageSystemMigrationOnce(incoming: string, pending: string): Prom
   try {
     existing = await readSystemMigrationManifest(pending);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof SyntaxError || message.includes('SYSTEM_MIGRATION_MANIFEST') || message.includes('JSON')) {
+    if (isSystemMigrationManifestCorruptError(error)) {
       try { await quarantineCorruptSystemMigrationManifest(pending); } catch (_) { /* Preserve original error if rename fails. */ }
       throw new Error('SYSTEM_MIGRATION_QUARANTINED');
     }
-    throw error as Error;
+    throw error;
   }
   const target = systemMigrationPendingPayload(pending, manifest);
   if (existing !== undefined) {
@@ -114,12 +146,7 @@ async function stageSystemMigrationOnce(incoming: string, pending: string): Prom
     return;
   }
   await recoveryReserve(pending, manifest.packageBytes);
-  let staging: string;
-  try {
-    staging = `${pending}/payload-${util.generateRandomUUID(true)}.stage`;
-  } catch (error) {
-    throw error as Error;
-  }
+  const staging = `${pending}/payload-${util.generateRandomUUID(true)}.stage`;
   try {
     await copySystemMigrationPayload(systemMigrationPayload(incoming), staging, manifest, () => true);
     // A different restored package is never allowed to replace an accepted one.
@@ -127,11 +154,7 @@ async function stageSystemMigrationOnce(incoming: string, pending: string): Prom
     await fileIo.rename(staging, target);
     await replaceReaderAtomicSnapshot(`${pending}/${READER_SYSTEM_MIGRATION_MANIFEST}`, pending, JSON.stringify(manifest));
   } finally {
-    try {
-      if (await fileIo.access(staging)) await fileIo.unlink(staging);
-    } catch (error) {
-      throw error as Error;
-    }
+    await unlinkIfPresent(staging);
   }
 }
 
@@ -140,14 +163,10 @@ export async function finishSystemMigration(pending: string, expected: ReaderSys
   const manifest = await readSystemMigrationManifest(pending);
   if (manifest === undefined || !sameReaderSystemMigration(manifest, expected)) throw new Error('SYSTEM_MIGRATION_JOURNAL_CHANGED');
   if (!current()) throw new Error('SYSTEM_MIGRATION_RETIRED');
-  try {
-    await fileIo.unlink(`${pending}/${READER_SYSTEM_MIGRATION_MANIFEST}`);
-    const folder = await fileIo.open(pending, fileIo.OpenMode.READ_ONLY);
-    try { await fileIo.fsync(folder.fd); } finally { await fileIo.close(folder); }
-  } catch (error) {
-    throw error as Error;
-  }
-  try { await fileIo.unlink(systemMigrationPendingPayload(pending, manifest)); } catch (_) { /* Manifest removal already committed completion; leftover payload is reclaimed by later cleanup. */ }
+  await fileIo.unlink(`${pending}/${READER_SYSTEM_MIGRATION_MANIFEST}`);
+  const folder = await fileIo.open(pending, fileIo.OpenMode.READ_ONLY);
+  try { await fileIo.fsync(folder.fd); } finally { await fileIo.close(folder); }
+  try { await unlinkIfPresent(systemMigrationPendingPayload(pending, manifest)); } catch (_) { /* Manifest removal already committed completion; leftover payload is reclaimed by later cleanup. */ }
 }
 
 export async function hasQuarantinedSystemMigrationManifest(directory: string): Promise<boolean> {
@@ -158,8 +177,8 @@ export async function hasQuarantinedSystemMigrationManifest(directory: string): 
     }
     return false;
   } catch (error) {
-    if ((error as { code?: number })?.code === 13900002) return false;
-    throw error as Error;
+    if (isMissingFileError(error)) return false;
+    throw error;
   }
 }
 
@@ -169,8 +188,8 @@ export async function quarantineCorruptSystemMigrationManifest(directory: string
     if (!(await fileIo.access(manifestPath))) return;
     await fileIo.rename(manifestPath, `${manifestPath}.corrupt-${Date.now()}`);
   } catch (error) {
-    if ((error as { code?: number })?.code === 13900002) return;
-    throw error as Error;
+    if (isMissingFileError(error)) return;
+    throw error;
   }
 }
 
@@ -190,26 +209,82 @@ export async function clearQuarantinedSystemMigrationManifest(directory: string)
       }
     }
     for (const entry of orphanPayloads) {
-      try {
-        await fileIo.unlink(`${directory}/${entry}`);
-      } catch (error) {
-        if ((error as { code?: number })?.code !== 13900002) throw error as Error;
-      }
+      await unlinkIfPresent(`${directory}/${entry}`);
     }
     let removed = false;
     for (const entry of corruptMarkers) {
+      const target = `${directory}/${entry}`;
       try {
-        await fileIo.unlink(`${directory}/${entry}`);
+        await fileIo.unlink(target);
         removed = true;
       } catch (error) {
-        if ((error as { code?: number })?.code !== 13900002) throw error as Error;
+        if (!isMissingFileError(error)) throw error;
       }
     }
     return removed;
   } catch (error) {
-    if ((error as { code?: number })?.code === 13900002) return false;
-    throw error as Error;
+    if (isMissingFileError(error)) return false;
+    throw error;
   }
+}
+
+/**
+ * Best-effort startup safety net for stale outbound system-migration exports
+ * (in case `onRelease` was never called) and abandoned inbound stage/payload files.
+ * Never deletes active or quarantined inbound migration archives.
+ */
+export async function reclaimStaleSystemMigrationArtifacts(
+  applicationFilesDir: string,
+  moduleFilesDir?: string,
+  nowMs: number = Date.now(),
+  maxAgeMs: number = SYSTEM_MIGRATION_STALE_MAX_AGE_MS,
+): Promise<void> {
+  const outboundDir = applicationSystemMigrationExportDirectory(applicationFilesDir);
+  try {
+    if (await fileIo.access(outboundDir) && (await fileIo.lstat(outboundDir)).isDirectory()) {
+      for (const entry of await fileIo.listFile(outboundDir)) {
+        if (entry === READER_SYSTEM_MIGRATION_MANIFEST ||
+          entry === READER_SYSTEM_MIGRATION_PAYLOAD ||
+          READER_SYSTEM_MIGRATION_OUTBOUND_STAGE_PATTERN.test(entry)) {
+          await unlinkIfStaleFile(`${outboundDir}/${entry}`, nowMs, maxAgeMs);
+        }
+      }
+    }
+  } catch (_) { /* Best-effort outbound cleanup never blocks startup. */ }
+
+  if (typeof moduleFilesDir === 'string' && moduleFilesDir.length > 0) {
+    const workDir = `${moduleFilesDir}/${READER_SYSTEM_MIGRATION_EXPORT_WORK_DIRECTORY}`;
+    try {
+      if (await fileIo.access(workDir)) {
+        const info = await fileIo.lstat(workDir);
+        if (info.isDirectory()) {
+          for (const entry of await fileIo.listFile(workDir)) {
+            await unlinkIfStaleFile(`${workDir}/${entry}`, nowMs, maxAgeMs);
+          }
+          const dirMtime = statMtimeMs(info);
+          if ((await fileIo.listFile(workDir)).length === 0 &&
+            dirMtime !== undefined && nowMs - dirMtime >= maxAgeMs) {
+            await fileIo.rmdir(workDir).catch((): void => {});
+          }
+        }
+      }
+    } catch (_) { /* Best-effort export-work cleanup never blocks startup. */ }
+  }
+
+  const pendingDir = applicationSystemMigrationPendingDirectory(applicationFilesDir);
+  try {
+    if (await fileIo.access(pendingDir) && (await fileIo.lstat(pendingDir)).isDirectory()) {
+      const entries = await fileIo.listFile(pendingDir);
+      const hasActiveOrQuarantined = entries.includes(READER_SYSTEM_MIGRATION_MANIFEST) ||
+        entries.some((entry: string): boolean => entry.startsWith(`${READER_SYSTEM_MIGRATION_MANIFEST}.corrupt-`));
+      for (const entry of entries) {
+        if (INBOUND_STAGE_PATTERN.test(entry) ||
+          (!hasActiveOrQuarantined && entry.endsWith('.readerbackup'))) {
+          await unlinkIfStaleFile(`${pendingDir}/${entry}`, nowMs, maxAgeMs);
+        }
+      }
+    }
+  } catch (_) { /* Best-effort pending-dir cleanup never blocks startup. */ }
 }
 
 export async function readerSystemMigrationNeedsRecovery(applicationFilesDir: string): Promise<boolean> {

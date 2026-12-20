@@ -150,11 +150,19 @@ const hooks = registerStrictHarmonyHooks({
             if (method === 'PROPFIND') {
               const err = state.propfindError?.(pathname);
               if (err) throw err;
-              const children = [...state.files.keys()]
-                .filter((k) => k.startsWith(pathname) && !k.slice(pathname.length).includes('/'))
-                .map((href) => state.omitContentLength
-                  ? { href }
-                  : { href, contentLength: state.files.get(href)?.length });
+              const extra = state.extraChildren?.(pathname) ?? [];
+              const children = [
+                ...[...state.files.keys()]
+                  .filter((k) => k.startsWith(pathname) && !k.slice(pathname.length).includes('/'))
+                  .map((href) => {
+                    const lastModified = state.lastModified?.get(href);
+                    const row = state.omitContentLength
+                      ? { href }
+                      : { href, contentLength: state.files.get(href)?.length };
+                    return lastModified !== undefined ? { ...row, lastModified } : row;
+                  }),
+                ...extra,
+              ];
               return {
                 status: 207,
                 bytes: new TextEncoder().encode(JSON.stringify(children)),
@@ -1028,4 +1036,100 @@ test('L-P1-3: distinguishes HTTP 507/413 insufficient storage, wrong encryption 
     [],
     `unexpected leaked temp entries: ${JSON.stringify(entries)}`,
   );
+});
+
+test('B5-B sequential recovery preflight and S09 failed part cleanup / aged orphan version sweep', async (t) => {
+  const {
+    computeSequentialRecoveryTotalBytes,
+    computeWebDavBackupTotalBytes,
+    WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES,
+  } = await import('../../entry/src/main/ets/features/sync/application/SyncWebDavCodec.ts');
+  assert.equal(WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES, 70);
+  const dupEntries = Array.from({ length: 9 }, () => ({ sha256: 'a'.repeat(64), byteLength: 60 * 1024 * 1024 }));
+  // Cloud WebDAV deduplicates by SHA-256 while `.readerbackup` sequential stream emits every row.
+  assert.equal(computeWebDavBackupTotalBytes(1024, dupEntries), 1024 + 60 * 1024 * 1024);
+  assert.equal(
+    computeSequentialRecoveryTotalBytes(1024, dupEntries, WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES),
+    1024 + 9 * 60 * 1024 * 1024 + 70,
+  );
+
+  // S09: failed chunk upload before manifest PUT deletes parts already uploaded by this attempt;
+  // aged (>24h) orphan version dirs without manifest are swept while fresh/manifest-backed dirs survive.
+  resetStrictHarmonyPreferences();
+  resetRemote();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-s09-cleanup-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+  const basePath = `${defaultCredState().config.directory}/books`;
+  const bookBytes = Buffer.alloc(1_150_000, 0x42);
+  const bookPath = join(filesDir, 'multi-chunk.epub');
+  await writeFile(bookPath, bookBytes);
+  const bookSha = sha256(bookBytes);
+  const agedOrphanId = '1'.repeat(64);
+  const freshOrphanId = '2'.repeat(64);
+  const backedId = '3'.repeat(64);
+  const agedDirFreshChildId = '4'.repeat(64);
+  const agedDirUndatedChildId = '5'.repeat(64);
+  const agedPart = `${basePath}/${bookSha}/versions/${agedOrphanId}/part-000.bin`;
+  const freshPart = `${basePath}/${bookSha}/versions/${freshOrphanId}/part-000.bin`;
+  const backedManifest = `${basePath}/${bookSha}/versions/${backedId}.json`;
+  const backedPart = `${basePath}/${bookSha}/versions/${backedId}/part-000.bin`;
+  const agedDirFreshChildPart = `${basePath}/${bookSha}/versions/${agedDirFreshChildId}/part-000.bin`;
+  const agedDirUndatedChildPart = `${basePath}/${bookSha}/versions/${agedDirUndatedChildId}/part-000.bin`;
+  remote.files.set(agedPart, new Uint8Array([1]));
+  remote.files.set(freshPart, new Uint8Array([2]));
+  remote.files.set(backedManifest, new TextEncoder().encode('{}'));
+  remote.files.set(backedPart, new Uint8Array([3]));
+  remote.files.set(agedDirFreshChildPart, new Uint8Array([4]));
+  remote.files.set(agedDirUndatedChildPart, new Uint8Array([5]));
+  const oldIso = new Date(Date.now() - 48 * 3600 * 1000).toUTCString();
+  const freshIso = new Date(Date.now() - 60 * 1000).toUTCString();
+  (remote as unknown as { lastModified?: Map<string, string> }).lastModified = new Map([
+    [agedPart, oldIso],
+    [agedDirFreshChildPart, freshIso],
+  ]);
+  (remote as unknown as { extraChildren?: (p: string) => unknown[] }).extraChildren = (pathname: string) => {
+    if (pathname === `${basePath}/${bookSha}/versions/`) {
+      return [
+        { href: `${pathname}${agedOrphanId}/`, lastModified: oldIso },
+        { href: `${pathname}${freshOrphanId}/`, lastModified: freshIso },
+        { href: `${pathname}${backedId}/`, lastModified: oldIso },
+        { href: `${pathname}${agedDirFreshChildId}/`, lastModified: oldIso },
+        { href: `${pathname}${agedDirUndatedChildId}/`, lastModified: oldIso },
+      ];
+    }
+    return [];
+  };
+  let failSecondPart = true;
+  remote.putStatus = (pathname: string) => {
+    if (failSecondPart && pathname.endsWith('/part-001.bin')) {
+      failSecondPart = false;
+      return 507;
+    }
+    return undefined;
+  };
+  const owner = makeOwner(filesDir, 'lib-s09', 'writer-s09');
+  const client = new WebDavLibraryBackup(owner as never, defaultCredState().config, 'Basic test', async () => {});
+  await assert.rejects(
+    () => client.publishBookArchive(bookSha, 'epub', bookPath, bookBytes.length, 'pass', filesDir),
+    { reason: 'insufficientStorage' },
+  );
+  // Aged orphan (dir + every child >24h) swept; fresh, manifest-backed, fresh-child, and undated-child dirs preserved.
+  assert.equal(remote.files.has(agedPart), false);
+  assert.equal(remote.files.has(freshPart), true);
+  assert.equal(remote.files.has(backedPart), true);
+  assert.equal(remote.files.has(agedDirFreshChildPart), true);
+  assert.equal(remote.files.has(agedDirUndatedChildPart), true);
+  // Part-000 uploaded before part-001 failed with HTTP 507 must be deleted by cleanupFailedBookParts.
+  const leakedNewParts = [...remote.files.keys()].filter((k) =>
+    k.includes(`/versions/`) &&
+    !k.includes(freshOrphanId) &&
+    !k.includes(backedId) &&
+    !k.includes(agedDirFreshChildId) &&
+    !k.includes(agedDirUndatedChildId) &&
+    k.endsWith('.bin'));
+  assert.deepEqual(leakedNewParts, []);
+  assert.ok(remote.deletePaths.some((p) => p.endsWith('/part-000.bin')));
 });

@@ -15,6 +15,7 @@ import {
 } from '../../../backup/ReaderSystemMigrationFiles';
 import {
   applicationFilesDirOf,
+  moduleLocalRecoveryDirectory,
   openAndStatReadOnly,
 } from '../../../platform/storage/ReaderSandboxTopology';
 import {
@@ -24,6 +25,8 @@ import {
   sealRecoveryFile, selectRecoveryDocument,
 } from '../../../platform/backup/LocalRecoveryFile';
 import {
+  LOCAL_RECOVERY_ENCRYPTED_ENVELOPE_BYTES,
+  LOCAL_RECOVERY_PLAIN_ENVELOPE_BYTES,
   type LocalRecoveryOutcomeState,
   type LocalRecoveryRollbackDecision,
   readLocalRecoveryFileErrorReason,
@@ -176,8 +179,13 @@ export class LocalRecoveryJournalCorruptError extends Error {
   }
 }
 
+interface RecoveryDirectoryState {
+  busy: boolean;
+  cleanup?: Promise<void>;
+}
+
 export class LocalRecoveryGateway {
-  private static readonly active = new Set<string>();
+  private static readonly active = new Map<string, RecoveryDirectoryState>();
   private preview: Preview | undefined;
   private candidateSha256: string | undefined;
   private readonly runtime: ReaderRuntimeOwner | undefined;
@@ -196,7 +204,7 @@ export class LocalRecoveryGateway {
     this.filesDir = exportPort?.filesDir ?? abilityContext!.filesDir;
     this.applicationFilesDir = exportPort?.filesDir ?? applicationFilesDirOf(abilityContext!);
     const directory = exportPort?.filesDir ?? readerHostFilesDirectory(this.filesDir);
-    this.directory = `${directory}/reader-local-recovery`;
+    this.directory = moduleLocalRecoveryDirectory(directory);
   }
 
   hasQuarantinedSystemMigration(): Promise<boolean> {
@@ -254,14 +262,60 @@ export class LocalRecoveryGateway {
       needsPassphrase: !system && journal.unprotected !== true };
   }
 
+  private static directoryState(directory: string): RecoveryDirectoryState {
+    let state = LocalRecoveryGateway.active.get(directory);
+    if (state === undefined) {
+      state = { busy: false };
+      LocalRecoveryGateway.active.set(directory, state);
+    }
+    return state;
+  }
+
+  private static releaseIfIdle(directory: string, state: RecoveryDirectoryState): void {
+    if (!state.busy && state.cleanup === undefined && LocalRecoveryGateway.active.get(directory) === state) {
+      LocalRecoveryGateway.active.delete(directory);
+    }
+  }
+
   clearPreview(): void {
     this.preview = undefined;
     this.candidateSha256 = undefined;
+    const directory = this.directory;
+    const existing = LocalRecoveryGateway.active.get(directory);
+    if (existing?.busy === true) return;
+    const state = existing ?? LocalRecoveryGateway.directoryState(directory);
+    const previous = state.cleanup ?? Promise.resolve();
+    const stillIdle = (): boolean => !state.busy &&
+      this.preview === undefined && this.candidateSha256 === undefined;
+    const task = previous
+      .catch((): void => {})
+      .then(async (): Promise<void> => {
+        if (!stillIdle()) return;
+        try {
+          if (!(await fileIo.access(directory))) return;
+          if (!stillIdle()) return;
+          await this.clearUnaccepted(stillIdle);
+        } catch (error) {
+          if (this.isMissingFile(error)) return;
+          const reason = error instanceof LocalRecoveryFileError
+            ? error.reason
+            : readLocalRecoveryFileErrorReason(error);
+          if (reason === 'cancelled') return;
+          hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway idle preview cleanup deferred');
+        }
+      });
+    state.cleanup = task;
+    void task.finally((): void => {
+      if (state.cleanup === task) {
+        state.cleanup = undefined;
+        LocalRecoveryGateway.releaseIfIdle(directory, state);
+      }
+    });
   }
 
   async discardCandidate(): Promise<void> {
     this.candidateSha256 = undefined;
-    if (!LocalRecoveryGateway.active.has(this.directory)) await this.unlink(this.candidatePath());
+    if (LocalRecoveryGateway.active.get(this.directory)?.busy !== true) await this.unlink(this.candidatePath());
   }
 
   exportPackage(passphrase: string, current: () => boolean): Promise<LocalRecoveryOutcome> {
@@ -366,7 +420,7 @@ export class LocalRecoveryGateway {
   private async writeArchive(path: string, archive: Archive, password: string, stagingMultiplier: number,
     current: () => boolean, find?: (original: Original) => Promise<string | undefined>): Promise<void> {
     const originals = new Map<string, string>();
-    let bytes = recoveryUtf8(archive.content).length;
+    let originalsBytes = 0;
     for (const row of archive.rows) {
       this.checkCurrent(current);
       const original = row.original;
@@ -375,12 +429,17 @@ export class LocalRecoveryGateway {
       if (retained === undefined || !await this.verifiedOriginal(retained, original)) continue;
       row.included = true;
       originals.set(row.bookId, retained);
-      bytes += original.byteLength;
+      // `.readerbackup` writes one payload per included row without SHA-256 deduplication.
+      originalsBytes += original.byteLength;
     }
-    if (bytes > LOCAL_RECOVERY_MAX_BYTES) throw new LocalRecoveryFileError('tooLarge');
-    await recoveryReserve(this.directory, bytes * stagingMultiplier);
     const header = recoveryUtf8(JSON.stringify(archive));
     if (header.length > MAX_HEADER_BYTES) throw new LocalRecoveryFileError('tooLarge');
+    const envelopeBytes = password === ''
+      ? LOCAL_RECOVERY_PLAIN_ENVELOPE_BYTES
+      : LOCAL_RECOVERY_ENCRYPTED_ENVELOPE_BYTES;
+    const totalBytes = header.length + originalsBytes + envelopeBytes;
+    if (totalBytes > LOCAL_RECOVERY_MAX_BYTES) throw new LocalRecoveryFileError('tooLarge');
+    await recoveryReserve(this.directory, totalBytes * stagingMultiplier);
     const size = new Uint8Array(4);
     new DataView(size.buffer).setUint32(0, header.length);
     const emitArchive = async (emit: (bytes: Uint8Array) => Promise<void>): Promise<void> => {
@@ -1070,11 +1129,15 @@ export class LocalRecoveryGateway {
     allowEmptyPassphrase: boolean = false): Promise<T | LocalRecoveryOutcome> {
     const bytes = recoveryUtf8(passphrase).length;
     if ((!allowEmptyPassphrase && bytes === 0) || bytes > 1024) return { state: 'rejected' };
-    if (LocalRecoveryGateway.active.has(this.directory)) return { state: 'failed' };
-    LocalRecoveryGateway.active.add(this.directory);
+    const directory = this.directory;
+    const state = LocalRecoveryGateway.directoryState(directory);
+    if (state.busy) return { state: 'failed' };
+    state.busy = true;
     let work: string | undefined;
     try {
-      if (!(await fileIo.access(this.directory))) await fileIo.mkdir(this.directory, true);
+      const pendingCleanup = state.cleanup;
+      if (pendingCleanup !== undefined) await pendingCleanup.catch((): void => {});
+      if (!(await fileIo.access(directory))) await fileIo.mkdir(directory, true);
       // Any prior process died before removing these private staging bytes.
       for (const entry of await fileIo.listFile(this.directory)) {
         if (/^work-[a-zA-Z0-9]+$/.test(entry)) await this.removeWorkIfPresent(`${this.directory}/${entry}`);
@@ -1095,7 +1158,8 @@ export class LocalRecoveryGateway {
       return { state: await this.pending().catch(() => true) ? 'interrupted' : 'failed' };
     } finally {
       if (work !== undefined) await this.removeWorkIfPresent(work).catch(() => {});
-      LocalRecoveryGateway.active.delete(this.directory);
+      state.busy = false;
+      LocalRecoveryGateway.releaseIfIdle(directory, state);
     }
   }
 
