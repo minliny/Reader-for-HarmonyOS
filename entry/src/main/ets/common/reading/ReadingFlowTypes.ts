@@ -70,6 +70,10 @@ export type RemoteReadingBookSeed = {
   author: string;
   authorIdentity?: BookAuthorIdentityProof;
   coverUrl?: string;
+  customCoverUrl?: string;
+  customCoverSourceId?: string;
+  effectiveCoverUrl?: string;
+  effectiveCoverSourceId?: string;
   intro?: string;
   kind?: string;
   lastChapter?: string;
@@ -83,6 +87,10 @@ export type RemoteReadingBookDetail = {
   author: string;
   authorIdentity?: BookAuthorIdentityProof;
   coverUrl?: string;
+  customCoverUrl?: string;
+  customCoverSourceId?: string;
+  effectiveCoverUrl?: string;
+  effectiveCoverSourceId?: string;
   intro?: string;
   kind?: string;
   lastChapter?: string;

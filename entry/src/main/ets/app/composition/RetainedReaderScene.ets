@@ -74,7 +74,9 @@ export struct RetainedReaderScene {
       ReaderShell({
         contentKind: this.reading.contentKind, inBookshelf: this.reading.inBookshelf,
         bookId: this.reading.book.bookId, bookTitle: this.reading.book.title,
-        bookAuthor: this.reading.book.author, bookCoverUrl: this.reading.book.coverUrl ?? this.reading.book.displayCoverUrl ?? '',
+        bookAuthor: this.reading.book.author,
+        bookCoverUrl: this.reading.book.displayCoverUrl ?? this.reading.book.effectiveCoverUrl ??
+          this.reading.book.customCoverUrl ?? this.reading.book.coverUrl ?? '',
         latestChapterTitle: this.reading.book.lastChapter ?? '', sourceId: this.reading.book.sourceId,
         sourceName: this.reading.book.sourceName, bookKind: this.reading.book.kind,
         remoteSession: this.reading.session, remoteBookSeed: this.reading.seed,

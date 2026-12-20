@@ -126,7 +126,12 @@ test('detail availability and reading action copy cover local removal, manga pos
 
 test('detail more-menu actions keep local, grouping, manga, availability and share admission rules', () => {
   const local = byId(model.buildDetailMenuActions(menuInput()));
-  assert.deepEqual(Object.keys(local), ['source', 'downloads', 'group', 'share-book', 'share-copy']);
+  assert.deepEqual(Object.keys(local), ['source', 'cover', 'downloads', 'group', 'share-book', 'share-copy']);
+  assert.equal(local.cover.label, '更换封面');
+  assert.equal(local.cover.enabled, true);
+  assert.equal(local.cover.secondary, '也可长按封面');
+  assert.equal(local.cover.symbol, 'sym:palette');
+  assert.equal(local.cover.showChevron, true);
   assert.equal(local.source.label, '更换书源');
   assert.equal(local.source.enabled, true);
   assert.equal(local.source.secondary, '本地书籍不支持换源');
@@ -151,10 +156,13 @@ test('detail more-menu actions keep local, grouping, manga, availability and sha
     inBookshelf: false,
   })));
   assert.equal(remoteUnshelved.source.secondary, '');
+  assert.equal(remoteUnshelved.cover.enabled, false);
+  assert.equal(remoteUnshelved.cover.secondary, '加入书架后可更换封面');
   assert.equal(remoteUnshelved.group.secondary, '加入书架后可分组');
 
   const removing = byId(model.buildDetailMenuActions(menuInput({ removing: true })));
   assert.equal(removing.source.enabled, false);
+  assert.equal(removing.cover.enabled, false);
   assert.equal(removing.downloads.enabled, false);
   assert.equal(removing.group.enabled, false);
 
@@ -173,17 +181,17 @@ test('detail more-menu actions keep local, grouping, manga, availability and sha
   const manga = byId(model.buildDetailMenuActions(menuInput({
     book: book({ sourceId: 'remote', bookId: 'remote:2', contentKind: 'manga' }),
   })));
-  assert.deepEqual(Object.keys(manga), ['source', 'downloads', 'group']);
+  assert.deepEqual(Object.keys(manga), ['source', 'cover', 'downloads', 'group']);
 
   const unavailable = byId(model.buildDetailMenuActions(menuInput({ bookAvailable: false })));
-  assert.deepEqual(Object.keys(unavailable), ['source', 'downloads', 'group']);
+  assert.deepEqual(Object.keys(unavailable), ['source', 'cover', 'downloads', 'group']);
 });
 
 test('detail more-menu adds original-file share actions only for a retained shareable local original', () => {
   const retained = () => Promise.resolve('/tmp/original.txt');
   const localOriginal = byId(model.buildDetailMenuActions(menuInput({ retainedShareFile: retained })));
   assert.deepEqual(Object.keys(localOriginal), [
-    'source', 'downloads', 'group', 'share-book', 'share-copy', 'share-file', 'share-save',
+    'source', 'cover', 'downloads', 'group', 'share-book', 'share-copy', 'share-file', 'share-save',
   ]);
   assert.equal(localOriginal['share-file'].label, '分享原文件');
   assert.equal(localOriginal['share-file'].symbol, 'sym:import');
@@ -203,19 +211,19 @@ test('detail more-menu adds original-file share actions only for a retained shar
     book: book({ sourceId: 'remote', bookId: 'remote:1' }),
     retainedShareFile: retained,
   })));
-  assert.deepEqual(Object.keys(remoteRetained), ['source', 'downloads', 'group', 'share-book', 'share-copy']);
+  assert.deepEqual(Object.keys(remoteRetained), ['source', 'cover', 'downloads', 'group', 'share-book', 'share-copy']);
 
   const badLocalId = byId(model.buildDetailMenuActions(menuInput({
     book: book({ bookId: 'local:not-a-sha256' }),
     retainedShareFile: retained,
   })));
-  assert.deepEqual(Object.keys(badLocalId), ['source', 'downloads', 'group', 'share-book', 'share-copy']);
+  assert.deepEqual(Object.keys(badLocalId), ['source', 'cover', 'downloads', 'group', 'share-book', 'share-copy']);
 
   const unsupportedKind = byId(model.buildDetailMenuActions(menuInput({
     book: book({ kind: 'unknown-format' }),
     retainedShareFile: retained,
   })));
-  assert.deepEqual(Object.keys(unsupportedKind), ['source', 'downloads', 'group', 'share-book', 'share-copy']);
+  assert.deepEqual(Object.keys(unsupportedKind), ['source', 'cover', 'downloads', 'group', 'share-book', 'share-copy']);
 });
 
 test('DetailDirectoryFocusFrame forwards its frame callback once and ignores idle', () => {

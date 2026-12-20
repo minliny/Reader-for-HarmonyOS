@@ -6,6 +6,10 @@ import { LOCAL_IMPORT_PRESENTATION_KEY, type BookshelfDataState, type BookshelfF
 import type { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
 import type { BookshelfNamedSource } from '../../common/BookshelfSourceNameProjection';
 import type { BookshelfDetailScenePorts, BookshelfSceneDestination, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
+import { CoverChangeGateway, type CoverCommitInput, type CoverCommitReceipt, type CoverDiscoveryResult, type CoverDiscoveryUpdate } from '../../features/reading/application/CoverChangeGateway';
+import type { CoverCandidateResolveResult, CoverChangeScenePorts } from '../../features/reading/application/CoverChangeSession';
+import type { CoverCandidateView } from '../../common/reading/CoverChangePolicy';
+import { ReaderClipboardDraftPaste, readerClipboardPasteMessage, type ReaderClipboardPasteProblem } from '../../platform/clipboard/ReaderClipboardHost';
 import type { SharedDownloadPresentation } from '../../features/downloads/presentation/SharedDownloadPresentation';
 import type { RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
@@ -201,6 +205,8 @@ export interface DetailScenePortHost {
   readonly openDetailSourceSwitch: (focusId?: string) => void;
   readonly openCurrentDetailGroup: (identity: string, focusId?: string) => Promise<void>;
   readonly registerDetailMoreBack: (handler: (() => boolean) | undefined, identity: string) => void;
+  readonly openSourceManagement: () => void;
+  readonly refreshBookshelf: () => void;
   readonly onBackPress: () => boolean;
 }
 
@@ -501,7 +507,104 @@ export function buildDetailScenePorts(host: DetailScenePortHost): BookshelfDetai
     registerMoreBack: (handler: (() => boolean) | undefined, identity: string): void => {
       host.registerDetailMoreBack(handler, identity);
     },
+    coverChange: buildCoverChangeScenePorts(host),
     back: (): void => { host.onBackPress(); },
+  };
+}
+
+function readEnabledSourceIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) throw new Error('source.list returned invalid data');
+  const ids: string[] = [];
+  for (const item of raw) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+    const record = item as Record<string, Object>;
+    const id = record['sourceId'];
+    if (record['enabled'] === true && typeof id === 'string' && id.trim().length > 0) {
+      ids.push(id.trim());
+    }
+  }
+  return ids;
+}
+
+function buildCoverChangeScenePorts(host: DetailScenePortHost): CoverChangeScenePorts {
+  const draftPaste = new ReaderClipboardDraftPaste();
+  const gatewayFor = (): CoverChangeGateway | undefined => {
+    const owner = host.currentReadingRuntime();
+    if (owner === undefined) return undefined;
+    return new CoverChangeGateway({
+      request: (method, params, options) => owner.request(method, params, options),
+    });
+  };
+  return {
+    discover: async (
+      sourceId: string,
+      bookId: string,
+      sourceIds: string[],
+      onProgress: (update: CoverDiscoveryUpdate) => void,
+      shouldCancel: () => boolean,
+    ): Promise<CoverDiscoveryResult> => {
+      const gateway = gatewayFor();
+      if (gateway === undefined) throw new Error('COVER_CHANGE_RUNTIME_UNAVAILABLE');
+      return gateway.discover(sourceId, bookId, sourceIds, onProgress, shouldCancel);
+    },
+    commit: async (input: CoverCommitInput): Promise<CoverCommitReceipt> => {
+      const gateway = gatewayFor();
+      if (gateway === undefined) throw new Error('COVER_CHANGE_RUNTIME_UNAVAILABLE');
+      return gateway.commit(input);
+    },
+    listEnabledSourceIds: async (shouldCancel: () => boolean): Promise<string[]> => {
+      const owner = host.currentReadingRuntime();
+      if (owner === undefined) throw new Error('COVER_CHANGE_RUNTIME_UNAVAILABLE');
+      const result = await owner.request('source.list', { enabledOnly: true }, { shouldCancel });
+      return readEnabledSourceIds(result.data['sources']);
+    },
+    resolveCandidateCover: async (
+      candidate: CoverCandidateView,
+      isCurrent: () => boolean,
+    ): Promise<CoverCandidateResolveResult> => {
+      const owner = host.currentReadingRuntime();
+      if (owner === undefined) return { url: candidate.coverUrl };
+      if (!candidate.needsDecode && owner.supportsCoreCapability?.('cover.decode.transfer.v1') !== true) {
+        return { url: candidate.coverUrl };
+      }
+      const resolved = await owner.coverDecodeGateway.resolveCover(
+        { sourceId: candidate.sourceId, imageUrl: candidate.coverUrl },
+        isCurrent,
+      );
+      if (resolved.kind === 'decoded') {
+        return { url: resolved.fileUri, transferId: resolved.transferId };
+      }
+      const directUrl = resolved.request['url'];
+      return {
+        url: typeof directUrl === 'string' && directUrl.trim().length > 0 ? directUrl.trim() : candidate.coverUrl,
+      };
+    },
+    releaseDecodedCover: (transferId: string): void => {
+      const owner = host.currentReadingRuntime();
+      if (owner !== undefined) {
+        void owner.coverDecodeGateway.release(transferId).catch((): void => {});
+      }
+    },
+    onCoverUpdated: (receipt: CoverCommitReceipt): void => {
+      const owner = host.currentReadingRuntime();
+      if (owner !== undefined) {
+        host.readingEntry.applyCoverReceipt(owner, receipt);
+      }
+      host.refreshBookshelf();
+    },
+    openSourceManagement: (): void => host.openSourceManagement(),
+    pasteClipboard: (
+      authorized: boolean,
+      isCurrent: () => boolean,
+      onText: (text: string) => void,
+      onProblem: (message: string) => void,
+    ): Promise<void> => draftPaste.paste(
+      authorized,
+      isCurrent,
+      onText,
+      (problem: ReaderClipboardPasteProblem): void => onProblem(readerClipboardPasteMessage(problem)),
+    ),
+    retireClipboardPaste: (): void => draftPaste.retire(),
   };
 }
 

@@ -28,6 +28,7 @@ import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteConten
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { ReadingEntryHost, type ReadingEntryLease, type ReadingEntryMembership,
   type BookAcquisitionDetailProjection, type ReadingEntryLifecycleSnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds } from '../application/ReadingEntryLifecycle';
+import type { CoverCommitReceipt } from '../application/CoverChangeGateway';
 
 const DOMAIN = 0x5244;
 
@@ -548,6 +549,10 @@ export class ReadingEntryPresentation {
       contentKind: book.contentKind,
       mangaPosition: book.contentKind === 'manga' ? MangaBookPresentation.get(book.sourceId, book.bookId) : undefined,
       coverUrl: book.coverUrl,
+      customCoverUrl: book.customCoverUrl,
+      customCoverSourceId: book.customCoverSourceId,
+      effectiveCoverUrl: book.effectiveCoverUrl,
+      effectiveCoverSourceId: book.effectiveCoverSourceId,
       intro: book.intro,
       lastChapter: book.lastChapter,
     };
@@ -846,6 +851,10 @@ export class ReadingEntryPresentation {
     return host.recoverCachedChapter(this.scopeId, error, current);
   }
 
+  applyCoverReceipt(owner: ReaderRuntimeOwner, receipt: CoverCommitReceipt): void {
+    this.currentHost(owner).applyUpdatedCover(receipt);
+  }
+
   refreshMangaPosition(): void {
     const book = this.book;
     if (book?.contentKind !== 'manga') return;
@@ -856,6 +865,8 @@ export class ReadingEntryPresentation {
       title: book.title, sourcePageUrl: book.sourcePageUrl, author: book.author,
       authorIdentity: book.authorIdentity, sourceVersion: book.sourceVersion, kind: book.kind,
       contentKind: book.contentKind, mangaPosition: position, coverUrl: book.coverUrl,
+      customCoverUrl: book.customCoverUrl, customCoverSourceId: book.customCoverSourceId,
+      effectiveCoverUrl: book.effectiveCoverUrl, effectiveCoverSourceId: book.effectiveCoverSourceId,
       displayCoverUrl: book.displayCoverUrl, intro: book.intro, lastChapter: book.lastChapter,
     };
   }
