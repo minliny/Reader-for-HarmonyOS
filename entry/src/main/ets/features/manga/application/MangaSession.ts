@@ -915,8 +915,43 @@ export class MangaSessionController {
   }
   displayHints(): MangaDisplayHints | undefined { return this.chapterData?.manifest.displayHints; }
   pageGeometry(ordinal: number): MangaPageGeometry | undefined { return this.geometries.get(ordinal); }
+  hasPageFact(ordinal: number): boolean { return this.facts.has(ordinal); }
   viewportTileBudget(): number { return this.adjacentViewport ? MANGA_MAX_TILE_BYTES : MANGA_FOREGROUND_VIEWPORT_BYTES; }
   completeViewportHandoff(): void { this.adjacentViewport = false; }
+
+  /** Updates the active page cursor during vertical continuous scroll without retiring sibling tiles. */
+  setContinuousOrdinal(ordinal: number): void {
+    if (this.chapterData === undefined || !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= this.total ||
+      !this.facts.has(ordinal) || this.ordinal === ordinal) {
+      return;
+    }
+    this.ordinal = ordinal;
+  }
+
+  /** Fetches missing page-manifest facts for upcoming pages entering the continuous viewport. */
+  async ensurePageFacts(startOrdinal: number, count: number = 12): Promise<boolean> {
+    const chapter = this.chapterData;
+    if (chapter === undefined || this.total <= 0) return false;
+    const first = Math.max(0, Math.min(this.total - 1, Math.floor(startOrdinal)));
+    const end = Math.min(this.total, first + Math.max(1, Math.floor(count)));
+    let missingStart = -1;
+    for (let index = first; index < end; index += 1) {
+      if (!this.facts.has(index)) {
+        missingStart = index;
+        break;
+      }
+    }
+    if (missingStart < 0) return false;
+    const generation = this.generation;
+    const current = (): boolean => generation === this.generation && this.contentCurrent() && this.candidateCurrent?.() !== false;
+    const limit = Math.min(32, this.total - missingStart);
+    const window = await this.gateway.window(chapter, missingStart, limit, current);
+    requireCurrent(current);
+    if (window.totalPages !== this.total) throw new Error('MANGA_SESSION_CONTENT_CHANGED');
+    this.admit(window);
+    this.onChange?.();
+    return true;
+  }
 
   tile(ordinal: number, tileIndex: number): MangaTile | undefined {
     return this.active.get(this.key(ordinal, tileIndex));

@@ -961,7 +961,7 @@ test('M05: chapter refresh failure on healthy tile keeps old tile intact and ret
   assert.match(surface, /else if \(this\.error\.length === 0\) \{\s*this\.error = outcome\.preservedErrorCode;\s*this\.actionErrorScope = scope;\s*\}/,
     'login-cancel recovery in no-geometry branch must preserve actionErrorScope');
   const bannerStart = surface.indexOf('@Builder private actionErrorBanner()');
-  const bannerEnd = surface.indexOf("if (this.geometry(this.revision) !== undefined) {", bannerStart);
+  const bannerEnd = surface.indexOf("if (this.hasViewportGeometry(this.revision)) {", bannerStart);
   assert.ok(bannerStart >= 0 && bannerEnd > bannerStart);
   const bannerBody = surface.slice(bannerStart, bannerEnd);
   const retryClickMatch = /const scope = this\.actionErrorScope;([\s\S]*?)this\.retry\(/.exec(bannerBody);

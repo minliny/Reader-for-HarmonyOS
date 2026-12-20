@@ -3,7 +3,11 @@ import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
-import { acquireAppOverlayChrome, type ReaderOverlayChromeLease } from '../../../common/ReaderOverlayChromePort';
+import {
+  acquireAppOverlayChrome,
+  type ReaderOverlayChromeLease,
+  type ReaderWindowChromeStyleSpec,
+} from '../../../common/ReaderOverlayChromePort';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
@@ -141,6 +145,7 @@ export struct LocalBookDetail {
   private observedCoverUrl: string | undefined = undefined;
   private detailChromeLease: ReaderOverlayChromeLease | undefined = undefined;
   private detailChromeKey: string = '';
+  private detailChromeIdentity: string = '';
   private readonly heroScroller: Scroller = new Scroller();
   @State private moreOpen: boolean = false;
   @State private moreSheetId: string = '';
@@ -818,29 +823,50 @@ export struct LocalBookDetail {
     this.statusOnHeroBackdrop = immersive && detailCoverUsesDarkBackdrop(this.heroScrollOffset, sheetTop, safeTop / 2);
   }
 
+  private ownsDetailChrome(identity: string = this.detailScrollIdentity()): boolean {
+    return this.mounted && this.appForeground && this.narrowHero() && this.secondaryNativeTitle() &&
+      this.directoryFocusContext !== 'directory' && this.detailScrollIdentity() === identity &&
+      (this.acceptsDetailInput() || (this.directoryFocusContext === 'inactive' && this.statusOnHeroBackdrop));
+  }
+
   private syncDetailChrome(): void {
-    const active = this.appForeground && this.acceptsDetailInput() && this.narrowHero() &&
-      this.secondaryNativeTitle() && this.moreSheetId.length === 0;
     const identity = this.detailScrollIdentity();
-    const key = active ? JSON.stringify([identity, this.statusOnHeroBackdrop, this.appThemeScheme]) : '';
+    const active = this.ownsDetailChrome(identity);
+    const coveredByOverlay = this.directoryFocusContext === 'inactive' && this.statusOnHeroBackdrop;
+    const transparentSystemBars = !coveredByOverlay;
+    const key = active ? JSON.stringify([identity, this.statusOnHeroBackdrop, this.appThemeScheme, transparentSystemBars]) : '';
     if (key === this.detailChromeKey && (key.length === 0 || this.detailChromeLease?.isActive())) return;
-    const previous = this.detailChromeLease;
-    this.detailChromeKey = key;
-    this.detailChromeLease = undefined;
     if (active) {
       const scheme = this.statusOnHeroBackdrop ? 'night' : this.appThemeScheme;
       const paper = readerAppColor('TOK_PAPER', this.appThemeScheme);
-      this.detailChromeLease = acquireAppOverlayChrome('book-detail:' + identity, {
+      const nextStyle: ReaderWindowChromeStyleSpec = {
         tone: scheme === 'night' ? 'light' : 'dark',
         underlayColor: this.statusOnHeroBackdrop ? readerAppColor('app.window.background', 'night') : paper,
         contentColor: readerAppColor('app.window.foreground', scheme),
         navigationUnderlayColor: paper,
         navigationContentColor: readerAppColor('app.window.foreground', this.appThemeScheme),
-        paperThemeId: '', transparentSystemBars: true,
-      }, { owner: 'book-detail', mountId: identity,
-        accepts: (): boolean => this.appForeground && this.acceptsDetailInput() && this.secondaryNativeTitle() &&
-          this.moreSheetId.length === 0 && this.detailScrollIdentity() === identity });
+        paperThemeId: '', transparentSystemBars,
+      };
+      // Update the live lease in place when identity matches so covered detail never re-acquires on top of open sheets.
+      if (this.detailChromeIdentity === identity && this.detailChromeLease?.isActive()) {
+        this.detailChromeKey = key;
+        this.detailChromeLease.updateStyle(nextStyle);
+        return;
+      }
+      const previous = this.detailChromeLease;
+      this.detailChromeIdentity = identity;
+      this.detailChromeKey = key;
+      this.detailChromeLease = acquireAppOverlayChrome('book-detail:' + identity, nextStyle, {
+        owner: 'book-detail', mountId: identity,
+        accepts: (): boolean => this.ownsDetailChrome(identity),
+      });
+      previous?.release();
+      return;
     }
+    const previous = this.detailChromeLease;
+    this.detailChromeIdentity = '';
+    this.detailChromeKey = '';
+    this.detailChromeLease = undefined;
     previous?.release();
   }
 

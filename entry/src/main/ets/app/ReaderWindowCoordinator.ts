@@ -149,6 +149,13 @@ const APP_CHROME_STYLE = new ReaderWindowChromeStyle('#F8F4EC', 'dark', '#FF2B24
  * snapshot and request one semantic underlay/tone style; they never retain Window or
  * inspect px avoid areas themselves.
  */
+interface ReaderOverlayStyleRecord {
+  leaseId: number;
+  owner: string;
+  style: ReaderWindowChromeStyle;
+  accepts?: () => boolean;
+}
+
 class ReaderWindowCoordinatorState {
   mainWindow: window.Window | undefined = undefined;
   metricsSnapshot: ReaderWindowMetricsSnapshot = createDefaultReaderWindowMetrics();
@@ -180,6 +187,8 @@ class ReaderWindowCoordinatorState {
   limitedChromeRevision: number = -1;
   chromeRequestedEpoch: number = -1;
   chromeFlushRunning: boolean = false;
+  readonly overlayStyles: Map<string, ReaderOverlayStyleRecord> = new Map();
+  appliedStatusBarContentColor: string = '';
   appOrientation: window.Orientation = window.Orientation.UNSPECIFIED;
   appKeepScreenOn: boolean = false;
   windowPolicyRevision: number = 0;
@@ -321,6 +330,8 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.state.limitedPolicyRevision = -1;
     ReaderWindowCoordinator.state.appliedChromeRevision = -1;
     ReaderWindowCoordinator.state.limitedChromeRevision = -1;
+    ReaderWindowCoordinator.state.overlayStyles.clear();
+    ReaderWindowCoordinator.state.appliedStatusBarContentColor = '';
     ReaderWindowCoordinator.chromeCoordinator.detach(ReaderWindowCoordinator.state.installEpoch);
     if (win !== undefined) ReaderWindowCoordinator.publishUiConfigurationRevision();
   }
@@ -432,19 +443,43 @@ export class ReaderWindowCoordinator {
 
   static acquireAppOverlayChrome(token: string, style: ReaderWindowChromeStyleSpec,
     context?: ReaderOverlayChromeLeaseContext): ReaderOverlayChromeLease {
+    const normalized = ReaderWindowCoordinator.toWindowChromeStyle(style);
     const inner = ReaderWindowCoordinator.chromeCoordinator.acquireAppOverlayChrome(
       token,
-      ReaderWindowCoordinator.toWindowChromeStyle(style),
+      normalized,
       context,
     );
+    if (inner.claimed) {
+      ReaderWindowCoordinator.state.overlayStyles.delete(token);
+      ReaderWindowCoordinator.state.overlayStyles.set(token, {
+        leaseId: inner.leaseId,
+        owner: context?.owner ?? '',
+        style: normalized,
+        accepts: context?.accepts,
+      });
+      ReaderWindowCoordinator.refreshOverlayForeground();
+    }
     return new ReaderOverlayChromeLease(
       inner.token,
       inner.leaseId,
       inner.installEpoch,
       inner.claimed,
-      (): void => inner.release(),
+      (): void => {
+        const current = ReaderWindowCoordinator.state.overlayStyles.get(token);
+        if (current?.leaseId === inner.leaseId) {
+          ReaderWindowCoordinator.state.overlayStyles.delete(token);
+        }
+        inner.release();
+        ReaderWindowCoordinator.refreshOverlayForeground();
+      },
       (_token: string, _leaseId: number, _epoch: number, nextStyle: ReaderWindowChromeStyleSpec): void => {
-        inner.updateStyle(ReaderWindowCoordinator.toWindowChromeStyle(nextStyle));
+        const nextNormalized = ReaderWindowCoordinator.toWindowChromeStyle(nextStyle);
+        const current = ReaderWindowCoordinator.state.overlayStyles.get(token);
+        if (current?.leaseId === inner.leaseId) {
+          current.style = nextNormalized;
+        }
+        inner.updateStyle(nextNormalized);
+        ReaderWindowCoordinator.refreshOverlayForeground();
       },
     );
   }
@@ -1116,6 +1151,58 @@ export class ReaderWindowCoordinator {
       '#00000000' : request.style.underlayColor;
   }
 
+  private static effectiveStatusBarContentColor(request: ReaderWindowChromeRequest): string {
+    if (request.owner !== 'overlay' || !request.style.transparentSystemBars || request.style.tone !== 'dark') {
+      return request.style.contentColor;
+    }
+    const active = ReaderWindowCoordinator.chromeCoordinator.activeOverlayEntry();
+    if (active === undefined || (active.owner !== 'bottom-sheet' && active.owner !== 'dialog')) {
+      return request.style.contentColor;
+    }
+    // A translucent sheet/dialog scrim over dark-cover book detail stays visually dark;
+    // walk top-down below the active overlay, pruning stale entries and stopping at any
+    // opaque intervening layer so retained background details cannot bleed upward.
+    const entries = Array.from(ReaderWindowCoordinator.state.overlayStyles.entries());
+    let matchIndex = entries.length - 1;
+    while (matchIndex >= 0 && entries[matchIndex][1].leaseId !== active.leaseId) {
+      matchIndex -= 1;
+    }
+    // During acquireAppOverlayChrome's synchronous callback, the new top overlay
+    // is not yet inserted into overlayStyles, so every recorded entry sits below it.
+    const startIndex = matchIndex >= 0 ? matchIndex - 1 : entries.length - 1;
+    for (let i = startIndex; i >= 0; i -= 1) {
+      const token = entries[i][0];
+      const record = entries[i][1];
+      let accepted = true;
+      if (record.accepts !== undefined) {
+        try { accepted = record.accepts(); } catch (_error) { accepted = false; }
+      }
+      if (!accepted) {
+        ReaderWindowCoordinator.state.overlayStyles.delete(token);
+        continue;
+      }
+      if (record.owner === 'book-detail' && record.style.tone === 'light') {
+        return record.style.contentColor;
+      }
+      if (!record.style.transparentSystemBars) {
+        break;
+      }
+    }
+    return request.style.contentColor;
+  }
+
+  private static refreshOverlayForeground(): void {
+    const request = ReaderWindowCoordinator.state.desiredChrome;
+    if (request.owner !== 'overlay' || !request.style.transparentSystemBars || request.style.tone !== 'dark') {
+      return;
+    }
+    const nextColor = ReaderWindowCoordinator.effectiveStatusBarContentColor(request);
+    if (nextColor !== ReaderWindowCoordinator.state.appliedStatusBarContentColor) {
+      ReaderWindowCoordinator.state.desiredChromeRevision += 1;
+      void ReaderWindowCoordinator.flushChrome();
+    }
+  }
+
   private static async flushChrome(): Promise<void> {
     ReaderWindowCoordinator.state.chromeRequestedEpoch = ReaderWindowCoordinator.state.installEpoch;
     if (ReaderWindowCoordinator.state.chromeFlushRunning) {
@@ -1134,17 +1221,17 @@ export class ReaderWindowCoordinator {
         // Apply the exact opaque foreground paired with the underlay. Reader
         // chrome supplies its theme ink; legacy callers use the constructor
         // tone fallback above.
-        const contentColor = request.style.contentColor;
+        const contentColor = ReaderWindowCoordinator.effectiveStatusBarContentColor(request);
         try {
           await win.setWindowSystemBarProperties({
             statusBarColor: ReaderWindowCoordinator.nativeStatusBarColor(request),
             navigationBarColor: request.style.transparentSystemBars ? '#00000000' : (request.style.navigationUnderlayColor ?? request.style.underlayColor),
             statusBarContentColor: contentColor,
-            navigationBarContentColor: request.style.navigationContentColor ?? contentColor,
+            navigationBarContentColor: request.style.navigationContentColor ?? request.style.contentColor,
           });
         } catch (error) {
           const code = ReaderWindowCoordinator.chromeErrorCode(error as BusinessError);
-          ReaderWindowCoordinator.reportChromeWrite(win, epoch, revision, request, metricsAtRequest, false, code);
+          ReaderWindowCoordinator.reportChromeWrite(win, epoch, revision, request, metricsAtRequest, false, code, contentColor);
           if (!ReaderWindowCoordinator.installStillCurrent(epoch, win) ||
             revision !== ReaderWindowCoordinator.state.desiredChromeRevision) continue;
           // Unsupported settles this style only for this window installation.
@@ -1152,8 +1239,11 @@ export class ReaderWindowCoordinator {
           if (code === '801') ReaderWindowCoordinator.state.limitedChromeRevision = revision;
           return;
         }
-        ReaderWindowCoordinator.reportChromeWrite(win, epoch, revision, request, metricsAtRequest, true);
-        if (ReaderWindowCoordinator.installStillCurrent(epoch, win)) ReaderWindowCoordinator.state.appliedChromeRevision = revision;
+        ReaderWindowCoordinator.reportChromeWrite(win, epoch, revision, request, metricsAtRequest, true, 'none', contentColor);
+        if (ReaderWindowCoordinator.installStillCurrent(epoch, win)) {
+          ReaderWindowCoordinator.state.appliedChromeRevision = revision;
+          ReaderWindowCoordinator.state.appliedStatusBarContentColor = contentColor;
+        }
       }
     } finally {
       ReaderWindowCoordinator.state.chromeFlushRunning = false;
@@ -1173,7 +1263,7 @@ export class ReaderWindowCoordinator {
 
   private static reportChromeWrite(win: window.Window, epoch: number, revision: number,
     request: ReaderWindowChromeRequest, metrics: ReaderWindowMetricsSnapshot,
-    succeeded: boolean, errorCode: string = 'none'): void {
+    succeeded: boolean, errorCode: string = 'none', expectedForeground: string = request.style.contentColor): void {
     // One record per actual write completion, never per layout/frame. The
     // synchronous API12 readback is a window property, not compositor pixels.
     // A missing API, destroyed window or logging failure cannot affect policy.
@@ -1182,7 +1272,7 @@ export class ReaderWindowCoordinator {
         result: succeeded ? 'applied' : 'write-failed', owner: request.owner, revision: revision,
         currentWindow: ReaderWindowCoordinator.installStillCurrent(epoch, win),
         expectedStatusBg: ReaderWindowCoordinator.nativeStatusBarColor(request),
-        expectedForeground: request.style.contentColor, underlayColor: request.style.underlayColor,
+        expectedForeground, underlayColor: request.style.underlayColor,
         paperThemeId: request.owner === 'app' ? '' : request.style.paperThemeId,
         nativeReadback: succeeded ? 'unavailable' : 'not-read',
         nativeBackground: 'unknown', nativeForeground: 'unknown',

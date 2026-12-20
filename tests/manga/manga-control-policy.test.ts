@@ -8,7 +8,9 @@ import {
   resolveMangaBackAction,
   resolveMangaBottomDockMaxHeight,
   resolveMangaBoundaryPullDirection,
+  resolveMangaBoundaryPullOffset,
   resolveMangaBoundaryPullRatio,
+  resolveMangaBoundaryPullThreshold,
   resolveMangaBoundaryTurnDirection,
   resolveMangaChapterStepAvailability,
   resolveMangaDockWidth,
@@ -223,7 +225,7 @@ test('MANGA-05 prohibits vertical pull-down previous chapter while keeping pull-
     -1,
   );
 
-  // Vertical pull-up at bottom (isAtEnd = true) on last page: tracks ratio and turns next on release >= 64vp.
+  // Vertical pull-up at bottom (isAtEnd = true) on last page: calibrated to max(120, min(180, viewportHeight * 0.2)).
   const startBottomLastPage = resolveMangaBoundaryPullDirection({
     horizontal: false,
     isAtEnd: true,
@@ -233,14 +235,18 @@ test('MANGA-05 prohibits vertical pull-down previous chapter while keeping pull-
     zoom: 1,
   });
   assert.equal(startBottomLastPage, 1);
+  assert.equal(resolveMangaBoundaryPullThreshold(500), 120);
+  assert.equal(resolveMangaBoundaryPullThreshold(809), 161.8);
+  assert.equal(resolveMangaBoundaryPullThreshold(1200), 180);
   assert.equal(
     resolveMangaBoundaryPullRatio({
       horizontal: false,
       boundaryDirection: startBottomLastPage,
-      distance: -32,
+      distance: -80.9,
       pageIndex: 4,
       totalPages: 5,
       zoom: 1,
+      viewportHeight: 809,
     }),
     0.5,
   );
@@ -248,10 +254,48 @@ test('MANGA-05 prohibits vertical pull-down previous chapter while keeping pull-
     resolveMangaBoundaryPullRatio({
       horizontal: false,
       boundaryDirection: startBottomLastPage,
-      distance: -96,
+      distance: -180,
       pageIndex: 4,
       totalPages: 5,
       zoom: 1,
+      viewportHeight: 809,
+    }),
+    1,
+  );
+  assert.equal(
+    resolveMangaBoundaryPullRatio({
+      horizontal: false,
+      boundaryDirection: startBottomLastPage,
+      distance: -60,
+      pageIndex: 4,
+      totalPages: 5,
+      zoom: 1,
+    }),
+    0.5,
+  );
+  for (const below of [-63, -64, -120, -161]) {
+    assert.equal(
+      resolveMangaBoundaryTurnDirection({
+        horizontal: false,
+        boundaryDirection: startBottomLastPage,
+        distance: below,
+        pageIndex: 4,
+        totalPages: 5,
+        zoom: 1,
+        viewportHeight: 809,
+      }),
+      0,
+    );
+  }
+  assert.equal(
+    resolveMangaBoundaryTurnDirection({
+      horizontal: false,
+      boundaryDirection: startBottomLastPage,
+      distance: -162,
+      pageIndex: 4,
+      totalPages: 5,
+      zoom: 1,
+      viewportHeight: 809,
     }),
     1,
   );
@@ -259,7 +303,7 @@ test('MANGA-05 prohibits vertical pull-down previous chapter while keeping pull-
     resolveMangaBoundaryTurnDirection({
       horizontal: false,
       boundaryDirection: startBottomLastPage,
-      distance: -63,
+      distance: -119,
       pageIndex: 4,
       totalPages: 5,
       zoom: 1,
@@ -270,13 +314,20 @@ test('MANGA-05 prohibits vertical pull-down previous chapter while keeping pull-
     resolveMangaBoundaryTurnDirection({
       horizontal: false,
       boundaryDirection: startBottomLastPage,
-      distance: -64,
+      distance: -120,
       pageIndex: 4,
       totalPages: 5,
       zoom: 1,
     }),
     1,
   );
+  const dampedShort = resolveMangaBoundaryPullOffset(-60, startBottomLastPage, false, 1, true);
+  const dampedLong = resolveMangaBoundaryPullOffset(-200, startBottomLastPage, false, 1, true);
+  assert.ok(dampedShort < 0 && dampedLong < dampedShort && dampedLong > -86);
+  assert.equal(resolveMangaBoundaryPullOffset(-200, startBottomLastPage, true, 1, true), 0);
+  assert.equal(resolveMangaBoundaryPullOffset(-200, startBottomLastPage, false, 1.5, true), 0);
+  assert.equal(resolveMangaBoundaryPullOffset(-200, startBottomLastPage, false, 1, false), 0);
+  assert.equal(resolveMangaBoundaryPullOffset(60, startBottomLastPage, false, 1, true), 0);
 
   // Horizontal mode keeps both swipe directions intact.
   assert.equal(
@@ -411,10 +462,11 @@ test('boundary pull-up is suppressed when controls are visible and slider index 
     resolveMangaBoundaryPullRatio({
       horizontal: false,
       boundaryDirection: 1,
-      distance: -64,
+      distance: -162,
       pageIndex: 4,
       totalPages: 5,
       zoom: 1,
+      viewportHeight: 809,
       controlsVisible: true,
     }),
     0,

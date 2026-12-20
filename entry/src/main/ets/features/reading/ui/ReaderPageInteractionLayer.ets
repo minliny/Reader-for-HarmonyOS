@@ -63,6 +63,7 @@ export struct ReaderPageInteractionLayer {
   @Prop @Watch('onPointerGeometryInputsChanged') viewportWidth: number = 0;
   @Prop @Watch('onPointerGeometryInputsChanged') viewportHeight: number = 0;
   @Prop allowTextSelection: boolean = false;
+  @Prop textSelectionActive: boolean = false;
   /** Full system insets. Only the innermost side bands reject DOWN. */
   @Prop @Watch('onPointerGeometryInputsChanged') systemGestureLeftInset: number = 16;
   @Prop @Watch('onPointerGeometryInputsChanged') systemGestureRightInset: number = 16;
@@ -83,6 +84,7 @@ export struct ReaderPageInteractionLayer {
   onBookmarkUnavailable: (reason: 'busy' | 'unavailable') => void =
     (_reason: 'busy' | 'unavailable'): void => {};
   onOpenControl: () => void = (): void => {};
+  onClearTextSelection: () => void = (): void => {};
   onManualInteraction: () => void = (): void => {};
   onRegrab: (width: number, height: number, x: number, y: number, time: number,
     direction: ReaderPageTurnDirection) => ReaderPageGestureState | undefined =
@@ -194,8 +196,15 @@ export struct ReaderPageInteractionLayer {
   }
 
   private activatePageFromAccessibility(intent: ReaderPageTapIntent): void {
-    if (!this.accessibleActionsAvailable() || this.activePointerId >= 0 || this.tapOnlyNow() ||
-      this.gestureState.phase !== 'idle' || !this.acceptCurrentInput()) return;
+    if (this.activePointerId >= 0 || this.tapOnlyNow() || this.gestureState.phase !== 'idle' ||
+      !this.acceptCurrentInput()) return;
+    if (this.textSelectionActive) {
+      if (readerPageTapSegmentWidth(this.viewportWidth) > 0 && this.accessibleActionHeight() > 0) {
+        this.onClearTextSelection();
+      }
+      return;
+    }
+    if (!this.accessibleActionsAvailable()) return;
     if (intent === 'control') {
       this.onOpenControl();
       return;
@@ -526,7 +535,7 @@ export struct ReaderPageInteractionLayer {
       this.gestureState = createReaderPageGestureState();
       this.onGestureStateChange(this.gestureState);
       this.resetRawPointer();
-      if (release.direction !== undefined) {
+      if (release.direction !== undefined && !this.textSelectionActive) {
         this.reportManualInteraction();
         this.onTurn(release.direction);
       }
@@ -541,12 +550,19 @@ export struct ReaderPageInteractionLayer {
     if (bookmark) this.onBookmarkStateChange(decision.state);
     this.ownPointer(event);
     this.resetRawPointer();
+    if (this.textSelectionActive) return;
     if (bookmark) this.onBookmarkRelease(decision.bookmarkChanged);
     else if (decision.direction !== undefined) this.onTurn(decision.direction);
   }
 
   private finishDeferredPointer(intent: ReaderPageTapIntent | undefined): void {
     this.gestureState = createReaderPageGestureState();
+    if (this.textSelectionActive) {
+      this.resolveDeferredSegment(undefined);
+      this.resetRawPointer();
+      if (intent !== undefined) this.onClearTextSelection();
+      return;
+    }
     if (intent !== undefined && intent !== 'control') this.reportManualInteraction();
     this.resolveDeferredSegment(intent);
     this.resetRawPointer();
@@ -603,7 +619,14 @@ export struct ReaderPageInteractionLayer {
   }
 
   private handleRawTap(intent: ReaderPageTapIntent): void {
-    if (!this.acceptCurrentInput() || !this.interactionEnabled || this.gestureState.phase !== 'idle') {
+    if (!this.acceptCurrentInput() || this.gestureState.phase !== 'idle') {
+      return;
+    }
+    if (this.textSelectionActive) {
+      this.onClearTextSelection();
+      return;
+    }
+    if (!this.interactionEnabled) {
       return;
     }
     if (intent === 'control') {

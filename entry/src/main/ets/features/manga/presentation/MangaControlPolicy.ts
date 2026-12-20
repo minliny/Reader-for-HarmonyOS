@@ -6,13 +6,27 @@
 import { errorMessageOf, isLoginCancelledError } from '../../../common/ErrorMessage';
 import type { MangaDisplayHints } from '../../../common/MangaContracts';
 import { mangaTileDecodeHeight, MANGA_FOREGROUND_VIEWPORT_BYTES, MANGA_MAX_TILE_BYTES, MANGA_POST_SCALE_ROUNDING_PIXELS } from '../../../common/reading/MangaTileGeometry';
+import { readerPaperPullOffset } from '../../../common/reading/ReaderPaperPullMotion';
 
 /** Optical clearance below a live status/cutout edge for the 54vp control top bar. */
 export const READER_CONTROL_SAFE_TOP_GAP = 10;
 
-export const MANGA_BOUNDARY_PULL_THRESHOLD_VP = 64;
+export const MANGA_BOUNDARY_PULL_MIN_THRESHOLD_VP = 120;
+export const MANGA_BOUNDARY_PULL_MAX_THRESHOLD_VP = 180;
+export const MANGA_BOUNDARY_PULL_VIEWPORT_RATIO = 0.2;
+export const MANGA_HORIZONTAL_SWIPE_THRESHOLD_VP = 64;
 export const MANGA_MIN_ZOOM = 1;
 export const MANGA_MAX_ZOOM = 3;
+
+export function resolveMangaBoundaryPullThreshold(viewportHeight?: number): number {
+  if (viewportHeight === undefined || !Number.isFinite(viewportHeight) || viewportHeight <= 0) {
+    return MANGA_BOUNDARY_PULL_MIN_THRESHOLD_VP;
+  }
+  return Math.max(
+    MANGA_BOUNDARY_PULL_MIN_THRESHOLD_VP,
+    Math.min(MANGA_BOUNDARY_PULL_MAX_THRESHOLD_VP, viewportHeight * MANGA_BOUNDARY_PULL_VIEWPORT_RATIO),
+  );
+}
 
 export type MangaBackAction =
   | 'keyboard'
@@ -71,6 +85,7 @@ export interface MangaBoundaryPullUpdateInput {
   readonly totalPages: number;
   readonly zoom: number;
   readonly thresholdVp?: number;
+  readonly viewportHeight?: number;
   readonly controlsVisible?: boolean;
 }
 
@@ -82,6 +97,7 @@ export interface MangaBoundaryPullEndInput {
   readonly totalPages: number;
   readonly zoom: number;
   readonly thresholdVp?: number;
+  readonly viewportHeight?: number;
 }
 
 /**
@@ -113,8 +129,21 @@ export function resolveMangaBoundaryPullRatio(input: MangaBoundaryPullUpdateInpu
   if (input.totalPages <= 0 || input.pageIndex < input.totalPages - 1) return 0;
   const threshold = input.thresholdVp !== undefined && Number.isFinite(input.thresholdVp) && input.thresholdVp > 0
     ? input.thresholdVp
-    : MANGA_BOUNDARY_PULL_THRESHOLD_VP;
+    : resolveMangaBoundaryPullThreshold(input.viewportHeight);
   return Math.min(1, Math.abs(input.distance) / threshold);
+}
+
+/** Damped upward displacement (vp <= 0) for chapter-end pull-up feedback. */
+export function resolveMangaBoundaryPullOffset(
+  distance: number,
+  boundaryDirection: number,
+  controlsVisible: boolean = false,
+  zoom: number = 1,
+  isLastPageVisible: boolean = true,
+): number {
+  if (!Number.isFinite(distance) || distance >= 0 || boundaryDirection <= 0 || controlsVisible) return 0;
+  if (!Number.isFinite(zoom) || zoom > 1 || !isLastPageVisible) return 0;
+  return -readerPaperPullOffset(Math.abs(distance));
 }
 
 /**
@@ -126,7 +155,9 @@ export function resolveMangaBoundaryTurnDirection(input: MangaBoundaryPullEndInp
   if (!Number.isFinite(input.distance)) return 0;
   const threshold = input.thresholdVp !== undefined && Number.isFinite(input.thresholdVp) && input.thresholdVp > 0
     ? input.thresholdVp
-    : MANGA_BOUNDARY_PULL_THRESHOLD_VP;
+    : (!input.horizontal && input.boundaryDirection === 1
+      ? resolveMangaBoundaryPullThreshold(input.viewportHeight)
+      : MANGA_HORIZONTAL_SWIPE_THRESHOLD_VP);
   if (Math.abs(input.distance) < threshold) return 0;
   const direction: -1 | 1 = input.distance < 0 ? 1 : -1;
   if (input.horizontal) return direction;
@@ -212,6 +243,177 @@ export function resolveMangaVisibleTileWindow(input: MangaVisibleTileWindowInput
   for (let region = first; region <= last; region += 1) tileIndexes.push(region);
   return { totalRegions, tileIndexes, decodeWidth: width < geometryWidth ? width : undefined,
     decodeHeightLimit: heightLimit < mangaTileDecodeHeight(geometryWidth, tileHeight, width) ? heightLimit : undefined };
+}
+
+export interface MangaContinuousTileRowInput {
+  readonly ordinal: number;
+  readonly tileIndex: number;
+  readonly geometryWidth?: number;
+  readonly geometryHeight?: number;
+  readonly tileHeight?: number;
+}
+
+export interface MangaContinuousTileWindowRequest {
+  readonly ordinal: number;
+  readonly tileIndex: number;
+  readonly decodeWidth?: number;
+  readonly decodeHeightLimit?: number;
+  readonly estimatedBytes: number;
+}
+
+export interface MangaContinuousTileWindowInput {
+  readonly rows: readonly MangaContinuousTileRowInput[];
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly pixelsPerVp?: number;
+  readonly budgetBytes?: number;
+  readonly fit: boolean;
+  readonly zoom: number;
+}
+
+export function resolveMangaUnknownRowHeight(viewportWidth: number, viewportHeight: number): number {
+  return Math.max(200, Math.min(Math.round(viewportHeight * 0.6), Math.round(viewportWidth * 0.8)));
+}
+
+function hasKnownTileGeometry(row: MangaContinuousTileRowInput): boolean {
+  return row.geometryWidth !== undefined && row.geometryHeight !== undefined && row.tileHeight !== undefined;
+}
+
+function estimateTileRequestBytes(
+  row: MangaContinuousTileRowInput,
+  decodeWidth: number | undefined,
+  decodeHeightLimit: number | undefined,
+): number {
+  if (!hasKnownTileGeometry(row)) {
+    return MANGA_MAX_TILE_BYTES;
+  }
+  const extent = Math.min(row.tileHeight!, row.geometryHeight! - row.tileIndex * row.tileHeight!);
+  if (extent <= 0) return MANGA_MAX_TILE_BYTES;
+  const width = decodeWidth ?? row.geometryWidth!;
+  const height = mangaTileDecodeHeight(row.geometryWidth!, extent, width, decodeHeightLimit);
+  if (decodeWidth === undefined && decodeHeightLimit === undefined) return width * height * 4;
+  const rounding = MANGA_POST_SCALE_ROUNDING_PIXELS;
+  return Math.min(MANGA_MAX_TILE_BYTES, (width + rounding) * (height + rounding) * 4);
+}
+
+/**
+ * Plans decode targets for all visible (page, region) strips in vertical continuous mode
+ * while strictly keeping combined RGBA bytes inside `budgetBytes` (matching `tileBudgetBytes`).
+ */
+export function resolveMangaContinuousTileWindow(
+  input: MangaContinuousTileWindowInput,
+): MangaContinuousTileWindowRequest[] {
+  const budgetBytes = input.budgetBytes !== undefined && Number.isFinite(input.budgetBytes) && input.budgetBytes > 0
+    ? input.budgetBytes
+    : MANGA_FOREGROUND_VIEWPORT_BYTES;
+  const seen = new Set<string>();
+  const uniqueRows: MangaContinuousTileRowInput[] = [];
+  for (const row of input.rows) {
+    if (!Number.isSafeInteger(row.ordinal) || row.ordinal < 0 || !Number.isSafeInteger(row.tileIndex) || row.tileIndex < 0) {
+      continue;
+    }
+    if (!hasKnownTileGeometry(row) && row.tileIndex !== 0) continue;
+    const key = `${row.ordinal}:${row.tileIndex}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueRows.push(row);
+  }
+  if (uniqueRows.length === 0) return [];
+
+  const knownRows: MangaContinuousTileRowInput[] = [];
+  const unknownRows: MangaContinuousTileRowInput[] = [];
+  for (const row of uniqueRows) {
+    if (!hasKnownTileGeometry(row)) {
+      unknownRows.push(row);
+    } else {
+      knownRows.push(row);
+    }
+  }
+
+  const planKnown = (knownBudget: number): Map<string, MangaContinuousTileWindowRequest> => {
+    const planned = new Map<string, MangaContinuousTileWindowRequest>();
+    if (knownRows.length === 0 || knownBudget <= 0) return planned;
+    const perTileBudget = Math.min(MANGA_MAX_TILE_BYTES, knownBudget / knownRows.length);
+    let spent = 0;
+    for (const row of knownRows) {
+      const single = resolveMangaVisibleTileWindow({
+        geometryWidth: row.geometryWidth!,
+        geometryHeight: row.geometryHeight!,
+        tileHeight: row.tileHeight!,
+        viewportWidth: input.viewportWidth,
+        viewportHeight: input.viewportHeight,
+        pixelsPerVp: input.pixelsPerVp,
+        budgetBytes: perTileBudget,
+        fit: input.fit,
+        zoom: input.zoom,
+        firstVisibleRegion: row.tileIndex,
+        lastVisibleRegion: row.tileIndex,
+      });
+      const estimatedBytes = estimateTileRequestBytes(row, single.decodeWidth, single.decodeHeightLimit);
+      if (spent + estimatedBytes > knownBudget) continue;
+      spent += estimatedBytes;
+      planned.set(`${row.ordinal}:${row.tileIndex}`, {
+        ordinal: row.ordinal,
+        tileIndex: row.tileIndex,
+        decodeWidth: single.decodeWidth,
+        decodeHeightLimit: single.decodeHeightLimit,
+        estimatedBytes,
+      });
+    }
+    return planned;
+  };
+
+  let plannedKnown = planKnown(budgetBytes);
+  let knownBytes = 0;
+  plannedKnown.forEach((req: MangaContinuousTileWindowRequest): void => { knownBytes += req.estimatedBytes; });
+  if (unknownRows.length > 0 && budgetBytes - knownBytes < MANGA_MAX_TILE_BYTES &&
+    knownRows.length > 0 && budgetBytes >= MANGA_MAX_TILE_BYTES * 2) {
+    plannedKnown = planKnown(budgetBytes - MANGA_MAX_TILE_BYTES);
+    knownBytes = 0;
+    plannedKnown.forEach((req: MangaContinuousTileWindowRequest): void => { knownBytes += req.estimatedBytes; });
+  }
+
+  const plannedUnknown = new Map<string, MangaContinuousTileWindowRequest>();
+  let remaining = Math.max(0, budgetBytes - knownBytes);
+  for (const row of unknownRows) {
+    if (remaining < MANGA_MAX_TILE_BYTES) break;
+    remaining -= MANGA_MAX_TILE_BYTES;
+    plannedUnknown.set(`${row.ordinal}:${row.tileIndex}`, {
+      ordinal: row.ordinal,
+      tileIndex: row.tileIndex,
+      estimatedBytes: MANGA_MAX_TILE_BYTES,
+    });
+  }
+
+  const ordered: MangaContinuousTileWindowRequest[] = [];
+  for (const row of uniqueRows) {
+    const key = `${row.ordinal}:${row.tileIndex}`;
+    const entry = plannedKnown.get(key) ?? plannedUnknown.get(key);
+    if (entry !== undefined) ordered.push(entry);
+  }
+  return ordered;
+}
+
+export function resolveMangaContinuousAnchorY(
+  scrollY: number,
+  rowStartY: number,
+  pageDisplayHeight: number,
+): number {
+  if (!Number.isFinite(scrollY) || !Number.isFinite(rowStartY) || !Number.isFinite(pageDisplayHeight) || pageDisplayHeight <= 0) {
+    return 0;
+  }
+  return Math.min(1, Math.max(0, (scrollY - rowStartY) / pageDisplayHeight));
+}
+
+export function resolveMangaAnchorScrollOffset(
+  rowStartY: number,
+  pageDisplayHeight: number,
+  anchorY: number,
+): number {
+  const safeStart = Number.isFinite(rowStartY) && rowStartY > 0 ? rowStartY : 0;
+  const safeHeight = Number.isFinite(pageDisplayHeight) && pageDisplayHeight > 0 ? pageDisplayHeight : 0;
+  const safeAnchor = Number.isFinite(anchorY) ? Math.min(1, Math.max(0, anchorY)) : 0;
+  return safeStart + safeAnchor * safeHeight;
 }
 
 export function resolveMangaScaledContentSize(
@@ -408,6 +610,18 @@ export interface MangaNavigableChapterItem {
   readonly url?: string;
 }
 
+export interface MangaCatalogEntryItem extends MangaNavigableChapterItem {
+  readonly title?: string;
+  readonly displayTitle?: string;
+}
+
+export interface MangaAdjacentChapterInfo {
+  readonly hasTarget: boolean;
+  readonly known: boolean;
+  readonly index: number | undefined;
+  readonly title: string | undefined;
+}
+
 export interface MangaChapterStepAvailability {
   readonly hasPrevious: boolean;
   readonly hasNext: boolean;
@@ -421,36 +635,51 @@ function isMangaChapterNavigable(item: MangaNavigableChapterItem): boolean {
   return true;
 }
 
-export function resolveMangaChapterStepAvailability(
-  entries: readonly MangaNavigableChapterItem[],
+/** Resolves prev/next navigable chapter across primary projection with full-catalog fallback. */
+export function resolveMangaAdjacentChapterInfo(
+  primary: readonly MangaCatalogEntryItem[],
+  fallback: readonly MangaCatalogEntryItem[],
   currentIndex: number,
-): MangaChapterStepAvailability {
+  direction: -1 | 1,
+): MangaAdjacentChapterInfo {
   if (!Number.isSafeInteger(currentIndex) || currentIndex < 0) {
-    return { hasPrevious: false, hasNext: false, previousIndex: undefined, nextIndex: undefined };
+    return { hasTarget: false, known: false, index: undefined, title: undefined };
   }
-  const pos = entries.findIndex((item: MangaNavigableChapterItem): boolean => item.index === currentIndex);
+  let entries: readonly MangaCatalogEntryItem[] = primary;
+  let pos = primary.findIndex((item: MangaCatalogEntryItem): boolean => item.index === currentIndex);
+  if (pos < 0 && fallback.length > 0) {
+    entries = fallback;
+    pos = fallback.findIndex((item: MangaCatalogEntryItem): boolean => item.index === currentIndex);
+  }
   if (pos < 0) {
-    return { hasPrevious: false, hasNext: false, previousIndex: undefined, nextIndex: undefined };
+    return { hasTarget: false, known: false, index: undefined, title: undefined };
   }
-  let previousIndex: number | undefined = undefined;
-  for (let i = pos - 1; i >= 0; i -= 1) {
-    if (isMangaChapterNavigable(entries[i])) {
-      previousIndex = entries[i].index;
-      break;
+  for (let i = pos + direction; i >= 0 && i < entries.length; i += direction) {
+    const candidate = entries[i];
+    if (isMangaChapterNavigable(candidate)) {
+      return {
+        hasTarget: true,
+        known: true,
+        index: candidate.index,
+        title: candidate.displayTitle ?? candidate.title,
+      };
     }
   }
-  let nextIndex: number | undefined = undefined;
-  for (let i = pos + 1; i < entries.length; i += 1) {
-    if (isMangaChapterNavigable(entries[i])) {
-      nextIndex = entries[i].index;
-      break;
-    }
-  }
+  return { hasTarget: false, known: true, index: undefined, title: undefined };
+}
+
+export function resolveMangaChapterStepAvailability(
+  entries: readonly MangaCatalogEntryItem[],
+  currentIndex: number,
+  fallbackEntries: readonly MangaCatalogEntryItem[] = [],
+): MangaChapterStepAvailability {
+  const prev = resolveMangaAdjacentChapterInfo(entries, fallbackEntries, currentIndex, -1);
+  const next = resolveMangaAdjacentChapterInfo(entries, fallbackEntries, currentIndex, 1);
   return {
-    hasPrevious: previousIndex !== undefined,
-    hasNext: nextIndex !== undefined,
-    previousIndex,
-    nextIndex,
+    hasPrevious: prev.hasTarget,
+    hasNext: next.hasTarget,
+    previousIndex: prev.index,
+    nextIndex: next.index,
   };
 }
 
