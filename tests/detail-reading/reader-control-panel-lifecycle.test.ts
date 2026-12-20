@@ -674,7 +674,7 @@ test('ReaderSessionLaunchController + ReaderControlDirectorySession coordinate c
   harness.host.unmount();
 });
 
-function createIntegratedControlHarness(options: { reduceMotion: boolean }) {
+function createIntegratedControlHarness(options: { reduceMotion: boolean; usesNativeDirectSheet?: boolean }) {
   const prevAppStorage = globalThis['AppStorage'];
   const storageMap = new Map<string, unknown>();
   globalThis['AppStorage'] = {
@@ -693,6 +693,7 @@ function createIntegratedControlHarness(options: { reduceMotion: boolean }) {
   const paint = new ReaderControlPanelMotionPaint();
   let facts = makeFacts(reduceMotion);
   const pendingOnFinish: Array<() => void> = [];
+  let animateToCalls = 0;
   let searchCancelCount = 0;
   let resetSearchCount = 0;
   let searchCancelledByReset = 0;
@@ -861,8 +862,10 @@ function createIntegratedControlHarness(options: { reduceMotion: boolean }) {
   runtimeHost = new ReaderControlPanelRuntimeHost({
     facts: () => facts,
     paint: () => paint,
+    usesNativeDirectSheet: () => options.usesNativeDirectSheet === true,
     context: () => ({
       animateTo: (param: { onFinish?: () => void }, apply: () => void) => {
+        animateToCalls += 1;
         apply();
         if (param.onFinish) pendingOnFinish.push(param.onFinish);
       },
@@ -899,6 +902,7 @@ function createIntegratedControlHarness(options: { reduceMotion: boolean }) {
     viewportController,
     controlDirectory,
     pendingOnFinish,
+    getAnimateToCalls: () => animateToCalls,
     getSearchCancelCount: () => searchCancelCount,
     getResetSearchCount: () => resetSearchCount,
     getSearchCancelledByReset: () => searchCancelledByReset,
@@ -972,6 +976,42 @@ test('direct sheet open -> requestBack() -> animation finish settles cleanly bac
         assert.equal(h.runtimeHost.navigationInputEnabled(), true);
         assert.equal(h.paint.visualSession.closeRevision, 0);
         assert.equal(h.pendingOnFinish.length, 0);
+      } finally {
+        h.cleanup();
+      }
+    }
+  }
+});
+
+test('R5-04 native direct sheet back-to-home skips classic directSheetClosing timer and reduced fade under both reduceMotion settings', async () => {
+  for (const reduceMotion of [false, true]) {
+    for (const entry of [
+      { page: 'moduleDirectory' as ReaderControlPage, module: 'directory' },
+      { page: 'quickSearch' as ReaderControlPage, module: 'search' },
+      { page: 'quickReplace' as ReaderControlPage, module: 'replace' },
+    ]) {
+      const h = createIntegratedControlHarness({ reduceMotion, usesNativeDirectSheet: true });
+      await h.setup();
+      try {
+        h.controller.openControl();
+        if (!reduceMotion) h.flushNextAnimation();
+        h.controller.setControlPage(entry.page);
+        if (!reduceMotion) h.flushNextAnimation();
+        assert.equal(h.paint.visualSession.location.module, entry.module);
+
+        const animateBeforeBack = h.getAnimateToCalls();
+        assert.equal(h.controller.requestBack(), true);
+        // Native bindSheet owns the exit: no classic directSheet animateTo timer, reduced fade, or directSheetClosing flag.
+        assert.equal(h.getAnimateToCalls(), animateBeforeBack,
+          `${entry.page}@${reduceMotion} must not invoke animateTo on native exit to home`);
+        assert.equal(h.paint.directSheetClosing, false, `${entry.page}@${reduceMotion} must not set directSheetClosing`);
+        assert.equal(h.pendingOnFinish.length, 0, `${entry.page}@${reduceMotion} must not start classic animateTo`);
+        assert.equal(h.paint.visualSession.location.level, 'home');
+        assert.equal(h.paint.visualDirectSheet, false);
+        assert.equal(h.paint.directSheetOpacity, 0);
+        assert.equal(h.paint.directSheetScrimOpacity, 0);
+        assert.equal(h.paint.moduleMotionOpacity, 1);
+        assert.equal(h.runtimeHost.navigationInputEnabled(), true);
       } finally {
         h.cleanup();
       }

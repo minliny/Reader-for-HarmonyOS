@@ -2337,3 +2337,59 @@ test('R5-01 (ETS SDK AST): launch stage matches strip tokens, removes dead voice
   assert.match(autoPlaybackStack.attributes.get('onAreaChange')?.getText() ?? '', /this\.mountedActorId\s*=\s*this\.actorIdValue/);
   assert.match(autoPlaybackStack.attributes.get('onDisAppear')?.getText() ?? '', /this\.retireMountedActorIfDetached\(\);/);
 });
+
+test('R5-04/05 (ETS SDK AST): native direct sheet watches scheme/prefs and resets cached bounds, classic direct Dock hosts safe-area toast, unverified origin hides current recovery blocker immediately, and tree binds pendingNodeId to chapterIndex', () => {
+  const panelHostTree = source('features/reading/ui/ReaderControlPanelHost');
+  const panelHostStruct = findNodes(panelHostTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlPanel')[0];
+  assert.ok(panelHostStruct, 'missing ReaderControlPanel struct');
+  for (const key of ['readerAppScheme', 'readerSystemScheme', 'readerNavigationAppearancePreferences']) {
+    const prop = findNodes(panelHostStruct, node =>
+      ts.isPropertyDeclaration(node) && node.getText().includes(`@StorageProp('${key}')`))[0];
+    assert.ok(prop, `missing @StorageProp('${key}') in ReaderControlPanel`);
+    assert.ok(prop.getText().includes("@Watch('syncNativeDirectSheetMount')"),
+      `${key} must watch syncNativeDirectSheetMount`);
+  }
+  const syncMountText = method(panelHostStruct, 'syncNativeDirectSheetMount').getText();
+  assert.ok(syncMountText.includes('this.nativeDirectSheetBodyWidth = 0'), 'must reset cached native sheet width');
+  assert.ok(syncMountText.includes('this.nativeDirectSheetBodyHeight = 0'), 'must reset cached native sheet height');
+  const dockToastCalls = findNodes(method(panelHostStruct, 'Dock'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderTransientToast');
+  assert.equal(dockToastCalls.length, 1, 'classic direct Dock must mount exactly one ReaderTransientToast');
+  const dockToastProps = nodeProperties(dockToastCalls[0].arguments[0]);
+  assert.ok('bottomOffset' in dockToastProps,
+    'classic direct Dock ReaderTransientToast must supply safe-area bottomOffset');
+  assert.equal(method(panelHostStruct, 'classicDirectSheetToastBottomOffset').getText().includes('readerBottomSheetBottomPadding'), true);
+
+  const opsTree = source('features/reading/ui/ReaderControlDirectoryOperationsHost');
+  const opsClass = findNodes(opsTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'ReaderControlDirectoryOperationsHost')[0];
+  assert.ok(opsClass, 'missing ReaderControlDirectoryOperationsHost class');
+  const showFailureText = method(opsClass, 'showFailure').getText();
+  const unverifiedIdx = showFailureText.indexOf('if (!originVerified)');
+  assert.ok(unverifiedIdx > 0, 'missing if (!originVerified) branch in showFailure');
+  const unverifiedBranch = showFailureText.slice(unverifiedIdx);
+  assert.ok(unverifiedBranch.includes('ticket.controlOpenRevision === this.view.openRevision()'),
+    'unverified-origin hide must check controlOpenRevision ownership');
+  assert.ok(unverifiedBranch.includes('this.actions.hideControlForRecovery()'),
+    'unverified-origin hide must call non-waiting hideControlForRecovery, not commit-oriented closeControl');
+
+  const navTree = source('features/reading/ui/ReaderDirectoryNavigationSurface');
+  const navStruct = findNodes(navTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderDirectoryNavigationSurface')[0];
+  assert.ok(navStruct, 'missing ReaderDirectoryNavigationSurface struct');
+  const pendingProp = findNodes(navStruct, node =>
+    ts.isPropertyDeclaration(node) && node.name?.text === 'pendingChapterIndex')[0];
+  assert.ok(pendingProp.getText().includes("@Watch('onPendingChapterChanged')"));
+  const pendingChangedText = method(navStruct, 'onPendingChapterChanged').getText();
+  assert.ok(pendingChangedText.includes('this.pendingChapterIndex !== this.pendingNodeChapterIndex'),
+    'direct chapter jump without -1 must clear stale pendingNodeId');
+  const resolvingText = method(navStruct, 'isResolvingNode').getText();
+  assert.ok(resolvingText.includes('this.pendingNodeChapterIndex !== node.chapterIndex'));
+  assert.ok(resolvingText.includes('this.pendingNodeId === node.nodeId'));
+  assert.ok(method(navStruct, 'useTarget').getText().includes('this.pendingNodeChapterIndex = node.chapterIndex'));
+  assert.ok(method(navStruct, 'useTarget').getText().includes('this.clearPendingNode()'));
+  assert.ok(method(navStruct, 'retireSelection').getText().includes('this.clearPendingNode()'));
+  assert.ok(method(navStruct, 'textRow').getText().includes('this.isResolvingNode(node)'));
+});

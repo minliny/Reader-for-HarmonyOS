@@ -13,6 +13,7 @@ import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironm
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderActionMenuSurface } from '../../../ui/surfaces/ReaderActionMenuSurface';
+import { ReaderTransientToast } from '../../../ui/feedback/ReaderTransientToast';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
@@ -166,10 +167,10 @@ export struct ReaderControlPanel {
   @StorageProp('readerControlAlignment') @Watch('refreshDockPlacement') private manualControlAlignment: string = 'center';
   @StorageProp('readerAppForeground') @Watch('refreshDockPlacement') private gripForeground: boolean = true;
   @StorageProp('readerWindowMetricsRevision') @Watch('onEditingWindowChanged') private editingMetricsRevision: number = 0;
-  @StorageProp('readerAppScheme') private appScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
-    defaultNavigationPreferences();
+  @StorageProp('readerAppScheme') @Watch('syncNativeDirectSheetMount') private appScheme: string = 'day';
+  @StorageProp('readerSystemScheme') @Watch('syncNativeDirectSheetMount') private systemScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('syncNativeDirectSheetMount')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Link @Watch('onControlSessionChanged') controlSession: ReaderControlSessionState;
   @State private pageBookmarkFill: number = 0;
   @State private pageBookmarkTuck: number = 1;
@@ -431,11 +432,19 @@ export struct ReaderControlPanel {
   private syncNativeDirectSheetMount(): void {
     if (!this.usesNativeDirectSheet()) {
       this.nativeDirectSheetMounted = false;
+      this.nativeDirectSheetBodyWidth = 0;
+      this.nativeDirectSheetBodyHeight = 0;
       return;
     }
     if (this.nativeDirectSheetRequested() && !this.nativeDirectSheetMounted) {
       this.nativeDirectSheetMounted = true;
     }
+  }
+
+  private classicDirectSheetToastBottomOffset(): number {
+    this.editingMetricsRevision;
+    const viewport = readerBottomSheetViewport(readerWindowMetrics());
+    return Math.max(16, readerBottomSheetBottomPadding(viewport.bottomSafeInset, 12));
   }
 
   private nativeDirectSheetContentHeight(): number {
@@ -927,6 +936,14 @@ export struct ReaderControlPanel {
       this.PanelHeader($$)
       if (!$$.direct) {
         this.BaseDockControls($$)
+      } else {
+        Stack({ alignContent: Alignment.Bottom }) {
+          ReaderTransientToast({
+            priority: 20,
+            bounded: true,
+            bottomOffset: this.classicDirectSheetToastBottomOffset(),
+          });
+        }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent).zIndex(5)
       }
     }.width($$.frame.shell.width)
       .height($$.direct ? this.geometry.directSheetHeight() : this.geometry.basePanelHeight())

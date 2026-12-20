@@ -637,6 +637,9 @@ export struct ReadingExperience {
         this.pageTurn.bridge.scheduledRevision !== this.pageTurnState.pageTurnRenderRevision;
       this.playbackAndControl.hideControlAfterChapterCommit(awaitingPage);
     },
+    hideControlForRecovery: (): void => {
+      this.playbackAndControl.hideControl();
+    },
     reopenRefreshed: (
       _ticket: ReaderControlSelectionTicket,
       stored: ReaderControlSelectionStoredProgress,

@@ -47,6 +47,7 @@ function selectionFeedbackFixture(module: ReaderControlModule | undefined, known
   } as never, {} as never, {
     prepareSelection: () => true, queueOnSettlement: () => false, interruptPlayback: () => {},
     loadSelection: () => events.push(['load', '']),
+    hideControlForRecovery: () => events.push(['hide-control', '']),
     gateway: () => ({ runProgressCommitSerial: (op: () => Promise<void>) => op(),
       loadProgress: async () => { throw Error('progress read unavailable'); } }),
   } as never, {
@@ -88,11 +89,11 @@ test('an unverified directory failure publishes only reader recovery and makes n
     host.selectAnchor(7, 0, true);
     assert.equal(host.selection.recover(failure, 1), true);
     await setImmediate();
-    assert.deepEqual(events.map(([kind]) => kind), ['load', 'invalidate', 'failed-page', 'recovery']);
+    assert.deepEqual(events.map(([kind]) => kind), ['load', 'invalidate', 'failed-page', 'hide-control', 'recovery']);
     assert.match(events[2][1], /暂时无法核对/);
     assert.ok(events[2][1].includes(action), 'the visible failure page must preserve the relevant recovery action');
     assert.doesNotMatch(events[2][1], /原位置已保留/);
-    assert.equal(events[3][1], '暂未打开目标章节，当前阅读位置仍需核实。');
+    assert.equal(events[4][1], '暂未打开目标章节，当前阅读位置仍需核实。');
   }
 });
 
@@ -162,6 +163,7 @@ test('online directory resolves a real Core target and the Host dispatches its p
         loads.push({ request, lifecycle, selection });
       },
       closeControl: () => assert.fail('directory closed before the target committed'),
+      hideControlForRecovery: () => assert.fail('directory hidden during healthy selection'),
     };
     const host = new ReaderControlDirectoryOperationsHost({
       isKnownChapter: () => false,

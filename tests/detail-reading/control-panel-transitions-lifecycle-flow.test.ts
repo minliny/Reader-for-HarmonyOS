@@ -213,6 +213,7 @@ const CONTROL_PANEL_HOST_STUBS: Record<string, string> = {
     export function readerActionTouchRegion() { return {}; }
     export function readerUnionTouchRegion() { return {}; }
   `,
+  '/ReaderTransientToast': 'export function ReaderTransientToast() {}',
   '/ReaderPressFeedback': 'export class ReaderPressFeedback {}',
   '/ReaderToggle': 'export function ReaderToggle() {}',
   '/ReaderSymbolStepButton': 'export function ReaderSymbolStepButton() {}',

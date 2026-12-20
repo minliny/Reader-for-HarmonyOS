@@ -295,8 +295,8 @@ export class ReaderControlPanelRuntimeHost {
     }
 
     const target = readerControlTargetLocation(next);
-    const nativeSheetExit = target.level === 'hidden' && isDirectSheetLocation(transition.fromLocation) &&
-      this.host.usesNativeDirectSheet();
+    const nativeSheetExit = (target.level === 'hidden' || target.level === 'home') &&
+      isDirectSheetLocation(transition.fromLocation) && this.host.usesNativeDirectSheet();
     if (nativeSheetExit) {
       // The mounted bindSheet owns this exit. An animateTo here flushes the
       // newly committed reading surface together with the retiring controls.
@@ -334,13 +334,13 @@ export class ReaderControlPanelRuntimeHost {
     paint.visualVisibilityProgress = visual.visibilityProgress;
     paint.visualHeldPointerId = settled.heldPointerId;
     paint.controlPresented = visual.visibilityProgress > 0 || this.launchActive();
-    this.updateModuleMotion(settled);
+    this.updateModuleMotion(settled, nativeSheetExit);
     this.paintChrome(visual.visibilityProgress > 0, this.host.facts().geometry.reduceMotion && !nativeSheetExit);
     this.syncLaunchChromeOffset();
     if (!this.layoutGeometry.directSheetVisible() && this.readDirectSheetEditingOffset() !== 0) {
       this.writeDirectSheetEditingOffset(0);
     }
-    this.syncDirectSheetPose();
+    this.syncDirectSheetPose(nativeSheetExit);
     this.publishContentFrame(this.layoutGeometry.frame());
     this.publishDockBounds(paint.dockTranslateY);
     this.confirmLaunchSourceReady();
@@ -499,11 +499,12 @@ export class ReaderControlPanelRuntimeHost {
     paint.dockOpacity = dockOpacity;
   }
 
-  private paintSheet(expanded: boolean, offset: number, sheetOpacity: number, scrimOpacity: number): void {
+  private paintSheet(expanded: boolean, offset: number, sheetOpacity: number, scrimOpacity: number,
+    skipReducedFade: boolean = false): void {
     const paint = this.host.paint();
     paint.directSheetTranslateX = expanded ? offset : 0;
     paint.directSheetTranslateY = expanded ? 0 : offset;
-    const reduce = this.host.facts().geometry.reduceMotion;
+    const reduce = this.host.facts().geometry.reduceMotion && !skipReducedFade;
     if (reduce && (paint.directSheetOpacity !== sheetOpacity || paint.directSheetScrimOpacity !== scrimOpacity)) {
       this.host.context().animateTo(readerMotionReducedFadeParam(), (): void => {
         paint.directSheetOpacity = sheetOpacity;
@@ -540,13 +541,13 @@ export class ReaderControlPanelRuntimeHost {
       Math.abs(this.readDirectSheetEditingOffset());
   }
 
-  private syncDirectSheetPose(): void {
+  private syncDirectSheetPose(skipReducedFade: boolean = false): void {
     const reduce = this.host.facts().geometry.reduceMotion;
     const active = this.layoutGeometry.directSheetVisible();
     const expanded = this.host.facts().geometry.layout.isExpanded();
     const visibility = this.host.paint().visualVisibilityProgress;
     if (!active) {
-      this.paintSheet(expanded, 0, 0, 0);
+      this.paintSheet(expanded, 0, 0, 0, skipReducedFade);
       return;
     }
     const offset = reduce ? 0 : this.computeDirectSheetOffset() * (1 - visibility);
@@ -566,7 +567,7 @@ export class ReaderControlPanelRuntimeHost {
     return module === 'appearance' ? 2 : 3;
   }
 
-  private updateModuleMotion(session: ReaderControlSessionState): void {
+  private updateModuleMotion(session: ReaderControlSessionState, nativeSheetExit: boolean = false): void {
     const location = readerControlContentLocation(session);
     const active = `${location.level}:${location.module}`;
     const transition = session.transition;
@@ -581,7 +582,7 @@ export class ReaderControlPanelRuntimeHost {
     if (this.host.facts().geometry.reduceMotion) {
       paint.moduleMotionX = 0;
       paint.moduleMotionY = 0;
-      if (fromDirect || toDirect) {
+      if (fromDirect || toDirect || nativeSheetExit) {
         paint.moduleMotionOpacity = 1;
         return;
       }
