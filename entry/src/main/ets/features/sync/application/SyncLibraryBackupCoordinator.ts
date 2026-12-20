@@ -6,6 +6,7 @@ import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPubl
 import {
   compressToZip,
   decompressFromZip,
+  LOCAL_RECOVERY_MAX_BYTES,
   recoveryDigest,
   recoveryHashFile,
   recoveryOutput,
@@ -17,6 +18,7 @@ import {
   WEBDAV_META_ARCHIVE_MAX_BYTES,
   WebDavLibraryBackup,
   WebDavLibraryBackupError,
+  type WebDavArchiveMetaProbe,
   type WebDavArchiveRow,
 } from './WebDavLibraryBackup';
 import {
@@ -24,6 +26,8 @@ import {
   shouldRunWebDavAutoBackup,
   WEBDAV_AUTO_BACKUP_RETENTION_LIMIT,
   type WebDavAutoBackupFrequency,
+  type WebDavAutoBackupOwner,
+  type WebDavAutoBackupRetentionEntry,
   type WebDavAutoBackupState,
 } from './WebDavAutoBackupPolicy';
 import {
@@ -31,9 +35,11 @@ import {
   readWebDavAutoBackupState,
   readWebDavIncludeOriginals,
   recordWebDavAutoBackupAttempt,
+  recordWebDavAutoBackupCleanupStatus,
   recordWebDavAutoBackupSuccess,
   setWebDavAutoBackupFrequency,
   setWebDavIncludeOriginals,
+  type WebDavAutoBackupSuccessMetadata,
 } from './WebDavAutoBackupPreferences';
 import {
   WebDavJournalCorruptError,
@@ -45,21 +51,57 @@ import {
 import { WebDavRecordFormatError } from './WebDavCredentialStore';
 import {
   buildWebDavAuthorization,
+  computeWebDavBackupTotalBytes,
   DEFAULT_WEBDAV_DIRECTORY,
+  isPackageRejectedError,
   libraryProviderIdentity,
   readWebDavErrorCode,
   syncFailureMessage,
   SyncLibraryProviderChanged,
   validateStoredWebDavConfig,
+  WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES,
   type SyncLibraryArchiveRow,
   type SyncLibraryBackupConfiguration,
   type SyncLibraryBackupResult,
   type SyncLibraryProvider,
   type SyncLibrarySweepStatus,
+  type WebDavBackupOriginalSizeEntry,
+  type WebDavBookVerificationMode,
   type WebDavInspectLocalOriginalEntry,
   type WebDavBookArchiveRef,
   type WebDavMetaDocument,
 } from './SyncWebDavCodec';
+
+interface OriginalCoverageReport {
+  expectedOriginals: number;
+  included: number;
+  missing: number;
+  missingOriginals: string[];
+}
+
+interface RemoteRecoveryPointCheck {
+  transport: WebDavLibraryBackup;
+  auto: WebDavAutoBackupState;
+  workDir: string;
+  expectedLibraryId?: string;
+  expectedWriterInstanceId?: string;
+  capturedPackageSha256: string;
+  effectiveIncludeOriginals: boolean;
+  matchesBusiness: boolean;
+}
+
+interface MetadataPublicationRequest {
+  provider: SyncLibraryProvider;
+  workDir: string;
+  createdAt: number;
+  captured: WebDavMetadataCapture;
+  includeOriginals: boolean;
+  originalArchives: WebDavBookArchiveRef[];
+  backupKind: 'auto' | 'manual';
+  libraryId?: string;
+  writerInstanceId?: string;
+  originalVerification?: WebDavBookVerificationMode;
+}
 
 /**
  * Coordinates foreground and automatic WebDAV book-library backups, previews,
@@ -103,11 +145,22 @@ export class SyncLibraryBackupCoordinator {
       }
       let autoBackupFrequency: WebDavAutoBackupFrequency = 'off';
       let includeOriginals = false;
+      let preferencesReadError = false;
+      let cleanupFailedCount = 0;
+      let lastMissingOriginalsCount = 0;
+      let lastMissingOriginals: string[] = [];
+      let lastOriginalVerification: WebDavBookVerificationMode | undefined;
       try {
         const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-        autoBackupFrequency = (await readWebDavAutoBackupState(ctx)).frequency;
-        includeOriginals = await readWebDavIncludeOriginals(ctx);
+        const prefs = await readWebDavAutoBackupPreferences(ctx);
+        autoBackupFrequency = prefs.state.frequency;
+        includeOriginals = prefs.includeOriginals;
+        cleanupFailedCount = prefs.state.lastCleanupFailedCount ?? 0;
+        lastMissingOriginalsCount = prefs.state.lastMissingOriginalsCount ?? 0;
+        lastMissingOriginals = prefs.state.lastMissingOriginals ?? [];
+        lastOriginalVerification = prefs.state.lastOriginalVerification;
       } catch (error) {
+        preferencesReadError = true;
         hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup preferences read failed: %{private}s', syncFailureMessage(error));
       }
       this.assertOwner();
@@ -118,6 +171,11 @@ export class SyncLibraryBackupCoordinator {
         allowInsecureTls: saved.config?.allowInsecureTls === true,
         autoBackupFrequency,
         includeOriginals,
+        preferencesReadError,
+        cleanupFailedCount,
+        lastMissingOriginalsCount,
+        lastMissingOriginals,
+        lastOriginalVerification,
         configured: identity !== undefined && !backupPasswordMissing,
         backupPasswordMissing,
         providerIdentity: identity,
@@ -283,6 +341,25 @@ export class SyncLibraryBackupCoordinator {
           return { state: 'cancelled' };
         }
       }
+      const identity = await this.runtimeOwner.readLibraryBackupIdentity();
+      const expectedLibraryId = captured.libraryId ?? identity?.libraryId;
+      const expectedWriterInstanceId = identity?.writerInstanceId;
+      let coverage: OriginalCoverageReport | undefined;
+      if (effectiveIncludeOriginals) {
+        try {
+          coverage = await this.measureOriginalCoverage(captured.content, provider.config.backupPassword, captured.books);
+        } catch (error) {
+          if (isPackageRejectedError(error)) return { state: 'passphraseError' };
+          throw error;
+        }
+      }
+      const totalBytes = computeWebDavBackupTotalBytes(
+        recoveryUtf8(captured.content).length + WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES,
+        effectiveIncludeOriginals ? captured.books : [],
+      );
+      if (totalBytes > LOCAL_RECOVERY_MAX_BYTES) {
+        return { state: 'tooLarge', tooLargeScope: 'total' };
+      }
       const originalDigests = effectiveIncludeOriginals
         ? Array.from(new Set(captured.books.map((book): string => book.sha256))).sort()
         : [];
@@ -297,25 +374,105 @@ export class SyncLibraryBackupCoordinator {
         (auto.lastProviderIdentity === undefined || auto.lastProviderIdentity === provider.identity) &&
         (auto.lastIncludeOriginals === undefined || auto.lastIncludeOriginals === effectiveIncludeOriginals);
       if (matchesBusiness || matchesLegacyCipher) {
-        await this.recordSuccess(Date.now(), captured.packageSha256, provider.identity, businessDigest, effectiveIncludeOriginals);
-        return { state: 'unchanged' };
+        const verifiedArchive = await this.verifyRemoteRecoveryPoint({
+          transport: provider.transport,
+          auto: auto as WebDavAutoBackupState,
+          workDir,
+          expectedLibraryId,
+          expectedWriterInstanceId,
+          capturedPackageSha256: captured.packageSha256,
+          effectiveIncludeOriginals,
+          matchesBusiness,
+        });
+        if (verifiedArchive !== undefined) {
+          const retainedSha = matchesBusiness && (auto as WebDavAutoBackupState).lastPackageSha256.length > 0
+            ? (auto as WebDavAutoBackupState).lastPackageSha256
+            : captured.packageSha256;
+          await this.recordSuccess(
+            Date.now(), retainedSha, provider.identity, businessDigest, effectiveIncludeOriginals,
+            {
+              remoteArchiveName: verifiedArchive,
+              missingOriginalsCount: coverage?.missing ?? 0,
+              missingOriginals: coverage?.missingOriginals ?? [],
+              originalVerification: (auto as WebDavAutoBackupState).lastOriginalVerification,
+            },
+          );
+          return {
+            state: 'unchanged',
+            fileName: verifiedArchive,
+            included: coverage?.included,
+            missing: coverage?.missing,
+            expectedOriginals: coverage?.expectedOriginals,
+            missingOriginals: coverage?.missingOriginals,
+          };
+        }
       }
       const originalArchives: WebDavBookArchiveRef[] = [];
+      let reusedOriginals = 0;
+      let originalVerification: WebDavBookVerificationMode | undefined;
       if (effectiveIncludeOriginals) {
         const publishedBooks = new Set<string>();
         for (const book of captured.books) {
           if (publishedBooks.has(book.sha256)) continue;
+          let bookMode: WebDavBookVerificationMode = 'contentVerified';
           const encryptedSha256 = await provider.transport.publishBookArchive(
-            book.sha256, book.sourceFormat, book.path, book.byteLength, provider.config.backupPassword, workDir);
+            book.sha256, book.sourceFormat, book.path, book.byteLength,
+            provider.config.backupPassword, workDir,
+            (mode: WebDavBookVerificationMode): void => { bookMode = mode; },
+          );
+          if (bookMode === 'metadataReused') reusedOriginals += 1;
           originalArchives.push({ bookSha256: book.sha256, encryptedSha256 });
           publishedBooks.add(book.sha256);
         }
+        if (publishedBooks.size > 0) {
+          originalVerification = reusedOriginals > 0 ? 'metadataReused' : 'contentVerified';
+        }
       }
       const createdAt = Date.now();
-      const published = await this.publishCapturedMetadataPackage(provider, workDir, createdAt, captured, effectiveIncludeOriginals, originalArchives);
+      const published = await this.publishCapturedMetadataPackage({
+        provider,
+        workDir,
+        createdAt,
+        captured,
+        includeOriginals: effectiveIncludeOriginals,
+        originalArchives,
+        backupKind: auto === undefined ? 'manual' : 'auto',
+        libraryId: expectedLibraryId,
+        writerInstanceId: expectedWriterInstanceId,
+        originalVerification,
+      });
       if (published.state === 'exported') {
-        await this.recordSuccess(createdAt, captured.packageSha256, provider.identity, businessDigest, effectiveIncludeOriginals);
-        if (auto !== undefined) await this.pruneArchives(provider.transport, current);
+        await this.recordSuccess(
+          createdAt, captured.packageSha256, provider.identity, businessDigest, effectiveIncludeOriginals,
+          {
+            remoteArchiveName: published.fileName,
+            missingOriginalsCount: coverage?.missing ?? 0,
+            missingOriginals: coverage?.missingOriginals ?? [],
+            originalVerification,
+          },
+        );
+        let cleanupFailedCount = 0;
+        if (auto !== undefined && expectedLibraryId !== undefined && expectedLibraryId.length > 0 &&
+          expectedWriterInstanceId !== undefined && expectedWriterInstanceId.length > 0) {
+          cleanupFailedCount = await this.pruneArchives(provider.transport, workDir, {
+            libraryId: expectedLibraryId,
+            writerInstanceId: expectedWriterInstanceId,
+            protectFileName: published.fileName,
+          }, current);
+          await this.recordCleanupStatus(cleanupFailedCount);
+        }
+        return {
+          state: published.state,
+          fileName: published.fileName,
+          included: coverage?.included,
+          missing: coverage?.missing,
+          expectedOriginals: coverage?.expectedOriginals,
+          missingOriginals: coverage?.missingOriginals,
+          reusedOriginals,
+          originalVerification,
+          cleanupFailed: cleanupFailedCount > 0,
+          cleanupFailedCount,
+        };
       }
       return published;
     } finally {
@@ -323,27 +480,139 @@ export class SyncLibraryBackupCoordinator {
     }
   }
 
+  private async measureOriginalCoverage(
+    content: string,
+    backupPassword: string,
+    capturedBooks: ReadonlyArray<{ sha256: string }>,
+  ): Promise<OriginalCoverageReport> {
+    const inspect = await this.runtimeOwner.request('library.package.inspect', {
+      content,
+      password: backupPassword,
+      includeLocalOriginals: true,
+    });
+    const rawOriginals = Array.isArray(inspect.data['localOriginals']) ?
+      inspect.data['localOriginals'] as WebDavInspectLocalOriginalEntry[] : [];
+    const expectedMap = new Map<string, string>();
+    for (const entry of rawOriginals) {
+      const original = entry.original;
+      if (original === null || original === undefined ||
+        typeof original.sha256 !== 'string' || typeof original.sourceFormat !== 'string' ||
+        expectedMap.has(original.sha256)) {
+        continue;
+      }
+      expectedMap.set(original.sha256, `${original.sha256.slice(0, 8)}.${original.sourceFormat}`);
+    }
+    const capturedSet = new Set<string>(capturedBooks.map((book): string => book.sha256));
+    const missingOriginals: string[] = [];
+    for (const [sha, label] of expectedMap.entries()) {
+      if (!capturedSet.has(sha)) missingOriginals.push(label);
+    }
+    const included = capturedSet.size;
+    return {
+      expectedOriginals: Math.max(expectedMap.size, included + missingOriginals.length),
+      included,
+      missing: missingOriginals.length,
+      missingOriginals,
+    };
+  }
+
+  private async verifyRemoteRecoveryPoint(check: RemoteRecoveryPointCheck): Promise<string | undefined> {
+    const matchesProbe = (probe: WebDavArchiveMetaProbe): boolean => {
+      if (probe.status !== 'ok') return false;
+      if (check.expectedLibraryId !== undefined && probe.libraryId !== check.expectedLibraryId) return false;
+      if (check.expectedWriterInstanceId !== undefined && probe.writerInstanceId !== check.expectedWriterInstanceId) {
+        return false;
+      }
+      if (probe.includeOriginals !== undefined && probe.includeOriginals !== check.effectiveIncludeOriginals) {
+        return false;
+      }
+      if (check.matchesBusiness && check.auto.lastPackageSha256.length > 0) {
+        return probe.packageSha256 === check.auto.lastPackageSha256;
+      }
+      return probe.packageSha256 === check.capturedPackageSha256;
+    };
+    if (check.auto.lastRemoteArchiveName !== undefined) {
+      const probe = await check.transport.readArchiveMeta(check.auto.lastRemoteArchiveName, check.workDir);
+      return matchesProbe(probe) ? check.auto.lastRemoteArchiveName : undefined;
+    }
+    const rows = await check.transport.listArchives();
+    for (const row of rows) {
+      const probe = await check.transport.readArchiveMeta(row.fileName, check.workDir);
+      if (matchesProbe(probe)) return row.fileName;
+    }
+    return undefined;
+  }
+
   private async recordSuccess(createdAt: number, checksum: string, providerIdentity: string,
-    businessDigest?: string, includeOriginals?: boolean): Promise<void> {
+    businessDigest?: string, includeOriginals?: boolean, metadata?: WebDavAutoBackupSuccessMetadata): Promise<void> {
     try {
       const context = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-      await recordWebDavAutoBackupSuccess(context, createdAt, checksum, providerIdentity, businessDigest, includeOriginals);
+      await recordWebDavAutoBackupSuccess(
+        context, createdAt, checksum, providerIdentity, businessDigest, includeOriginals, metadata,
+      );
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup success record failed: %{private}s', syncFailureMessage(error));
     }
   }
 
-  private async pruneArchives(transport: WebDavLibraryBackup, current: () => boolean): Promise<void> {
+  private async recordCleanupStatus(failedCount: number): Promise<void> {
+    try {
+      const context = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
+      await recordWebDavAutoBackupCleanupStatus(context, failedCount);
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup cleanup status record failed: %{private}s', syncFailureMessage(error));
+    }
+  }
+
+  private async pruneArchives(
+    transport: WebDavLibraryBackup,
+    workDir: string,
+    owner: WebDavAutoBackupOwner,
+    current: () => boolean,
+  ): Promise<number> {
+    let failedCount = 0;
     try {
       const rows = await transport.listArchives();
-      const names = rows.map((row: WebDavArchiveRow): string => row.fileName);
-      for (const name of selectWebDavAutoBackupPruneTargets(names, WEBDAV_AUTO_BACKUP_RETENTION_LIMIT)) {
-        if (!current()) return;
-        await transport.deleteBackupArchive(name).catch((): void => {});
+      if (rows.length <= WEBDAV_AUTO_BACKUP_RETENTION_LIMIT) return 0;
+      const entries: WebDavAutoBackupRetentionEntry[] = [];
+      for (const row of rows) {
+        if (!current()) return failedCount;
+        try {
+          const probe = await transport.readArchiveMeta(row.fileName, workDir);
+          if (probe.status === 'missing') continue;
+          if (probe.status !== 'ok') {
+            failedCount += 1;
+            hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup retention protected unreadable archive: %{private}s',
+              row.fileName);
+            continue;
+          }
+          entries.push({
+            fileName: row.fileName,
+            libraryId: probe.libraryId,
+            writerInstanceId: probe.writerInstanceId,
+            backupKind: probe.backupKind,
+          });
+        } catch (error) {
+          failedCount += 1;
+          hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup retention metadata probe failed: %{private}s',
+            syncFailureMessage(error));
+        }
+      }
+      for (const name of selectWebDavAutoBackupPruneTargets(entries, owner, WEBDAV_AUTO_BACKUP_RETENTION_LIMIT)) {
+        if (!current()) return failedCount;
+        try {
+          await transport.deleteBackupArchive(name);
+        } catch (error) {
+          failedCount += 1;
+          hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup retention delete failed: %{private}s',
+            syncFailureMessage(error));
+        }
       }
     } catch (error) {
+      failedCount += 1;
       hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup retention prune failed: %{private}s', syncFailureMessage(error));
     }
+    return failedCount;
   }
 
   async previewLibraryBackup(
@@ -387,26 +656,51 @@ export class SyncLibraryBackupCoordinator {
             versions.set(ref.bookSha256, ref.encryptedSha256);
           }
         }
-        const inspect = await this.runtimeOwner.request('library.package.inspect', {
-          content: meta.content,
-          password: provider.config.backupPassword,
-          includeLocalOriginals: true,
-        });
+        let inspect: { data: Record<string, unknown> };
+        try {
+          inspect = await this.runtimeOwner.request('library.package.inspect', {
+            content: meta.content,
+            password: provider.config.backupPassword,
+            includeLocalOriginals: true,
+          });
+        } catch (error) {
+          if (isPackageRejectedError(error)) return { state: 'passphraseError' };
+          throw error;
+        }
         const rawOriginals = Array.isArray(inspect.data['localOriginals']) ?
           inspect.data['localOriginals'] as WebDavInspectLocalOriginalEntry[] : [];
-        const availableOriginals = new Map<string, string>();
+        const candidates: Array<{ sha256: string; byteLength: number; sourceFormat: string; version?: string }> = [];
+        const seenShas = new Set<string>();
         for (const entry of rawOriginals) {
           const original = entry.original;
           if (original === null || original === undefined ||
             typeof original.sha256 !== 'string' || typeof original.byteLength !== 'number' ||
-            typeof original.sourceFormat !== 'string' || availableOriginals.has(original.sha256)) {
+            typeof original.sourceFormat !== 'string' || seenShas.has(original.sha256)) {
             continue;
           }
           const version = versions.get(original.sha256);
           if (meta.version === 4 && version === undefined) continue;
+          seenShas.add(original.sha256);
+          candidates.push({
+            sha256: original.sha256,
+            byteLength: original.byteLength,
+            sourceFormat: original.sourceFormat,
+            version,
+          });
+        }
+        const sizeEntries: WebDavBackupOriginalSizeEntry[] = candidates.map((item): WebDavBackupOriginalSizeEntry =>
+          ({ sha256: item.sha256, byteLength: item.byteLength }));
+        if (computeWebDavBackupTotalBytes(
+          recoveryUtf8(meta.content).length + WEBDAV_RECOVERY_FRAMING_OVERHEAD_BYTES,
+          sizeEntries,
+        ) > LOCAL_RECOVERY_MAX_BYTES) {
+          return { state: 'tooLarge', tooLargeScope: 'total' };
+        }
+        const availableOriginals = new Map<string, string>();
+        for (const original of candidates) {
           const bookDest = `${workDir}/book-${original.sha256}`;
           const ok = await provider.transport.downloadBookArchive(
-            original.sha256, bookDest, original.byteLength, provider.config.backupPassword, workDir, version);
+            original.sha256, bookDest, original.byteLength, provider.config.backupPassword, workDir, original.version);
           if (ok) {
             availableOriginals.set(original.sha256, bookDest);
           }
@@ -414,6 +708,7 @@ export class SyncLibraryBackupCoordinator {
         if (meta.version === 4 && availableOriginals.size !== versions.size) return { state: 'rejected' };
         const result = await recovery.stageWebDavBackup(
           provider.config.backupPassword, meta.content, meta.packageSha256, availableOriginals, current);
+        if (result.state === 'tooLarge') return { state: 'tooLarge', tooLargeScope: 'total' };
         if (result.state === 'preview') {
           await provider.assertCurrent();
           this.libraryPreview = provider;
@@ -438,8 +733,20 @@ export class SyncLibraryBackupCoordinator {
     return this.runLibraryOperation(current, async (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> => {
       if (row.providerIdentity !== provider.identity) return { state: 'providerChanged' };
       if (!row.canDelete) return { state: 'conflict' };
-      await provider.transport.deleteBackupArchive(row.fileName);
-      return { state: 'retirementCompleted' };
+      const rootDir = this.libraryDirectory(provider.identity);
+      if (!(await fileIo.access(rootDir))) await fileIo.mkdir(rootDir, true);
+      const workDir = `${rootDir}/work-delete-${Date.now()}`;
+      await fileIo.mkdir(workDir, true);
+      try {
+        const identity = await this.runtimeOwner.readLibraryBackupIdentity();
+        if (identity?.libraryId === undefined || identity.libraryId.length === 0) return { state: 'conflict' };
+        const probe = await provider.transport.readArchiveMeta(row.fileName, workDir);
+        if (probe.status !== 'ok' || probe.libraryId !== identity.libraryId) return { state: 'conflict' };
+        await provider.transport.deleteBackupArchive(row.fileName);
+        return { state: 'retirementCompleted' };
+      } finally {
+        await this.unlinkDirectoryRecursive(workDir);
+      }
     });
   }
 
@@ -472,41 +779,45 @@ export class SyncLibraryBackupCoordinator {
   }
 
   private async publishCapturedMetadataPackage(
-    provider: SyncLibraryProvider,
-    workDir: string,
-    createdAt: number,
-    captured: WebDavMetadataCapture,
-    includeOriginals: boolean,
-    originalArchives: WebDavBookArchiveRef[],
+    request: MetadataPublicationRequest,
   ): Promise<SyncLibraryBackupResult> {
-    const identity = await this.runtimeOwner.readLibraryBackupIdentity();
     const metaDoc: WebDavMetaDocument = {
       format: 'reader.webdav.meta',
       version: 4,
-      libraryId: captured.libraryId,
-      writerInstanceId: identity?.writerInstanceId,
-      createdAt,
-      packageSha256: captured.packageSha256,
-      includeOriginals,
-      originalArchives,
-      content: captured.content,
+      libraryId: request.libraryId,
+      writerInstanceId: request.writerInstanceId,
+      backupKind: request.backupKind,
+      originalVerification: request.originalVerification,
+      createdAt: request.createdAt,
+      packageSha256: request.captured.packageSha256,
+      includeOriginals: request.includeOriginals,
+      includedBooks: request.includeOriginals ? request.originalArchives.map((ref): string => ref.bookSha256) : undefined,
+      originalArchives: request.originalArchives,
+      content: request.captured.content,
     };
-    const metaJsonPath = `${workDir}/meta.json`;
-    const metaZipPath = `${workDir}/meta.zip`;
+    const metaJsonPath = `${request.workDir}/meta.json`;
+    const metaZipPath = `${request.workDir}/meta.zip`;
     await recoveryOutput(metaJsonPath, async (emit): Promise<void> => {
       await emit(recoveryUtf8(JSON.stringify(metaDoc)));
     });
     await compressToZip(metaJsonPath, metaZipPath);
     const zipSize = (await fileIo.stat(metaZipPath)).size;
     if (zipSize <= 0) return { state: 'failed' };
-    if (zipSize > WEBDAV_META_ARCHIVE_MAX_BYTES) return { state: 'tooLarge' };
+    if (zipSize > WEBDAV_META_ARCHIVE_MAX_BYTES) return { state: 'tooLarge', tooLargeScope: 'meta' };
     const zipSha256 = await recoveryHashFile(metaZipPath);
-    await provider.transport.publishMetadataZip(metaZipPath, zipSha256, zipSize, {
-      createdAt,
-      libraryId: captured.libraryId ?? identity?.libraryId,
-      writerInstanceId: identity?.writerInstanceId,
-    });
-    return { state: 'exported' };
+    try {
+      const fileName = await request.provider.transport.publishMetadataZip(metaZipPath, zipSha256, zipSize, {
+        createdAt: request.createdAt,
+        libraryId: request.libraryId,
+        writerInstanceId: request.writerInstanceId,
+      });
+      return { state: 'exported', fileName };
+    } catch (error) {
+      if (error instanceof WebDavLibraryBackupError && error.reason === 'tooLarge') {
+        return { state: 'tooLarge', tooLargeScope: 'meta' };
+      }
+      throw error;
+    }
   }
 
   private async runLibraryOperation(
@@ -533,6 +844,7 @@ export class SyncLibraryBackupCoordinator {
     current: () => boolean,
     action: (provider: SyncLibraryProvider) => Promise<SyncLibraryBackupResult>,
   ): Promise<SyncLibraryBackupResult> {
+    let allowInsecureTls = false;
     try {
       this.assertOwner();
       await this.credentials.requireConfigSettled();
@@ -540,6 +852,7 @@ export class SyncLibraryBackupCoordinator {
       const identity = libraryProviderIdentity(saved);
       if (identity === undefined) return { state: 'notConfigured' };
       const config: StoredWebDavConfig = validateStoredWebDavConfig(saved.config);
+      allowInsecureTls = config.allowInsecureTls === true;
       const assertCurrent = async (): Promise<void> => {
         this.assertAdmission(current);
         await this.credentials.requireConfigSettled();
@@ -564,6 +877,7 @@ export class SyncLibraryBackupCoordinator {
         switch (error.reason) {
           case 'missing': return { state: 'missingDirectory' };
           case 'corrupt': return { state: 'rejected' };
+          case 'tlsError': return { state: 'tlsError', tlsInsecureAllowed: allowInsecureTls };
           default: return { state: error.reason };
         }
       }

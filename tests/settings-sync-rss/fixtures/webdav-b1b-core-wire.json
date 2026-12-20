@@ -1,0 +1,49 @@
+{
+  "source": "Reader-Core/target/debug/reader-cli --session-ndjson",
+  "directoryListPlan": {
+    "acceptedStatusCodes": [207],
+    "request": {
+      "body": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<propfind xmlns=\"DAV:\">\n  <prop>\n    <getcontentlength/>\n    <getlastmodified/>\n    <getetag/>\n    <resourcetype/>\n  </prop>\n</propfind>",
+      "charset": null,
+      "followRedirects": null,
+      "headers": {
+        "Content-Type": "application/xml; charset=utf-8",
+        "Depth": "1"
+      },
+      "maxRedirects": null,
+      "method": "PROPFIND",
+      "responseAsset": true,
+      "retry": null,
+      "session": null,
+      "url": "https://dav.invalid/ReaderBackup/backups/",
+      "usePlatformCookieJar": null
+    }
+  },
+  "inspectOkKeys": [
+    "byteLength",
+    "counts",
+    "createdAtUnixMillis",
+    "format",
+    "localOriginals",
+    "packageSha256",
+    "resourcesIncluded",
+    "scope",
+    "version"
+  ],
+  "inspectWrongPasswordError": {
+    "event": {
+      "type": "error",
+      "protocolVersion": 1,
+      "requestId": 5,
+      "error": {
+        "code": "INVALID_PARAMS",
+        "message": "library package authentication or metadata validation failed",
+        "retryable": false,
+        "details": {
+          "reason": "packageRejected"
+        }
+      }
+    },
+    "name": "ReaderCoreRequestError"
+  }
+}

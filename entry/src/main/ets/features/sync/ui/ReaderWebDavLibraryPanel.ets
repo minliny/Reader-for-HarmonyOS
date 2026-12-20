@@ -4,6 +4,7 @@ import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { resolveReaderButtonMatrixPaint } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import { ReaderRecoveryGroup } from '../../../ui/feedback/ReaderRecoveryGroup';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
@@ -69,6 +70,7 @@ export struct ReaderWebDavLibraryPanel {
   private readonly alert: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly feedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   @State private configReadError: boolean = false;
+  @State private preferencesReadError: boolean = false;
   @State private archiveRefreshError: boolean = false;
   private readonly controller: WebDavLibraryPanelController = new WebDavLibraryPanelController({
     gateway: this.gateway,
@@ -117,6 +119,7 @@ export struct ReaderWebDavLibraryPanel {
     this.confirmation = this.controller.confirmation;
     this.previewTime = this.controller.previewTime;
     this.configReadError = this.controller.configReadError;
+    this.preferencesReadError = this.controller.preferencesReadError;
     this.archiveRefreshError = this.controller.archiveRefreshError;
     this.formBusy = this.controller.formBusy;
     this.reportBusy();
@@ -336,37 +339,86 @@ export struct ReaderWebDavLibraryPanel {
     }.width('100%');
   }
 
+  private hasRecoveryNotices(): boolean {
+    return this.configReadError || this.preferencesReadError ||
+      (this.config?.cleanupFailedCount ?? 0) > 0 || this.stagingPending;
+  }
+
+  private lastBackupOutcomeText(): string {
+    const missingCount = this.config?.lastMissingOriginalsCount ?? 0;
+    const missingList = this.config?.lastMissingOriginals ?? [];
+    const reused = this.config?.lastOriginalVerification === 'metadataReused';
+    const parts: string[] = [];
+    if (missingCount > 0) {
+      const extra = missingCount > missingList.length && missingList.length > 0 ? ` 等 ${missingCount} 项` : '';
+      const detail = missingList.length > 0 ? `（缺项：${missingList.join('、')}${extra}）` : '';
+      parts.push(`部分完成，缺少 ${missingCount} 本原书${detail}`);
+    }
+    if (reused) {
+      parts.push('原书按元数据/长度复用（未重读分块内容校验）');
+    }
+    return parts.join('；');
+  }
+
   @Builder
   private summary() {
     ReaderFormRow({ label: '服务器配置', secondaryText: this.serverLabel(), showTopDivider: false, disclosure: true,
       actionEnabled: this.canAct(), onAction: (): void => this.edit() });
-    if (this.configReadError) {
-      ReaderRecoveryNotice({ tag: '配置刷新失败', actionLabel: '重试',
-        view: { visible: true, canRetry: true, generation: this.opening, message: '已保留上次读取的 WebDAV 配置，请重试刷新。' },
-        onReconcile: (opening: number): void => { if (this.admitted(opening) && this.canAct()) void this.load(opening); } });
+    if (this.hasRecoveryNotices()) {
+      ReaderRecoveryGroup() {
+        if (this.configReadError) {
+          ReaderRecoveryNotice({ tag: '配置刷新失败', actionLabel: '重试', grouped: true,
+            view: { visible: true, canRetry: true, generation: this.opening, message: '已保留上次读取的 WebDAV 配置，请重试刷新。' },
+            onReconcile: (opening: number): void => { if (this.admitted(opening) && this.canAct()) void this.load(opening); } });
+        }
+        if (this.preferencesReadError) {
+          ReaderRecoveryNotice({ tag: '无法核对备份范围', actionLabel: '重试',
+            grouped: true, follows: this.configReadError,
+            view: { visible: true, canRetry: true, generation: this.opening,
+              message: '无法读取自动备份与本地原书范围设置，已暂停发起备份，请重试确认后再操作。' },
+            onReconcile: (opening: number): void => { if (this.admitted(opening) && this.canAct()) void this.load(opening); } });
+        }
+        if ((this.config?.cleanupFailedCount ?? 0) > 0) {
+          ReaderRecoveryNotice({ tag: '旧备份清理未完成',
+            grouped: true, follows: this.configReadError || this.preferencesReadError,
+            view: { visible: true, canRetry: false, generation: this.opening,
+              message: `新备份已保留；有 ${this.config?.cleanupFailedCount ?? 0} 项旧备份清理未完成，不会重复发布。` } });
+        }
+        if (this.stagingPending) {
+          ReaderRecoveryNotice({ tag: '本机暂存待清理', actionLabel: '重试清理',
+            grouped: true,
+            follows: this.configReadError || this.preferencesReadError || (this.config?.cleanupFailedCount ?? 0) > 0,
+            view: { visible: true, canRetry: true, generation: this.opening, message: '远端备份仍可读取。' },
+            onReconcile: (opening: number): void => { if (this.current(opening) && this.canAct()) void this.sweep(); } });
+        }
+      }
     }
-    if (this.stagingPending) {
-      ReaderRecoveryNotice({ tag: '本机暂存待清理', actionLabel: '重试清理',
-        view: { visible: true, canRetry: true, generation: this.opening, message: '远端备份仍可读取。' },
-        onReconcile: (opening: number): void => { if (this.current(opening) && this.canAct()) void this.sweep(); } });
+    if (this.lastBackupOutcomeText().length > 0) {
+      ReaderFormRow({ label: '上次备份结果', secondaryText: this.lastBackupOutcomeText() });
     }
     if (this.deletionUnavailable) {
       ReaderFormRow({ label: '服务端不支持安全删除', secondaryText: '现有备份仍可读取和恢复' });
     }
-    ReaderFormRow({ label: '自动备份', secondaryText: webDavAutoBackupLabel(this.config?.autoBackupFrequency ?? 'off'),
-      disclosure: true, actionEnabled: this.canAct(), onAction: (): void => this.openSheet('schedule') });
-    ReaderFormRow({ label: '包含本地原书', actionEnabled: this.canAct(),
-      onLabelAction: (): void => { void this.setAutoBackup(this.config?.includeOriginals !== true); } }) {
-      ReaderToggle({ value: this.config?.includeOriginals === true, specId: 'standard-toggle',
-        inputIdentity: `webdav-include-originals:${this.opening}`,
-        accessibilityLabel: '包含本地原书', actionEnabled: this.canAct(),
-        onToggle: (value: boolean): void => { void this.setAutoBackup(value); } });
+    ReaderFormRow({ label: '自动备份',
+      secondaryText: this.preferencesReadError ? '无法核对' : webDavAutoBackupLabel(this.config?.autoBackupFrequency ?? 'off'),
+      disclosure: true, actionEnabled: this.canAct() && !this.preferencesReadError,
+      onAction: (): void => this.openSheet('schedule') });
+    if (this.preferencesReadError) {
+      ReaderFormRow({ label: '包含本地原书', secondaryText: '无法核对' });
+    } else {
+      ReaderFormRow({ label: '包含本地原书', actionEnabled: this.canAct(),
+        onLabelAction: (): void => { void this.setAutoBackup(this.config?.includeOriginals !== true); } }) {
+        ReaderToggle({ value: this.config?.includeOriginals === true, specId: 'standard-toggle',
+          inputIdentity: `webdav-include-originals:${this.opening}`,
+          accessibilityLabel: '包含本地原书', actionEnabled: this.canAct(),
+          onToggle: (value: boolean): void => { void this.setAutoBackup(value); } });
+      }
     }
     Column() {
       Blank().width('100%').height(1).backgroundColor(readerAppColor('TOK_LINE', this.scheme));
       Row({ space: TOK_SPACE_SM }) {
         ReaderButton({ scheme: this.scheme, variant: 'tonal', visualSize: 'medium', controlHeight: 36,
-          label: '立即备份', layout: 'equal', actionEnabled: !this.readOnly && this.canAct(),
+          label: '立即备份', layout: 'equal', actionEnabled: !this.readOnly && !this.preferencesReadError && this.canAct(),
           onAction: (): void => { void this.run('export'); } });
         ReaderButton({ scheme: this.scheme, variant: 'subtle', visualSize: 'medium', controlHeight: 36,
           label: '恢复备份', layout: 'equal', actionEnabled: this.canAct(),

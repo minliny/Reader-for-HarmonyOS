@@ -28,11 +28,13 @@ type ChunkSink = (bytes: Uint8Array) => Promise<void>;
 
 export class LocalRecoveryFileError extends Error {
   readonly reason: 'rejected' | 'tooLarge' | 'cancelled';
+  readonly authTagFailed: boolean;
 
-  constructor(reason: 'rejected' | 'tooLarge' | 'cancelled') {
+  constructor(reason: 'rejected' | 'tooLarge' | 'cancelled', authTagFailed: boolean = false) {
     super(reason);
     this.name = 'LocalRecoveryFileError';
     this.reason = reason;
+    this.authTagFailed = authTagFailed;
   }
 }
 
@@ -262,7 +264,7 @@ export async function openRecoveryFile(path: string, plaintext: string, passphra
         }, current);
         let final: crypto.DataBlob | null;
         try { final = await gcm.doFinal(null); }
-        catch (_) { throw new LocalRecoveryFileError('rejected'); }
+        catch (_) { throw new LocalRecoveryFileError('rejected', true); }
         if (final !== null) await emit(final.data);
       });
     } catch (error) {

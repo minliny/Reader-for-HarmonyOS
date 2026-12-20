@@ -78,12 +78,26 @@ test('WebDAV auto-backup trigger obeys off, daily, onBackground, and debounce ru
   }, now), true);
 });
 
-test('WebDAV auto-backup retention selects archives beyond latest 10 newest-first', () => {
-  const names = Array.from({ length: 12 }, (_, idx) =>
-    `reader-backup-2026-11-29_01-${String(20 - idx).padStart(2, '0')}-00.zip`);
-  const pruned = selectWebDavAutoBackupPruneTargets(names, 10);
-  assert.deepEqual(pruned, names.slice(10));
-  assert.deepEqual(selectWebDavAutoBackupPruneTargets(names.slice(0, 10), 10), []);
+test('WebDAV auto-backup retention selects owned auto archives beyond latest 10 newest-first and protects unowned/manual/legacy points', () => {
+  const owner = { libraryId: 'lib-b', writerInstanceId: 'writer-b-1' };
+  const entries = Array.from({ length: 12 }, (_, idx) => ({
+    fileName: `reader-backup-2026-11-29_01-${String(20 - idx).padStart(2, '0')}-00.zip`,
+    libraryId: 'lib-b',
+    writerInstanceId: 'writer-b-1',
+    backupKind: 'auto',
+  }));
+  const pruned = selectWebDavAutoBackupPruneTargets(entries, owner, 10);
+  assert.deepEqual(pruned, entries.slice(10).map((entry) => entry.fileName));
+  assert.deepEqual(selectWebDavAutoBackupPruneTargets(entries.slice(0, 10), owner, 10), []);
+  const mixed = [
+    ...entries.slice(0, 10),
+    { fileName: 'reader-backup-2026-11-29_00-00-01Z.zip', libraryId: 'lib-a', writerInstanceId: 'writer-a-1', backupKind: 'auto' },
+    { fileName: 'reader-backup-2026-11-29_00-00-02Z.zip', libraryId: 'lib-b', writerInstanceId: 'writer-b-2', backupKind: 'auto' },
+    { fileName: 'reader-backup-2026-11-29_00-00-03Z.zip', libraryId: 'lib-b', writerInstanceId: 'writer-b-1', backupKind: 'manual' },
+    { fileName: 'reader-backup-2026-11-29_00-00-04Z.zip', libraryId: 'lib-b', writerInstanceId: 'writer-b-1' },
+    { fileName: 'reader-backup-2026-11-29_00-00-05Z.zip' },
+  ];
+  assert.deepEqual(selectWebDavAutoBackupPruneTargets(mixed, owner, 10), []);
 });
 
 test('a foreground upload keeps its background delay and retries only its interrupted attempt timestamp', async () => {
