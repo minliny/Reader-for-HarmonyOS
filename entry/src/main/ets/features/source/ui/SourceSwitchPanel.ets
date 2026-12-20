@@ -9,7 +9,7 @@ import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../..
 import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
-import { sourceSwitchCanRefreshDiscovery, type SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
+import { dispatchSourceSwitchAction, resolveSourceSwitchActions, type SourceSwitchActionCallbacks, type SourceSwitchActionDecision, type SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import { discoverySkippedEmptyTitle, discoverySkippedSummary, type DiscoverySkippedSource } from '../../../common/DiscoverySkippedSources';
 import { bookSearchDuration as sourceSwitchSearchLatency } from '../../../app/library/BookSearchTiming';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
@@ -104,6 +104,7 @@ export struct SourceSwitchPanel {
   private surfaceRevision: number = 0;
   private drawerGeneration: number = 0;
   @Prop @Watch('refreshRows') state: SourceSwitchPanelState;
+  @Prop actionDecision: SourceSwitchActionDecision | undefined = undefined;
   @State private query: string = '';
   @State private latestFirst: boolean = false;
   private readonly rows = new ReaderArrayDataSource<SourceSwitchRow>();
@@ -423,8 +424,16 @@ export struct SourceSwitchPanel {
     };
   }
 
+  private currentActions(): SourceSwitchActionDecision {
+    return this.actionDecision ?? resolveSourceSwitchActions({ state: this.state });
+  }
+
+  private actionCallbacks(): SourceSwitchActionCallbacks {
+    return { onStop: this.onStop, onRefresh: this.onRefresh, onRetry: this.onRetry };
+  }
+
   private isSweeping(): boolean {
-    return this.state.kind === 'discovering' || (this.state.kind === 'candidates' && this.state.refreshing === true);
+    return this.currentActions().header === 'stop';
   }
 
   private candidateRows(): SourceSwitchCandidate[] {
@@ -536,10 +545,10 @@ export struct SourceSwitchPanel {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: 4 }) {
           ReaderSymbolIcon({
-            symbol: readerUiSymbol(this.isSweeping() ? 'close' : 'refresh'), iconSize: 12,
+            symbol: readerUiSymbol(this.currentActions().header === 'stop' ? 'close' : 'refresh'), iconSize: 12,
             iconColor: readerAppColor('TOK_GREEN', this.appThemeScheme),
           });
-          Text(this.isSweeping() ? '停止' : '重查')
+          Text(this.currentActions().headerLabel)
             .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontFamily)
             .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontWeight)
             .fontSize(TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontSizeFp)
@@ -551,24 +560,23 @@ export struct SourceSwitchPanel {
       .controlSize(this.refreshHeight() < 44 ? ControlSize.SMALL : ControlSize.NORMAL)
       .height(this.refreshHeight()).constraintSize({ minWidth: Math.max(44, this.refreshHeight()) })
       .id(`reader-source-discovery-action:${$$.scopeId}:${$$.attachment}:0`)
-      .accessibilityText(this.isSweeping() ? '停止' : '重查')
+      .accessibilityText(this.currentActions().headerLabel)
       .padding({ left: 10, right: 10 })
-      .enabled(this.isSweeping() || sourceSwitchCanRefreshDiscovery(this.state))
+      .enabled(this.currentActions().headerEnabled)
       .responseRegion(readerUnionTouchRegion('100%', this.refreshHeight()))
       .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme),
         this.appThemeScheme, this.refreshHeight() / 2, this.refreshHeight() / 2,
-        this.isCurrent($$.scopeId), this.press?.key === 'sweep', false))
+        this.isCurrent($$.scopeId) && this.currentActions().headerEnabled, this.press?.key === 'sweep', false))
       .scale(readerPressScale(this.press?.key === 'sweep', this.reduceMotion))
       .opacity(readerPressOpacity(this.press?.key === 'sweep', this.reduceMotion))
       .animation(readerPressAnimation(this.reduceMotion))
       .onTouch((event: TouchEvent): void => {
-        this.press = readerPressTarget(event, this.press, 'sweep', this.isCurrent($$.scopeId));
+        this.press = readerPressTarget(event, this.press, 'sweep', this.isCurrent($$.scopeId) && this.currentActions().headerEnabled);
       })
       .hitTestBehavior(this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None)
       .onClick((): void => {
         if (!this.isCurrent($$.scopeId)) return;
-        if (this.isSweeping()) this.onStop($$.scopeId);
-        else if (sourceSwitchCanRefreshDiscovery(this.state)) this.onRefresh($$.scopeId);
+        dispatchSourceSwitchAction(this.currentActions().header, $$.scopeId, this.actionCallbacks());
       });
 
       Button({ type: ButtonType.Circle, stateEffect: false }) {
@@ -891,22 +899,30 @@ export struct SourceSwitchPanel {
                 message: this.state.sweep === undefined ? '' : `已检查 ${this.state.sweep.checked} / ${this.state.sweep.total}` }).padding({ top: 24, bottom: 24 });
             } else if (this.state.kind === 'failure' || this.state.kind === 'discoveryError') {
               ReaderPageState({ padded: false, title: this.state.kind === 'failure' ? '请核对换源结果' : '查找书源失败', message: this.state.message,
-                actionLabel: this.state.kind === 'failure' && this.state.reconcile ? '核对结果' : '重试',
+                actionLabel: this.currentActions().errorLabel,
+                actionEnabled: this.currentActions().errorEnabled,
                 secondaryActionLabel: this.state.kind === 'failure' && this.state.transactionId !== undefined ? '换回原书源' : '',
                 onAction: (): void => {
                   if (!this.isCurrent($$.scopeId)) return;
-                  if (this.state.kind === 'discoveryError') this.onRefresh($$.scopeId);
-                  else this.onRetry($$.scopeId);
+                  dispatchSourceSwitchAction(this.currentActions().error, $$.scopeId, this.actionCallbacks());
                 },
                 onSecondaryAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRollback($$.scopeId); } }).padding({ top: 24, bottom: 24 });
             } else if (this.state.kind === 'empty' && this.skippedSummary().length > 0) {
               ReaderPageState({ padded: false, title: discoverySkippedEmptyTitle(this.skippedSources()),
-                message: this.skippedSummary(), actionLabel: '重查',
-                onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRefresh($$.scopeId); } }).padding({ top: 24, bottom: 24 });
+                message: this.skippedSummary(), actionLabel: this.currentActions().errorLabel,
+                actionEnabled: this.currentActions().errorEnabled,
+                onAction: (): void => {
+                  if (!this.isCurrent($$.scopeId)) return;
+                  dispatchSourceSwitchAction(this.currentActions().error, $$.scopeId, this.actionCallbacks());
+                } }).padding({ top: 24, bottom: 24 });
             } else {
               ReaderPageState({ padded: false, title: this.state.kind === 'success' ? '换源已确认' : '暂无可用书源',
-                actionLabel: sourceSwitchCanRefreshDiscovery(this.state) ? '重查' : '',
-                onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onRefresh($$.scopeId); } }).padding({ top: 24, bottom: 24 });
+                actionLabel: this.currentActions().errorLabel,
+                actionEnabled: this.currentActions().errorEnabled,
+                onAction: (): void => {
+                  if (!this.isCurrent($$.scopeId)) return;
+                  dispatchSourceSwitchAction(this.currentActions().error, $$.scopeId, this.actionCallbacks());
+                } }).padding({ top: 24, bottom: 24 });
             }
           }
         }

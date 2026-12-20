@@ -72,6 +72,105 @@ export function sourceSwitchCanRefreshDiscovery(state: SourceSwitchPanelState): 
   return state.kind === 'empty' || state.kind === 'discoveryError';
 }
 
+export type SourceSwitchActionKind = 'stop' | 'refresh' | 'retry' | 'none';
+export type SourceSwitchRecoveryAction = 'refresh' | 'retry' | 'none';
+
+export interface SourceSwitchActionFacts {
+  readonly state: SourceSwitchPanelState;
+  readonly rollbackInFlight?: boolean;
+  readonly readbackFailed?: boolean;
+  readonly pendingCommand?: boolean;
+  readonly confirmation?: 'undispatched' | 'confirmed' | 'unknown';
+}
+
+export interface SourceSwitchActionDecision {
+  readonly header: SourceSwitchActionKind;
+  readonly headerLabel: string;
+  readonly headerEnabled: boolean;
+  readonly error: SourceSwitchRecoveryAction;
+  readonly errorLabel: string;
+  readonly errorEnabled: boolean;
+}
+
+export interface SourceSwitchActionCallbacks {
+  readonly onStop: (scopeId: number) => void;
+  readonly onRefresh: (scopeId: number) => void;
+  readonly onRetry: (scopeId: number) => void;
+}
+
+/**
+ * Single authoritative action policy for header and body controls.
+ * Transaction recovery (readback failure, pending command, or unknown write)
+ * must stay distinct from ordinary source discovery refresh.
+ */
+export function resolveSourceSwitchActions(facts: SourceSwitchActionFacts): SourceSwitchActionDecision {
+  const state = facts.state;
+  const rollbackInFlight = facts.rollbackInFlight === true;
+  const readbackFailed = facts.readbackFailed === true;
+  const pendingCommand = facts.pendingCommand === true;
+  const confirmation = facts.confirmation;
+  const unknown = confirmation === 'unknown';
+  const recovery = readbackFailed || pendingCommand || unknown;
+  const sweeping = state.kind === 'discovering' || (state.kind === 'candidates' && state.refreshing === true);
+
+  let header: SourceSwitchActionKind = 'none';
+  let headerLabel = '重查';
+  let headerEnabled = false;
+  if (state.kind === 'switching' || state.kind === 'success') {
+    header = 'none';
+  } else if (sweeping && !rollbackInFlight && !recovery) {
+    header = 'stop';
+    headerLabel = '停止';
+    headerEnabled = true;
+  } else if (rollbackInFlight || unknown || (sweeping && recovery)) {
+    headerLabel = recovery || state.kind === 'failure' ? '重试' : '重查';
+  } else if (readbackFailed || pendingCommand) {
+    header = 'retry';
+    headerLabel = '重试';
+    headerEnabled = true;
+  } else if (sourceSwitchCanRefreshDiscovery(state)) {
+    header = 'refresh';
+    headerLabel = '重查';
+    headerEnabled = true;
+  }
+
+  let error: SourceSwitchRecoveryAction = 'none';
+  let errorLabel = '';
+  let errorEnabled = false;
+  if (state.kind === 'failure') {
+    errorLabel = state.reconcile || unknown ? '核对结果' : '重试';
+    if (!rollbackInFlight) {
+      error = 'retry';
+      errorEnabled = true;
+    }
+  } else if (state.kind === 'discoveryError') {
+    errorLabel = unknown ? '核对结果' : '重试';
+    if (!rollbackInFlight) {
+      error = recovery ? 'retry' : 'refresh';
+      errorEnabled = true;
+    }
+  } else if (state.kind === 'empty') {
+    errorLabel = recovery ? (unknown ? '核对结果' : '重试') : '重查';
+    if (!rollbackInFlight) {
+      error = recovery ? 'retry' : 'refresh';
+      errorEnabled = true;
+    }
+  }
+
+  return { header, headerLabel, headerEnabled, error, errorLabel, errorEnabled };
+}
+
+export function dispatchSourceSwitchAction(
+  action: SourceSwitchActionKind,
+  scopeId: number,
+  callbacks: SourceSwitchActionCallbacks,
+): boolean {
+  if (action === 'stop') { callbacks.onStop(scopeId); return true; }
+  if (action === 'refresh') { callbacks.onRefresh(scopeId); return true; }
+  if (action === 'retry') { callbacks.onRetry(scopeId); return true; }
+  return false;
+}
+
 export interface SourceSwitchDiscoveryStateInput {
   candidates: SourceSwitchCandidate[];
   skippedSources?: readonly DiscoverySkippedSource[];
