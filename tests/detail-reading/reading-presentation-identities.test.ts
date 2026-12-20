@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  formatReaderPageBottomProgress,
+  formatReaderPageOrdinal,
+  formatReaderPageProgress,
   ReaderPageChromeSnapshot,
   ReaderPageOrdinal,
   readerPageSurfaceIdentity, readerPageTextureIdentity,
@@ -20,15 +21,17 @@ test('the native surface identity and texture identity retain their exact format
   assert.match(basic, /status-visible/);
   assert.match(basic, /\|hidden\|session-overlay$/);
 
-  const withBattery = new ReaderPageChromeSnapshot('Book', '11:45', 'Chapter', '2/5 · 22%', true, 96, 24, 78);
+  const withBattery = new ReaderPageChromeSnapshot('Book', '11:45', '第 2 / 5 页', '22%', true, 96, 24, 78);
   assert.match(
     readerPageTextureIdentity('local', 'book', 'day', true, false, 7, 33, 'version', 'layout', 0, withBattery),
     /\|bat:78$/,
   );
-  assert.equal(formatReaderPageBottomProgress(new ReaderPageOrdinal(1, 5), '22%'), '2/5 · 22%');
-  assert.equal(formatReaderPageBottomProgress(new ReaderPageOrdinal(1), '22%'), '2 · 22%');
-  assert.equal(formatReaderPageBottomProgress(new ReaderPageOrdinal(1, 5), '—'), '2/5');
-  assert.equal(formatReaderPageBottomProgress(undefined, '22%'), '22%');
+  assert.equal(formatReaderPageOrdinal(new ReaderPageOrdinal(1, 5)), '第 2 / 5 页');
+  assert.equal(formatReaderPageOrdinal(new ReaderPageOrdinal(1)), '第 2 页');
+  assert.equal(formatReaderPageOrdinal(undefined), '');
+  assert.equal(formatReaderPageProgress(0.4), '<1%');
+  assert.equal(formatReaderPageProgress(22.9), '22%');
+  assert.equal(formatReaderPageProgress(100), '100%');
 });
 
 test('the capsule source cache qualifies an exact actor against the current layout lazily', () => {

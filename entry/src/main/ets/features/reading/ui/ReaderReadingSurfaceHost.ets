@@ -41,7 +41,10 @@ import {
   ReaderControlDirectoryHost,
   type ReaderControlDirectorySession,
 } from './ReaderControlDirectoryHost';
-import { readerEffectiveHideStatusBar } from './ReaderPageChromeLayout';
+import {
+  READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT,
+  readerEffectiveHideStatusBar,
+} from './ReaderPageChromeLayout';
 import type { ReaderControlGeometryHost } from './ReaderControlLayout';
 import { readerControlHostVisible, type ReaderControlIntentHandler } from '../presentation/ReaderControlState';
 import {
@@ -62,8 +65,12 @@ import {
 import { ReaderPageTurnStage, type ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import { ReaderReadingFailureSurface, type ReaderSourceSwitchRecoveryTarget } from './ReaderReadingFailureSurface';
 import { ReaderRecoveryOverlay } from './ReaderRecoveryOverlay';
-import { ReaderSessionCapsule } from './ReaderSessionCapsule';
-import type { ReaderSessionCapsuleSnapshot, ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
+import { ReaderSessionCapsule, ReaderSessionCapsuleFrame } from './ReaderSessionCapsule';
+import {
+  readerSessionCapsuleColor,
+  type ReaderSessionCapsuleSnapshot,
+  type ReaderSessionCapsuleType,
+} from './ReaderSessionCapsuleModel';
 import { ReaderSessionLaunchStage } from './ReaderSessionLaunchStage';
 import { ReaderStatusBarPaper } from './ReaderStatusBarPaper';
 import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
@@ -336,6 +343,56 @@ export struct ReaderMountedReadingScene {
         this.actors!.capsule.onSessionCapsuleMeasured(identity, type, width, height),
     }).position({ x: this.actors!.capsule.sessionCapsuleLayout().sessionX,
       y: this.actors!.capsule.sessionCapsuleLayout().sessionY }).zIndex(8);
+  }
+
+  @Builder
+  private ttsReturnToPositionButton() {
+    Row() {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Text('回到朗读位置')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(readerSessionCapsuleColor('ink', this.view!.scheme()))
+          .maxLines(1)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          .borderRadius(14)
+          .attributeModifier(new ReaderSessionCapsuleFrame(
+            this.view!.scheme(), '', '', '',
+            windowMetricsForRevision(this.metricsRevision).densityPixels,
+            false,
+            this.view!.sessionLaunchMaterial(),
+            14,
+          ))
+      }
+      .id('reader-tts-return-to-position')
+      .padding(0)
+      .height(READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT)
+      .backgroundColor(Color.Transparent)
+      .hitTestBehavior(!this.pageTurn.pageTurnInputOwned ? HitTestMode.Block : HitTestMode.None)
+      .enabled(!this.pageTurn.pageTurnInputOwned)
+      .accessibilityText('回到朗读位置')
+      .onTouch((event: TouchEvent): void => {
+        event.stopPropagation();
+      })
+      .onClick((): void => {
+        this.actors!.playback.returnToTtsPosition();
+      })
+    }
+    .width('100%')
+    .padding({
+      left: Math.max(16, windowMetricsForRevision(this.metricsRevision).gestureInsets.left),
+      right: Math.max(16, windowMetricsForRevision(this.metricsRevision).gestureInsets.right),
+    })
+    .justifyContent(FlexAlign.End)
+    .hitTestBehavior(HitTestMode.None)
+    .position({
+      x: 0,
+      y: Math.max(
+        readerVisualSafeTop(windowMetricsForRevision(this.metricsRevision)) + 8,
+        this.actors!.capsule.sessionCapsuleLayout().sessionY - READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT - 8,
+      ),
+    })
+    .zIndex(8);
   }
 
   @Builder
@@ -734,6 +791,13 @@ export struct ReaderMountedReadingScene {
 
       if (this.overlayState.sessionLaunch === undefined && this.presentedSessionCapsule() !== undefined) {
         this.standingSessionCapsule();
+      }
+
+      if (this.overlayState.sessionLaunch === undefined &&
+        this.presentedSessionCapsule()?.type === 'tts' &&
+        this.session.ttsFollowHighlight &&
+        this.session.ttsFollowDetached) {
+        this.ttsReturnToPositionButton();
       }
 
       if (this.showSourceSwitchPreparation()) {

@@ -61,6 +61,7 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
   private backgroundPlaybackEnabled: boolean = false;
   private backgroundModePublished: boolean | undefined = undefined;
   private metadata: ReaderTtsMediaMetadata = { ...DEFAULT_MEDIA_METADATA };
+  private publishedMetadata: ReaderTtsMediaMetadata | undefined = undefined;
   // Retain exact unreleased native identities across a rebuilt runtime.
   // This is AVSession-specific retirement, never a business task/error bus.
   private static readonly retiring: Set<HarmonyTtsMediaSession> = new Set<HarmonyTtsMediaSession>();
@@ -138,12 +139,21 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
   updateMetadata(metadata: ReaderTtsMediaMetadata): void {
     if (this.closed) return;
     const normalized = normalizeMediaMetadata(metadata);
-    if (sameMediaMetadata(this.metadata, normalized)) return;
+    const sameDesired = sameMediaMetadata(this.metadata, normalized);
+    if (this.session === undefined) {
+      if (!sameDesired) this.metadata = normalized;
+      return;
+    }
+    if (sameDesired && this.publishedMetadata !== undefined && sameMediaMetadata(this.publishedMetadata, normalized)) {
+      return;
+    }
     this.metadata = normalized;
-    if (this.session === undefined) return;
     const task = this.operationTail.then(async (): Promise<void> => {
-      if (!this.closed && this.initialized && this.session !== undefined) {
-        await this.session.setAVMetadata(this.buildAvMetadata(this.metadata));
+      const session = this.session;
+      if (this.closed || !this.initialized || session === undefined) return;
+      await session.setAVMetadata(this.buildAvMetadata(normalized));
+      if (!this.closed && this.session === session) {
+        this.publishedMetadata = normalized;
       }
     });
     this.observe(task);
@@ -151,6 +161,7 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
 
   async close(): Promise<void> {
     this.closed = true; this.active = false; this.listener = undefined;
+    this.publishedMetadata = undefined;
     HarmonyTtsMediaSession.retiring.add(this);
     const task = this.operationTail.then(async (): Promise<void> => {
       const session = this.session;
@@ -178,11 +189,14 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
     const session = await avSession.createAVSession(this.context, 'ReaderTts', 'audio');
     this.session = session;
     this.backgroundModePublished = undefined;
+    this.publishedMetadata = undefined;
     if (this.closed) throw new Error('Reader TTS AVSession closed during initialization');
     try {
       // AVSession requires metadata for both the lock screen and headset commands.
-      await session.setAVMetadata(this.buildAvMetadata(this.metadata));
+      const initialMetadata = { ...this.metadata };
+      await session.setAVMetadata(this.buildAvMetadata(initialMetadata));
       if (this.closed) throw new Error('Reader TTS AVSession closed during initialization');
+      this.publishedMetadata = initialMetadata;
       session.on('play', (): void => this.emit(session, 'play'));
       session.on('pause', (): void => this.emit(session, 'pause'));
       session.on('stop', (): void => this.emit(session, 'stop'));

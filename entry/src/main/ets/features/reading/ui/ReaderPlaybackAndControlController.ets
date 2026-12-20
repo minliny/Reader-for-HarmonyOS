@@ -496,7 +496,7 @@ export class ReaderPlaybackAndControlController {
     this.observePrefetchActivity(true, true);
     this.retirePendingStarts();
     this.retireRecovery();
-    this.invalidateSpeechFollow();
+    this.invalidateSpeechFollow(true);
     this.rearmScreenAwake();
     this.ctx.shared.autoPage.pause('touch');
   }
@@ -838,12 +838,30 @@ export class ReaderPlaybackAndControlController {
     );
   }
 
-  invalidateSpeechFollow(): void {
-    this.ctx.shared.ttsFollow.invalidate(this.ttsFollowScope(), this.ctx.renderState.session.ttsState);
+  invalidateSpeechFollow(detachManual: boolean = false): void {
+    const scope = this.ttsFollowScope();
+    const ttsState = this.ctx.renderState.session.ttsState;
+    this.ctx.shared.ttsFollow.invalidate(scope, ttsState, detachManual);
+    this.ctx.renderState.session.ttsFollowDetached = this.ctx.shared.ttsFollow.isDetached(scope, ttsState);
     this.ctx.shared.ttsFollow.positioning = undefined;
     this.ctx.renderState.published.activeTtsFollowLease = undefined;
     this.effects.cancelAutomaticPageStart('ttsFollow');
     this.effects.retireStalePlaybackChapter();
+  }
+
+  returnToTtsPosition(): void {
+    const follow = this.ctx.shared.ttsFollow;
+    const render = this.ctx.renderState;
+    const target = follow.reattach(this.ttsFollowScope(), render.session.ttsState);
+    render.session.ttsFollowDetached = false;
+    if (target === undefined) return;
+    const chapter = render.published.currentChapter;
+    if (chapter === undefined || target.chapterIndex !== chapter.chapterIndex ||
+      target.contentVersion !== chapter.contentVersion) {
+      this.effects.advanceSpeechChapter(target.chapterIndex, render.continuousActive() ? target.scalar : 0);
+      return;
+    }
+    this.scheduleTtsFollow();
   }
 
   scheduleTtsFollow(): void {
@@ -854,8 +872,13 @@ export class ReaderPlaybackAndControlController {
   }
 
   private syncTtsFollowState(state: ReaderTtsState): void {
-    if (!this.ctx.renderState.session.ttsFollowHighlight) return;
-    this.ctx.shared.ttsFollow.offer(this.ttsFollowScope(), state);
+    if (!this.ctx.renderState.session.ttsFollowHighlight) {
+      this.ctx.renderState.session.ttsFollowDetached = false;
+      return;
+    }
+    const scope = this.ttsFollowScope();
+    this.ctx.shared.ttsFollow.offer(scope, state);
+    this.ctx.renderState.session.ttsFollowDetached = this.ctx.shared.ttsFollow.isDetached(scope, state);
     this.scheduleTtsFollow();
   }
 

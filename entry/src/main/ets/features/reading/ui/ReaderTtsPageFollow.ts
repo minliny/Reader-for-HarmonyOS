@@ -28,6 +28,7 @@ export class ReaderTtsPageFollow {
   private latest: ReaderTtsFollowTarget | undefined = undefined;
   private observed: ReaderTtsFollowTarget | undefined = undefined;
   private suppressed: ReaderTtsFollowTarget | undefined = undefined;
+  private detachedTarget: ReaderTtsFollowTarget | undefined = undefined;
   private failedAttempts: number = 0;
   private resumeScheduled: boolean = false;
   positioning: ReaderTtsFollowLease | undefined = undefined;
@@ -74,12 +75,27 @@ export class ReaderTtsPageFollow {
     if (prior !== undefined && sameSession && (positionGeneration < prior.positionGeneration ||
       state.utteranceGeneration < prior.utteranceGeneration)) return;
     if (this.latest !== undefined && !this.owns(this.latest, scope, state)) this.latest = undefined;
-    if (!readerTtsFollowActive(state)) { this.latest = undefined; return; }
+    if (!readerTtsFollowActive(state)) {
+      this.latest = undefined;
+      this.detachedTarget = undefined;
+      return;
+    }
     if (state.charStart === undefined || state.chapterIndex === undefined ||
       !Number.isSafeInteger(state.charStart) || state.charStart < 0) return;
     const newPosition = !sameSession || (prior !== undefined && positionGeneration > prior.positionGeneration);
+    if (newPosition) {
+      this.detachedTarget = undefined;
+    }
     const chapterKey = state.chapterKey ?? `${state.chapterIndex}`;
     if (!newPosition && prior !== undefined && prior.chapterKey === chapterKey && state.charStart < prior.scalar) return;
+    const detached = this.detachedTarget;
+    if (detached !== undefined && sameScope(detached, scope) &&
+      detached.sessionGeneration === state.sessionGeneration &&
+      detached.positionGeneration === positionGeneration) {
+      this.observed = this.target(scope, state, chapterKey, state.chapterIndex, state.charStart, false);
+      this.latest = undefined;
+      return;
+    }
     const suppressed = this.suppressed;
     if (suppressed !== undefined && sameScope(suppressed, scope) &&
       suppressed.sessionGeneration === state.sessionGeneration &&
@@ -101,13 +117,57 @@ export class ReaderTtsPageFollow {
     this.failedAttempts = 0;
   }
 
-  /** Manual navigation/reflow rejects repeats of the current utterance, not future speech. */
-  invalidate(scope: ReaderTtsFollowScope, state: ReaderTtsState): void {
+  /** Manual navigation detaches follow until explicit reattach or a new playback position;
+   * non-manual invalidation rejects repeats of the current utterance only. */
+  invalidate(scope: ReaderTtsFollowScope, state: ReaderTtsState, detachManual: boolean = false): void {
     this.generation += 1;
     this.latest = undefined;
     this.failedAttempts = 0;
-    this.suppressed = this.target(scope, state, state.chapterKey ?? '', state.chapterIndex ?? -1, state.charStart ?? -1, false);
+    const chapterKey = state.chapterKey ?? '';
+    const chapterIndex = state.chapterIndex ?? -1;
+    const scalar = state.charStart ?? -1;
+    const current = this.target(scope, state, chapterKey, chapterIndex, scalar, false);
+    this.suppressed = current;
+    if (detachManual && readerTtsFollowActive(state)) {
+      this.detachedTarget = current;
+    } else {
+      this.detachedTarget = undefined;
+    }
     if (this.observed !== undefined) this.observed = { ...this.observed, allowBackward: false };
+  }
+
+  isDetached(scope: ReaderTtsFollowScope, state: ReaderTtsState): boolean {
+    const detached = this.detachedTarget;
+    if (detached === undefined || !readerTtsFollowActive(state)) return false;
+    return sameScope(detached, scope) &&
+      detached.sessionGeneration === state.sessionGeneration &&
+      detached.positionGeneration === (state.positionGeneration ?? 0);
+  }
+
+  reattach(scope: ReaderTtsFollowScope, state: ReaderTtsState): ReaderTtsFollowTarget | undefined {
+    this.detachedTarget = undefined;
+    this.suppressed = undefined;
+    this.failedAttempts = 0;
+    this.generation += 1;
+    if (!readerTtsFollowActive(state)) {
+      this.latest = undefined;
+      return undefined;
+    }
+    const observed = this.observed;
+    const hasObserved = observed !== undefined && sameScope(observed, scope) &&
+      observed.sessionGeneration === state.sessionGeneration &&
+      observed.positionGeneration === (state.positionGeneration ?? 0);
+    const chapterIndex = state.chapterIndex ?? (hasObserved ? observed.chapterIndex : -1);
+    const scalar = state.charStart ?? (hasObserved ? observed.scalar : -1);
+    if (chapterIndex < 0 || !Number.isSafeInteger(scalar) || scalar < 0) {
+      this.latest = undefined;
+      return undefined;
+    }
+    const chapterKey = state.chapterKey ?? (hasObserved ? observed.chapterKey : `${chapterIndex}`);
+    const target = this.target(scope, state, chapterKey, chapterIndex, scalar, true);
+    this.observed = target;
+    this.latest = target;
+    return target;
   }
 
   private target(scope: ReaderTtsFollowScope, state: ReaderTtsState, chapterKey: string, chapterIndex: number,

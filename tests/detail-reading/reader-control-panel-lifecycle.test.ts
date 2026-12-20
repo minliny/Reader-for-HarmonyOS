@@ -804,7 +804,7 @@ function createIntegratedControlHarness(options: { reduceMotion: boolean }) {
     route,
     shared: {
       replaceRuntime: {},
-      brightnessSession: { cancel: () => {} },
+      brightnessSession: { cancel: () => {}, restore: () => {}, refresh: () => {} },
       replacePanel: { open: () => {}, prepare: () => {} },
       directoryOps: { retainDirectory: () => {}, loadBookmarks: () => {} },
       quickSearchPublication: searchPublication,

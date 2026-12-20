@@ -11,6 +11,7 @@ export const TTS_HIDE_LOCK_SCREEN_TITLE_KEY = 'readerTtsHideLockScreenTitle';
 class ReaderTtsPrivacyPreferencesState {
   generation: number = 0;
   context: common.UIAbilityContext | undefined = undefined;
+  loaded: boolean = false;
   readonly attachedContexts: common.UIAbilityContext[] = [];
   store: Promise<ReaderHostPreferencesStore> | undefined = undefined;
   readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
@@ -22,10 +23,11 @@ export class ReaderTtsPrivacyPreferences {
   private static readonly state: ReaderTtsPrivacyPreferencesState = new ReaderTtsPrivacyPreferencesState();
 
   static isHidden(): boolean {
+    if (!ReaderTtsPrivacyPreferences.state.loaded) return true;
     try {
-      return AppStorage.get<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY) === true;
+      return AppStorage.get<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY) !== false;
     } catch (_) {
-      return false;
+      return true;
     }
   }
 
@@ -54,14 +56,12 @@ export class ReaderTtsPrivacyPreferences {
     return store;
   }
 
-  static attach(context: common.UIAbilityContext): void {
+  private static loadForContext(context: common.UIAbilityContext, generation: number): void {
     const state = ReaderTtsPrivacyPreferences.state;
-    const existingIndex = state.attachedContexts.indexOf(context);
-    if (existingIndex >= 0) state.attachedContexts.splice(existingIndex, 1);
-    state.attachedContexts.push(context);
-    const generation = ++state.generation;
-    state.context = context;
-    AppStorage.setOrCreate<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY, false);
+    state.loaded = false;
+    try {
+      AppStorage.setOrCreate<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY, true);
+    } catch (_) { /* Fail closed when AppStorage is unavailable. */ }
     const store = state.ioLane.enqueue((): Promise<ReaderHostPreferencesStore> =>
       ReaderTtsPrivacyPreferences.openStore(context, generation))
       .catch((error: Error): never => {
@@ -73,10 +73,25 @@ export class ReaderTtsPrivacyPreferences {
       const owner = await store;
       const value = await owner.get(PREFERENCE_KEY, false);
       if (generation !== state.generation) return;
+      state.loaded = true;
       this.publish(value === true);
     }).catch((error: Error): void => {
+      if (generation === state.generation) {
+        state.loaded = false;
+        this.publish(true);
+      }
       hilog.warn(0x5244, 'Reader', 'TTS privacy preference load failed: %{private}s', error.message);
     });
+  }
+
+  static attach(context: common.UIAbilityContext): void {
+    const state = ReaderTtsPrivacyPreferences.state;
+    const existingIndex = state.attachedContexts.indexOf(context);
+    if (existingIndex >= 0) state.attachedContexts.splice(existingIndex, 1);
+    state.attachedContexts.push(context);
+    const generation = ++state.generation;
+    state.context = context;
+    this.loadForContext(context, generation);
   }
 
   static detach(context?: common.UIAbilityContext): void {
@@ -85,6 +100,7 @@ export class ReaderTtsPrivacyPreferences {
       state.attachedContexts.length = 0;
       state.generation += 1;
       state.context = undefined;
+      state.loaded = false;
       state.store = undefined;
       return;
     }
@@ -92,11 +108,15 @@ export class ReaderTtsPrivacyPreferences {
       if (state.attachedContexts[i] === context) state.attachedContexts.splice(i, 1);
     }
     if (state.context !== context) return;
-    state.generation += 1;
+    const generation = ++state.generation;
+    state.loaded = false;
     state.store = undefined;
     state.context = state.attachedContexts.length > 0
       ? state.attachedContexts[state.attachedContexts.length - 1]
       : undefined;
+    if (state.context !== undefined) {
+      this.loadForContext(state.context, generation);
+    }
   }
 
   static resetDefaults(current: () => boolean): Promise<void> {
@@ -110,7 +130,9 @@ export class ReaderTtsPrivacyPreferences {
   }
 
   private static publish(hidden: boolean): void {
-    AppStorage.setOrCreate<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY, hidden);
+    try {
+      AppStorage.setOrCreate<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY, hidden);
+    } catch (_) { /* Keep listener notifications isolated when AppStorage is unavailable. */ }
     for (const listener of Array.from(ReaderTtsPrivacyPreferences.state.listeners)) {
       try {
         listener(hidden);
@@ -139,7 +161,10 @@ export class ReaderTtsPrivacyPreferences {
       await owner.put(PREFERENCE_KEY, hidden);
       await owner.flush();
       if (required) admitted();
-      if (generation === ReaderTtsPrivacyPreferences.state.generation) this.publish(hidden);
+      if (generation === ReaderTtsPrivacyPreferences.state.generation) {
+        ReaderTtsPrivacyPreferences.state.loaded = true;
+        this.publish(hidden);
+      }
     });
   }
 }

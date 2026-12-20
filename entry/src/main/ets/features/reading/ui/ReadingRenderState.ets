@@ -208,6 +208,7 @@ export class ReadingSessionState {
   @Track ttsTimerMinutes: number = READER_TTS_TIMER_DEFAULT_MINUTES;
   @Track ttsTimerSeconds: number = 0;
   @Track ttsFollowHighlight: boolean = true;
+  @Track ttsFollowDetached: boolean = false;
   @Track ttsPauseOnInterruption: boolean = true;
   @Track ttsAllowMixing: boolean = false;
   @Track ttsBackgroundPlayback: boolean = true;
