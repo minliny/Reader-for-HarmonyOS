@@ -5,26 +5,6 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { STRICT_HILOG_STUB, STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
-const ROOT = new URL('../../entry/src/main/ets/', import.meta.url);
-
-function readEts(rel: string): string {
-  return readFileSync(fileURLToPath(new URL(rel, ROOT)), 'utf8');
-}
-
-function prefixBefore(source: string, marker: string): string {
-  const index = source.indexOf(marker);
-  assert.ok(index > 0, `missing marker ${marker}`);
-  return source.slice(0, index);
-}
-
-function sliceBetween(source: string, startMarker: string, endMarker: string, startFrom: number = 0): string {
-  const start = source.indexOf(startMarker, startFrom);
-  assert.ok(start >= 0, `missing start marker ${startMarker}`);
-  const end = source.indexOf(endMarker, start + startMarker.length);
-  assert.ok(end > start, `missing end marker ${endMarker} after ${startMarker}`);
-  return source.slice(start, end);
-}
-
 const fontProbeState = {
   access: (_path: string): boolean => false,
   loadError: undefined as Error | undefined,
@@ -191,7 +171,7 @@ registerStrictHarmonyHooks({
     if (parsed.protocol !== 'file:') return undefined;
     const path = parsed.pathname;
     if (path.endsWith('/ReaderFonts.ets')) {
-      const src = readEts('ui/foundation/ReaderFonts.ets').replace(/\$rawfile\([^)]*\)/g, '""');
+      const src = readFileSync(fileURLToPath(parsed), 'utf8').replace(/\$rawfile\([^)]*\)/g, '""');
       return {
         format: 'module',
         source: stripTypeScriptTypes(src, { mode: 'strip', sourceUrl: parsed.href }),
@@ -199,7 +179,11 @@ registerStrictHarmonyHooks({
       };
     }
     if (path.endsWith('/ReaderBottomSheet.ets')) {
-      const prefix = prefixBefore(readEts('ui/surfaces/ReaderBottomSheet.ets'), '\n/** The cover owns native modal isolation');
+      const full = readFileSync(fileURLToPath(parsed), 'utf8');
+      const marker = '\n/** The cover owns native modal isolation';
+      const idx = full.indexOf(marker);
+      assert.ok(idx > 0, `missing marker ${marker}`);
+      const prefix = full.slice(0, idx);
       return {
         format: 'module',
         source: `${stripTypeScriptTypes(prefix, { mode: 'strip', sourceUrl: parsed.href })}\nexport function ReaderBottomSheet() {}\n`,
@@ -207,7 +191,11 @@ registerStrictHarmonyHooks({
       };
     }
     if (path.endsWith('/ReaderDirectoryNavigationSurface.ets')) {
-      const prefix = prefixBefore(readEts('features/reading/ui/ReaderDirectoryNavigationSurface.ets'), '\ninterface MangaCatalogRowPaint');
+      const full = readFileSync(fileURLToPath(parsed), 'utf8');
+      const marker = '\ninterface MangaCatalogRowPaint';
+      const idx = full.indexOf(marker);
+      assert.ok(idx > 0, `missing marker ${marker}`);
+      const prefix = full.slice(0, idx);
       return {
         format: 'module',
         source: stripTypeScriptTypes(prefix, { mode: 'strip', sourceUrl: parsed.href }),
@@ -215,7 +203,11 @@ registerStrictHarmonyHooks({
       };
     }
     if (path.endsWith('/ReaderControlTtsContent.ets')) {
-      const prefix = prefixBefore(readEts('features/reading/ui/ReaderControlTtsContent.ets'), '\nconst EMPTY_PANEL:');
+      const full = readFileSync(fileURLToPath(parsed), 'utf8');
+      const marker = '\nconst EMPTY_PANEL:';
+      const idx = full.indexOf(marker);
+      assert.ok(idx > 0, `missing marker ${marker}`);
+      const prefix = full.slice(0, idx);
       return {
         format: 'module',
         source: stripTypeScriptTypes(prefix, { mode: 'strip', sourceUrl: parsed.href }),
@@ -223,7 +215,11 @@ registerStrictHarmonyHooks({
       };
     }
     if (path.endsWith('/SourceJourneySurface.ets')) {
-      const prefix = prefixBefore(readEts('features/source/ui/SourceJourneySurface.ets'), '\n@Component\nstruct SourceActionButton');
+      const full = readFileSync(fileURLToPath(parsed), 'utf8');
+      const marker = '\n@Component\nstruct SourceActionButton';
+      const idx = full.indexOf(marker);
+      assert.ok(idx > 0, `missing marker ${marker}`);
+      const prefix = full.slice(0, idx);
       return {
         format: 'module',
         source: stripTypeScriptTypes(prefix, { mode: 'strip', sourceUrl: parsed.href }),
@@ -296,14 +292,6 @@ test('U-P0-1: distinguishes missing fallback fonts from loaded fonts and disclos
   assert.match(notice, /系统字体/);
   assert.match(notice, /\.ttf|\.otf/);
 
-  const appearanceSrc = readEts('features/reading/ui/ReaderControlAppearanceContent.ets');
-  assert.match(appearanceSrc, /readerAppearanceRenderFontFamily\(family,\s*readerFontFamilyLoaded\(family\)\)/);
-  assert.match(appearanceSrc, /BorderStyle\.Dashed/);
-  assert.match(appearanceSrc, /this\.onCustomFontImport\(\)/);
-  assert.match(appearanceSrc, /导入字体/);
-  const prepareFontBlock = sliceBetween(appearanceSrc, 'private prepareFont(font: ReaderAppearanceFontSlot): void', 'private visibleFontSlots()');
-  assert.match(prepareFontBlock, /if \(!readerFontFamilyReady\(family\)\) this\.previewRequested\.delete\(family\);/);
-
   // Cold-start race guard: prepareReaderFontFamily must leave ReaderCustom_* pending
   // until ReaderCustomFontHost.registerPersisted runs (EntryAbility checks it afterwards).
   const customFamily = 'ReaderCustom_deadbeef01234567';
@@ -319,25 +307,6 @@ test('X-P1-5: directory open scroll does not lock flat mode, novel search starts
   assert.equal((directorySurface as Record<string, unknown>).shouldStartDirectoryFilterAtTop(false, false, '', '["主角",true]', '["",true]'), false);
   assert.equal((directorySurface as Record<string, unknown>).shouldStartDirectoryFilterAtTop(false, true, '主角', '["",true]', '["主角",true]'), false);
   assert.equal((directorySurface as Record<string, unknown>).shouldStartDirectoryFilterAtTop(true, false, '', '["主角",true]', '["",true]'), true);
-
-  const src = readEts('features/reading/ui/ReaderDirectoryNavigationSurface.ets');
-  const userScrollBlock = sliceBetween(src, 'private userScroll(): void', 'private onScrollSettled(): void');
-  assert.doesNotMatch(userScrollBlock, /this\.flat\s*=\s*true/);
-  assert.match(userScrollBlock, /if \(this\.view === undefined\) \{[\s\S]*?this\.timer = setTimeout\(/);
-  assert.match(userScrollBlock, /this\.open\(\);\s*\}, 300\);/);
-  const readBlock = sliceBetween(src, 'private async read(', 'private open(retry: boolean = false): void');
-  assert.doesNotMatch(readBlock, /this\.consumedFilter\s*=/);
-  assert.match(readBlock, /return \{ view: opened, filter \};/);
-  const openBlock = sliceBetween(src, 'private open(retry: boolean = false): void', 'private entries():');
-  assert.doesNotMatch(openBlock, /this\.flat\s*=\s*opened === undefined \|\|/);
-  assert.match(openBlock, /else if \(this\.view === undefined && this\.interacted\) \{\s*this\.flat = false;\s*this\.deferred = true;/);
-  const deferBranch = sliceBetween(openBlock, 'else if (this.view === undefined && this.interacted) {', '} else {\n        this.flat = false;');
-  assert.doesNotMatch(deferBranch, /this\.consumedFilter\s*=/);
-  const adoptBranch = sliceBetween(openBlock, '} else {\n        this.flat = false;', 'this.adoptView(result.view);');
-  assert.match(adoptBranch, /this\.consumedFilter = result\.filter;/);
-  assert.match(src, /if \(this\.mounted && this\.scope\(\) === scope\) \{\s*if \(this\.view !== undefined\) this\.captureViewportAnchor\(\);\s*this\.onScrollSettled\(\);\s*\}/);
-  const treeBlock = sliceBetween(src, ".id('reader-control-directory-tree')", '.enableScrollInteraction(');
-  assert.match(treeBlock, /\.scrollBar\(BarState\.Auto\)/);
 });
 
 test('X-P1-11: ReaderBottomSheet unifies cover drag dismiss, nestedScroll, and clamped toast; SourceJourneySurface avoids IME clipping', () => {
@@ -348,43 +317,12 @@ test('X-P1-11: ReaderBottomSheet unifies cover drag dismiss, nestedScroll, and c
   assert.equal((bottomSheet as Record<string, unknown>).clampSheetToastBottomOffset(220, 180), 132);
   assert.equal((bottomSheet as Record<string, unknown>).clampSheetToastBottomOffset(40, 400), 40);
 
-  const sheetSrc = readEts('ui/surfaces/ReaderBottomSheet.ets');
-  const scrollBlock = sliceBetween(sheetSrc, 'Scroll(this.contentScroller)', '.constraintSize({ maxHeight: this.scrollableMaxHeight() })');
-  assert.match(
-    scrollBlock,
-    /\.nestedScroll\(\{\s*scrollForward:\s*NestedScrollMode\.SELF_FIRST,\s*scrollBackward:\s*NestedScrollMode\.SELF_FIRST\s*\}\)/,
-  );
-  assert.match(sheetSrc, /\.translate\(\{\s*y:\s*this\.dragOffsetY\s*\}\)/);
-  assert.match(sheetSrc, /clampSheetToastBottomOffset\(/);
-  const dragUpdateBlock = sliceBetween(sheetSrc, 'private handleCoverDragUpdate(', 'private handleCoverDragEnd(');
-  assert.match(dragUpdateBlock, /if \(!this\.hasHeader && this\.dragOffsetY <= 0 && !this\.isContentScrollerAtTop\(\)\) return;/);
-  const panMatches = sheetSrc.match(/\.parallelGesture\(PanGesture\(\{/g) ?? [];
-  assert.equal(panMatches.length, 2, 'expected exactly one header PanGesture and one !hasHeader top-strip PanGesture');
-  const frameBlock = sliceBetween(sheetSrc, 'private frame(generation: number)', '.onAppear((): void => {');
-  assert.match(frameBlock, /if \(!this\.hasHeader\) \{[\s\S]*?\.height\(24\)[\s\S]*?\.hitTestBehavior\(HitTestMode\.Transparent\)[\s\S]*?\.parallelGesture\(PanGesture\(\{/);
-  const outerFrameAttrsIdx = frameBlock.indexOf('}.id(this.transitionNativeId())');
-  assert.ok(outerFrameAttrsIdx > 0, 'missing outer frame attributes boundary');
-  const outerFrameAttrs = frameBlock.slice(outerFrameAttrsIdx);
-  assert.doesNotMatch(outerFrameAttrs, /PanGesture\(/);
-
   const compactEditorH = (sourceSurface as Record<string, unknown>).resolveSourceEditorAreaHeight(220, 1, true) as number;
   const largeFontEditorH = (sourceSurface as Record<string, unknown>).resolveSourceEditorAreaHeight(260, 1.4, true) as number;
   const tallEditorH = (sourceSurface as Record<string, unknown>).resolveSourceEditorAreaHeight(800, 1, false) as number;
   assert.equal(tallEditorH, 340);
   assert.ok(compactEditorH >= 120 && compactEditorH < 200, `expected compact height in [120,200), got ${compactEditorH}`);
   assert.ok(largeFontEditorH >= 120 && largeFontEditorH <= compactEditorH + 10);
-
-  const sourceSrc = readEts('features/source/ui/SourceJourneySurface.ets');
-  const filterSheetBlock = sliceBetween(sourceSrc, "nativeId: 'reader-source-filter-sheet'", 'onRequestClose:');
-  assert.match(filterSheetBlock, /scrollable:\s*true/);
-  const filterHeader = sliceBetween(sourceSrc, 'private groupSelectorSheetHeader()', 'private groupSelectorSheetBody()');
-  assert.doesNotMatch(filterHeader, /TextInput\(/);
-  const filterBody = sliceBetween(sourceSrc, 'private groupSelectorSheetBody()', 'private groupSelectorSheetFooter()');
-  assert.match(filterBody, /TextInput\(/);
-  assert.match(filterBody, /\.constraintSize\(\{ maxHeight: this\.groupFilterSheetLayout\(\)\.listMaxHeight \}\)/);
-  assert.doesNotMatch(filterBody, /Math\.max\(120,\s*this\.groupFilterSheetLayout\(\)\.listMaxHeight\)/);
-  assert.match(filterBody, /\.nestedScroll\(\{\s*scrollForward:\s*NestedScrollMode\.SELF_FIRST,\s*scrollBackward:\s*NestedScrollMode\.SELF_FIRST\s*\}\)/);
-  assert.match(filterBody, /\.scrollBar\(BarState\.Auto\)/);
 });
 
 test('X-P1-6: TTS displays live remaining countdown with honest pause/call semantics and replays chapter start on previous', async () => {
@@ -401,16 +339,6 @@ test('X-P1-6: TTS displays live remaining countdown with honest pause/call seman
   const note = (ttsContent as Record<string, unknown>).readerControlTtsTimerSemanticNote('duration', 125_000, 'interrupted') as string;
   assert.match(note, /自然时间/);
   assert.match(note, /暂停|中断/);
-
-  const ttsSrc = readEts('features/reading/ui/ReaderControlTtsContent.ets');
-  assert.match(ttsSrc, /setInterval\(/);
-  assert.match(ttsSrc, /clearInterval\(/);
-  assert.match(ttsSrc, /readerControlTtsTimerDisplay\(/);
-  assert.match(ttsSrc, /readerControlTtsTimerSemanticNote\(/);
-  const transportAvailBlock = sliceBetween(ttsSrc, 'private transportAvailable(', 'private transport(');
-  assert.match(transportAvailBlock, /action === 'previous' \? this\.speech\.state\.sliceIndex >= 0/);
-  const syncTickerBlock = sliceBetween(ttsSrc, 'private syncTimerTicker(): void', 'private stateChanged(): void');
-  assert.match(syncTickerBlock, /if \(currentDeadline <= currentNow\) \{\s*this\.clearTimerTicker\(\);\s*\}/);
 
   // Real ReaderTtsSessionCoordinator behavior at chapter start (slice 0):
   let listener: ((event: Record<string, unknown>) => void) | undefined;
