@@ -2707,3 +2707,82 @@ test('R5-FB5: rules rejections, subscription editor, and group sheet isolate err
       `SourceSubscriptionsPane ${label} must gate on !this.blocked`);
   }
 });
+
+test('R5-09: bookshelf group sheet and local recovery dialog bind scoped editingHost scroll visibility', () => {
+  const shelfTree = source('features/bookshelf/ui/BookshelfDialogs');
+  const groupCard = findNodes(shelfTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'BookshelfGroupDialogCard')[0];
+  assert.ok(groupCard, 'missing BookshelfGroupDialogCard');
+  const [groupSheet] = findNodes(method(groupCard, 'build'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderBottomSheet');
+  assert.equal(nodeProperties(groupSheet.arguments[0])['scrollable'], 'false',
+    'group sheet must delegate scrolling to its inner List');
+  const fields = findNodes(groupCard, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderFormField');
+  assert.equal(fields.length, 4, 'expected 4 group form fields');
+  for (const field of fields) {
+    assert.equal(nodeProperties(field.arguments[0])['editingHost'], 'this.editingHost',
+      'every group form field must bind editingHost');
+  }
+  const groupBody = method(groupCard, 'dialogBody');
+  const [groupList] = componentAttributes(groupBody, 'List');
+  assert.equal(nodeProperties(groupList.component.arguments[0])['scroller'], 'this.listScroller');
+  assert.equal(groupList.attributes.get('id')?.getText(), 'this.editingScroll.idFor(scope)');
+  assert.equal(groupList.attributes.get('onAppear')?.getText(),
+    '(): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.listScroller, (): number => 0, scope)');
+  assert.equal(groupList.attributes.get('onDisAppear')?.getText(),
+    '(): void => this.editingScroll.unmount(scope)');
+  const onArea = groupList.attributes.get('onAreaChange');
+  assert.ok(onArea && findNodes(onArea, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'readerEditableLocalAreaChanged').length === 1,
+  'List onAreaChange must filter via readerEditableLocalAreaChanged');
+  assert.ok(onArea && findNodes(onArea, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.editingHost.refresh').length === 1);
+
+  const recoveryTree = source('features/bookshelf/ui/LocalRecoveryPanel');
+  const recoveryStruct = findNodes(recoveryTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'LocalRecoveryPanel')[0];
+  assert.ok(recoveryStruct, 'missing LocalRecoveryPanel');
+  const runningProp = findNodes(recoveryStruct, node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'running')[0];
+  assert.ok(runningProp?.modifiers?.some(m => m.getText() === '@State'),
+    'running must be @State so modal dismissible and Cancel stay reactive');
+  const dismissGuard = method(recoveryStruct, 'dismissAction').body.statements[0];
+  assert.ok(dismissGuard.getText().includes('this.running'),
+    'dismissAction must refuse dismissal while running');
+  const cancelAction = findNodes(method(recoveryStruct, 'dialogSurface'), node =>
+    ts.isNewExpression(node) && node.expression.getText() === 'DialogActionView' &&
+    node.arguments[0]?.getText() === "'cancel'")[0];
+  assert.equal(cancelAction.arguments[3]?.getText(), '!this.running');
+
+  const modalHost = findNodes(method(recoveryStruct, 'modal'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderDialogHost')[0];
+  const hostProps = nodeProperties(modalHost.arguments[0]);
+  assert.equal(hostProps['dismissible'], '!this.running');
+  assert.equal(hostProps['scroller'], 'this.dialogScroller');
+  assert.equal(hostProps['viewportNativeId'], "this.dialogEditingScroll.idFor('modal')");
+  assert.equal(hostProps['onScrollAppeared'],
+    "(): void => this.dialogEditingScroll.mount(this.getUIContext(), this.dialogEditing, this.dialogScroller, (): number => 0, 'modal')");
+  assert.equal(hostProps['onScrollDisappeared'], "(): void => this.dialogEditingScroll.unmount('modal')");
+  assert.equal(hostProps['onScrollChanged'], '(): void => this.dialogEditing.refresh()');
+
+  const [inlineCredCall] = findNodes(method(recoveryStruct, 'actions'), node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.primaryCredentialField');
+  assert.equal(nodeProperties(inlineCredCall.arguments[0])['editingHost'], 'this.editingHost',
+    'inline credential field must bind page editingHost statically');
+  const [modalCredCall] = findNodes(method(recoveryStruct, 'dialogBody'), node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.primaryCredentialField');
+  assert.equal(nodeProperties(modalCredCall.arguments[0])['editingHost'], 'this.dialogEditing',
+    'modal credential field must bind dialogEditing statically');
+  const [primaryField] = findNodes(method(recoveryStruct, 'primaryCredentialField'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderFormField');
+  assert.equal(nodeProperties(primaryField.arguments[0])['editingHost'], '$$.editingHost');
+  const [repeatField] = findNodes(method(recoveryStruct, 'repeatCredentialField'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderFormField');
+  assert.equal(nodeProperties(repeatField.arguments[0])['editingHost'], 'this.dialogEditing');
+});

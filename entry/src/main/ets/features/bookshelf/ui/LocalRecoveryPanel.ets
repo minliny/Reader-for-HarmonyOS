@@ -22,7 +22,8 @@ import { TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/ReaderDialogSurface';
-import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
+import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 
 type Action = LocalRecoveryDialogKind | 'inspect' | 'resume';
 type GatewayAction =
@@ -47,6 +48,10 @@ interface PendingRollbackDecision {
 
 interface LocalRecoveryDialogWidth {
   width: number;
+}
+
+interface LocalRecoveryCredentialHost {
+  editingHost: ReaderEditingVisibility | undefined;
 }
 
 @Component
@@ -74,11 +79,14 @@ export struct LocalRecoveryPanel {
   @State private repeat: string = '';
   private dialogActionChoice: DialogActionChoice = '';
   private pendingDecision?: PendingRollbackDecision = undefined;
-  private running: boolean = false;
+  @State private running: boolean = false;
   private mounted: boolean = false;
   private generation: number = 0;
   private readonly gateway = new LocalRecoveryClient();
   private readonly feedback = new ReaderTransientFeedback();
+  private readonly dialogScroller: Scroller = new Scroller();
+  private readonly dialogEditing: ReaderEditingVisibility = new ReaderEditingVisibility();
+  private readonly dialogEditingScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
 
   aboutToAppear(): void { this.mounted = true; this.refresh(); }
   aboutToDisappear(): void { this.mounted = false; this.refresh(); }
@@ -167,7 +175,7 @@ export struct LocalRecoveryPanel {
   }
 
   private dismissAction(action: DialogActionChoice, generation: number): void {
-    if (!this.current(generation) || !this.dialogVisible || this.dialog === undefined) return;
+    if (!this.current(generation) || !this.dialogVisible || this.dialog === undefined || this.running) return;
     if (action === 'confirm' && this.input(generation) &&
       isLocalRecoveryDialogReady(this.dialog, this.password, this.repeat, this.needsPassword)) {
       this.dialogActionChoice = 'confirm';
@@ -307,9 +315,9 @@ export struct LocalRecoveryPanel {
       (): boolean => current() && this.foreground);
   }
 
-  @Builder private primaryCredentialField() {
+  @Builder private primaryCredentialField($$: LocalRecoveryCredentialHost) {
     ReaderFormField({
-      editingHost: this.editingHost,
+      editingHost: $$.editingHost,
       scheme: this.scheme,
       specId: 'sync-credential',
       password: true,
@@ -326,7 +334,7 @@ export struct LocalRecoveryPanel {
 
   @Builder private repeatCredentialField() {
     ReaderFormField({
-      editingHost: this.editingHost,
+      editingHost: this.dialogEditing,
       scheme: this.scheme,
       specId: 'sync-credential',
       password: true,
@@ -358,7 +366,7 @@ export struct LocalRecoveryPanel {
       }
     }
     if (!this.preview && this.pending !== undefined && this.pending !== 'system' && this.needsPassword) {
-      this.primaryCredentialField();
+      this.primaryCredentialField({ editingHost: this.editingHost });
     }
     if (this.preview) {
       Row({ space: TOK_SPACE_SM }) {
@@ -420,7 +428,7 @@ export struct LocalRecoveryPanel {
   @Builder private dialogBody() {
     Column({ space: TOK_SPACE_SM }) {
       if (this.dialog === 'export' || this.dialog === 'unlock') {
-        this.primaryCredentialField();
+        this.primaryCredentialField({ editingHost: this.dialogEditing });
       }
       if (this.dialog === 'export' && this.password !== '') {
         this.repeatCredentialField();
@@ -444,7 +452,7 @@ export struct LocalRecoveryPanel {
           new DialogActionView('keep', '保留当前书库', 'default', this.input(this.generation), true),
           new DialogActionView('rerollback', '重新回滚', 'danger', this.input(this.generation)),
         ] : [
-          new DialogActionView('cancel', '取消', 'default', true, true),
+          new DialogActionView('cancel', '取消', 'default', !this.running, true),
           new DialogActionView('confirm', localRecoveryConfirmationText(this.dialog, this.pendingDecision?.decision).action,
             this.dialog === 'apply' || this.dialog === 'rollback' ||
               this.dialog === 'confirmDiscardRollback' || this.dialog === 'discardSystemCorrupt' ? 'danger' : 'primary',
@@ -461,11 +469,17 @@ export struct LocalRecoveryPanel {
     if (this.dialog !== undefined) {
       ReaderDialogHost({
         scheme: this.scheme,
+        dismissible: !this.running,
+        scroller: this.dialogScroller,
+        viewportNativeId: this.dialogEditingScroll.idFor('modal'),
         overlayChromeToken: 'local-recovery:' + String(this.generation),
         overlayChromeOwner: 'local-recovery',
         overlayChromeRouteGeneration: this.navigationGeneration,
         overlayChromeMountId: String(this.generation),
         overlayChromeAccepts: (): boolean => this.current(this.generation) && this.dialogVisible,
+        onScrollAppeared: (): void => this.dialogEditingScroll.mount(this.getUIContext(), this.dialogEditing, this.dialogScroller, (): number => 0, 'modal'),
+        onScrollDisappeared: (): void => this.dialogEditingScroll.unmount('modal'),
+        onScrollChanged: (): void => this.dialogEditing.refresh(),
         onDismiss: (): void => this.dismissAction('cancel', this.generation),
         content: (width: number, _height: number): void => { this.dialogSurface({ width }); },
       });
