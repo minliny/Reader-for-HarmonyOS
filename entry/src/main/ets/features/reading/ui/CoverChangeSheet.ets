@@ -1,18 +1,24 @@
 import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
 import { bookAuthorLabel } from '../../../app/library/BookAuthorMetadata';
+import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { TYPE_APP_ROW_DETAIL, TYPE_APP_SEGMENT_LABEL, readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { DetailGlassTab } from './DetailActionDock';
 import {
   CoverChangeSession,
   emptyCoverChangeSnapshot,
@@ -79,6 +85,8 @@ export struct CoverChangeSheet {
   @StorageProp('readerSystemFontScale') private fontScale: number = 1;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
+    defaultNavigationPreferences();
   @Prop @Watch('onVisibleChanged') visible: boolean = false;
   @Prop @Watch('onBookChanged') book: ReadingBookDetail;
   @Prop nativeId: string = 'reader-cover-change-sheet';
@@ -91,7 +99,10 @@ export struct CoverChangeSheet {
   @State private contentWidthVp: number = 350;
   @State private originalFailed: boolean = false;
   @State private loadedImageKeys: Record<string, boolean> = {};
+  @State private glassFailed: boolean = false;
+  @State private urlPillWidthVp: number = 0;
   @State private urlPillHeightVp: number = 44;
+  @State private urlPillPressPointer: number = -1;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private session: CoverChangeSession | undefined = undefined;
   private mounted: boolean = false;
@@ -103,6 +114,7 @@ export struct CoverChangeSheet {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.urlPillPressPointer = -1;
     this.disposeSession();
     this.transientFeedback.reset();
   }
@@ -112,10 +124,31 @@ export struct CoverChangeSheet {
     if (this.visible) {
       this.originalFailed = false;
       this.loadedImageKeys = {};
+      this.urlPillPressPointer = -1;
       this.ensureSession();
     } else {
+      this.urlPillPressPointer = -1;
       this.disposeSession();
     }
+  }
+
+  private disableGlass(): void {
+    // An attribute modifier runs during build. Defer changing the parent branch.
+    void Promise.resolve().then((): void => {
+      if (this.mounted) this.glassFailed = true;
+    });
+  }
+
+  private canUseGlass(): boolean {
+    if (this.glassFailed) return false;
+    const capabilities = readerHarmonyCapabilities();
+    return isReaderNativeChromeStyle(this.navigationPreferences) &&
+      isReaderRealtimeBlurEnabled(this.navigationPreferences) &&
+      capabilities.api26 && capabilities.immersiveSurfaceMaterial;
+  }
+
+  private usingGlassPill(): boolean {
+    return this.canUseGlass() && this.urlPillWidthVp > 0;
   }
 
   private onBookChanged(): void {
@@ -141,7 +174,9 @@ export struct CoverChangeSheet {
       },
       ports,
       (next: CoverChangeSnapshot): void => {
-        if (this.mounted) this.snapshot = next;
+        if (!this.mounted) return;
+        if (next.applyingKey.length > 0) this.urlPillPressPointer = -1;
+        this.snapshot = next;
       },
     );
     this.session.start();
@@ -530,39 +565,79 @@ export struct CoverChangeSheet {
       .contentEndOffset(76)
       .onScrollIndex((start: number, end: number): void => this.updateVisibleRowWindow(start, end));
 
-      Button({ type: ButtonType.Capsule, stateEffect: false }) {
-        Row({ space: 6 }) {
-          ReaderSymbolIcon({
-            symbol: readerUiSymbol('link'),
-            iconSize: 15,
-            iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.usingGlassPill()) {
+          DetailGlassTab({
+            surfaceWidth: this.urlPillWidthVp,
+            surfaceHeight: this.urlPillHeightVp,
+            scheme: this.scheme,
+            passthroughHitTest: true,
+            onFailure: (): void => this.disableGlass(),
           });
-          Text('自定义图片链接')
-            .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
-            .fontWeight(FontWeight.Medium)
-            .fontSize(13)
-            .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
-        .alignItems(VerticalAlign.Center)
-        .opacity(this.snapshot.showApplySpinner ? 0.48 : 1);
+        Button({ type: ButtonType.Capsule, stateEffect: false }) {
+          Row({ space: 6 }) {
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('link'),
+              iconSize: 15,
+              iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
+            });
+            Text('自定义图片链接')
+              .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
+              .fontWeight(FontWeight.Medium)
+              .fontSize(13)
+              .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }
+          .alignItems(VerticalAlign.Center)
+          .opacity(this.snapshot.showApplySpinner ? 0.48 : 1);
+        }
+        .scale(readerPressScale(this.urlPillPressPointer >= 0, this.reduceMotion))
+        .animation(readerPressAnimation(this.reduceMotion))
+        .id('reader-cover-change-url-button')
+        .constraintSize({ minHeight: 44 })
+        .padding({ left: 18, right: 20, top: 10, bottom: 10 })
+        .border({
+          width: TOK_BORDER_W,
+          color: this.usingGlassPill() ? Color.Transparent : readerAppColor('TOK_PRIMARY_BORDER', this.scheme),
+          radius: 999,
+        })
+        .attributeModifier(new ReaderPressFeedback(
+          this.usingGlassPill() ? Color.Transparent : readerAppColor('app.navigation.floatingSurface', this.scheme),
+          this.scheme,
+          'native',
+          'native',
+          this.snapshot.applyingKey.length === 0,
+          this.urlPillPressPointer >= 0,
+          false,
+        ))
+        .shadow(this.usingGlassPill() ? undefined : readerSurfaceElevation('floating', this.scheme))
+        .clip(false)
+        .enabled(this.snapshot.applyingKey.length === 0)
+        .onTouch((event: TouchEvent): void => {
+          this.urlPillPressPointer = readerPressPointer(
+            event,
+            this.urlPillPressPointer,
+            this.mounted && this.snapshot.applyingKey.length === 0,
+          );
+        })
+        .onAreaChange((_old: Area, next: Area): void => {
+          const w = Number(next.width);
+          const h = Number(next.height);
+          if (this.mounted && Number.isFinite(w) && w > 0 && Math.abs(w - this.urlPillWidthVp) > 0.5) {
+            this.urlPillWidthVp = w;
+          }
+          if (this.mounted && Number.isFinite(h) && h > 0 && Math.abs(h - this.urlPillHeightVp) > 0.5) {
+            this.urlPillHeightVp = h;
+          }
+        })
+        .onClick((): void => {
+          this.urlPillPressPointer = -1;
+          this.onOpenUrlDialog();
+        });
       }
-      .id('reader-cover-change-url-button')
-      .constraintSize({ minHeight: 44 })
-      .padding({ left: 18, right: 20, top: 10, bottom: 10 })
-      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme), radius: 999 })
-      .attributeModifier(new ReaderPressFeedback(readerAppColor('app.navigation.floatingSurface', this.scheme), this.scheme, 'native', 'native', this.snapshot.applyingKey.length === 0))
-      .shadow(readerSurfaceElevation('floating', this.scheme))
       .clip(false)
-      .enabled(this.snapshot.applyingKey.length === 0)
-      .margin({ bottom: 4 })
-      .onAreaChange((_old: Area, next: Area): void => {
-        const h = Number(next.height);
-        if (this.mounted && Number.isFinite(h) && h > 0 && Math.abs(h - this.urlPillHeightVp) > 0.5) {
-          this.urlPillHeightVp = h;
-        }
-      })
-      .onClick((): void => this.onOpenUrlDialog());
+      .margin({ bottom: 4 });
     }
     .width('100%')
     .layoutWeight(1);

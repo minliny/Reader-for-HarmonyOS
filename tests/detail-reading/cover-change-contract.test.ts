@@ -30,7 +30,11 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.equal(sheet.includes('sheetFooter'), false, 'sheetFooter builder must be removed');
   assert.equal(sheet.includes('footer:'), false, 'ReaderBottomSheet footer callback must be removed');
   assert.ok(sheet.includes("readerSurfaceElevation('floating', this.scheme)"), 'floating pill must use floating elevation');
-  assert.ok(sheet.includes("readerAppColor('app.navigation.floatingSurface', this.scheme)"), 'floating pill must lift positively in day and night');
+  const dock = readEts('entry/src/main/ets/features/reading/ui/DetailActionDock.ets');
+  assert.ok(dock.includes('export struct DetailGlassTab'), 'DetailGlassTab must be exported for floating glass pills');
+  assert.ok(sheet.includes('DetailGlassTab'), 'floating pill must reuse DetailGlassTab native material');
+  assert.ok(sheet.includes('canUseGlass()'), 'floating pill must gate native glass material behind capability checks');
+  assert.ok(sheet.includes("readerAppColor('app.navigation.floatingSurface', this.scheme)"), 'solid fallback pill must lift positively in day and night');
   assert.ok(sheet.includes('.clip(false)'), 'floating pill shadow must remain unclipped');
   assert.ok(sheet.includes('radius: 999'), 'floating pill border must specify capsule radius');
   assert.ok(sheet.includes('minHeight: 44'), 'floating pill must meet 44vp touch target');
@@ -42,7 +46,10 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.ok(sheet.includes('export struct CoverFailedHatch'), 'CoverFailedHatch must be exported for URL dialog reuse');
   assert.ok(sheet.includes('.opacity(this.snapshot.showApplySpinner ? 0.48 : 1)'), 'applying dim must wait for showApplySpinner and only fade foreground');
   assert.ok(sheet.includes("readerUiSymbol('link')"), 'floating pill must include link icon');
-  assert.equal((sheet.match(/'native', 'native'/g) ?? []).length, 2, '2A: both action and floating capsules must use native press radius');
+  assert.ok(sheet.includes('passthroughHitTest: true'), 'DetailGlassTab backing must pass touches through to pill Button');
+  assert.ok(sheet.includes('onFailure: (): void => this.disableGlass()'), 'floating glass pill must fall back cleanly on failure');
+  assert.ok(sheet.includes("this.usingGlassPill() ? Color.Transparent : readerAppColor('app.navigation.floatingSurface', this.scheme)"), 'floating capsule must switch cleanly between transparent glass and solid fallback');
+  assert.equal((sheet.match(/'native',\s*'native'/g) ?? []).length, 2, 'both action and floating capsules must use native press radius');
   assert.ok(sheet.includes('.scrollBar(BarState.Off)'), '2A: grid scrollbar must not overlap column 3 covers');
   assert.equal(sheet.includes('点按封面即可应用'), false, 'redundant footer helper text must be removed');
   assert.equal(sheet.includes('正在应用封面'), false, 'applying footer copy must be removed');
@@ -76,6 +83,10 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.ok(dialog.includes('预览成功'));
   assert.ok(dialog.includes('无法预览'));
   assert.ok(dialog.includes('CoverFailedHatch'));
+  assert.ok(dialog.includes("Text(this.errorMessage.length > 0 ? this.errorMessage : '中')"), 'URL dialog must always reserve CJK error line height');
+  assert.ok(dialog.includes('.constraintSize({ minHeight: readerLineHeightFp('), 'URL dialog error slot must declare explicit minHeight');
+  assert.ok(dialog.includes('.opacity(this.errorMessage.length > 0 ? 1 : 0)'), 'URL dialog reserved error slot must stay hidden without layout shift');
+  assert.ok(dialog.includes("accessibilityLevel(this.errorMessage.length > 0 ? 'auto' : 'no')"), 'hidden error placeholder must be invisible to accessibility');
 
   assert.ok(dialog.includes('event.loadingStatus === 1'), 'URL dialog preview must wait for decoded frame');
   const pasteButton = readEts('entry/src/main/ets/ui/controls/ReaderPasteButton.ets');

@@ -257,7 +257,7 @@ export struct CoverUrlInputDialog {
 
   @Builder
   private dialogBody() {
-    Column({ space: 12 }) {
+    Column({ space: 8 }) {
       Column({ space: TOK_SPACE_XS }) {
         Row({ space: TOK_SPACE_XS }) {
           Text('图片链接')
@@ -289,15 +289,16 @@ export struct CoverUrlInputDialog {
           });
         }, (revision: number): string => `cover-url-field:${revision}`);
 
-        if (this.errorMessage.length > 0) {
-          Text(this.errorMessage)
-            .id('reader-cover-url-error')
-            .width('100%')
-            .fontFamily(MESSAGE_BODY.fontFamily as string)
-            .fontSize(MESSAGE_BODY.fontSizeFp)
-            .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
-            .fontColor(readerAppColor('TOK_DANGER', this.appThemeScheme));
-        }
+        Text(this.errorMessage.length > 0 ? this.errorMessage : '中')
+          .id('reader-cover-url-error')
+          .width('100%')
+          .constraintSize({ minHeight: readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp) })
+          .fontFamily(MESSAGE_BODY.fontFamily as string)
+          .fontSize(MESSAGE_BODY.fontSizeFp)
+          .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
+          .fontColor(readerAppColor('TOK_DANGER', this.appThemeScheme))
+          .opacity(this.errorMessage.length > 0 ? 1 : 0)
+          .accessibilityLevel(this.errorMessage.length > 0 ? 'auto' : 'no');
       }.width('100%').alignItems(HorizontalAlign.Start);
 
       // Compact horizontal preview row matching cover-change-ui-draft.html (7a/7b).
