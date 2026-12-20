@@ -224,8 +224,12 @@ export struct ReaderControlSearchContent {
     this.searchPublication.rememberResultScroll(this.visit, this.resultScope, this.visibleStart);
   }
 
+  private submitAvailable(): boolean {
+    return this.query.trim().length > 0 && this.state().kind !== 'loading';
+  }
+
   private canSubmit(): boolean {
-    return this.query.trim().length > 0 && this.state().kind !== 'loading' && (this.actionable() || this.editorCurrent());
+    return this.submitAvailable() && (this.actionable() || this.editorCurrent());
   }
 
   private submit(): void {
@@ -366,10 +370,11 @@ export struct ReaderControlSearchContent {
         .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_PRIMARY', this.appScheme),
           this.appScheme, this.searchHeight() / 2, this.searchHeight() / 2, this.canSubmit(), this.pressTarget?.key === 'submit', false))
         .scale(readerPressScale(this.pressTarget?.key === 'submit', this.reduceMotion))
-        .opacity(readerPressOpacity(this.pressTarget?.key === 'submit', this.reduceMotion, this.canSubmit() ? 1 : 0.45))
+        .opacity(readerPressOpacity(this.pressTarget?.key === 'submit', this.reduceMotion, this.submitAvailable() ? 1 : 0.45))
         .animation(readerPressAnimation(this.reduceMotion))
         .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'submit', this.canSubmit()); })
         .responseRegion(readerActionTouchRegion('100%', this.searchHeight()))
+        .enabled(this.submitAvailable())
         .hitTestBehavior(this.canSubmit() ? HitTestMode.Default : HitTestMode.None).onClick((): void => this.submit())
     }.width('100%').padding(6)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })

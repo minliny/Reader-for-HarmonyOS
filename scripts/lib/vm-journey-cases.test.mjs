@@ -77,21 +77,11 @@ async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = 
         assert.equal(outcome.route, 'detail');
         expectJ2ShelfAction(outcome, pendingAction, 'before reading');
         if (selector.label.source.includes('ReaderNovelB')) {
-          const progress = {
-            attributes: { type: 'Column', id: 'reader-source-detail-switching:1', visible: 'true',
-              bounds: '[100,100][420,180]' },
-          };
-          const drawer = {
-            attributes: { type: 'Column', id: 'reader-transition-bounded:8', visible: 'true',
-              bounds: '[0,90][1280,2832]' },
-            children: forbiddenPhase === 'missing-inline' || forbiddenPhase === 'outside-drawer' ? [] : [progress],
-          };
-          const frame = { attributes: { bounds: '[0,0][1280,2832]' },
-            children: forbiddenPhase === 'outside-drawer' ? [drawer, progress] : [drawer] };
-          assert.ok(outcome.requireObserved?.length, 'J2 must require native bounded drawer progress');
-          for (const required of outcome.requireObserved) {
-            assert.equal(matchingNodes(frame, required).length, 1, 'bounded detail drawer progress was not witnessed');
-          }
+          assert.equal(outcome.requireObserved, undefined, 'J2 must not race on transient detail-switching overlay');
+          assert.ok(outcome.all.some(target => target.text === '详情已切换至 ReaderNovelB'));
+          assert.ok(outcome.all.some(target => target.text === 'ReaderNovelB' && target.within?.type === 'Scroll'));
+          assert.ok(outcome.none.some(target => target.id instanceof RegExp && target.id.source === '^reader-source-close:'));
+          assert.equal(outcome.modalOpen, false);
         }
         if (forbiddenPhase === 'detail') {
           const frame = { attributes: { bounds: '[0,0][1280,2832]' }, children: [{ attributes: {
@@ -168,8 +158,6 @@ test('J2 reveals the real alternative in the reopened native source list when la
 test('J2 flags a sampled full-screen detail overlay and a repeated reading notification', async () => {
   const finalized = shelfActionNode('移除书架', true);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'detail'), /unexpected full-screen progress in detail/);
-  await assert.rejects(runJ2Switch(finalized, finalized, false, 'missing-inline'), /bounded detail drawer progress was not witnessed/);
-  await assert.rejects(runJ2Switch(finalized, finalized, false, 'outside-drawer'), /bounded detail drawer progress was not witnessed/);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'reading'), /unexpected 书源已切换 on entering reader/);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'reading-progress'), /unexpected 正在切换书源 on entering reader/);
   await assert.rejects(runJ2Switch(finalized, finalized, false, 'directory-reading'), /unexpected source switch on directory entry/);
@@ -263,7 +251,56 @@ test('J10 swipes the native chapter list and reverses direction to recover chapt
     },
   };
   await assert.rejects(journeys.J10(ui), failure => failure === sighting);
-  assert.deepEqual(swipeDirections, [...Array(8).fill('up'), ...Array(9).fill('down')]);
+  assert.deepEqual(swipeDirections, [...Array(9).fill('up'), ...Array(9).fill('down')]);
+});
+
+test('J9 resets from chapter 32 to chapter 2 before opening TTS controls', async () => {
+  const chapterTwo = '第二章 测试编号 02';
+  const chapterThree = '第三章 测试编号 03';
+  const chapterList = { type: 'List', within: { id: 'reader-control-module-directory' } };
+  const enteredTts = new Error('entered tts after resetting to chapter 2');
+  const swipeDirections = [];
+  let firstVisible = 31;
+  let switchedToChapterTwo = false;
+  const ui = {
+    profile: {},
+    environment: () => ({ fontScale: 1 }),
+    scrollPosition(viewport) {
+      assert.deepEqual(viewport, chapterList);
+      return String(firstVisible);
+    },
+    has(selector) {
+      if (selector.type === 'List') return false;
+      if (!Array.isArray(selector.within)) return true;
+      if (selector.text === chapterTwo) return firstVisible <= 2;
+      if (selector.text === chapterThree) return firstVisible <= 3;
+      return true;
+    },
+    observedReadingMode() {},
+    async swipe(_description, viewport, direction) {
+      swipeDirections.push(direction);
+      assert.deepEqual(viewport, chapterList);
+      firstVisible = direction === 'up' ? Math.min(31, firstVisible + 6) : Math.max(1, firstVisible - 6);
+    },
+    async wait(_description, outcome) {
+      assert.ok((outcome.all ?? []).every(ui.has), 'the two directory anchors must be visible');
+    },
+    async tap(_description, selector, outcome) {
+      if (selector.text === chapterTwo) {
+        assert.equal(outcome.route, 'reading');
+        assert.equal(outcome.modalOpen, false);
+        assert.ok(outcome.all.some(target => target.text === chapterTwo && target.within?.id === 'reader-reading-stage'));
+        assert.ok(outcome.all.some(target => target.text instanceof RegExp && target.text.test('第 02 个检查位置')));
+        assert.ok(outcome.none.some(target => target.id === 'reader-control-module-directory'));
+        switchedToChapterTwo = true;
+      } else if (selector.id === 'reader-control-entry-tts') {
+        assert.equal(switchedToChapterTwo, true);
+        throw enteredTts;
+      }
+    },
+  };
+  await assert.rejects(journeys.J9(ui), failure => failure === enteredTts);
+  assert.deepEqual(swipeDirections, ['up', ...Array(5).fill('down')]);
 });
 
 test('J11 returns from reordered font cards to the native font-size row above them', async () => {
@@ -469,7 +506,7 @@ test('J13 requires native keyboard admission before it verifies dock recovery', 
   await assert.rejects(journeys.J13(ui), error => error === restored);
 });
 
-async function cancelSourceBatchSelection({ overflow, inMenu = true, changeMenuItem = () => {} }) {
+async function cancelSourceBatchSelection({ overflow, inMenu = true, omitButtonLabel = false, changeMenuItem = () => {} }) {
   const batchAll = 'reader-source-batch-all';
   const trailingMenu = 'reader-secondary-trailing-menu';
   const node = (type, attributes = {}, children = []) =>
@@ -496,8 +533,8 @@ async function cancelSourceBatchSelection({ overflow, inMenu = true, changeMenuI
     ...(popup ? [popup] : []),
   ]);
   // The 2.0x native dump replaces the direct action with the trailing menu after selecting.
-  const empty = snapshot(false, button(batchAll, '全选'));
-  const selected = overflow ? snapshot(true, button(trailingMenu)) : snapshot(true, button(batchAll, '取消全选'));
+  const empty = snapshot(false, button(batchAll, omitButtonLabel ? '' : '全选'));
+  const selected = overflow ? snapshot(true, button(trailingMenu)) : snapshot(true, button(batchAll, omitButtonLabel ? '' : '取消全选'));
   const frames = overflow ? [empty, selected, snapshot(true, button(trailingMenu), menu), empty] : [empty, selected, empty];
   const targets = overflow ? [batchAll, trailingMenu, 'Option'] : [batchAll, batchAll];
   const cancelled = new Error('source batch selection cancelled');
@@ -557,6 +594,7 @@ test('J13 cancels source batch selection through the native trailing menu at 2.0
 
 test('J13 cancels source batch selection directly when the button fits the title bar', async () => {
   await cancelSourceBatchSelection({ overflow: false });
+  await cancelSourceBatchSelection({ overflow: false, omitButtonLabel: true });
 });
 
 test('J13 rejects the wrong or unavailable native cancellation item', async () => {

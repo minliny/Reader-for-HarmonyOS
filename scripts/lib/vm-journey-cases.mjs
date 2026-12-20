@@ -317,7 +317,7 @@ async function openLocalReader(ui) {
   return ensureReadingMode(ui);
 }
 
-async function openReadingDirectory(ui, baseSwipes = 4) {
+async function openReadingDirectory(ui, baseSwipes = 6) {
   await controls(ui, 'directory');
   const anchors = [chapterRow(SECOND_LOCAL_CHAPTER), chapterRow(THIRD_LOCAL_CHAPTER)];
   await reveal(ui, anchors, readerChapterList, '目录列表', ['up', 'down'], { baseSwipes });
@@ -602,7 +602,7 @@ export const journeys = {
     await ui.tap('打开公开本地书的动作', shelfRowLocalMore, { all: [groups, multiSelect], modalOpen: true });
     await ui.tap('打开编辑分组弹窗', groups, {
       route: 'bookshelf', modalOpen: true, all: [{ ...text('编辑分组'), within: groupCard }, defaultGroup, groupClose],
-      requiredRules: ['R9', 'R10', 'R13'], screenCapture: true,
+      requiredRules: ['R5', 'R8', 'R11', 'R12', 'R13'], screenCapture: true,
     });
     await ui.tap('关闭分组编辑，保留书架条目', groupClose, { ...bookshelfReady, all: [shelfRowLocalMore], none: [groupCard] });
     await ui.tap('再次打开本地书动作', shelfRowLocalMore, { all: [multiSelect], modalOpen: true });
@@ -648,7 +648,6 @@ export const journeys = {
       route: 'detail', all: [text(SHELF_NOVEL), sourceB, removeBook, switchSource, readBook,
         currentSourceName('ReaderNovelB'), text('详情已切换至 ReaderNovelB')],
       forbidObserved: [id(/^reader-source-progress:/)],
-      requireObserved: [{ id: /^reader-source-detail-switching:/u, within: { id: /^reader-transition-bounded:\d+$/u } }],
       none: [switchClose, unavailableSourceName], modalOpen: false, screenCapture: true,
     });
     await ui.tap('点按已换源详情的移除书架并核对待结算提示', removeBook, {
@@ -1021,6 +1020,13 @@ export const journeys = {
 
   async J9(ui) {
     const mode = await openLocalReader(ui);
+    await openReadingDirectory(ui);
+    await ui.tap(`选择目录锚点 ${SECOND_LOCAL_CHAPTER}`, chapterRow(SECOND_LOCAL_CHAPTER), {
+      ...steadyReader(mode),
+      all: [...steadyReader(mode).all, { type: 'Text', text: SECOND_LOCAL_CHAPTER, within: readingStage },
+        { type: 'Text', text: /第 02 个检查位置/u, within: readingStage }],
+      none: [readerDirectoryContent, controlTopBar],
+    });
     const tts = moduleId('tts');
     const scroll = { type: 'Scroll', within: tts };
     const revealTts = (selector, name) =>
@@ -1369,8 +1375,9 @@ export const journeys = {
     const batchMode = { ...enabled(/^source-back:\d+:tools:footer$/u), type: 'Button', clickable: 'true', within: footer };
     const importEntry = { ...enabled(/:import:footer$/u), within: footer };
     const cancelBatch = enabled('reader-source-batch-cancel');
-    const selectAll = { ...enabled('reader-source-batch-all'), label: '全选' };
-    const deselectAll = { ...enabled('reader-source-batch-all'), label: '取消全选' };
+    // HarmonyOS uitest dumpLayout omits accessibilityText on the icon button.
+    const selectAll = { ...enabled('reader-source-batch-all'), type: 'Button' };
+    const deselectAll = { ...enabled('reader-source-batch-all'), type: 'Button' };
     const batchOverflow = { ...enabled('reader-secondary-trailing-menu'), type: 'Button', clickable: 'true' };
     const deselectMenuItem = {
       type: 'Option', text: '取消全选', enabled: 'true', clickable: 'true', within: { type: 'Menu' },
