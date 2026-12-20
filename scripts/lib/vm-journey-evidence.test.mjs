@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { journeyFocusWindow, layoutReceiptProblem, matchesVmEnvironment, nativeInputMethodVisible, sizeBudgetReceiptProblem,
-  vmJourneyMatrix } from './vm-journey-evidence.mjs';
+import { journeyFocusWindow, layoutReceiptProblem, matchesVmEnvironment, nativeInputMethodVisible,
+  observedLayoutFeaturesProblem, sizeBudgetReceiptProblem, vmJourneyMatrix } from './vm-journey-evidence.mjs';
 
 test('matrix requires the provisioned 1.75x font size and narrow window', () => {
   const [profile] = vmJourneyMatrix({ 'font-scale': '1.75', window: 'narrow' });
@@ -70,4 +70,27 @@ test('foreground proof uses only the validated focused window and preserves its 
     { id: '45', kind: 'reader' });
   assert.deepEqual(journeyFocusWindow(`minliny1 0 1 34 junk\n${describeFocus(34)}`),
     { id: '34', kind: 'desktop' });
+});
+
+test('observedLayoutFeaturesProblem witnesses transient inline features and rejects failures or gaps', () => {
+  const inline = { id: 'source-switch-detail-inline', state: 'pass', detail: 'inline switching owned by reader-source-drawer:2:3:0' };
+  const settled = { status: 'measured', violations: [], missing: [], nativeAudit: { complete: true }, features: [] };
+  assert.equal(observedLayoutFeaturesProblem([{ ...settled, features: [inline] }, settled], ['source-switch-detail-inline']), '');
+  assert.match(observedLayoutFeaturesProblem([settled], ['source-switch-detail-inline']), /未在当前步骤帧中观测到/);
+  assert.match(observedLayoutFeaturesProblem([{ ...settled, status: 'incomplete', features: [inline] }],
+    ['source-switch-detail-inline']), /未在当前步骤帧中观测到/);
+  assert.match(observedLayoutFeaturesProblem([{ ...settled, nativeAudit: { complete: false }, features: [inline] }],
+    ['source-switch-detail-inline']), /未在当前步骤帧中观测到/);
+  assert.match(observedLayoutFeaturesProblem([{ ...settled, frameScanTruncated: true, features: [inline] }],
+    ['source-switch-detail-inline']), /未在当前步骤帧中观测到/);
+  assert.match(observedLayoutFeaturesProblem([{ ...settled, missing: ['R9'], features: [inline] }],
+    ['source-switch-detail-inline']), /存在违规或缺失/);
+  assert.match(observedLayoutFeaturesProblem([{ ...settled, missingCount: 1, features: [inline] }],
+    ['source-switch-detail-inline']), /存在违规或缺失/);
+  assert.match(observedLayoutFeaturesProblem([{ ...settled, missingTruncated: true, features: [inline] }],
+    ['source-switch-detail-inline']), /存在违规或缺失/);
+  assert.match(observedLayoutFeaturesProblem([{ ...settled, features: [{ ...inline, state: 'fail' }] }],
+    ['source-switch-detail-inline']), /存在违规或缺失/);
+  assert.match(observedLayoutFeaturesProblem([{ ...settled, violations: [{ rule: 'R14', nodeId: inline.id }], features: [inline] }],
+    ['source-switch-detail-inline']), /存在违规或缺失/);
 });

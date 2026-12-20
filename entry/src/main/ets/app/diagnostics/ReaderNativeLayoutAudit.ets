@@ -251,6 +251,14 @@ function containedFrame(rect?: LayoutInvariantRect, clip?: LayoutInvariantRect):
     rect.x + rect.width <= clip.x + clip.width + 2 && rect.y + rect.height <= clip.y + clip.height + 2));
 }
 
+function intersectFrame(rect?: LayoutInvariantRect, clip?: LayoutInvariantRect): LayoutInvariantRect | undefined {
+  if (rect === undefined || clip === undefined) return rect;
+  const x = Math.max(rect.x, clip.x);
+  const y = Math.max(rect.y, clip.y);
+  return { x, y, width: Math.min(rect.x + rect.width, clip.x + clip.width) - x,
+    height: Math.min(rect.y + rect.height, clip.y + clip.height) - y };
+}
+
 function nativeSurfaceHint(node: FrameNode): LayoutInvariantSurfaceHint | undefined {
   try {
     const property = node.getCustomProperty(READER_LAYOUT_SURFACE_HINT);
@@ -643,7 +651,48 @@ export class ReaderNativeLayoutAudit {
         detail: 'quick and full control content surfaces are simultaneously visible',
       });
     }
+    const detailSwitch = this.sourceSwitchDetailInlineFeature();
+    if (detailSwitch !== undefined) result.push(detailSwitch);
     return result;
+  }
+
+  private sourceSwitchDetailInlineFeature(): LayoutInvariantFeatureAssertion | undefined {
+    const visible = (node: LayoutInvariantNativeNode): boolean =>
+      node.opacity >= .1 && hasArea(node.bounds) && (node.clip === undefined || hasArea(node.clip));
+    const switching = this.nodes.filter((node: LayoutInvariantNativeNode): boolean =>
+      node.id.startsWith('reader-source-detail-switching:') && visible(node));
+    if (switching.length === 0) return undefined;
+    if (switching.length > 1) {
+      return { id: 'source-switch-detail-inline', state: 'fail', detail: 'multiple inline detail switching surfaces visible' };
+    }
+    if (this.nodes.some((node: LayoutInvariantNativeNode): boolean =>
+      node.id.startsWith('reader-source-progress:') && visible(node))) {
+      return { id: 'source-switch-detail-inline', state: 'fail',
+        detail: 'full-screen source progress visible alongside detail switching' };
+    }
+    const target = switching[0];
+    const scopeMatch = /^reader-source-detail-switching:(\d+)$/u.exec(target.id);
+    if (scopeMatch === null) {
+      return { id: 'source-switch-detail-inline', state: 'fail', detail: `invalid switching surface id: ${target.id}` };
+    }
+    const scopeId = scopeMatch[1];
+    const drawers = this.nodes.filter((node: LayoutInvariantNativeNode): boolean =>
+      /^reader-source-drawer:\d+:\d+:0$/u.test(node.id) && visible(node));
+    const matching = drawers.filter((drawer: LayoutInvariantNativeNode): boolean => {
+      const parsed = /^reader-source-drawer:(\d+):(\d+):0$/u.exec(drawer.id);
+      if (parsed === null || parsed[1] !== scopeId) return false;
+      const closeId = `reader-source-close:${scopeId}:${parsed[2]}:0`;
+      const hasClose = this.nodes.some((close: LayoutInvariantNativeNode): boolean =>
+        close.id === closeId && visible(close) && this.within(close, drawer.key));
+      const clippedFrame = target.clip !== undefined ? intersectFrame(target.bounds, target.clip) : target.bounds;
+      return hasClose && this.within(target, drawer.key) &&
+        containedFrame(target.bounds, drawer.bounds) && containedFrame(clippedFrame, drawer.bounds);
+    });
+    if (drawers.length !== 1 || matching.length !== 1) {
+      return { id: 'source-switch-detail-inline', state: 'fail',
+        detail: `${target.id} is not contained by its owning active source-switch drawer` };
+    }
+    return { id: 'source-switch-detail-inline', state: 'pass', detail: `inline switching owned by ${matching[0].id}` };
   }
 
   build(metrics: ReaderWindowMetricsSnapshot, route: string, tagged: LayoutInvariantNode[], complete: boolean, appScheme: string):

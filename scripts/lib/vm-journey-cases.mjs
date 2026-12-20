@@ -42,7 +42,7 @@ const sourceB = id(/^reader-source-trigger:.*novel-b\.reader-journeys\.invalid.*
 const currentSourceName = name => ({ type: 'Text', text: name, within: { type: 'Scroll' } });
 const unavailableSourceName = currentSourceName(/^(书源名称暂不可用|书源未知)$/);
 const switchClose = { id: /^reader-source-close:/, enabled: 'true' };
-const switchDrawer = { id: /^reader-transition-bounded:\d+$/u, nearestContaining: switchClose };
+const switchDrawer = { id: /^reader-source-drawer:\d+:\d+:0$/u, nearestContaining: switchClose };
 const switchCandidateList = { type: 'List', within: switchDrawer };
 const switchCandidateB = {
   type: 'Row', label: /^(ReaderNovelB|https:\/\/novel-b\.reader-journeys\.invalid)(?:[,，]|$)/u,
@@ -514,6 +514,22 @@ async function openShelfNovelDetail(ui) {
   });
 }
 
+function switchDrawerGuard(ui) {
+  const closeId = ui.value?.(switchClose, 'id');
+  const match = /^reader-source-close:(\d+):(\d+):0$/u.exec(closeId ?? '');
+  if (!match) {
+    throw Error(`当前换源抽屉缺少唯一的归属关闭锚点: ${closeId ?? 'undefined'}`);
+  }
+  const [, scopeId, attachment] = match;
+  const ownClose = { id: `reader-source-close:${scopeId}:${attachment}:0` };
+  const ownDrawer = { id: `reader-source-drawer:${scopeId}:${attachment}:0`, nearestContaining: ownClose };
+  return [
+    id(/^reader-source-progress:/),
+    { id: `reader-source-detail-switching:${scopeId}`, notWithin: ownDrawer },
+    { id: new RegExp(`^reader-source-detail-switching:(?!${scopeId}$).*$`, 'u') },
+  ];
+}
+
 async function openShelfMore(ui) {
   await ui.tap('打开书架更多抽屉', shelfMore, {
     route: 'bookshelf', all: [shelfMoreSheet, text('书架操作'), downloadManagement], modalOpen: true,
@@ -631,27 +647,28 @@ export const journeys = {
   async J2(ui) {
     await openShelfNovelDetail(ui);
     await ui.tap('打开详情换源抽屉', switchSource, {
-      route: 'detail', all: [switchClose], modalOpen: true,
+      route: 'detail', all: [switchClose, switchDrawer], modalOpen: true,
+      transition: surface('source-switch-drawer'), filmstrip: true,
     });
     await ui.tap('关闭换源并验证详情动作恢复', switchClose, {
       route: 'detail', all: [removeBook, switchSource, currentSourceName('ReaderNovelA')],
       none: [switchClose, unavailableSourceName], modalOpen: false, screenCapture: true,
     });
-    const readyCandidates = { route: 'detail', all: [switchClose, switchCandidateList,
-      { ...text(/^已找到 [1-9]\d* 个可用书源$/u), within: switchDrawer }], modalOpen: true };
+    const readyCandidates = { route: 'detail', all: [switchClose, switchDrawer, switchCandidateList,
+      { ...text(/^已找到 [1-9]\d* 个可用书源$/u), within: switchDrawer }], modalOpen: true,
+      transition: surface('source-switch-drawer') };
     await ui.tap('重新打开换源并等待可用备选', switchSource, readyCandidates);
     await reveal(ui, switchCandidateB, switchCandidateList, '换源候选列表');
     await ui.wait('核对换源抽屉中的可用备选', {
-      ...readyCandidates, all: [switchClose, switchCandidateList, switchCandidateB], screenCapture: true,
+      ...readyCandidates, transition: undefined,
+      all: [switchClose, switchDrawer, switchCandidateList, switchCandidateB], screenCapture: true,
     });
     // The action stays available. The exact pending book reports the Core conflict at the action boundary.
     await ui.tap('切换到 ReaderNovelB 并验证停留在详情页', switchCandidateB, {
       route: 'detail', all: [text(SHELF_NOVEL), sourceB, removeBook, switchSource, readBook,
         currentSourceName('ReaderNovelB'), text('详情已切换至 ReaderNovelB')],
-      forbidObserved: [
-        id(/^reader-source-progress:/),
-        { id: /^reader-source-detail-switching:/u, notWithin: { id: /^reader-transition-bounded:\d+$/u } },
-      ],
+      forbidObserved: switchDrawerGuard(ui),
+      observedFeatures: ['source-switch-detail-inline'],
       none: [switchClose, unavailableSourceName], modalOpen: false, screenCapture: true,
     });
     await ui.tap('点按已换源详情的移除书架并核对待结算提示', removeBook, {
@@ -676,10 +693,9 @@ export const journeys = {
     await reveal(ui, originalSource, switchCandidateList, '原书源候选');
     await ui.tap('切回 ReaderNovelA 并在详情确认换源结果', originalSource, {
       route: 'detail', all: [sourceA, removeBook, text('详情已切换至 ReaderNovelA')],
-      forbidObserved: [
-        id(/^reader-source-progress:/),
-        { id: /^reader-source-detail-switching:/u, notWithin: { id: /^reader-transition-bounded:\d+$/u } },
-      ], none: [switchClose], modalOpen: false,
+      forbidObserved: switchDrawerGuard(ui),
+      observedFeatures: ['source-switch-detail-inline'],
+      none: [switchClose], modalOpen: false,
     });
     const detailDirectory = { ...enabled(/^reader-detail-directory:\[/u), label: '完整目录' };
     const detailScroll = { type: 'Scroll', nearestContaining: id('reader-detail-directory-summary') };
@@ -703,8 +719,6 @@ export const journeys = {
         { id: 'reader-detail-reading-title', text: SECOND_REMOTE_CHAPTER }],
       forbidObserved: repeatedSwitch, modalOpen: false,
     });
-    ui.externalCoverage('换源等待过程逐帧采集',
-      '公开夹具切换速度快于 dumpLayout 轮询，J2 在采样帧拦截抽屉外 reader-source-detail-switching 与全屏 reader-source-progress；内联切换瞬态由 Host 单测与专项取证覆盖');
     await ui.key('返回搜索并核对新源仍对应在架书籍', 'Back', {
       route: 'search', all: [{ ...text('已在书架'), within: searchRow(SHELF_NOVEL) }],
     });
