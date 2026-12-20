@@ -32,6 +32,8 @@ const { SourceSwitchPresentation } =
   await import('../../entry/src/main/ets/features/source/presentation/SourceSwitchPresentation.ets');
 const { readerSourceSwitchActions } =
   await import('../../entry/src/main/ets/app/composition/ReaderSourceSwitchActions.ets');
+const { dispatchSourceSwitchAction, resolveSourceSwitchActions } =
+  await import('../../entry/src/main/ets/common/SourceSwitchPresentationState.ts');
 hooks.deregister();
 
 function observeSwitch(isCurrent: () => boolean, effect: SourceSwitchLease['effect'] = () => {}) {
@@ -1396,3 +1398,368 @@ for (const lostAck of [false, true]) {
     assert.equal(f.calls('source.switch.transaction.query').length, queryCount);
   });
 }
+
+for (const entry of ['header', 'error'] as const) {
+  test(`08 finalized readback failure recovers once through production ${entry} action dispatch`, async t => {
+    const f = await fixture(t);
+    const id = await commitLegacySwitch(f);
+    const unrelated = await addUnrelatedBook(f);
+    const targetContext = { ...unrelated, query: { ...f.context.query, ...f.target },
+      knownCandidates: [{ ...unrelated.knownCandidates[0], bookName: f.context.query.bookName, sourceId: f.origin.sourceId }] };
+    await importDownloadSource(f.cli, f.origin.sourceId);
+    const registry = await f.cli.request('source.list', {});
+    const origin = (registry.data['sources'] as JsonObject[]).find(row => row['sourceId'] === f.origin.sourceId);
+    targetContext.knownCandidates[0].sourceVersion = origin?.['sourceVersion'] as string;
+    const presentation = new SourceSwitchPresentation();
+    let scene = { owner: f.runtime as never, retired: false, navigation: 1, mount: 1, reading: false, book: f.target };
+    assert.equal(presentation.acquire(scene), f.host);
+    const lease = presentation.lease(f.host, () => scene, effect => f.view.lease.effect(effect));
+    const actions = readerSourceSwitchActions(() => presentation, () => assert.fail('unexpected manga action'),
+      () => false, () => ({ entry: () => ({ book: scene.book }) }) as never);
+    const callbacks = {
+      onStop: (scopeId: number) => actions.stop(scopeId),
+      onRefresh: (scopeId: number) => actions.refresh(scopeId),
+      onRetry: (scopeId: number) => actions.retry(scopeId),
+    };
+    const openOnPresentation = (ctx: SourceSwitchContext, matches: (snapshot: SourceSwitchSnapshot) => boolean, label: string) =>
+      f.view.afterChange(() => presentation.open(f.host, ctx, {
+        ...lease, changed(s) { lease.changed(s); f.view.lease.changed(s); },
+      }), matches, label);
+    const opening = await openOnPresentation(targetContext, cachedCandidates, 'finalized picker candidates');
+    assert.equal(opening.state.kind, 'candidates');
+    let targetShelfReads = 0;
+    let mode: 'fail' | 'hold' | 'pass' = 'fail';
+    const rejected = Promise.withResolvers<void>(), releaseRejection = Promise.withResolvers<void>();
+    const holdStarted = Promise.withResolvers<void>(), releaseHold = Promise.withResolvers<void>();
+    f.intercept(async (cli, method, params, options) => {
+      if (method === 'bookshelf.get' && params['bookId'] === f.target.bookId) {
+        targetShelfReads += 1;
+        if (mode === 'fail') throw new Error('canonical shelf read temporarily unavailable');
+        if (mode === 'hold') {
+          holdStarted.resolve();
+          await releaseHold.promise;
+        }
+      }
+      if (method !== 'source.switch.rollback') return cli.request(method, params, options);
+      await writeFirstTargetPosition(cli, f.target, 0, id);
+      try { return await cli.request(method, params, options); }
+      catch (error) {
+        rejected.resolve();
+        await releaseRejection.promise;
+        throw error;
+      }
+    });
+    const picking = f.host.pick(opening.state.candidates[0], opening.scopeId);
+    await rejected.promise;
+    releaseRejection.resolve();
+    await picking;
+    assert.equal(targetShelfReads, 1);
+    assert.equal(presentation.visible, true);
+    assert.equal(presentation.state.kind, 'discoveryError');
+    assert.equal(f.host.current().write?.readbackFailed, true);
+    assert.equal(f.host.current().write?.action, 'rollback');
+    assert.equal(presentation.actions().header, 'retry');
+    assert.equal(presentation.actions().headerLabel, '重试');
+    assert.equal(presentation.actions().headerEnabled, true);
+    assert.equal(presentation.actions().error, 'retry');
+    assert.equal(presentation.actions().errorEnabled, true);
+
+    // Discriminative stale-scope check: while readback is STILL pending recovery,
+    // an identity change prevents the old scope from issuing any shelf read or refresh.
+    const staleScope = presentation.scopeId;
+    scene = { ...scene, book: f.origin };
+    assert.equal(dispatchSourceSwitchAction(presentation.actions()[entry], staleScope, callbacks), true);
+    actions.refresh(staleScope);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(targetShelfReads, 1);
+    assert.equal(f.host.current().write?.readbackFailed, true);
+    scene = { ...scene, book: f.target };
+
+    const commitsBefore = f.calls('source.switch.commit').length;
+    const rollbacksBefore = f.calls('source.switch.rollback').length;
+    // Retry while shelf read still fails keeps the picker recoverable.
+    await f.view.afterChange(
+      () => assert.equal(dispatchSourceSwitchAction(presentation.actions()[entry], presentation.scopeId, callbacks), true),
+      snapshot => !snapshot.rollbackInFlight && snapshot.state.kind === 'discoveryError',
+      'repeated finalized readback failure',
+    );
+    assert.equal(targetShelfReads, 2);
+    assert.equal(presentation.actions().header, 'retry');
+    assert.equal(presentation.actions().error, 'retry');
+    assert.equal(presentation.actions().headerEnabled, true);
+    assert.equal(presentation.actions().errorEnabled, true);
+
+    // Double-tapping during an in-flight readback issues only one extra read and disables duplicate UI actions.
+    mode = 'hold';
+    const discovery = f.view.afterChange(() => {},
+      snapshot => snapshot.state.kind === 'discovering' || snapshot.state.kind === 'candidates',
+      'discovery resumed after readback');
+    const restoredPromise = f.view.afterEffect(
+      () => {
+        const snapshotActions = presentation.actions();
+        assert.equal(dispatchSourceSwitchAction(snapshotActions[entry], presentation.scopeId, callbacks), true);
+        assert.equal(presentation.actions().headerEnabled, false);
+        assert.equal(presentation.actions().errorEnabled, false);
+        assert.equal(dispatchSourceSwitchAction(snapshotActions[entry], presentation.scopeId, callbacks), true);
+      },
+      effect => effect.kind === 'restoredForNextChoice',
+      'restored target after finalized readback',
+    );
+    await holdStarted.promise;
+    assert.equal(targetShelfReads, 3);
+    assert.equal(presentation.actions().header, 'none');
+    assert.equal(presentation.actions().headerEnabled, false);
+    assert.equal(presentation.actions().error, 'none');
+    assert.equal(presentation.actions().errorEnabled, false);
+    releaseHold.resolve();
+    const restored = await restoredPromise;
+    await discovery;
+    assert.equal(targetShelfReads, 3);
+    assert.equal(f.calls('source.switch.commit').length - commitsBefore, 0);
+    assert.equal(f.calls('source.switch.rollback').length - rollbacksBefore, 0);
+    assert.equal(f.effects.filter(effect => effect.kind === 'restoredForNextChoice').length, 1);
+    assert.equal(restored.kind, 'restoredForNextChoice');
+    if (restored.kind === 'restoredForNextChoice') {
+      assert.deepEqual({ sourceId: restored.book.sourceId, bookId: restored.book.bookId }, f.target);
+    }
+    assert.equal(f.host.current().write, undefined);
+  });
+}
+
+for (const entry of ['header', 'error'] as const) {
+  test(`08 finalized readback with removed target transitions to ordinary refresh via ${entry} without re-adding the book`, async t => {
+    const f = await fixture(t);
+    const id = await commitLegacySwitch(f);
+    const unrelated = await addUnrelatedBook(f);
+    const targetContext = { ...unrelated, query: { ...f.context.query, ...f.target },
+      knownCandidates: [{ ...unrelated.knownCandidates[0], bookName: f.context.query.bookName, sourceId: f.origin.sourceId }] };
+    await importDownloadSource(f.cli, f.origin.sourceId);
+    const registry = await f.cli.request('source.list', {});
+    const origin = (registry.data['sources'] as JsonObject[]).find(row => row['sourceId'] === f.origin.sourceId);
+    targetContext.knownCandidates[0].sourceVersion = origin?.['sourceVersion'] as string;
+    const presentation = new SourceSwitchPresentation();
+    const scene = { owner: f.runtime as never, retired: false, navigation: 1, mount: 1, reading: false, book: f.target };
+    assert.equal(presentation.acquire(scene), f.host);
+    const lease = presentation.lease(f.host, () => scene, effect => f.view.lease.effect(effect));
+    const actions = readerSourceSwitchActions(() => presentation, () => assert.fail('unexpected manga action'),
+      () => false, () => ({ entry: () => ({ book: scene.book }) }) as never);
+    const callbacks = {
+      onStop: (scopeId: number) => actions.stop(scopeId),
+      onRefresh: (scopeId: number) => actions.refresh(scopeId),
+      onRetry: (scopeId: number) => actions.retry(scopeId),
+    };
+    const opening = await f.view.afterChange(() => presentation.open(f.host, targetContext, {
+      ...lease, changed(s) { lease.changed(s); f.view.lease.changed(s); },
+    }), cachedCandidates, 'candidates before removed-target readback');
+    assert.equal(opening.state.kind, 'candidates');
+    let targetShelfReads = 0;
+    let removed = false;
+    const rejected = Promise.withResolvers<void>(), releaseRejection = Promise.withResolvers<void>();
+    f.intercept(async (cli, method, params, options) => {
+      if (method === 'bookshelf.get' && params['bookId'] === f.target.bookId) {
+        targetShelfReads += 1;
+        if (!removed) throw new Error('temporary read failure');
+      }
+      if (method !== 'source.switch.rollback') return cli.request(method, params, options);
+      await writeFirstTargetPosition(cli, f.target, 0, id);
+      assert.equal((await cli.request('bookshelf.remove', f.target)).data['removed'], true);
+      try { return await cli.request(method, params, options); }
+      catch (error) {
+        rejected.resolve();
+        await releaseRejection.promise;
+        throw error;
+      }
+    });
+    const picking = f.host.pick(opening.state.candidates[0], opening.scopeId);
+    await rejected.promise;
+    releaseRejection.resolve();
+    await picking;
+    assert.equal(presentation.actions()[entry], 'retry');
+    removed = true;
+    await f.view.afterChange(
+      () => assert.equal(dispatchSourceSwitchAction(presentation.actions()[entry], presentation.scopeId, callbacks), true),
+      snapshot => snapshot.write === undefined && snapshot.state.kind === 'discoveryError',
+      'target removed from shelf notice',
+    );
+    assert.equal(targetShelfReads, 2);
+    assert.equal(presentation.state.kind, 'discoveryError');
+    assert.match(presentation.state.message, /目标书籍已移出书架/);
+    assert.equal((await f.cli.request('bookshelf.get', f.target)).data['book'], null);
+    assert.equal(presentation.actions().header, 'refresh');
+    assert.equal(presentation.actions().headerLabel, '重查');
+    assert.equal(presentation.actions().error, 'refresh');
+    assert.equal(f.calls('source.switch.commit').length, 0);
+  });
+}
+
+test('08 stop, ordinary discoveryError, Back, and unknown write operate through presentation.actions()', async t => {
+  const f = await fixture(t);
+  const presentation = new SourceSwitchPresentation();
+  const scene = { owner: f.runtime as never, retired: false, navigation: 1, mount: 1, reading: false, book: f.origin };
+  assert.equal(presentation.acquire(scene), f.host);
+  const lease = presentation.lease(f.host, () => scene, effect => f.view.lease.effect(effect));
+  const actions = readerSourceSwitchActions(() => presentation, () => assert.fail('unexpected manga action'),
+    () => false, () => ({ entry: () => ({ book: scene.book }) }) as never);
+  const callbacks = {
+    onStop: (scopeId: number) => actions.stop(scopeId),
+    onRefresh: (scopeId: number) => actions.refresh(scopeId),
+    onRetry: (scopeId: number) => actions.retry(scopeId),
+  };
+  let failPending = false;
+  let dropCommit = false;
+  const queryStarted = Promise.withResolvers<void>(), releaseQuery = Promise.withResolvers<void>();
+  let holdQuery = false;
+  f.intercept(async (cli, method, params, options) => {
+    if (method === 'source.switch.pending.list' && failPending) {
+      failPending = false;
+      throw new Error('temporary pending read error');
+    }
+    if (method === 'source.switch.transaction.query' && holdQuery) {
+      holdQuery = false;
+      queryStarted.resolve();
+      await releaseQuery.promise;
+    }
+    if (method === 'source.switch.commit' && dropCommit) {
+      dropCommit = false;
+      options?.onDispatch?.();
+      throw new Error('commit response lost');
+    }
+    if (method === 'book.search') throw new Error('stop after observing search');
+    return cli.request(method, params, options);
+  });
+
+  // 1. Stop during discovery -> refresh after stop.
+  assert.equal(f.host.open({ ...f.context, knownCandidates: [] }, {
+    ...lease, changed(s) { lease.changed(s); f.view.lease.changed(s); },
+  }, true), true);
+  assert.equal(presentation.actions().header, 'stop');
+  assert.equal(dispatchSourceSwitchAction(presentation.actions().header, presentation.scopeId, callbacks), true);
+  assert.deepEqual(presentation.state, { kind: 'empty', stopped: true });
+  assert.equal(presentation.actions().header, 'refresh');
+  await f.view.afterChange(
+    () => assert.equal(dispatchSourceSwitchAction(presentation.actions().header, presentation.scopeId, callbacks), true),
+    snapshot => snapshot.state.kind === 'empty' && snapshot.state.stopped !== true,
+    'refresh after stop',
+  );
+  assert.equal(f.calls('book.search').length, 1);
+
+  // 2. Ordinary discoveryError dispatches refresh.
+  actions.back();
+  assert.equal(presentation.visible, false);
+  failPending = true;
+  await f.view.afterChange(() => presentation.open(f.host, f.context, {
+    ...lease, changed(s) { lease.changed(s); f.view.lease.changed(s); },
+  }), snapshot => snapshot.state.kind === 'discoveryError', 'ordinary discovery error');
+  assert.equal(presentation.actions().header, 'refresh');
+  assert.equal(presentation.actions().error, 'refresh');
+  await f.view.afterChange(
+    () => assert.equal(dispatchSourceSwitchAction(presentation.actions().error, presentation.scopeId, callbacks), true),
+    snapshot => snapshot.state.kind === 'candidates' && !snapshot.state.refreshing,
+    'ordinary discovery error refreshed',
+  );
+
+  // 3. Unknown write outcome disables header refresh/stop and keeps error reconcile actionable.
+  dropCommit = true;
+  await f.host.pick(presentation.state.kind === 'candidates' ? presentation.state.candidates[0] : assert.fail('expected candidates'), presentation.scopeId);
+  assert.equal(f.host.current().write?.confirmation, 'unknown');
+  assert.equal(presentation.actions().header, 'none');
+  assert.equal(presentation.actions().headerEnabled, false);
+  assert.equal(presentation.actions().error, 'retry');
+  assert.equal(presentation.actions().errorLabel, '核对结果');
+  const readsBefore = f.calls('source.switch.transaction.query').length;
+  actions.stop(presentation.scopeId);
+  actions.refresh(presentation.scopeId);
+  assert.equal(f.calls('source.switch.transaction.query').length, readsBefore);
+
+  // 4. Close/reopen during in-flight pendingCommand reconciliation never offers header stop.
+  actions.back();
+  assert.equal(presentation.visible, false);
+  holdQuery = true;
+  const reopenPromise = f.view.afterChange(() => presentation.open(f.host, f.context, {
+    ...lease, changed(s) { lease.changed(s); f.view.lease.changed(s); },
+  }), snapshot => snapshot.visible && snapshot.state.kind === 'failure', 'reopened unknown failure');
+  await queryStarted.promise;
+  assert.equal(presentation.actions().header, 'none');
+  assert.equal(presentation.actions().headerEnabled, false);
+  actions.stop(presentation.scopeId);
+  releaseQuery.resolve();
+  await reopenPromise;
+  assert.equal(presentation.state.kind, 'failure');
+});
+
+test('08 direct presentation.state writes (shared manga path) never leave actions stuck on stop', async t => {
+  const f = await fixture(t);
+  const presentation = new SourceSwitchPresentation();
+  const scene = { owner: f.runtime as never, retired: false, navigation: 1, mount: 1, reading: false, book: f.origin };
+  assert.equal(presentation.acquire(scene), f.host);
+  const lease = presentation.lease(f.host, () => scene, effect => f.view.lease.effect(effect));
+  assert.equal(f.host.open({ ...f.context, knownCandidates: [] }, {
+    ...lease, changed(s) { lease.changed(s); f.view.lease.changed(s); },
+  }, true), true);
+  assert.equal(presentation.actions().header, 'stop');
+  // Mirror MangaSourceSwitchPresentation retiring Host and mutating source.state directly.
+  f.host.retire();
+  presentation.state = { kind: 'switching', targetSourceId: 'manga-target' };
+  assert.equal(presentation.actions().header, 'none');
+  assert.equal(presentation.actions().headerEnabled, false);
+  presentation.state = { kind: 'candidates', candidates: f.context.knownCandidates, stopped: true, refreshError: 'cancelled' };
+  assert.equal(presentation.actions().header, 'refresh');
+  assert.equal(presentation.actions().headerLabel, '重查');
+  assert.equal(presentation.actions().headerEnabled, true);
+  assert.equal(presentation.actions().error, 'none');
+});
+
+test('08 action policy distinguishes ordinary refresh, stopped empty, acquisition failure, unknown write, and readback recovery', () => {
+  const discovering = resolveSourceSwitchActions({ state: { kind: 'discovering' } });
+  assert.deepEqual(discovering, { header: 'stop', headerLabel: '停止', headerEnabled: true, error: 'none', errorLabel: '', errorEnabled: false });
+
+  const stopped = resolveSourceSwitchActions({ state: { kind: 'empty', stopped: true } });
+  assert.deepEqual(stopped, { header: 'refresh', headerLabel: '重查', headerEnabled: true, error: 'refresh', errorLabel: '重查', errorEnabled: true });
+
+  const ordinaryError = resolveSourceSwitchActions({ state: { kind: 'discoveryError', message: 'net' } });
+  assert.deepEqual(ordinaryError, { header: 'refresh', headerLabel: '重查', headerEnabled: true, error: 'refresh', errorLabel: '重试', errorEnabled: true });
+
+  const acquisitionFailure = resolveSourceSwitchActions({ state: { kind: 'failure', message: 'fetch failed' } });
+  assert.deepEqual(acquisitionFailure, { header: 'refresh', headerLabel: '重查', headerEnabled: true, error: 'retry', errorLabel: '重试', errorEnabled: true });
+
+  const readbackError = resolveSourceSwitchActions({
+    state: { kind: 'discoveryError', message: 'readback' },
+    readbackFailed: true,
+    confirmation: 'undispatched',
+  });
+  assert.deepEqual(readbackError, { header: 'retry', headerLabel: '重试', headerEnabled: true, error: 'retry', errorLabel: '重试', errorEnabled: true });
+
+  const readbackSweeping = resolveSourceSwitchActions({
+    state: { kind: 'discovering' },
+    readbackFailed: true,
+    pendingCommand: true,
+  });
+  assert.deepEqual(readbackSweeping, { header: 'none', headerLabel: '重试', headerEnabled: false, error: 'none', errorLabel: '', errorEnabled: false });
+
+  const readbackInFlight = resolveSourceSwitchActions({
+    state: { kind: 'discoveryError', message: 'readback' },
+    readbackFailed: true,
+    rollbackInFlight: true,
+    confirmation: 'undispatched',
+  });
+  assert.deepEqual(readbackInFlight, { header: 'none', headerLabel: '重试', headerEnabled: false, error: 'none', errorLabel: '重试', errorEnabled: false });
+
+  const unknownWrite = resolveSourceSwitchActions({
+    state: { kind: 'failure', message: 'unknown', confirmation: 'unknown' },
+    confirmation: 'unknown',
+    readbackFailed: true,
+  });
+  assert.deepEqual(unknownWrite, { header: 'none', headerLabel: '重试', headerEnabled: false, error: 'retry', errorLabel: '核对结果', errorEnabled: true });
+
+  const unknownEmpty = resolveSourceSwitchActions({
+    state: { kind: 'empty' },
+    confirmation: 'unknown',
+  });
+  assert.deepEqual(unknownEmpty, { header: 'none', headerLabel: '重试', headerEnabled: false, error: 'retry', errorLabel: '核对结果', errorEnabled: true });
+
+  const pendingCmd = resolveSourceSwitchActions({
+    state: { kind: 'discoveryError', message: 'pending' },
+    pendingCommand: true,
+  });
+  assert.deepEqual(pendingCmd, { header: 'retry', headerLabel: '重试', headerEnabled: true, error: 'retry', errorLabel: '重试', errorEnabled: true });
+});

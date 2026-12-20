@@ -119,6 +119,7 @@ export struct RetainedReaderScene {
         // Observe the attachment directly, including the last exit callback after visible has changed.
         sourceSwitchVisible: this.source.visible, sourceSwitchPresented: this.source.surfaceAttached || this.source.visible,
         sourceSwitchSurface: this.source, sourceSwitchCovered: this.manga.selectionVisible, sourceSwitchState: this.source.state,
+        sourceSwitchActionDecision: this.source.actions(),
         allowCancelSourceSwitchWhilePreparing: this.manga.canCancelPreparation() ||
           this.source.host()?.canClose(this.source.scopeId) === true,
         onExitRequestHandler: this.ports.attachExit, onExit: this.ports.exit, onExitCancelled: this.ports.cancelExit,
