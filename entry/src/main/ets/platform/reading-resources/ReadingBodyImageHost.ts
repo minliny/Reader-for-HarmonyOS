@@ -34,8 +34,11 @@ export interface ReadingBodyImagePayload {
 const MAX_READING_IMAGE_PIXELS = 4 * 1024 * 1024;
 const MAX_READING_IMAGE_DIMENSION = 4096;
 const MAX_NOVEL_IMAGE_SOURCE_DIMENSION = 16 * 1024;
+const MAX_MANGA_IMAGE_SOURCE_DIMENSION = MAX_NOVEL_IMAGE_SOURCE_DIMENSION;
 const MAX_NOVEL_IMAGE_WORKING_BYTES = 64 * 1024 * 1024;
 const MAX_MANGA_DECODE_WORKING_BYTES = 32 * 1024 * 1024;
+const MAX_MANGA_WEBP_FULL_FRAME_WORKING_BYTES = 64 * 1024 * 1024;
+const MAX_MANGA_JPEG_FULL_FRAME_WORKING_BYTES = 80 * 1024 * 1024;
 const MAX_READING_DISPLAY_FILE_BYTES = 32 * 1024 * 1024;
 type MangaDisplayPriority = 'foreground' | 'chapter' | 'background' | 'download';
 interface MangaDisplayRecord {
@@ -61,6 +64,10 @@ export class ReadingBodyImageHost {
   private readonly displayWrites = new Map<string, Promise<void>>();
   private readonly validationLanes = [new AsyncSerialLane(), new AsyncSerialLane()];
   private readonly novelLanes: AsyncSerialLane[] = [new AsyncSerialLane(), new AsyncSerialLane()];
+  private activeNormalMangaDecodes: number = 0;
+  private largeFullFrameActive: boolean = false;
+  private pendingLargeFullFrameDecodes: number = 0;
+  private readonly mangaDecodeWaiters: Array<() => void> = [];
   private readonly resourceReads: Map<string, ImageRead> = new Map<string, ImageRead>();
   private writing: number = 0;
   private removing: number = 0;
@@ -603,7 +610,7 @@ export class ReadingBodyImageHost {
     const source = image.createImageSource(buffer);
     if (source === undefined) throw new Error('READING_IMAGE_FORMAT_UNSUPPORTED');
     this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'source' });
-    let map: image.PixelMap | undefined;
+    let sourceClosed = false;
     try {
       const info = await source.getImageInfo(0), size = info.size, width = size.width, height = size.height;
       if (!Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0 ||
@@ -625,7 +632,7 @@ export class ReadingBodyImageHost {
         if (await source.getFrameCount() !== 1) throw new ReadingImagePresentationPolicyError('READING_IMAGE_FRAME_COUNT_INVALID');
         if (target.width !== width || target.height !== height) options.desiredSize = target;
       } else {
-        if (!Number.isFinite(position) || position < 0 || position > 1 || naturalWidth > MAX_READING_IMAGE_DIMENSION)
+        if (!Number.isFinite(position) || position < 0 || position > 1 || naturalWidth > MAX_MANGA_IMAGE_SOURCE_DIMENSION)
           throw new Error('MANGA_REGION_OUT_OF_RANGE');
         options.desiredPixelFormat = image.PixelMapFormat.RGBA_8888;
         options.desiredDynamicRange = image.DecodingDynamicRange.SDR;
@@ -644,8 +651,16 @@ export class ReadingBodyImageHost {
           const reverse = orientation === 3 || orientation === 4 || orientation >= 7;
           const edge = reverse ? naturalHeight - regionY - extent : regionY;
           options.desiredRegion = { x: flippedAxes ? edge : 0, y: flippedAxes ? 0 : edge, size: wanted };
-          if (decodeTarget !== undefined) {
-            const decodeWidth = decodeTarget.width ?? naturalWidth, heightLimit = decodeTarget.heightLimit;
+          const maxOutputWidth = cropped ? MAX_READING_IMAGE_DIMENSION : MAX_READING_IMAGE_DIMENSION - MANGA_POST_SCALE_ROUNDING_PIXELS;
+          const effectiveDecodeTarget: MangaTileDecodeTarget | undefined =
+            decodeTarget !== undefined || naturalWidth > MAX_READING_IMAGE_DIMENSION
+              ? {
+                  width: Math.min(decodeTarget?.width ?? naturalWidth, naturalWidth > MAX_READING_IMAGE_DIMENSION ? maxOutputWidth : MAX_READING_IMAGE_DIMENSION),
+                  heightLimit: decodeTarget?.heightLimit,
+                }
+              : undefined;
+          if (effectiveDecodeTarget !== undefined) {
+            const decodeWidth = effectiveDecodeTarget.width ?? naturalWidth, heightLimit = effectiveDecodeTarget.heightLimit;
             if (!Number.isSafeInteger(decodeWidth) || decodeWidth < 1 || decodeWidth > naturalWidth ||
               (heightLimit !== undefined && (!Number.isSafeInteger(heightLimit) || heightLimit < 1)))
               throw new Error('MANGA_REGION_OUT_OF_RANGE');
@@ -661,50 +676,85 @@ export class ReadingBodyImageHost {
           if (cropped) options.desiredSize = wanted;
         }
         if (cropped) options.cropAndScaleStrategy = image.CropAndScaleStrategy.CROP_FIRST;
-        this.admitMangaCodec(info, profile, options, preview);
       }
-      assertOperationCurrent(current);
-      this.observeDiagnostic({ stage: 'body', event: 'region',
-        width: options.desiredRegion?.size.width ?? options.desiredSize?.width ?? width,
-        height: options.desiredRegion?.size.height ?? options.desiredSize?.height ?? height, regionY });
-      map = await source.createPixelMap(options);
-      this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'pixel' });
-      assertOperationCurrent(current);
-      const raw = await map.getImageInfo();
-      if (manga) this.assertMangaPixelBudget(map, raw);
-      if (wanted !== undefined && (raw.size.width !== wanted.width || raw.size.height !== wanted.height))
-        throw new Error('MANGA_REGION_DECODE_MISMATCH');
-      let roundedByWebpScale = false;
-      if (postScale !== undefined && (postScale.width !== raw.size.width || postScale.height !== raw.size.height)) {
-        await map.scale(postScale.width / raw.size.width, postScale.height / raw.size.height);
+      const mangaAdmission = manga
+        ? this.admitMangaCodec(info, profile, options, preview, preview ? wanted : (postScale ?? options.desiredSize ?? options.desiredRegion?.size))
+        : { serialize: false };
+      const large = mangaAdmission.serialize;
+      if (manga) {
+        if (large) this.pendingLargeFullFrameDecodes++;
+        while (large
+          ? (this.largeFullFrameActive || this.activeNormalMangaDecodes > 0)
+          : (this.largeFullFrameActive || this.pendingLargeFullFrameDecodes > 0)) {
+          await new Promise<void>(resolve => { this.mangaDecodeWaiters.push(resolve); });
+        }
+        if (large) {
+          this.pendingLargeFullFrameDecodes--;
+          this.largeFullFrameActive = true;
+        } else {
+          this.activeNormalMangaDecodes++;
+        }
+      }
+      let map: image.PixelMap | undefined;
+      try {
         assertOperationCurrent(current);
-        roundedByWebpScale = info.mimeType === 'image/webp';
-      }
-      if (orientation === 2 || orientation === 4) await map.flip(orientation === 2, orientation === 4);
-      else if (orientation === 3) await map.rotate(180);
-      else if (flippedAxes) {
-        await map.rotate(orientation === 8 ? 270 : 90);
+        this.observeDiagnostic({ stage: 'body', event: 'region',
+          width: options.desiredRegion?.size.width ?? options.desiredSize?.width ?? width,
+          height: options.desiredRegion?.size.height ?? options.desiredSize?.height ?? height, regionY });
+        map = await source.createPixelMap(options);
+        this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'pixel' });
         assertOperationCurrent(current);
-        if (orientation === 5 || orientation === 7) await map.flip(orientation === 5, orientation === 7);
+        const raw = await map.getImageInfo();
+        if (manga) this.assertMangaPixelBudget(map, raw);
+        if (wanted !== undefined && (raw.size.width !== wanted.width || raw.size.height !== wanted.height))
+          throw new Error('MANGA_REGION_DECODE_MISMATCH');
+        let roundedByWebpScale = false;
+        if (postScale !== undefined && (postScale.width !== raw.size.width || postScale.height !== raw.size.height)) {
+          await map.scale(postScale.width / raw.size.width, postScale.height / raw.size.height);
+          assertOperationCurrent(current);
+          roundedByWebpScale = info.mimeType === 'image/webp';
+        }
+        if (orientation === 2 || orientation === 4) await map.flip(orientation === 2, orientation === 4);
+        else if (orientation === 3) await map.rotate(180);
+        else if (flippedAxes) {
+          await map.rotate(orientation === 8 ? 270 : 90);
+          assertOperationCurrent(current);
+          if (orientation === 5 || orientation === 7) await map.flip(orientation === 5, orientation === 7);
+        }
+        assertOperationCurrent(current);
+        const actual = orientation === 1 && postScale === undefined ? raw : await map.getImageInfo();
+        const outputWidth = actual.size.width, outputHeight = actual.size.height;
+        if (manga && actual !== raw) this.assertMangaPixelBudget(map, actual);
+        if (![outputWidth, outputHeight].every(value => Number.isSafeInteger(value) && value > 0 && value <= MAX_READING_IMAGE_DIMENSION) ||
+          outputWidth * outputHeight > MAX_READING_IMAGE_PIXELS) throw new Error('READING_IMAGE_PIXEL_BUDGET');
+        const output = postScale ?? wanted;
+        const rounding = roundedByWebpScale ? MANGA_POST_SCALE_ROUNDING_PIXELS : 0;
+        if (output !== undefined && (Math.abs(outputWidth - (flippedAxes ? output.height : output.width)) > rounding ||
+          Math.abs(outputHeight - (flippedAxes ? output.width : output.height)) > rounding)) {
+          throw new Error('MANGA_REGION_TRANSFORM_MISMATCH');
+        }
+        const changed = orientation !== 1 || outputWidth !== width || outputHeight !== height;
+        return await consume(map, outputWidth, outputHeight, changed, naturalWidth, naturalHeight, regionY);
+      } finally {
+        if (map !== undefined) {
+          const owned = map;
+          map = undefined;
+          await this.releaseNative('pixel', () => owned.release());
+        }
+        if (manga) {
+          if (large) this.largeFullFrameActive = false;
+          else this.activeNormalMangaDecodes--;
+          if (this.mangaDecodeWaiters.length > 0) {
+            const waiters = this.mangaDecodeWaiters.splice(0, this.mangaDecodeWaiters.length);
+            for (const wake of waiters) wake();
+          }
+        }
       }
-      assertOperationCurrent(current);
-      const actual = orientation === 1 && postScale === undefined ? raw : await map.getImageInfo();
-      const outputWidth = actual.size.width, outputHeight = actual.size.height;
-      if (manga && actual !== raw) this.assertMangaPixelBudget(map, actual);
-      if (![outputWidth, outputHeight].every(value => Number.isSafeInteger(value) && value > 0 && value <= MAX_READING_IMAGE_DIMENSION) ||
-        outputWidth * outputHeight > MAX_READING_IMAGE_PIXELS) throw new Error('READING_IMAGE_PIXEL_BUDGET');
-      const output = postScale ?? wanted;
-      const rounding = roundedByWebpScale ? MANGA_POST_SCALE_ROUNDING_PIXELS : 0;
-      if (output !== undefined && (Math.abs(outputWidth - (flippedAxes ? output.height : output.width)) > rounding ||
-        Math.abs(outputHeight - (flippedAxes ? output.width : output.height)) > rounding)) {
-        throw new Error('MANGA_REGION_TRANSFORM_MISMATCH');
-      }
-      const changed = orientation !== 1 || outputWidth !== width || outputHeight !== height;
-      return await consume(map, outputWidth, outputHeight, changed, naturalWidth, naturalHeight, regionY);
     } finally {
-      const owned = map;
-      if (owned !== undefined) await this.releaseNative('pixel', () => owned.release());
-      await this.releaseNative('source', () => source.release());
+      if (!sourceClosed) {
+        sourceClosed = true;
+        await this.releaseNative('source', () => source.release());
+      }
     }
   }
 
@@ -720,7 +770,7 @@ export class ReadingBodyImageHost {
   }
 
   private admitMangaCodec(info: image.ImageInfo, profile: MangaImageDecodeProfile | undefined,
-    options: image.DecodingOptions, preview: boolean): void {
+    options: image.DecodingOptions, preview: boolean, outputSize?: image.Size): { serialize: boolean } {
     const format = info.mimeType.slice('image/'.length), width = info.size.width, height = info.size.height;
     const allocation = profile?.allocationClass;
     if (profile !== undefined && (profile.format !== format || (format !== 'webp' &&
@@ -729,15 +779,28 @@ export class ReadingBodyImageHost {
       (allocation === 'pngInterlaced' && format !== 'png'))) throw new Error('MANGA_REGION_METADATA_UNAVAILABLE');
     let working = format === 'jpeg' ? Math.ceil(width / 32) * 32 * Math.ceil(height / 32) * 32 * 8 :
       width * height * (format === 'webp' ? 4 : 8);
-    if (allocation === 'pngInterlaced') working = width * (options.desiredRegion?.size.height ?? height) * 4;
-    if (allocation === 'scanline') {
+    let limit = MAX_MANGA_DECODE_WORKING_BYTES;
+    if (allocation === 'fullFrame' && (format === 'webp' || format === 'jpeg') && outputSize !== undefined) {
+      const outputBytes = outputSize.width * outputSize.height * 4;
+      if (format === 'webp') {
+        working = width * height * 4 + outputBytes;
+        limit = MAX_MANGA_WEBP_FULL_FRAME_WORKING_BYTES;
+      } else {
+        // Worst-case 4:4:4 quantized DCT coefficient buffer (2 bytes/sample * 3 planes) plus the cropped/preview output buffer.
+        working = Math.ceil(width / 32) * 32 * Math.ceil(height / 32) * 32 * 6 + outputBytes;
+        limit = MAX_MANGA_JPEG_FULL_FRAME_WORKING_BYTES;
+      }
+    } else if (allocation === 'pngInterlaced') {
+      working = width * (options.desiredRegion?.size.height ?? height) * 4;
+    } else if (allocation === 'scanline') {
       const desired = options.desiredSize, region = options.desiredRegion?.size;
       if (region === undefined || desired === undefined) throw new Error('MANGA_REGION_METADATA_UNAVAILABLE');
       const sample = preview ? this.sample(Math.max(desired.width / width, desired.height / height)) : 1;
       working = Math.max(width * 4, preview ? Math.ceil(width / sample) * Math.ceil(height / sample) * 4 : region.width * region.height * 4);
     }
-    if (!Number.isSafeInteger(working) || working <= 0 || working > MAX_MANGA_DECODE_WORKING_BYTES)
+    if (!Number.isSafeInteger(working) || working <= 0 || working > limit)
       throw new Error('MANGA_REGION_MEMORY_BUDGET');
+    return { serialize: working > MAX_MANGA_DECODE_WORKING_BYTES };
   }
 
   private async releaseNative(resource: 'source' | 'pixel' | 'packer', release: () => Promise<void>): Promise<void> {

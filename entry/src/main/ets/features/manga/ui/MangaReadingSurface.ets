@@ -55,6 +55,7 @@ import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedPanelM
 import { MangaSessionController, MangaSessionGateway, mangaErrorCodeOf, mangaSourceUnavailable, mangaUserError, type MangaMaterializationToken, type MangaPageGeometry, type MangaTileRequest } from '../application/MangaSession';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import {
+  MANGA_BOUNDARY_PULL_THRESHOLD_VP,
   clampMangaPanAxis,
   clampMangaZoom,
   MangaScreenAwakeController,
@@ -107,6 +108,7 @@ function mangaPress(motion: MangaButtonMotion) {
   .onDisAppear(motion.release)
 }
 
+type MangaActionErrorScope = 'tile' | 'chapterRefresh';
 interface MangaPaint { manifest: string; page: number; region: number; uri: string; }
 interface MangaMoreMenuRowInput { symbol: ReaderUiSymbolKind; label: string; enabled: boolean; action: () => void; key?: string; }
 interface MangaDockFooterButtonInput { symbol: ReaderUiSymbolKind; label: string; action: () => void; }
@@ -238,14 +240,17 @@ export struct MangaReadingSurface {
   @State private busy: boolean = false;
   @State private error: string = '';
   @State private actionError: string = '';
+  private actionErrorScope: MangaActionErrorScope = 'tile';
   @State private activePress: ReaderPressTarget | undefined = undefined;
   @State private controls: boolean = false;
   @State private more: boolean = false;
   @State @Watch('syncSheetMounts') private modeSheet: boolean = false;
   @State @Watch('syncSheetMounts') private settingsSheet: boolean = false;
+  @State @Watch('syncSheetMounts') private replacementTargetSheet: boolean = false;
   @State private directorySheetMounted: boolean = false;
   @State private modeSheetMounted: boolean = false;
   @State private settingsSheetMounted: boolean = false;
+  @State private replacementTargetSheetMounted: boolean = false;
   @State private chapterTitle: string = '';
   @State private horizontal: boolean = false;
   @State private fit: boolean = false;
@@ -290,6 +295,7 @@ export struct MangaReadingSurface {
   private controller: MangaSessionController | undefined;
   private generation: number = 0;
   private mounted: boolean = false;
+  private exiting: boolean = false;
   private ownsChrome: boolean = false;
   private windowPolicyOwner: ReaderWindowPolicyOwner | undefined = undefined;
   private catalogChromeLease: ReaderOverlayChromeLease | undefined = undefined;
@@ -339,6 +345,7 @@ export struct MangaReadingSurface {
     this.directorySheetMounted = false;
     this.modeSheetMounted = false;
     this.settingsSheetMounted = false;
+    this.replacementTargetSheetMounted = false;
     this.savingPageImage = false;
     this.releaseBrightness();
     this.prefsCoordinator.reset();
@@ -497,7 +504,7 @@ export struct MangaReadingSurface {
     this.ownsChrome = true;
     const settings = this.settingsGateway?.current();
     const chrome = this.controls || this.more || this.directory || this.downloads || this.modeSheet || this.settingsSheet ||
-      this.opening || this.error.length > 0 || this.windowChromeOverlayActive;
+      this.replacementTargetSheet || this.opening || this.error.length > 0 || this.windowChromeOverlayActive;
     const style = new ReaderWindowChromeStyle(this.paper(), this.scheme === 'night' ? 'light' : 'dark', this.ink(), '', true);
     if (this.windowChromeOverlayActive) ReaderWindowCoordinator.requestOverlayChrome(style);
     else ReaderWindowCoordinator.requestReaderChrome(style);
@@ -519,7 +526,9 @@ export struct MangaReadingSurface {
     this.opening = true;
     this.error = '';
     this.actionError = '';
+    this.actionErrorScope = 'tile';
     this.controls = false;
+    this.replacementTargetSheet = false;
     this.sliderPreviewPage = -1;
     this.recoveryRequired = false;
     const generation = ++this.generation;
@@ -610,7 +619,10 @@ export struct MangaReadingSurface {
     this.syncEffectiveFit();
     this.panX = 0;
     this.sliderPreviewPage = -1;
+    this.error = '';
     this.actionError = '';
+    this.actionErrorScope = 'tile';
+    this.replacementTargetSheet = false;
     this.anchor = { page, x, y };
     this.restore = this.anchor;
     this.painted = undefined;
@@ -906,7 +918,7 @@ export struct MangaReadingSurface {
   }
 
   private async exit(intent?: 'navigation' | 'explicit'): Promise<void> {
-    if (!this.current() || (intent !== 'navigation' && !this.canAct()) || this.busy) return;
+    if (!this.current() || (intent !== 'navigation' && !this.canAct()) || this.exiting) return;
     if (intent === undefined) {
       const keyboardConsumed = consumeReaderControlKeyboardBack(ReaderWindowCoordinator.metrics(), {
         hideTextInput: (): Promise<void> => inputMethod.getController().hideTextInput(),
@@ -917,7 +929,7 @@ export struct MangaReadingSurface {
       const action = resolveMangaBackAction({
         keyboardOpen: keyboardConsumed,
         more: this.more,
-        modeSheet: this.modeSheet,
+        modeSheet: this.modeSheet || this.replacementTargetSheet,
         settingsSheet: this.settingsSheet,
         directory: this.directory,
         downloads: this.downloads,
@@ -927,7 +939,12 @@ export struct MangaReadingSurface {
       });
       if (action === 'keyboard') return;
       if (action === 'more') { this.more = false; this.syncWindow(); return; }
-      if (action === 'modeSheet') { this.modeSheet = false; this.syncWindow(); return; }
+      if (action === 'modeSheet') {
+        if (this.replacementTargetSheet) this.replacementTargetSheet = false;
+        else this.modeSheet = false;
+        this.syncWindow();
+        return;
+      }
       if (action === 'settingsSheet') { this.settingsSheet = false; this.syncWindow(); return; }
       if (action === 'downloads') { this.downloads = false; this.downloadGeneration++; this.syncWindow(); return; }
       if (action === 'directory') { this.closeDirectory(); return; }
@@ -938,9 +955,26 @@ export struct MangaReadingSurface {
         return;
       }
     }
+    this.exiting = true;
+    const wasBusy = this.busy;
     if (intent === 'explicit') this.more = false;
     this.sliderPreviewPage = -1;
     this.dismissDirectorySearch();
+    if (wasBusy) {
+      // User-initiated exit must not stall behind a hung busy action (which already saved prior to starting).
+      const pending = this.adjacent;
+      if (pending !== undefined) {
+        clearTimeout(pending.timer);
+        this.adjacent = undefined;
+        void this.closeAdjacentCandidate(pending);
+        void this.settleAdjacentToken(pending);
+      }
+      try {
+        void this.controller?.close().catch((): void => { /* Best-effort cancel on exit during busy work. */ });
+        if (this.current()) this.onBack();
+      } finally { this.exiting = false; }
+      return;
+    }
     if (this.adjacent !== undefined) await this.retireAdjacent(this.adjacent, true);
     this.busy = true;
     try {
@@ -948,18 +982,23 @@ export struct MangaReadingSurface {
         await this.controller?.close();
         if (this.current()) this.onBack();
       } else if (intent === 'navigation') this.onExitCancelled();
-    } finally { if (this.current()) this.busy = false; }
+    } finally {
+      this.exiting = false;
+      if (this.current()) this.busy = false;
+    }
   }
 
-  private fail(code: string): void {
+  private fail(code: string, scope: MangaActionErrorScope = 'tile'): void {
     if (this.geometry(this.revision) !== undefined) {
       this.error = '';
       this.actionError = code;
+      this.actionErrorScope = scope;
       this.syncWindow();
       return;
     }
     this.error = code;
     this.actionError = '';
+    this.actionErrorScope = scope;
     this.controls = true;
     this.syncWindow();
   }
@@ -977,6 +1016,7 @@ export struct MangaReadingSurface {
     if (this.directory && this.viewportWidth < 600 && !this.directorySheetMounted) this.directorySheetMounted = true;
     if (this.modeSheet && !this.modeSheetMounted) this.modeSheetMounted = true;
     if (this.settingsSheet && !this.settingsSheetMounted) this.settingsSheetMounted = true;
+    if (this.replacementTargetSheet && !this.replacementTargetSheetMounted) this.replacementTargetSheetMounted = true;
   }
 
   private toggleDirectory(): void {
@@ -1004,7 +1044,7 @@ export struct MangaReadingSurface {
     if (this.requiresLogin(code)) return '登录书源';
     return mangaSourceUnavailable(code) ? '' : '重试';
   }
-  private retry(page: number, region: number, code: string): void {
+  private retry(page: number, region: number, code: string, scope: MangaActionErrorScope = 'tile'): void {
     if (mangaSourceUnavailable(code)) return;
     void this.act(async (): Promise<void> => {
       if (this.requiresLogin(code)) {
@@ -1015,9 +1055,13 @@ export struct MangaReadingSurface {
           if (outcome.cancelled) {
             if (this.current()) {
               if (this.geometry(this.revision) !== undefined) {
-                if (this.actionError.length === 0) this.actionError = outcome.preservedErrorCode;
+                if (this.actionError.length === 0) {
+                  this.actionError = outcome.preservedErrorCode;
+                  this.actionErrorScope = scope;
+                }
               } else if (this.error.length === 0) {
                 this.error = outcome.preservedErrorCode;
+                this.actionErrorScope = scope;
               }
             }
             return;
@@ -1026,6 +1070,10 @@ export struct MangaReadingSurface {
         }
       }
       if (!this.current()) return;
+      if (scope === 'chapterRefresh') {
+        await this.performChapterRefresh(page);
+        return;
+      }
       if (this.error.length > 0 && this.geometry(this.revision) === undefined) {
         this.error = '';
         await this.open();
@@ -1033,7 +1081,13 @@ export struct MangaReadingSurface {
       }
       if (this.geometry(this.revision) === undefined) await this.controller?.retry(page);
       else await this.controller?.retryTile(page, region, this.failedRegion === region);
-      if (this.current()) { this.failedRegion = -1; this.error = ''; this.actionError = ''; this.revision++; }
+      if (this.current()) {
+        this.failedRegion = -1;
+        this.error = '';
+        this.actionError = '';
+        this.actionErrorScope = 'tile';
+        this.revision++;
+      }
     }, false);
   }
 
@@ -1065,6 +1119,117 @@ export struct MangaReadingSurface {
       }
       this.paintedRegions.delete(region); this.painted = undefined; this.failedRegion = region;
     }
+  }
+
+  private toggleControls(): void {
+    if (!this.canAct() || Date.now() - this.lastGestureDragEndMs < 180) return;
+    this.rearmScreenAwake();
+    this.controls = !this.controls; this.more = false;
+    if (!this.controls) {
+      this.sliderPreviewPage = -1;
+      this.boundaryPullRatio = 0;
+      this.boundaryPullDir = 0;
+    }
+    this.syncWindow();
+  }
+
+  private handlePagePanStart(noGeometry: boolean): void {
+    this.rearmScreenAwake();
+    this.panActive = true;
+    this.sawPinch = this.pinching;
+    this.boundaryDistance = 0;
+    this.boundaryPullRatio = 0;
+    if (this.sawPinch) {
+      this.panMoved = true;
+      this.boundaryDirection = 0;
+      this.boundaryPullDir = 0;
+      return;
+    }
+    this.panStartX = this.panX;
+    this.panMoved = false;
+    const yOffset = noGeometry ? 0 : Number(this.scroller.currentOffset().yOffset);
+    this.boundaryDirection = resolveMangaBoundaryPullDirection({
+      horizontal: this.horizontal,
+      isAtEnd: noGeometry ? true : this.scroller.isAtEnd(),
+      yOffset: Number.isFinite(yOffset) ? yOffset : 0,
+      pageIndex: this.ordinal(this.revision),
+      totalPages: this.count(this.revision),
+      zoom: this.zoom,
+      controlsVisible: this.controls,
+    });
+    this.boundaryPullDir = this.boundaryDirection;
+  }
+
+  private handlePagePanUpdate(event: GestureEvent): void {
+    if (this.pinching || this.sawPinch) {
+      this.boundaryPullRatio = 0;
+      this.boundaryPullDir = 0;
+      return;
+    }
+    if (Math.abs(event.offsetX) > 3 || Math.abs(event.offsetY) > 3) {
+      this.panMoved = true;
+    }
+    if (this.zoom > 1) {
+      if (this.canAct()) this.clampPan(this.panStartX + event.offsetX);
+      this.boundaryPullRatio = 0;
+      this.boundaryPullDir = 0;
+      return;
+    }
+    this.boundaryDistance = this.horizontal ? event.offsetX : event.offsetY;
+    this.boundaryPullRatio = resolveMangaBoundaryPullRatio({
+      horizontal: this.horizontal,
+      boundaryDirection: this.boundaryDirection,
+      distance: this.boundaryDistance,
+      pageIndex: this.ordinal(this.revision),
+      totalPages: this.count(this.revision),
+      zoom: this.zoom,
+      controlsVisible: this.controls,
+    });
+  }
+
+  private handlePagePanEnd(noGeometry: boolean): void {
+    const distance = this.boundaryDistance;
+    const bDir = this.boundaryDirection;
+    const abortedByPinch = this.pinching || this.sawPinch;
+    this.panActive = false;
+    if (!this.pinching) this.sawPinch = false;
+    if (this.panMoved || abortedByPinch) this.lastGestureDragEndMs = Date.now();
+    this.panMoved = false;
+    this.boundaryPullRatio = 0;
+    this.boundaryPullDir = 0;
+    if (this.zoom <= 1) this.resetZoom();
+    else this.clampPan(this.panX);
+    if (abortedByPinch || this.zoom > 1 || !this.canAct()) return;
+    const pageIndex = this.ordinal(this.revision);
+    const totalPages = this.count(this.revision);
+    let turnDir = resolveMangaBoundaryTurnDirection({
+      horizontal: this.horizontal,
+      boundaryDirection: bDir,
+      distance,
+      pageIndex,
+      totalPages,
+      zoom: this.zoom,
+    });
+    // A failed/no-geometry page has no scrollable extent: allow swiping forward
+    // past the bad page or backward on page > 0 without allowing pull-down previous chapter.
+    if (noGeometry && !this.horizontal && turnDir === 0 && Number.isFinite(distance) &&
+      Math.abs(distance) >= MANGA_BOUNDARY_PULL_THRESHOLD_VP) {
+      if (distance < 0 && (!this.controls || pageIndex + 1 < totalPages)) turnDir = 1;
+      else if (distance > 0 && pageIndex > 0) turnDir = -1;
+    }
+    if (turnDir !== 0) void this.turn(turnDir);
+  }
+
+  private handlePagePanCancel(): void {
+    const abortedByPinch = this.pinching || this.sawPinch;
+    this.panActive = false;
+    if (!this.pinching) this.sawPinch = false;
+    if (this.panMoved || abortedByPinch) this.lastGestureDragEndMs = Date.now();
+    this.panMoved = false;
+    this.boundaryPullRatio = 0;
+    this.boundaryPullDir = 0;
+    if (this.zoom <= 1) this.resetZoom();
+    else this.clampPan(this.panX);
   }
 
   @Builder private viewport(epoch: number) {
@@ -1103,17 +1268,7 @@ export struct MangaReadingSurface {
           if (this.canAct() && !this.busy && this.adjacent === undefined) void this.saveVisible(false);
         }
       })
-      .onClick((): void => {
-        if (!this.canAct() || Date.now() - this.lastGestureDragEndMs < 180) return;
-        this.rearmScreenAwake();
-        this.controls = !this.controls; this.more = false;
-        if (!this.controls) {
-          this.sliderPreviewPage = -1;
-          this.boundaryPullRatio = 0;
-          this.boundaryPullDir = 0;
-        }
-        this.syncWindow();
-      })
+      .onClick((): void => { this.toggleControls(); })
       .parallelGesture(GestureGroup(GestureMode.Parallel,
         PinchGesture({ fingers: 2 })
           .onActionStart((): void => {
@@ -1151,92 +1306,10 @@ export struct MangaReadingSurface {
             this.refreshTileResolution();
           }),
         PanGesture({ direction: this.zoom > 1 || this.horizontal ? PanDirection.Horizontal : PanDirection.Vertical })
-          .onActionStart((): void => {
-            this.rearmScreenAwake();
-            this.panActive = true;
-            this.sawPinch = this.pinching;
-            this.boundaryDistance = 0;
-            this.boundaryPullRatio = 0;
-            if (this.sawPinch) {
-              this.panMoved = true;
-              this.boundaryDirection = 0;
-              this.boundaryPullDir = 0;
-              return;
-            }
-            this.panStartX = this.panX;
-            this.panMoved = false;
-            const yOffset = Number(this.scroller.currentOffset().yOffset);
-            this.boundaryDirection = resolveMangaBoundaryPullDirection({
-              horizontal: this.horizontal,
-              isAtEnd: this.scroller.isAtEnd(),
-              yOffset: Number.isFinite(yOffset) ? yOffset : 0,
-              pageIndex: this.ordinal(this.revision),
-              totalPages: this.count(this.revision),
-              zoom: this.zoom,
-              controlsVisible: this.controls,
-            });
-            this.boundaryPullDir = this.boundaryDirection;
-          })
-          .onActionUpdate((event: GestureEvent): void => {
-            if (this.pinching || this.sawPinch) {
-              this.boundaryPullRatio = 0;
-              this.boundaryPullDir = 0;
-              return;
-            }
-            if (Math.abs(event.offsetX) > 3 || Math.abs(event.offsetY) > 3) {
-              this.panMoved = true;
-            }
-            if (this.zoom > 1) {
-              if (this.canAct()) this.clampPan(this.panStartX + event.offsetX);
-              this.boundaryPullRatio = 0;
-              this.boundaryPullDir = 0;
-              return;
-            }
-            this.boundaryDistance = this.horizontal ? event.offsetX : event.offsetY;
-            this.boundaryPullRatio = resolveMangaBoundaryPullRatio({
-              horizontal: this.horizontal,
-              boundaryDirection: this.boundaryDirection,
-              distance: this.boundaryDistance,
-              pageIndex: this.ordinal(this.revision),
-              totalPages: this.count(this.revision),
-              zoom: this.zoom,
-              controlsVisible: this.controls,
-            });
-          })
-          .onActionEnd((): void => {
-            const distance = this.boundaryDistance;
-            const bDir = this.boundaryDirection;
-            const abortedByPinch = this.pinching || this.sawPinch;
-            this.panActive = false;
-            if (!this.pinching) this.sawPinch = false;
-            if (this.panMoved || abortedByPinch) this.lastGestureDragEndMs = Date.now();
-            this.panMoved = false;
-            this.boundaryPullRatio = 0;
-            this.boundaryPullDir = 0;
-            if (this.zoom <= 1) this.resetZoom();
-            else this.clampPan(this.panX);
-            if (abortedByPinch || this.zoom > 1 || !this.canAct()) return;
-            const turnDir = resolveMangaBoundaryTurnDirection({
-              horizontal: this.horizontal,
-              boundaryDirection: bDir,
-              distance,
-              pageIndex: this.ordinal(this.revision),
-              totalPages: this.count(this.revision),
-              zoom: this.zoom,
-            });
-            if (turnDir !== 0) void this.turn(turnDir);
-          })
-          .onActionCancel((): void => {
-            const abortedByPinch = this.pinching || this.sawPinch;
-            this.panActive = false;
-            if (!this.pinching) this.sawPinch = false;
-            if (this.panMoved || abortedByPinch) this.lastGestureDragEndMs = Date.now();
-            this.panMoved = false;
-            this.boundaryPullRatio = 0;
-            this.boundaryPullDir = 0;
-            if (this.zoom <= 1) this.resetZoom();
-            else this.clampPan(this.panX);
-          })
+          .onActionStart((): void => { this.handlePagePanStart(false); })
+          .onActionUpdate((event: GestureEvent): void => { this.handlePagePanUpdate(event); })
+          .onActionEnd((): void => { this.handlePagePanEnd(false); })
+          .onActionCancel((): void => { this.handlePagePanCancel(); })
       ));
   }
 
@@ -1539,18 +1612,34 @@ export struct MangaReadingSurface {
     );
   }
 
-  private refreshCurrentChapter(): void {
-    void this.act(async (): Promise<void> => {
-      this.refreshingChapter = true;
-      try {
-        await this.controller?.refreshChapter(this.ordinal(this.revision), this.confirmChapterPay);
+  private async performChapterRefresh(anchorOrdinal: number): Promise<void> {
+    this.refreshingChapter = true;
+    try {
+      await this.controller?.refreshChapter(anchorOrdinal, this.confirmChapterPay);
+      if (this.current()) {
+        this.actionError = '';
+        this.actionErrorScope = 'tile';
         if (this.controller?.replacementRecoveryRequired !== true) {
           const saved = this.controller?.savedLocation;
           this.resetViewport(this.ordinal(this.revision), saved?.x ?? 0, saved?.y ?? 0);
+        } else {
+          this.recoveryRequired = true;
+          this.revision++;
         }
-      } finally {
-        if (this.current()) this.refreshingChapter = false;
       }
+    } catch (error) {
+      if (this.current() && !isLoginCancelledError(error) &&
+        !(error instanceof Error && error.message === 'MANGA_SESSION_CANCELLED')) {
+        this.fail(mangaErrorCodeOf(error), 'chapterRefresh');
+      }
+    } finally {
+      if (this.current()) this.refreshingChapter = false;
+    }
+  }
+
+  private refreshCurrentChapter(): void {
+    void this.act(async (): Promise<void> => {
+      await this.performChapterRefresh(this.ordinal(this.revision));
     });
   }
 
@@ -2472,33 +2561,133 @@ export struct MangaReadingSurface {
     }
   }
 
+  private cancelPendingReplacement(): void {
+    this.replacementTargetSheet = false;
+    this.controller?.cancelReplacement();
+    this.recoveryRequired = this.controller?.recoveryRequired === true;
+    this.syncWindow();
+  }
+
+  @Builder private replacementTargetSheetHeader() {
+    ReaderBoundedSurfaceHeader({
+      specId: 'bookshelf-book-action',
+      scheme: this.scheme === 'night' ? 'night' : 'day',
+      title: '选择新版页码',
+      showCloseButton: true,
+      onClose: (): void => { this.replacementTargetSheet = false; this.syncWindow(); },
+    });
+  }
+
+  @Builder private replacementTargetSheetBody() {
+    Column({ space: 10 }) {
+      Text('章节内容已更新且无法自动对应原位置。请选择新版目标页码后切换，或取消保留当前画面与位置。')
+        .fontSize(13).lineHeight('18fp').fontColor(readerAppColor('TOK_MUTED', this.scheme)).width('100%');
+      Row({ space: 8 }) {
+        Button('打开目录', { type: ButtonType.Normal, stateEffect: false })
+          .layoutWeight(1).constraintSize({ minHeight: this.recoveryButtonHeight() })
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+          .borderRadius(Math.ceil(this.recoveryButtonHeight() / 2))
+          .fontSize(13).fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme))
+          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+          .onClick((): void => {
+            this.cancelPendingReplacement();
+            this.directory = true;
+            this.query = '';
+            this.syncWindow();
+          });
+        Button('取消更新', { type: ButtonType.Normal, stateEffect: false })
+          .layoutWeight(1).constraintSize({ minHeight: this.recoveryButtonHeight() })
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+          .borderRadius(Math.ceil(this.recoveryButtonHeight() / 2))
+          .fontSize(13).fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme))
+          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+          .onClick((): void => {
+            this.cancelPendingReplacement();
+          });
+      }.width('100%');
+      Column({ space: 6 }) {
+        ForEach(this.controller?.pendingReplacementPages ?? [], (page: MangaManifestPage): void => {
+          Button(`第 ${page.ordinal + 1} 页`, { type: ButtonType.Normal, stateEffect: false })
+            .width('100%').constraintSize({ minHeight: readerScaledControlHeight(44, 18, this.fontScale()) })
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .borderRadius(12)
+            .fontSize(13.5).fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme))
+            .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+            .enabled(!this.busy)
+            .onClick((): void => {
+              this.replacementTargetSheet = false;
+              this.syncWindow();
+              void this.act(async (): Promise<void> => {
+                await this.controller?.confirmReplacement(page.ordinal);
+                if (this.current()) {
+                  this.recoveryRequired = this.controller?.recoveryRequired === true;
+                  this.resetViewport(this.ordinal(this.revision));
+                  this.syncWindow();
+                }
+              }, false);
+            });
+        }, (page: MangaManifestPage): string => page.pageId);
+      }.width('100%');
+    }.width('100%').padding({ left: 16, right: 16, bottom: 20 });
+  }
+
   @Builder private recoveryRequiredBanner() {
     Column() {
       Row({ space: 10 }) {
-        Text('章节内容已更新，请确认当前位置后继续').layoutWeight(1)
+        Text(this.controller?.replacementRecoveryRequired === true
+          ? '章节内容已更新，无法自动定位原位置，请选择目标页或取消'
+          : '章节内容已更新，请确认当前位置后继续').layoutWeight(1)
           .fontSize(13).lineHeight('18fp').fontColor(readerAppColor('TOK_INK', this.scheme))
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Button('确认位置', { type: ButtonType.Normal, stateEffect: false })
-          .constraintSize({ minHeight: this.recoveryButtonHeight() })
-          .padding({ left: 12, right: 12, top: 4, bottom: 4 })
-          .borderRadius(Math.ceil(this.recoveryButtonHeight() / 2))
-          .fontSize(12.5).fontWeight(FontWeight.Medium)
-          .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
-          .responseRegion(readerUnionTouchRegion('100%', Math.max(44, this.recoveryButtonHeight())))
-          .mangaPress(this.buttonMotion('confirm', !this.busy))
-          .attributeModifier(this.buttonFeedback('confirm', readerAppColor('TOK_READ_PRIMARY', this.scheme),
-            Math.ceil(this.recoveryButtonHeight() / 2), !this.busy))
-          .enabled(!this.busy)
-          .onClick((): void => { void this.act(async (): Promise<void> => {
-            if (this.controller?.replacementRecoveryRequired === true) {
-              await this.controller.confirmReplacement();
-              this.recoveryRequired = this.controller.recoveryRequired;
-              this.resetViewport(this.ordinal(this.revision));
-            } else {
+        if (this.controller?.replacementRecoveryRequired === true) {
+          Button('选择页码', { type: ButtonType.Normal, stateEffect: false })
+            .constraintSize({ minHeight: this.recoveryButtonHeight() })
+            .padding({ left: 12, right: 12, top: 4, bottom: 4 })
+            .borderRadius(Math.ceil(this.recoveryButtonHeight() / 2))
+            .fontSize(12.5).fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
+            .responseRegion(readerUnionTouchRegion('100%', Math.max(44, this.recoveryButtonHeight())))
+            .mangaPress(this.buttonMotion('choose-target', !this.busy))
+            .attributeModifier(this.buttonFeedback('choose-target', readerAppColor('TOK_READ_PRIMARY', this.scheme),
+              Math.ceil(this.recoveryButtonHeight() / 2), !this.busy))
+            .enabled(!this.busy)
+            .onClick((): void => {
+              if (!this.canAct()) return;
+              this.replacementTargetSheet = true;
+              this.syncWindow();
+            });
+          Button('取消', { type: ButtonType.Normal, stateEffect: false })
+            .constraintSize({ minHeight: this.recoveryButtonHeight() })
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .borderRadius(Math.ceil(this.recoveryButtonHeight() / 2))
+            .fontSize(12.5).fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_INK', this.scheme))
+            .responseRegion(readerUnionTouchRegion('100%', Math.max(44, this.recoveryButtonHeight())))
+            .mangaPress(this.buttonMotion('cancel-replacement'))
+            .attributeModifier(this.buttonFeedback('cancel-replacement', readerAppColor('TOK_SURFACE_FIELD', this.scheme),
+              Math.ceil(this.recoveryButtonHeight() / 2)))
+            .onClick((): void => {
+              if (!this.canAct()) return;
+              this.cancelPendingReplacement();
+            });
+        } else {
+          Button('确认位置', { type: ButtonType.Normal, stateEffect: false })
+            .constraintSize({ minHeight: this.recoveryButtonHeight() })
+            .padding({ left: 12, right: 12, top: 4, bottom: 4 })
+            .borderRadius(Math.ceil(this.recoveryButtonHeight() / 2))
+            .fontSize(12.5).fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
+            .responseRegion(readerUnionTouchRegion('100%', Math.max(44, this.recoveryButtonHeight())))
+            .mangaPress(this.buttonMotion('confirm', !this.busy))
+            .attributeModifier(this.buttonFeedback('confirm', readerAppColor('TOK_READ_PRIMARY', this.scheme),
+              Math.ceil(this.recoveryButtonHeight() / 2), !this.busy))
+            .enabled(!this.busy)
+            .onClick((): void => { void this.act(async (): Promise<void> => {
               await this.controller?.selectPage(this.ordinal(this.revision));
               this.recoveryRequired = this.controller?.recoveryRequired === true;
-            }
-          }, false); });
+            }, false); });
+        }
       }
         .width('100%').padding(12)
         .border({ width: TOK_BORDER_W, color: this.panelBorderColor('TOK_LINE') })
@@ -2534,9 +2723,9 @@ export struct MangaReadingSurface {
             .enabled(!this.busy && !mangaSourceUnavailable(this.actionError))
             .onClick((): void => {
               const code = this.actionError;
+              const scope = this.actionErrorScope;
               if (mangaSourceUnavailable(code)) return;
-              if (!this.requiresLogin(code)) this.actionError = '';
-              this.retry(this.ordinal(this.revision), Math.max(0, this.firstActiveTile()), code);
+              this.retry(this.ordinal(this.revision), Math.max(0, this.firstActiveTile()), code, scope);
             });
         }
         Button('关闭', { type: ButtonType.Normal, stateEffect: false })
@@ -2551,7 +2740,10 @@ export struct MangaReadingSurface {
           .attributeModifier(this.buttonFeedback('action-dismiss', readerAppColor('TOK_SURFACE_FIELD', this.scheme),
             Math.ceil(this.recoveryButtonHeight() / 2)))
           .onClick((): void => {
-            if (this.canAct()) this.actionError = '';
+            if (this.canAct()) {
+              this.actionError = '';
+              this.actionErrorScope = 'tile';
+            }
           });
       }
         .width('100%').padding(12)
@@ -2585,8 +2777,9 @@ export struct MangaReadingSurface {
               const currentError = this.error || this.tileError(this.ordinal(this.revision), 0, this.revision);
               if (mangaSourceUnavailable(currentError)) return;
               if (this.error.length > 0) {
-                if (this.requiresLogin(this.error)) {
-                  this.retry(this.ordinal(this.revision), 0, this.error);
+                const scope = this.actionErrorScope;
+                if (this.requiresLogin(this.error) || scope === 'chapterRefresh') {
+                  this.retry(this.ordinal(this.revision), 0, this.error, scope);
                 } else {
                   this.error = '';
                   void this.open();
@@ -2601,7 +2794,15 @@ export struct MangaReadingSurface {
           .padding({
             top: this.pageStateTopPadding(),
             bottom: Math.max(16, this.insets(this.metrics).bottom + 16),
-          });
+          })
+          .onClick((): void => { this.toggleControls(); })
+          .parallelGesture(GestureGroup(GestureMode.Parallel,
+            PanGesture({ direction: this.horizontal ? PanDirection.Horizontal : PanDirection.Vertical })
+              .onActionStart((): void => { this.handlePagePanStart(true); })
+              .onActionUpdate((event: GestureEvent): void => { this.handlePagePanUpdate(event); })
+              .onActionEnd((): void => { this.handlePagePanEnd(true); })
+              .onActionCancel((): void => { this.handlePagePanCancel(); })
+          ));
       }
 
       if (this.controls && !this.directory && !this.isFatalOpenError()) {
@@ -2727,6 +2928,26 @@ export struct MangaReadingSurface {
           onRequestClose: (): void => { this.settingsSheet = false; this.syncWindow(); },
           onClosed: (): void => {
             if (!this.settingsSheet) this.settingsSheetMounted = false;
+          },
+        });
+      }
+
+      if (this.replacementTargetSheet || this.replacementTargetSheetMounted) {
+        ReaderBottomSheet({
+          visible: this.replacementTargetSheet,
+          drainPendingClose: true,
+          specId: 'bookshelf-book-action',
+          scheme: this.scheme,
+          reduceMotion: this.reduceMotion,
+          nativeId: 'reader-manga-replacement-target-sheet',
+          hasHeader: true,
+          scrollable: true,
+          hostTransientToast: true,
+          header: (): void => { this.replacementTargetSheetHeader(); },
+          content: (): void => { this.replacementTargetSheetBody(); },
+          onRequestClose: (): void => { this.replacementTargetSheet = false; this.syncWindow(); },
+          onClosed: (): void => {
+            if (!this.replacementTargetSheet) this.replacementTargetSheetMounted = false;
           },
         });
       }
