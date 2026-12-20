@@ -30,7 +30,13 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.ok(sheet.includes('minToastBottomOffset: COVER_CHANGE_TOAST_BOTTOM_OFFSET_VP'));
   assert.ok(sheet.includes('struct CoverFailedHatch'), 'failed card must render diagonal hatch');
   assert.ok(sheet.includes('0.42 : 1'), 'delayed apply must dim non-selected cards');
+  assert.ok(sheet.includes("Text('加载中')"), 'candidate cards must show visible loading indicator');
+  assert.ok(sheet.includes("Text('搜索中')"), 'skeleton cards must show visible searching indicator');
   assert.equal(sheet.includes("tone: 'success'"), false, '3B rule: no success toast');
+
+  const hero = readEts('entry/src/main/ets/features/reading/ui/DetailCoverHeroStage.ets');
+  assert.equal((hero.match(/\.hitTestBehavior\(HitTestMode\.BLOCK_DESCENDANTS\)/g) ?? []).length, 2,
+    'floatingCover and DetailClippedCover must block descendant hit-testing so long-press reaches target underneath');
 
   const dialog = readEts('entry/src/main/ets/features/reading/ui/CoverUrlInputDialog.ets');
   assert.ok(dialog.includes('.bindContentCover(this.visible,'));
@@ -50,6 +56,8 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
     'narrow hero long-press target must render as sibling after reader-detail-paper so capHeight overlap stays tappable');
   assert.equal((detail.match(/\.accessibilityText\(this\.inBookshelf \? '长按更换封面' : '加入书架后可更换封面'\)/g) ?? []).length, 2,
     'both wide and narrow hero covers must expose long-press accessibility text');
+  assert.equal((detail.match(/\.priorityGesture\(LongPressGesture\(/g) ?? []).length, 2,
+    'both wide and narrow hero covers must use priorityGesture for LongPressGesture');
 
   const toast = readEts('entry/src/main/ets/ui/feedback/ReaderTransientToast.ets');
   assert.match(toast, /if \(this\.route === 'detail'\) \{\s*clearance = Math\.max\(clearance, TRANSIENT_TOAST_MIN_BOTTOM_OFFSET_VP\);\s*\}/);

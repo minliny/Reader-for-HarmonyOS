@@ -69,7 +69,7 @@ export struct DetailClippedCover {
     .borderRadius(COVER_CORNER_RADIUS).clip(true)
     .scale(this.pressed ? { x: COVER_CHANGE_PRESS_SCALE, y: COVER_CHANGE_PRESS_SCALE } : { x: 1, y: 1 })
     .shadow(readerSurfaceElevation('cover', this.scheme))
-    .hitTestBehavior(HitTestMode.None)
+    .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS)
     .accessibilityLevel('no-hide-descendants');
   }
 }
@@ -156,7 +156,7 @@ export struct DetailCoverHeroStage {
     .translate({ y: $$.motion.coverY })
     .scale({ x: $$.motion.coverScale, y: $$.motion.coverScale, centerY: 0 })
     .opacity($$.motion.coverOpacity)
-    .hitTestBehavior(HitTestMode.None)
+    .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS)
     .accessibilityLevel('no-hide-descendants');
   }
 

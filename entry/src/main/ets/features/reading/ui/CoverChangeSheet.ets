@@ -92,6 +92,7 @@ export struct CoverChangeSheet {
   @State private snapshot: CoverChangeSnapshot = emptyCoverChangeSnapshot();
   @State private contentWidthVp: number = 350;
   @State private originalFailed: boolean = false;
+  @State private loadedImageKeys: Record<string, boolean> = {};
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private session: CoverChangeSession | undefined = undefined;
   private mounted: boolean = false;
@@ -111,6 +112,7 @@ export struct CoverChangeSheet {
     if (!this.mounted) return;
     if (this.visible) {
       this.originalFailed = false;
+      this.loadedImageKeys = {};
       this.ensureSession();
     } else {
       this.disposeSession();
@@ -118,14 +120,26 @@ export struct CoverChangeSheet {
   }
 
   private onBookChanged(): void {
-    this.session?.updateBook({ sourceId: this.book.sourceId, bookId: this.book.bookId });
+    this.session?.updateBook({
+      sourceId: this.book.sourceId,
+      bookId: this.book.bookId,
+      title: this.book.title,
+      author: this.book.author,
+      contentKind: this.book.contentKind,
+    });
   }
 
   private ensureSession(): void {
     if (this.session !== undefined || this.ports === undefined) return;
     const ports = this.ports;
     this.session = new CoverChangeSession(
-      { sourceId: this.book.sourceId, bookId: this.book.bookId },
+      {
+        sourceId: this.book.sourceId,
+        bookId: this.book.bookId,
+        title: this.book.title,
+        author: this.book.author,
+        contentKind: this.book.contentKind,
+      },
       ports,
       (next: CoverChangeSnapshot): void => {
         if (this.mounted) this.snapshot = next;
@@ -220,12 +234,43 @@ export struct CoverChangeSheet {
     }
   }
 
+  private markImageLoaded(url: string): void {
+    if (url.length === 0 || this.loadedImageKeys[url] === true) return;
+    const next: Record<string, boolean> = {};
+    const keys = Object.keys(this.loadedImageKeys);
+    for (let i = 0; i < keys.length; i += 1) {
+      next[keys[i]] = this.loadedImageKeys[keys[i]];
+    }
+    next[url] = true;
+    this.loadedImageKeys = next;
+  }
+
+  private isImageLoaded(index: number): boolean {
+    const key = this.candidateCoverUrl(index);
+    return key.length > 0 && this.loadedImageKeys[key] === true;
+  }
+
+  private candidateLoadingLabel(index: number): string {
+    return this.candidateState(index) === 'decoding' ? '解密中' : '加载中';
+  }
+
+  private clearLoadedImageKey(url: string): void {
+    if (url.length === 0 || this.loadedImageKeys[url] !== true) return;
+    const next: Record<string, boolean> = {};
+    const keys = Object.keys(this.loadedImageKeys);
+    for (let i = 0; i < keys.length; i += 1) {
+      if (keys[i] !== url) next[keys[i]] = this.loadedImageKeys[keys[i]];
+    }
+    this.loadedImageKeys = next;
+  }
+
   private async selectCandidate(index: number): Promise<void> {
     if (this.session === undefined || this.snapshot.applyingKey.length > 0) return;
     const candidate = this.snapshot.candidates[index];
     if (candidate === undefined) return;
     const resolution = this.cardResolution(candidate.coverUrl);
     if (resolution.state === 'failed') {
+      this.clearLoadedImageKey(candidate.coverUrl);
       this.session.retryCard(candidate);
       return;
     }
@@ -407,15 +452,46 @@ export struct CoverChangeSheet {
     return parts.join(' ');
   }
 
+  private originalUrl(): string | undefined {
+    return bookCoverDisplayUrl(this.book.coverUrl);
+  }
+
+  private isOriginalApplying(): boolean {
+    return this.snapshot.applyingKey === '__original__' && this.snapshot.showApplySpinner;
+  }
+
+  private candidateCoverUrl(index: number): string {
+    return this.snapshot.candidates[index]?.coverUrl ?? '';
+  }
+
+  private candidateSourceName(index: number): string {
+    return this.snapshot.candidates[index]?.sourceName ?? '';
+  }
+
+  private isCandidateActive(index: number): boolean {
+    const coverUrl = this.candidateCoverUrl(index);
+    return coverUrl.length > 0 && !this.isOriginalActive() && this.activeEffectiveCoverUrl() === coverUrl;
+  }
+
+  private isCandidateApplying(index: number): boolean {
+    const coverUrl = this.candidateCoverUrl(index);
+    return coverUrl.length > 0 && this.snapshot.applyingKey === coverUrl && this.snapshot.showApplySpinner;
+  }
+
+  private candidateState(index: number): string {
+    return this.cardResolution(this.candidateCoverUrl(index)).state;
+  }
+
+  private candidateDisplayUrl(index: number): string | undefined {
+    return this.cardResolution(this.candidateCoverUrl(index)).displayUrl;
+  }
+
   @Builder
   private originalCard() {
-    const originalUrl = bookCoverDisplayUrl(this.book.coverUrl);
-    const active = this.isOriginalActive();
-    const applying = this.snapshot.applyingKey === '__original__' && this.snapshot.showApplySpinner;
     Column({ space: 6 }) {
       Stack({ alignContent: Alignment.TopEnd }) {
-        if (originalUrl !== undefined && !this.originalFailed) {
-          Image(originalUrl)
+        if (this.originalUrl() !== undefined && !this.originalFailed) {
+          Image(this.originalUrl() ?? '')
             .width('100%').height('100%')
             .objectFit(ImageFit.Cover)
             .borderRadius(COVER_CHANGE_RADIUS_VP)
@@ -430,15 +506,15 @@ export struct CoverChangeSheet {
             cornerRadius: COVER_CHANGE_RADIUS_VP,
           });
         }
-        if (active) this.activeBadge();
-        if (applying) this.applyingOverlay();
+        if (this.isOriginalActive()) this.activeBadge();
+        if (this.isOriginalApplying()) this.applyingOverlay();
       }
       .width('100%')
       .aspectRatio(COVER_CHANGE_ASPECT_WIDTH / COVER_CHANGE_ASPECT_HEIGHT)
       .borderRadius(COVER_CHANGE_RADIUS_VP)
       .border({
-        width: active ? 2 : TOK_BORDER_W,
-        color: readerAppColor(active ? 'TOK_GREEN' : 'TOK_LINE', this.scheme),
+        width: this.isOriginalActive() ? 2 : TOK_BORDER_W,
+        color: readerAppColor(this.isOriginalActive() ? 'TOK_GREEN' : 'TOK_LINE', this.scheme),
       })
       .clip(true);
 
@@ -448,7 +524,7 @@ export struct CoverChangeSheet {
         .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
         .fontSize(12)
         .lineHeight('16.5fp')
-        .fontColor(readerAppColor(active ? 'TOK_INK' : 'TOK_MUTED', this.scheme))
+        .fontColor(readerAppColor(this.isOriginalActive() ? 'TOK_INK' : 'TOK_MUTED', this.scheme))
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }
     .id('reader-cover-cell-original')
@@ -459,21 +535,34 @@ export struct CoverChangeSheet {
 
   @Builder
   private candidateCard(index: number) {
-    const candidate = this.snapshot.candidates[index];
-    if (candidate !== undefined) {
-      const resolution = this.cardResolution(candidate.coverUrl);
-      const active = !this.isOriginalActive() && this.activeEffectiveCoverUrl() === candidate.coverUrl;
-      const applying = this.snapshot.applyingKey === candidate.coverUrl && this.snapshot.showApplySpinner;
+    if (this.snapshot.candidates[index] !== undefined) {
       Column({ space: 6 }) {
         Stack({ alignContent: Alignment.TopEnd }) {
           Stack({ alignContent: Alignment.Center }) {
-            if (resolution.displayUrl !== undefined && resolution.state === 'ready') {
-              Image(resolution.displayUrl)
+            if (this.candidateDisplayUrl(index) !== undefined && this.candidateState(index) === 'ready') {
+              Image(this.candidateDisplayUrl(index) ?? '')
                 .width('100%').height('100%')
                 .objectFit(ImageFit.Cover)
                 .borderRadius(COVER_CHANGE_RADIUS_VP)
-                .onError((): void => this.session?.markCardFailed(candidate.coverUrl));
-            } else if (resolution.state === 'failed') {
+                .onComplete((): void => this.markImageLoaded(this.candidateCoverUrl(index)))
+                .onError((): void => {
+                  this.clearLoadedImageKey(this.candidateCoverUrl(index));
+                  this.session?.markCardFailed(this.candidateCoverUrl(index));
+                });
+              if (!this.isImageLoaded(index)) {
+                Column({ space: 4 }) {
+                  LoadingProgress()
+                    .width(18).height(18)
+                    .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
+                  Text('加载中')
+                    .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+                    .fontSize(11)
+                    .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+                }
+                .hitTestBehavior(HitTestMode.None)
+                .accessibilityLevel('no');
+              }
+            } else if (this.candidateState(index) === 'failed') {
               Stack({ alignContent: Alignment.Center }) {
                 CoverFailedHatch({ scheme: this.scheme });
                 Text('加载失败\n点按重试')
@@ -487,46 +576,48 @@ export struct CoverChangeSheet {
               .width('100%').height('100%');
             } else {
               Column({ space: 4 }) {
-                if (resolution.state === 'decoding') {
-                  LoadingProgress()
-                    .width(18).height(18)
-                    .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
-                  Text('解密中')
-                    .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
-                    .fontSize(11)
-                    .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-                }
+                LoadingProgress()
+                  .width(18).height(18)
+                  .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
+                Text(this.candidateLoadingLabel(index))
+                  .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+                  .fontSize(11)
+                  .fontColor(readerAppColor('TOK_MUTED', this.scheme));
               }
+              .accessibilityLevel('no');
             }
           }
           .width('100%').height('100%')
           .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
 
-          if (active) this.activeBadge();
-          if (applying) this.applyingOverlay();
+          if (this.isCandidateActive(index)) this.activeBadge();
+          if (this.isCandidateApplying(index)) this.applyingOverlay();
         }
         .width('100%')
         .aspectRatio(COVER_CHANGE_ASPECT_WIDTH / COVER_CHANGE_ASPECT_HEIGHT)
         .borderRadius(COVER_CHANGE_RADIUS_VP)
         .border({
-          width: active ? 2 : TOK_BORDER_W,
-          color: readerAppColor(active ? 'TOK_GREEN' : 'TOK_LINE', this.scheme),
+          width: this.isCandidateActive(index) ? 2 : TOK_BORDER_W,
+          color: readerAppColor(this.isCandidateActive(index) ? 'TOK_GREEN' : 'TOK_LINE', this.scheme),
         })
         .clip(true);
 
-        Text(candidate.sourceName)
+        Text(this.candidateSourceName(index))
           .width('100%')
           .textAlign(TextAlign.Center)
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
           .fontSize(12)
           .lineHeight('16.5fp')
-          .fontColor(readerAppColor(active ? 'TOK_INK' : 'TOK_MUTED', this.scheme))
+          .fontColor(readerAppColor(this.isCandidateActive(index) ? 'TOK_INK' : 'TOK_MUTED', this.scheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }
       .id(`reader-cover-cell-${index}`)
       .width('100%')
-      .opacity(this.snapshot.showApplySpinner && this.snapshot.applyingKey !== candidate.coverUrl ? 0.42 : 1)
-      .onAppear((): void => { this.session?.enqueueCandidate(candidate); })
+      .opacity(this.snapshot.showApplySpinner && this.snapshot.applyingKey !== this.candidateCoverUrl(index) ? 0.42 : 1)
+      .onAppear((): void => {
+        const candidate = this.snapshot.candidates[index];
+        if (candidate !== undefined && candidate.needsDecode) this.session?.enqueueCandidate(candidate);
+      })
       .onClick((): void => { void this.selectCandidate(index); });
     }
   }
@@ -534,11 +625,26 @@ export struct CoverChangeSheet {
   @Builder
   private skeletonCard() {
     Column({ space: 6 }) {
-      Column()
-        .width('100%')
-        .aspectRatio(COVER_CHANGE_ASPECT_WIDTH / COVER_CHANGE_ASPECT_HEIGHT)
-        .borderRadius(COVER_CHANGE_RADIUS_VP)
-        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
+      Stack({ alignContent: Alignment.Center }) {
+        Column({ space: 4 }) {
+          LoadingProgress()
+            .width(18).height(18)
+            .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
+          Text('搜索中')
+            .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+            .fontSize(11)
+            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+        }
+        .accessibilityLevel('no');
+      }
+      .width('100%')
+      .aspectRatio(COVER_CHANGE_ASPECT_WIDTH / COVER_CHANGE_ASPECT_HEIGHT)
+      .borderRadius(COVER_CHANGE_RADIUS_VP)
+      .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+      .border({
+        width: TOK_BORDER_W,
+        color: readerAppColor('TOK_LINE', this.scheme),
+      });
       Column()
         .width('68%').height(12).borderRadius(4)
         .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));

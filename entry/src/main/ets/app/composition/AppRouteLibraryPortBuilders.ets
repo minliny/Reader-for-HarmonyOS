@@ -6,9 +6,10 @@ import { LOCAL_IMPORT_PRESENTATION_KEY, type BookshelfDataState, type BookshelfF
 import type { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
 import type { BookshelfNamedSource } from '../../common/BookshelfSourceNameProjection';
 import type { BookshelfDetailScenePorts, BookshelfSceneDestination, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
-import { CoverChangeGateway, type CoverCommitInput, type CoverCommitReceipt, type CoverDiscoveryResult, type CoverDiscoveryUpdate } from '../../features/reading/application/CoverChangeGateway';
+import { CoverChangeGateway, type CoverCommitInput, type CoverCommitReceipt, type CoverDiscoveryQuery, type CoverDiscoveryResult, type CoverDiscoverySource, type CoverDiscoveryUpdate } from '../../features/reading/application/CoverChangeGateway';
 import type { CoverCandidateResolveResult, CoverChangeScenePorts } from '../../features/reading/application/CoverChangeSession';
 import type { CoverCandidateView } from '../../common/reading/CoverChangePolicy';
+import { classifyReaderSource, readerSourceCategoryIsReadable } from '../../common/ReaderSourceCategory';
 import { ReaderClipboardDraftPaste, readerClipboardPasteMessage, type ReaderClipboardPasteProblem } from '../../platform/clipboard/ReaderClipboardHost';
 import type { SharedDownloadPresentation } from '../../features/downloads/presentation/SharedDownloadPresentation';
 import type { RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
@@ -512,18 +513,41 @@ export function buildDetailScenePorts(host: DetailScenePortHost): BookshelfDetai
   };
 }
 
-function readEnabledSourceIds(raw: unknown): string[] {
+function readEnabledSources(raw: Object | undefined, contentKind: string | undefined): CoverDiscoverySource[] {
   if (!Array.isArray(raw)) throw new Error('source.list returned invalid data');
-  const ids: string[] = [];
-  for (const item of raw) {
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+  const wantComic = contentKind === 'manga';
+  const sources: CoverDiscoverySource[] = [];
+  const entries = raw as Array<Object | null | undefined>;
+  for (let index = 0; index < entries.length; index += 1) {
+    const item = entries[index];
+    if (item === null || item === undefined || typeof item !== 'object' || Array.isArray(item)) continue;
     const record = item as Record<string, Object>;
     const id = record['sourceId'];
-    if (record['enabled'] === true && typeof id === 'string' && id.trim().length > 0) {
-      ids.push(id.trim());
+    if (record['enabled'] !== true || typeof id !== 'string' || id.trim().length === 0) continue;
+    const sourceId = id.trim();
+    const rawName = record['name'];
+    const sourceName = typeof rawName === 'string' && rawName.trim().length > 0 ? rawName.trim() : sourceId;
+    const rawBaseUrl = record['baseUrl'];
+    const baseUrl = typeof rawBaseUrl === 'string' ? rawBaseUrl : undefined;
+    const rawBookSource = record['bookSource'];
+    const bookSource = rawBookSource !== null && rawBookSource !== undefined && typeof rawBookSource === 'object' &&
+      !Array.isArray(rawBookSource) ? rawBookSource as Record<string, Object> : undefined;
+    const rawTopGroup = record['bookSourceGroup'];
+    const rawNestedGroup = bookSource !== undefined ? bookSource['bookSourceGroup'] : undefined;
+    const group = typeof rawTopGroup === 'string' && rawTopGroup.trim().length > 0 ? rawTopGroup :
+      (typeof rawNestedGroup === 'string' ? rawNestedGroup : undefined);
+    let bookSourceType: Object | undefined = record['bookSourceType'];
+    if ((bookSourceType === undefined || bookSourceType === null ||
+      (typeof bookSourceType === 'string' && bookSourceType.trim().length === 0)) && bookSource !== undefined) {
+      bookSourceType = bookSource['bookSourceType'];
     }
+    const category = classifyReaderSource({ bookSourceType, name: sourceName, group, sourceId, baseUrl });
+    if (!readerSourceCategoryIsReadable(category) || (category === 'comic') !== wantComic) continue;
+    const decodeJs = bookSource !== undefined ? bookSource['coverDecodeJs'] : undefined;
+    const needsDecode = typeof decodeJs === 'string' && decodeJs.trim().length > 0;
+    sources.push({ sourceId, sourceName, needsDecode });
   }
-  return ids;
+  return sources;
 }
 
 function buildCoverChangeScenePorts(host: DetailScenePortHost): CoverChangeScenePorts {
@@ -537,34 +561,33 @@ function buildCoverChangeScenePorts(host: DetailScenePortHost): CoverChangeScene
   };
   return {
     discover: async (
-      sourceId: string,
-      bookId: string,
-      sourceIds: string[],
+      query: CoverDiscoveryQuery,
+      sources: CoverDiscoverySource[],
       onProgress: (update: CoverDiscoveryUpdate) => void,
       shouldCancel: () => boolean,
     ): Promise<CoverDiscoveryResult> => {
       const gateway = gatewayFor();
       if (gateway === undefined) throw new Error('COVER_CHANGE_RUNTIME_UNAVAILABLE');
-      return gateway.discover(sourceId, bookId, sourceIds, onProgress, shouldCancel);
+      return gateway.discover(query, sources, onProgress, shouldCancel);
     },
     commit: async (input: CoverCommitInput): Promise<CoverCommitReceipt> => {
       const gateway = gatewayFor();
       if (gateway === undefined) throw new Error('COVER_CHANGE_RUNTIME_UNAVAILABLE');
       return gateway.commit(input);
     },
-    listEnabledSourceIds: async (shouldCancel: () => boolean): Promise<string[]> => {
+    listEnabledSources: async (contentKind: string | undefined, shouldCancel: () => boolean): Promise<CoverDiscoverySource[]> => {
       const owner = host.currentReadingRuntime();
       if (owner === undefined) throw new Error('COVER_CHANGE_RUNTIME_UNAVAILABLE');
-      const result = await owner.request('source.list', { enabledOnly: true }, { shouldCancel });
-      return readEnabledSourceIds(result.data['sources']);
+      const result = await owner.request('source.list', { enabledOnly: true, includeBookSource: true }, { shouldCancel });
+      return readEnabledSources(result.data['sources'] as Object | undefined, contentKind);
     },
     resolveCandidateCover: async (
       candidate: CoverCandidateView,
       isCurrent: () => boolean,
     ): Promise<CoverCandidateResolveResult> => {
       const owner = host.currentReadingRuntime();
-      if (owner === undefined) return { url: candidate.coverUrl };
-      if (!candidate.needsDecode && owner.supportsCoreCapability?.('cover.decode.transfer.v1') !== true) {
+      if (owner === undefined || !candidate.needsDecode) return { url: candidate.coverUrl };
+      if (owner.supportsCoreCapability?.('cover.decode.transfer.v1') !== true) {
         return { url: candidate.coverUrl };
       }
       const resolved = await owner.coverDecodeGateway.resolveCover(
@@ -574,7 +597,8 @@ function buildCoverChangeScenePorts(host: DetailScenePortHost): CoverChangeScene
       if (resolved.kind === 'decoded') {
         return { url: resolved.fileUri, transferId: resolved.transferId };
       }
-      const directUrl = resolved.request['url'];
+      const directRequest = resolved.request as Record<string, Object>;
+      const directUrl = directRequest['url'];
       return {
         url: typeof directUrl === 'string' && directUrl.trim().length > 0 ? directUrl.trim() : candidate.coverUrl,
       };

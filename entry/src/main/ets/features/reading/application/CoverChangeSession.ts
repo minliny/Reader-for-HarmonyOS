@@ -8,7 +8,9 @@ import {
 import type {
   CoverCommitInput,
   CoverCommitReceipt,
+  CoverDiscoveryQuery,
   CoverDiscoveryResult,
+  CoverDiscoverySource,
   CoverDiscoveryUpdate,
 } from './CoverChangeGateway';
 
@@ -38,14 +40,13 @@ export interface CoverCandidateResolveResult {
 
 export interface CoverChangeScenePorts {
   discover(
-    sourceId: string,
-    bookId: string,
-    sourceIds: string[],
+    query: CoverDiscoveryQuery,
+    sources: CoverDiscoverySource[],
     onProgress: (update: CoverDiscoveryUpdate) => void,
     shouldCancel: () => boolean,
   ): Promise<CoverDiscoveryResult>;
   commit(input: CoverCommitInput): Promise<CoverCommitReceipt>;
-  listEnabledSourceIds(shouldCancel: () => boolean): Promise<string[]>;
+  listEnabledSources(contentKind: string | undefined, shouldCancel: () => boolean): Promise<CoverDiscoverySource[]>;
   resolveCandidateCover(
     candidate: CoverCandidateView,
     isCurrent: () => boolean,
@@ -65,9 +66,16 @@ export interface CoverChangeScenePorts {
 export interface CoverChangeBookIdentity {
   readonly sourceId: string;
   readonly bookId: string;
+  readonly title: string;
+  readonly author?: string;
+  readonly contentKind?: string;
 }
 
 export function isOfflineCoverError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null) {
+    const eventError = (error as { event?: { error?: { details?: Record<string, unknown> } } }).event?.error;
+    if (eventError?.details?.['category'] === 'NETWORK_ENVIRONMENT') return true;
+  }
   const message = error instanceof Error ? error.message : String(error);
   const lower = message.toLowerCase();
   return lower.includes('network_environment') ||
@@ -194,6 +202,17 @@ export class CoverChangeSession {
 
   enqueueCandidate(candidate: CoverCandidateView): void {
     const key = candidate.coverUrl;
+    if (!candidate.needsDecode) {
+      const existing = this.cardStates.get(key);
+      if (existing === undefined || existing.state === 'idle') {
+        this.cardStates.set(key, { state: 'ready', displayUrl: candidate.coverUrl });
+        this.emit();
+      }
+      return;
+    }
+    if (this.visibleKeys.size > 0) {
+      this.visibleKeys.add(key);
+    }
     const existing = this.cardStates.get(key);
     if (existing !== undefined && (existing.state === 'ready' || existing.state === 'loading' || existing.state === 'decoding')) {
       return;
@@ -223,14 +242,20 @@ export class CoverChangeSession {
 
   retryCard(candidate: CoverCandidateView): void {
     const key = candidate.coverUrl;
+    if (this.visibleKeys.size > 0) this.visibleKeys.add(key);
     const existing = this.cardStates.get(key);
     if (existing?.transferId !== undefined) {
       this.ports.releaseDecodedCover(existing.transferId);
     }
     this.bumpCardGeneration(key);
     this.inFlight.delete(key);
-    this.cardStates.set(key, { state: 'idle' });
     this.queue = this.queue.filter((item: CoverCandidateView): boolean => item.coverUrl !== key);
+    if (!candidate.needsDecode) {
+      this.cardStates.set(key, { state: 'ready', displayUrl: candidate.coverUrl });
+      this.emit();
+      return;
+    }
+    this.cardStates.set(key, { state: 'idle' });
     this.queue.unshift(candidate);
     this.pumpQueue();
     this.emit();
@@ -238,12 +263,6 @@ export class CoverChangeSession {
 
   async apply(input: CoverCommitInput, key: string): Promise<'applied' | 'failed' | 'busy'> {
     if (this.disposed || this.applyingKey.length > 0) return 'busy';
-    // Tapping a loaded card cancels remaining discovery before committing.
-    if (this.phase === 'searching') {
-      this.discoveryCancelled = true;
-      this.discoveryGeneration += 1;
-      this.phase = this.candidates.length > 0 ? 'ready' : 'empty';
-    }
     const epoch = this.sessionEpoch;
     this.applyingKey = key;
     this.showApplySpinner = false;
@@ -254,11 +273,9 @@ export class CoverChangeSession {
       this.emit();
     }, COVER_CHANGE_APPLY_SPINNER_DELAY_MS);
     this.emit();
+    let receipt: CoverCommitReceipt;
     try {
-      const receipt = await this.ports.commit(input);
-      if (this.disposed || epoch !== this.sessionEpoch) return 'busy';
-      this.ports.onCoverUpdated(receipt);
-      return 'applied';
+      receipt = await this.ports.commit(input);
     } catch (_) {
       return 'failed';
     } finally {
@@ -269,6 +286,16 @@ export class CoverChangeSession {
         this.emit();
       }
     }
+    if (this.disposed || epoch !== this.sessionEpoch) return 'busy';
+    // Stop remaining discovery only after commit succeeds so a failed save never pauses search.
+    if (this.phase === 'searching') {
+      this.discoveryCancelled = true;
+      this.discoveryGeneration += 1;
+      this.phase = this.candidates.length > 0 ? 'ready' : 'empty';
+      this.emit();
+    }
+    this.ports.onCoverUpdated(receipt);
+    return 'applied';
   }
 
   dispose(): void {
@@ -293,9 +320,9 @@ export class CoverChangeSession {
     epoch: number,
     isCurrent: () => boolean,
   ): Promise<void> {
-    let sourceIds: string[] = [];
+    let sources: CoverDiscoverySource[] = [];
     try {
-      sourceIds = await this.ports.listEnabledSourceIds((): boolean => !isCurrent());
+      sources = await this.ports.listEnabledSources(this.book.contentKind, (): boolean => !isCurrent());
     } catch (error) {
       if (!isCurrent()) return;
       this.phase = this.candidates.length > 0 ? 'ready' : (isOfflineCoverError(error) ? 'offline' : 'empty');
@@ -303,20 +330,26 @@ export class CoverChangeSession {
       return;
     }
     if (!isCurrent()) return;
-    if (sourceIds.length === 0) {
+    if (sources.length === 0) {
       this.totalSources = 0;
       this.completedSources = 0;
       this.phase = this.candidates.length > 0 ? 'ready' : 'noSources';
       this.emit();
       return;
     }
-    this.totalSources = sourceIds.length;
+    this.totalSources = sources.length;
     this.emit();
+    const query: CoverDiscoveryQuery = {
+      sourceId: this.book.sourceId,
+      bookId: this.book.bookId,
+      title: this.book.title,
+      author: this.book.author,
+      contentKind: this.book.contentKind,
+    };
     try {
       const result = await this.ports.discover(
-        this.book.sourceId,
-        this.book.bookId,
-        sourceIds,
+        query,
+        sources,
         (update: CoverDiscoveryUpdate): void => {
           if (!isCurrent()) return;
           this.candidates = mergeCoverCandidates(this.candidates, update.candidates);
@@ -342,8 +375,14 @@ export class CoverChangeSession {
 
   private scheduleVisibleResolutions(): void {
     for (const candidate of this.candidates) {
-      if (this.visibleKeys.size > 0 && !this.visibleKeys.has(candidate.coverUrl)) continue;
       const existing = this.cardStates.get(candidate.coverUrl);
+      if (!candidate.needsDecode) {
+        if (existing === undefined || existing.state === 'idle') {
+          this.cardStates.set(candidate.coverUrl, { state: 'ready', displayUrl: candidate.coverUrl });
+        }
+        continue;
+      }
+      if (this.visibleKeys.size > 0 && !this.visibleKeys.has(candidate.coverUrl)) continue;
       if (existing === undefined || existing.state === 'idle') {
         this.enqueueCandidate(candidate);
       }

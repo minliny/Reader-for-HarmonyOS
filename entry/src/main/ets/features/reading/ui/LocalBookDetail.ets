@@ -168,6 +168,7 @@ export struct LocalBookDetail {
   private coverPressStartX: number = 0;
   private coverPressStartY: number = 0;
   private coverPressActive: boolean = false;
+  private coverPressDragged: boolean = false;
   private shownBookIdentity: string = '';
   @State private failedCoverUrls: string[] = [];
   private mounted: boolean = false;
@@ -315,9 +316,10 @@ export struct LocalBookDetail {
           pressed: this.coverPressed, onCoverRatio: this.coverRatioHandler(), onCoverError: this.coverFailureHandler() });
       }
       .width(88).height(122)
+      .backgroundColor(Color.Transparent)
       .accessibilityText(this.inBookshelf ? '长按更换封面' : '加入书架后可更换封面')
       .onTouch((event: TouchEvent): void => this.observeCoverTouch(event))
-      .gesture(LongPressGesture({ repeat: false, duration: COVER_CHANGE_LONG_PRESS_MS })
+      .priorityGesture(LongPressGesture({ fingers: 1, repeat: false, duration: COVER_CHANGE_LONG_PRESS_MS })
         .onAction((): void => this.triggerCoverLongPress()));
       this.bookHeading();
     }
@@ -503,7 +505,7 @@ export struct LocalBookDetail {
           .backgroundColor(Color.Transparent)
           .accessibilityText(this.inBookshelf ? '长按更换封面' : '加入书架后可更换封面')
           .onTouch((event: TouchEvent): void => this.observeCoverTouch(event))
-          .gesture(LongPressGesture({ repeat: false, duration: COVER_CHANGE_LONG_PRESS_MS })
+          .priorityGesture(LongPressGesture({ fingers: 1, repeat: false, duration: COVER_CHANGE_LONG_PRESS_MS })
             .onAction((): void => this.triggerCoverLongPress()));
       }.width('100%');
     }
@@ -849,12 +851,13 @@ export struct LocalBookDetail {
 
   private onHeroScroll(): void {
     if (!this.mounted || !this.narrowHero()) return;
+    const offset = readReaderScrollerOffsetY(this.heroScroller);
+    if (offset === undefined || Math.abs(offset - this.heroScrollOffset) < 0.5) return;
     if (this.coverPressActive || this.coverPressed) {
       this.coverPressActive = false;
       this.coverPressed = false;
+      this.coverPressDragged = true;
     }
-    const offset = readReaderScrollerOffsetY(this.heroScroller);
-    if (offset === undefined || offset === this.heroScrollOffset) return;
     this.heroScrollOffset = offset;
     const previousStatus = this.statusOnHeroBackdrop;
     this.resolveDetailContrast();
@@ -1057,6 +1060,7 @@ export struct LocalBookDetail {
       this.moreOpen || this.coverSheetVisible || this.coverUrlDialogOpen) {
       this.coverPressActive = false;
       this.coverPressed = false;
+      this.coverPressDragged = true;
       return;
     }
     const touch = event.touches[0];
@@ -1064,6 +1068,7 @@ export struct LocalBookDetail {
       this.coverPressStartX = touch.windowX;
       this.coverPressStartY = touch.windowY;
       this.coverPressActive = true;
+      this.coverPressDragged = false;
       this.coverPressed = true;
       return;
     }
@@ -1073,20 +1078,28 @@ export struct LocalBookDetail {
       if (exceedsCoverLongPressCancelDrag(dx, dy)) {
         this.coverPressActive = false;
         this.coverPressed = false;
+        this.coverPressDragged = true;
       }
       return;
     }
-    if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+    if (event.type === TouchType.Up) {
+      this.coverPressActive = false;
+      this.coverPressed = false;
+      this.coverPressDragged = false;
+      return;
+    }
+    if (event.type === TouchType.Cancel) {
       this.coverPressActive = false;
       this.coverPressed = false;
     }
   }
 
   private triggerCoverLongPress(): void {
-    const wasActive = this.coverPressActive;
+    const dragged = this.coverPressDragged;
     this.coverPressActive = false;
     this.coverPressed = false;
-    if (!wasActive || !this.acceptsDetailInput() || !this.detailKindConfirmed() ||
+    this.coverPressDragged = false;
+    if (dragged || !this.acceptsDetailInput() || !this.detailKindConfirmed() ||
       this.removing || this.moreOpen || this.coverSheetVisible || this.coverUrlDialogOpen) {
       return;
     }
@@ -1148,6 +1161,7 @@ export struct LocalBookDetail {
   private retireCoverChange(): void {
     const lease = this.coverSheetLease;
     this.coverPressActive = false;
+    this.coverPressDragged = false;
     this.coverPressed = false;
     this.coverUrlDialogOpen = false;
     this.coverUrlApplying = false;

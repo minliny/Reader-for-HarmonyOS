@@ -1,6 +1,14 @@
 import type { JsonObject, ReaderCoreResultEvent, ReaderCoreUpdateEvent } from '@reader/core-harmony';
-import type { CoverCandidateView } from '../../../common/reading/CoverChangePolicy';
-import { nonBlank } from '../../../common/reading/CoverChangePolicy';
+import { runBookSourceWorkers } from '../../../app/BookRequestScheduler';
+import {
+  COVER_CHANGE_DISCOVERY_CONCURRENCY,
+  COVER_CHANGE_SOURCE_TIMEOUT_MS,
+  extractCoverCandidatesFromSearchBooks,
+  mergeCoverCandidates,
+  nonBlank,
+  type CoverCandidateView,
+  type CoverSearchBookLike,
+} from '../../../common/reading/CoverChangePolicy';
 
 export interface CoverChangeRuntimePort {
   request(
@@ -12,6 +20,20 @@ export interface CoverChangeRuntimePort {
       shouldCancel?: () => boolean;
     },
   ): Promise<ReaderCoreResultEvent>;
+}
+
+export interface CoverDiscoverySource {
+  readonly sourceId: string;
+  readonly sourceName: string;
+  readonly needsDecode: boolean;
+}
+
+export interface CoverDiscoveryQuery {
+  readonly sourceId: string;
+  readonly bookId: string;
+  readonly title: string;
+  readonly author?: string;
+  readonly contentKind?: string;
 }
 
 export interface CoverDiscoveryUpdate {
@@ -40,37 +62,80 @@ export interface CoverCommitReceipt {
   readonly effectiveCoverSourceId?: string;
 }
 
-function decodeCandidate(raw: unknown): CoverCandidateView | undefined {
+function asBookLike(raw: unknown): CoverSearchBookLike | undefined {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const obj = raw as JsonObject;
-  const sourceId = nonBlank(typeof obj['sourceId'] === 'string' ? obj['sourceId'] : undefined);
-  const coverUrl = nonBlank(typeof obj['coverUrl'] === 'string' ? obj['coverUrl'] : undefined);
-  const bookName = typeof obj['bookName'] === 'string' ? obj['bookName'].trim() : '';
-  if (sourceId === undefined || coverUrl === undefined) return undefined;
-  const sourceNameRaw = typeof obj['sourceName'] === 'string' ? obj['sourceName'].trim() : '';
-  const author = nonBlank(typeof obj['author'] === 'string' ? obj['author'] : undefined);
   return {
-    sourceId,
-    sourceName: sourceNameRaw.length > 0 ? sourceNameRaw : sourceId,
-    coverUrl,
-    bookName,
-    author,
-    needsDecode: obj['needsDecode'] === true,
+    title: typeof obj['title'] === 'string' ? obj['title'] : undefined,
+    name: typeof obj['name'] === 'string' ? obj['name'] : undefined,
+    author: typeof obj['author'] === 'string' ? obj['author'] : undefined,
+    coverUrl: typeof obj['coverUrl'] === 'string' ? obj['coverUrl'] : undefined,
   };
 }
 
-function decodeCandidates(raw: unknown): CoverCandidateView[] {
+function decodeBookList(raw: unknown): CoverSearchBookLike[] {
   if (!Array.isArray(raw)) return [];
-  const items: CoverCandidateView[] = [];
-  for (const row of raw) {
-    const decoded = decodeCandidate(row);
-    if (decoded !== undefined) items.push(decoded);
+  const books: CoverSearchBookLike[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = asBookLike(raw[i]);
+    if (item !== undefined) books.push(item);
   }
-  return items;
+  return books;
 }
 
-function asNonNegativeInt(raw: unknown, fallback: number): number {
-  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : fallback;
+function isNetworkFailure(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null) {
+    const eventError = (error as { event?: { error?: { details?: Record<string, unknown> } } }).event?.error;
+    if (eventError?.details?.['category'] === 'NETWORK_ENVIRONMENT') return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const lower = message.toLowerCase();
+  return lower.includes('network_environment') ||
+    lower.includes('network_error') ||
+    lower.includes('offline') ||
+    lower.includes('unreachable') ||
+    lower.includes('no network') ||
+    lower.includes('dns');
+}
+
+function seedRelatedCandidates(
+  rawBooks: unknown,
+  sourceMap: ReadonlyMap<string, CoverDiscoverySource>,
+  targetTitle: string,
+  targetAuthor: string | undefined,
+): CoverCandidateView[] {
+  if (!Array.isArray(rawBooks)) return [];
+  const authorNeedle = (targetAuthor ?? '').trim().toLowerCase();
+  const titleNeedle = targetTitle.trim().toLowerCase();
+  const matched: Array<{ exactAuthor: boolean; candidate: CoverCandidateView }> = [];
+  for (let i = 0; i < rawBooks.length; i += 1) {
+    const raw = rawBooks[i];
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const obj = raw as JsonObject;
+    const origin = nonBlank(typeof obj['origin'] === 'string' ? obj['origin'] : undefined);
+    const coverUrl = nonBlank(typeof obj['coverUrl'] === 'string' ? obj['coverUrl'] : undefined);
+    if (origin === undefined || coverUrl === undefined) continue;
+    const source = sourceMap.get(origin);
+    if (source === undefined) continue;
+    const bookName = nonBlank(typeof obj['name'] === 'string' ? obj['name'] : undefined) ??
+      nonBlank(typeof obj['title'] === 'string' ? obj['title'] : undefined) ?? '';
+    if (titleNeedle.length > 0 && bookName.toLowerCase() !== titleNeedle) continue;
+    const author = nonBlank(typeof obj['author'] === 'string' ? obj['author'] : undefined);
+    const exactAuthor = authorNeedle.length > 0 && author !== undefined && author.toLowerCase() === authorNeedle;
+    matched.push({
+      exactAuthor,
+      candidate: {
+        sourceId: source.sourceId,
+        sourceName: source.sourceName,
+        coverUrl,
+        bookName,
+        author,
+        needsDecode: source.needsDecode,
+      },
+    });
+  }
+  matched.sort((a, b): number => Number(b.exactAuthor) - Number(a.exactAuthor));
+  return mergeCoverCandidates([], matched.map((entry): CoverCandidateView => entry.candidate));
 }
 
 export class CoverChangeGateway {
@@ -81,42 +146,103 @@ export class CoverChangeGateway {
   }
 
   async discover(
-    sourceId: string,
-    bookId: string,
-    sourceIds: string[],
+    query: CoverDiscoveryQuery,
+    sources: CoverDiscoverySource[],
     onProgress: (update: CoverDiscoveryUpdate) => void,
     shouldCancel: () => boolean,
   ): Promise<CoverDiscoveryResult> {
-    if (sourceIds.length === 0) {
-      return { candidates: [], totalSources: 0 };
+    const totalSources = sources.length;
+    if (totalSources === 0 || query.title.trim().length === 0 || shouldCancel()) {
+      return { candidates: [], totalSources };
     }
-    const response = await this.runtime.request(
-      'change.cover',
-      {
-        sourceId,
-        bookId,
-        sourceIds,
-      },
-      {
-        timeoutMs: 120_000,
+    const sourceMap = new Map<string, CoverDiscoverySource>();
+    for (let i = 0; i < sources.length; i += 1) {
+      sourceMap.set(sources[i].sourceId, sources[i]);
+    }
+    let accumulated: CoverCandidateView[] = [];
+    let completedSources = 0;
+    let networkErrors = 0;
+    let lastNetworkError: unknown = undefined;
+
+    // 1. Seed immediately from cached related search hits so existing covers appear instantly.
+    try {
+      const relatedParams: JsonObject = {
+        identity: { sourceId: query.sourceId, bookId: query.bookId },
+        name: query.title,
+        author: query.author ?? '',
+        limit: 128,
+      };
+      if (query.contentKind === 'manga') relatedParams['mode'] = 'mangaCandidates';
+      const related = await this.runtime.request('search-book.related', relatedParams, {
+        timeoutMs: COVER_CHANGE_SOURCE_TIMEOUT_MS,
         shouldCancel,
-        onUpdate: (event: ReaderCoreUpdateEvent): void => {
-          if (event.kind !== 'coverDiscoveryProgress') return;
-          const data = event.data;
-          if (data === null || typeof data !== 'object' || Array.isArray(data)) return;
-          const payload = data as JsonObject;
-          onProgress({
-            candidates: decodeCandidates(payload['candidates']),
-            completedSources: asNonNegativeInt(payload['completedSources'], 0),
-            totalSources: asNonNegativeInt(payload['totalSources'], sourceIds.length),
-          });
-        },
+      });
+      if (!shouldCancel()) {
+        const seeded = seedRelatedCandidates(related.data['books'], sourceMap, query.title, query.author);
+        if (seeded.length > 0) {
+          accumulated = mergeCoverCandidates(accumulated, seeded);
+          onProgress({ candidates: seeded, completedSources: 0, totalSources });
+        }
+      }
+    } catch (_) {
+      // Cache seed is best-effort; live concurrent search still proceeds.
+    }
+
+    if (shouldCancel()) {
+      return { candidates: accumulated, totalSources };
+    }
+
+    // 2. Fan out `book.search` across matching enabled sources with bounded concurrency and per-source timeout.
+    await runBookSourceWorkers(
+      sources,
+      COVER_CHANGE_DISCOVERY_CONCURRENCY,
+      async (source: CoverDiscoverySource): Promise<void> => {
+        if (shouldCancel()) return;
+        let found: CoverCandidateView[] = [];
+        try {
+          const response = await this.runtime.request(
+            'book.search',
+            {
+              sourceId: source.sourceId,
+              keyword: query.title,
+              page: 1,
+            },
+            {
+              timeoutMs: COVER_CHANGE_SOURCE_TIMEOUT_MS,
+              shouldCancel,
+            },
+          );
+          if (shouldCancel()) return;
+          const books = decodeBookList(response.data['books']);
+          found = extractCoverCandidatesFromSearchBooks(
+            books,
+            source.sourceId,
+            source.sourceName,
+            source.needsDecode,
+            query.title,
+            query.author,
+          );
+        } catch (error) {
+          if (shouldCancel()) return;
+          if (isNetworkFailure(error)) {
+            networkErrors += 1;
+            lastNetworkError = error;
+          }
+        }
+        if (shouldCancel()) return;
+        completedSources += 1;
+        if (found.length > 0) {
+          accumulated = mergeCoverCandidates(accumulated, found);
+        }
+        onProgress({ candidates: found, completedSources, totalSources });
       },
+      async (): Promise<boolean> => !shouldCancel(),
     );
-    return {
-      candidates: decodeCandidates(response.data['candidates']),
-      totalSources: sourceIds.length,
-    };
+
+    if (!shouldCancel() && accumulated.length === 0 && networkErrors > 0 && networkErrors === totalSources) {
+      throw lastNetworkError ?? new Error('NETWORK_ENVIRONMENT offline');
+    }
+    return { candidates: accumulated, totalSources };
   }
 
   async commit(input: CoverCommitInput): Promise<CoverCommitReceipt> {

@@ -4,12 +4,17 @@ import {
   COVER_CHANGE_APPLY_SPINNER_DELAY_MS,
   COVER_CHANGE_DECODE_CONCURRENCY_MAX,
   exceedsCoverLongPressCancelDrag,
+  extractCoverCandidatesFromSearchBooks,
   mergeCoverCandidates,
   resolveCoverGridColumns,
   resolveEffectiveCover,
   validateCoverImageUrl,
   type CoverCandidateView,
 } from '../../entry/src/main/ets/common/reading/CoverChangePolicy.ts';
+import {
+  CoverChangeGateway,
+  type CoverDiscoverySource,
+} from '../../entry/src/main/ets/features/reading/application/CoverChangeGateway.ts';
 import {
   CoverChangeSession,
   type CoverChangeScenePorts,
@@ -23,6 +28,14 @@ function candidate(sourceId: string, url: string, needsDecode = false): CoverCan
     coverUrl: url,
     bookName: 'Dune',
     author: 'Frank Herbert',
+    needsDecode,
+  };
+}
+
+function discoverySource(sourceId: string, needsDecode = false): CoverDiscoverySource {
+  return {
+    sourceId,
+    sourceName: `Source ${sourceId}`,
     needsDecode,
   };
 }
@@ -87,7 +100,101 @@ test('mergeCoverCandidates deduplicates by URL and exceedsCoverLongPressCancelDr
   assert.equal(exceedsCoverLongPressCancelDrag(6, 8.1), true);
 });
 
-test('CoverChangeSession streams candidates, caps concurrent resolves at 3, releases transfers, and retries single card', async () => {
+test('extractCoverCandidatesFromSearchBooks matches exact title case-insensitively and sorts exact author first', () => {
+  const extracted = extractCoverCandidatesFromSearchBooks(
+    [
+      { title: 'Dune', author: 'Other Author', coverUrl: 'https://img.test/other.jpg' },
+      { name: 'dune', author: 'frank herbert', coverUrl: 'https://img.test/exact.jpg' },
+      { title: 'Dune Messiah', author: 'Frank Herbert', coverUrl: 'https://img.test/wrong.jpg' },
+      { title: 'Dune', author: 'Frank Herbert', coverUrl: '   ' },
+      { title: 'Dune', author: 'Frank Herbert', coverUrl: 'https://img.test/exact.jpg' },
+    ],
+    'src-a',
+    'Source A',
+    true,
+    'Dune',
+    'Frank Herbert',
+  );
+  assert.equal(extracted.length, 2);
+  assert.equal(extracted[0].coverUrl, 'https://img.test/exact.jpg');
+  assert.equal(extracted[0].needsDecode, true);
+  assert.equal(extracted[1].coverUrl, 'https://img.test/other.jpg');
+});
+
+test('CoverChangeGateway.discover seeds from search-book.related, searches concurrently, and reports offline when all fail', async () => {
+  const progressUrls: string[][] = [];
+  let inFlightSearch = 0;
+  let maxInFlightSearch = 0;
+  const gateway = new CoverChangeGateway({
+    request: async (method, params) => {
+      if (method === 'search-book.related') {
+        return {
+          type: 'result',
+          protocolVersion: 1,
+          requestId: 1,
+          data: {
+            books: [
+              { origin: 's1', name: 'Dune', author: 'Frank Herbert', coverUrl: 'https://img.test/cached.jpg' },
+            ],
+          },
+        };
+      }
+      if (method === 'book.search') {
+        inFlightSearch += 1;
+        maxInFlightSearch = Math.max(maxInFlightSearch, inFlightSearch);
+        await delay(15);
+        inFlightSearch -= 1;
+        const src = String(params?.['sourceId'] ?? '');
+        if (src === 's2') throw new Error('timeout');
+        return {
+          type: 'result',
+          protocolVersion: 1,
+          requestId: 2,
+          data: {
+            books: [{ title: 'Dune', author: 'Frank Herbert', coverUrl: `https://img.test/${src}.jpg` }],
+          },
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  });
+  const result = await gateway.discover(
+    { sourceId: 'orig', bookId: 'b1', title: 'Dune', author: 'Frank Herbert', contentKind: 'text' },
+    [discoverySource('s1'), discoverySource('s2'), discoverySource('s3')],
+    (update) => { progressUrls.push(update.candidates.map((item) => item.coverUrl)); },
+    () => false,
+  );
+  assert.ok(maxInFlightSearch >= 2, `expected concurrent book.search, got max=${maxInFlightSearch}`);
+  assert.deepEqual(progressUrls[0], ['https://img.test/cached.jpg']);
+  assert.equal(result.candidates.length, 3);
+  assert.equal(result.totalSources, 3);
+
+  const offlineGateway = new CoverChangeGateway({
+    request: async (method) => {
+      if (method === 'search-book.related') throw new Error('cache miss');
+      throw new Error('NETWORK_ENVIRONMENT offline');
+    },
+  });
+  await assert.rejects(
+    () => offlineGateway.discover(
+      { sourceId: 'orig', bookId: 'b1', title: 'Dune' },
+      [discoverySource('s1'), discoverySource('s2')],
+      () => {},
+      () => false,
+    ),
+    /NETWORK_ENVIRONMENT/,
+  );
+
+  const emptyTitle = await offlineGateway.discover(
+    { sourceId: 'orig', bookId: 'b1', title: '   ' },
+    [discoverySource('s1')],
+    () => {},
+    () => false,
+  );
+  assert.deepEqual(emptyTitle, { candidates: [], totalSources: 1 });
+});
+
+test('CoverChangeSession marks non-decoding ready immediately, caps decoding at 3, releases transfers, and retries single card', async () => {
   let activeResolves = 0;
   let maxActiveResolves = 0;
   const released: string[] = [];
@@ -96,6 +203,7 @@ test('CoverChangeSession streams candidates, caps concurrent resolves at 3, rele
   let latest: CoverChangeSnapshot | undefined;
 
   const list = [
+    candidate('plain', 'https://img.test/plain.jpg', false),
     candidate('s1', 'https://img.test/1.jpg', true),
     candidate('s2', 'https://img.test/2.jpg', true),
     candidate('s3', 'https://img.test/3.jpg', true),
@@ -103,12 +211,12 @@ test('CoverChangeSession streams candidates, caps concurrent resolves at 3, rele
   ];
 
   const ports: CoverChangeScenePorts = {
-    listEnabledSourceIds: async () => ['s1', 's2', 's3', 's4'],
-    discover: async (_src, _book, _ids, onProgress) => {
-      onProgress({ candidates: list, completedSources: 2, totalSources: 4 });
-      return { candidates: list, totalSources: 4 };
+    listEnabledSources: async () => list.map((item) => discoverySource(item.sourceId, item.needsDecode)),
+    discover: async (_query, _sources, onProgress) => {
+      onProgress({ candidates: list, completedSources: 2, totalSources: 5 });
+      return { candidates: list, totalSources: 5 };
     },
-    commit: async () => ({ effectiveCoverUrl: list[0].coverUrl, effectiveCoverSourceId: 's1' }),
+    commit: async () => ({ effectiveCoverUrl: list[0].coverUrl, effectiveCoverSourceId: 'plain' }),
     resolveCandidateCover: (item) => new Promise((resolve, reject) => {
       activeResolves += 1;
       maxActiveResolves = Math.max(maxActiveResolves, activeResolves);
@@ -126,9 +234,16 @@ test('CoverChangeSession streams candidates, caps concurrent resolves at 3, rele
     onCoverUpdated: () => {},
   };
 
-  const session = new CoverChangeSession({ sourceId: 'orig', bookId: 'b1' }, ports, (snap) => { latest = snap; });
+  const session = new CoverChangeSession(
+    { sourceId: 'orig', bookId: 'b1', title: 'Dune', author: 'Frank Herbert' },
+    ports,
+    (snap) => { latest = snap; },
+  );
   session.start();
   await delay(10);
+  // Non-decoding cover becomes ready immediately without touching resolveCandidateCover.
+  assert.equal(latest?.cardStates['https://img.test/plain.jpg']?.state, 'ready');
+  assert.equal(latest?.cardStates['https://img.test/plain.jpg']?.displayUrl, 'https://img.test/plain.jpg');
   assert.equal(maxActiveResolves, COVER_CHANGE_DECODE_CONCURRENCY_MAX);
   assert.equal(resolvers.length, 3);
 
@@ -143,34 +258,37 @@ test('CoverChangeSession streams candidates, caps concurrent resolves at 3, rele
   assert.equal(latest?.cardStates['https://img.test/2.jpg']?.state, 'failed');
   assert.equal(latest?.cardStates['https://img.test/4.jpg']?.state, 'ready');
 
-  // Retry only the failed card.
-  session.retryCard(list[1]);
+  // Retry failed card even after visibleKeys narrows to another card.
+  session.setVisibleKeys(['https://img.test/1.jpg']);
+  assert.ok(released.includes('tx-s3'));
+  assert.ok(released.includes('tx-s4'));
+  assert.equal(released.includes('tx-s1'), false);
+
+  session.retryCard(list[2]);
   await delay(5);
   assert.equal(resolvers.length, 1);
   resolvers.shift()!();
   await delay(10);
   assert.equal(latest?.cardStates['https://img.test/2.jpg']?.state, 'ready');
 
-  // Scrolling card out releases its transfer ID.
   session.setVisibleKeys(['https://img.test/1.jpg']);
   assert.ok(released.includes('tx-s2'));
-  assert.ok(released.includes('tx-s3'));
-  assert.ok(released.includes('tx-s4'));
   assert.equal(released.includes('tx-s1'), false);
 
   session.dispose();
   assert.ok(released.includes('tx-s1'));
 });
 
-test('CoverChangeSession delays apply spinner until 300ms, cancels discovery on apply, and handles noSources/offline', async () => {
+test('CoverChangeSession delays apply spinner, keeps discovery alive on failure, cancels only after commit success, and handles noSources/offline', async () => {
   let cancelled = false;
+  let shouldFailCommit = true;
   let updatedUrl: string | undefined;
   let latest: CoverChangeSnapshot | undefined;
   let finishCommit: (() => void) | undefined;
 
   const ports: CoverChangeScenePorts = {
-    listEnabledSourceIds: async () => ['s1'],
-    discover: (_s, _b, _ids, onProgress, shouldCancel) => new Promise((resolve) => {
+    listEnabledSources: async () => [discoverySource('s1')],
+    discover: (_query, _sources, onProgress, shouldCancel) => new Promise((resolve) => {
       onProgress({ candidates: [candidate('s1', 'https://img.test/ok.jpg')], completedSources: 0, totalSources: 1 });
       const timer = setInterval(() => {
         if (shouldCancel()) {
@@ -180,51 +298,83 @@ test('CoverChangeSession delays apply spinner until 300ms, cancels discovery on 
         }
       }, 5);
     }),
-    commit: () => new Promise((resolve) => {
-      finishCommit = () => resolve({
-        customCoverUrl: 'https://img.test/ok.jpg',
-        customCoverSourceId: 's1',
-        effectiveCoverUrl: 'https://img.test/ok.jpg',
-        effectiveCoverSourceId: 's1',
-      });
+    commit: () => new Promise((resolve, reject) => {
+      finishCommit = () => {
+        if (shouldFailCommit) {
+          reject(new Error('save failed'));
+          return;
+        }
+        resolve({
+          customCoverUrl: 'https://img.test/ok.jpg',
+          customCoverSourceId: 's1',
+          effectiveCoverUrl: 'https://img.test/ok.jpg',
+          effectiveCoverSourceId: 's1',
+        });
+      };
     }),
     resolveCandidateCover: async (item) => ({ url: item.coverUrl }),
     releaseDecodedCover: () => {},
     onCoverUpdated: (receipt) => { updatedUrl = receipt.effectiveCoverUrl; },
   };
 
-  const session = new CoverChangeSession({ sourceId: 'orig', bookId: 'b1' }, ports, (snap) => { latest = snap; });
+  const session = new CoverChangeSession(
+    { sourceId: 'orig', bookId: 'b1', title: 'Dune' },
+    ports,
+    (snap) => { latest = snap; },
+  );
   session.start();
   await delay(15);
-  const applyPromise = session.apply({
+
+  // Failed commit MUST keep ongoing discovery running.
+  const failPromise = session.apply({
     sourceId: 'orig', bookId: 'b1', customCoverUrl: 'https://img.test/ok.jpg', customCoverSourceId: 's1',
   }, 'https://img.test/ok.jpg');
   assert.equal(latest?.showApplySpinner, false);
   await delay(COVER_CHANGE_APPLY_SPINNER_DELAY_MS + 40);
   assert.equal(latest?.showApplySpinner, true);
-  assert.equal(cancelled, true);
+  assert.equal(cancelled, false);
+  finishCommit!();
+  assert.equal(await failPromise, 'failed');
+  assert.equal(cancelled, false);
+  assert.equal(latest?.phase, 'searching');
+  assert.equal(latest?.showApplySpinner, false);
+
+  // Successful commit cancels discovery only after commit resolves.
+  shouldFailCommit = false;
+  const applyPromise = session.apply({
+    sourceId: 'orig', bookId: 'b1', customCoverUrl: 'https://img.test/ok.jpg', customCoverSourceId: 's1',
+  }, 'https://img.test/ok.jpg');
+  await delay(15);
+  assert.equal(cancelled, false);
   finishCommit!();
   assert.equal(await applyPromise, 'applied');
+  await delay(15);
+  assert.equal(cancelled, true);
   assert.equal(updatedUrl, 'https://img.test/ok.jpg');
   assert.equal(latest?.showApplySpinner, false);
   session.dispose();
 
   let emptySnap: CoverChangeSnapshot | undefined;
-  const noSourceSession = new CoverChangeSession({ sourceId: 'orig', bookId: 'b1' }, {
-    ...ports,
-    listEnabledSourceIds: async () => [],
-  }, (s) => { emptySnap = s; });
+  const noSourceSession = new CoverChangeSession(
+    { sourceId: 'orig', bookId: 'b1', title: 'Dune' },
+    { ...ports, listEnabledSources: async () => [] },
+    (s) => { emptySnap = s; },
+  );
   noSourceSession.start();
   await delay(10);
   assert.equal(emptySnap?.phase, 'noSources');
   noSourceSession.dispose();
 
   let offlineSnap: CoverChangeSnapshot | undefined;
-  const offlineSession = new CoverChangeSession({ sourceId: 'orig', bookId: 'b1' }, {
-    ...ports,
-    listEnabledSourceIds: async () => ['s1'],
-    discover: async () => { throw new Error('NETWORK_ENVIRONMENT offline'); },
-  }, (s) => { offlineSnap = s; });
+  const offlineSession = new CoverChangeSession(
+    { sourceId: 'orig', bookId: 'b1', title: 'Dune' },
+    {
+      ...ports,
+      listEnabledSources: async () => [discoverySource('s1')],
+      discover: async () => { throw new Error('NETWORK_ENVIRONMENT offline'); },
+    },
+    (s) => { offlineSnap = s; },
+  );
   offlineSession.start();
   await delay(10);
   assert.equal(offlineSnap?.phase, 'offline');

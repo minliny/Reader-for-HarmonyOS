@@ -13,6 +13,8 @@ export const COVER_CHANGE_APPLY_SPINNER_DELAY_MS = 300;
 export const COVER_CHANGE_URL_PREVIEW_DEBOUNCE_MS = 500;
 export const COVER_CHANGE_TOAST_BOTTOM_OFFSET_VP = 98;
 export const COVER_CHANGE_DECODE_CONCURRENCY_MAX = 3;
+export const COVER_CHANGE_DISCOVERY_CONCURRENCY = 8;
+export const COVER_CHANGE_SOURCE_TIMEOUT_MS = 10_000;
 
 export interface CoverCandidateView {
   readonly sourceId: string;
@@ -117,4 +119,60 @@ export function mergeCoverCandidates(
 
 export function exceedsCoverLongPressCancelDrag(dxVp: number, dyVp: number): boolean {
   return Math.hypot(dxVp, dyVp) > COVER_CHANGE_CANCEL_DRAG_VP;
+}
+
+export interface CoverSearchBookLike {
+  readonly title?: string;
+  readonly name?: string;
+  readonly author?: string;
+  readonly coverUrl?: string;
+}
+
+/**
+ * Filter `book.search` / `search-book.related` rows for one source into
+ * cover candidates: exact case-insensitive title match, non-blank coverUrl,
+ * exact author sorted first, deduplicated by coverUrl.
+ */
+export function extractCoverCandidatesFromSearchBooks(
+  books: ReadonlyArray<CoverSearchBookLike>,
+  sourceId: string,
+  sourceName: string,
+  needsDecode: boolean,
+  targetTitle: string,
+  targetAuthor?: string,
+): CoverCandidateView[] {
+  const titleNeedle = targetTitle.trim().toLowerCase();
+  if (titleNeedle.length === 0 || sourceId.trim().length === 0) return [];
+  const authorNeedle = (targetAuthor ?? '').trim().toLowerCase();
+  const matched: Array<{ exactAuthor: boolean; candidate: CoverCandidateView }> = [];
+  for (let i = 0; i < books.length; i += 1) {
+    const book = books[i];
+    const coverUrl = nonBlank(book.coverUrl);
+    if (coverUrl === undefined) continue;
+    const rawTitle = nonBlank(book.title) ?? nonBlank(book.name) ?? '';
+    if (rawTitle.toLowerCase() !== titleNeedle) continue;
+    const author = nonBlank(book.author);
+    const exactAuthor = authorNeedle.length > 0 && author !== undefined && author.toLowerCase() === authorNeedle;
+    matched.push({
+      exactAuthor,
+      candidate: {
+        sourceId,
+        sourceName: nonBlank(sourceName) ?? sourceId,
+        coverUrl,
+        bookName: rawTitle,
+        author,
+        needsDecode,
+      },
+    });
+  }
+  matched.sort((a, b): number => Number(b.exactAuthor) - Number(a.exactAuthor));
+  const seen = new Set<string>();
+  const output: CoverCandidateView[] = [];
+  for (let i = 0; i < matched.length; i += 1) {
+    const candidate = matched[i].candidate;
+    if (seen.has(candidate.coverUrl)) continue;
+    seen.add(candidate.coverUrl);
+    output.push(candidate);
+  }
+  return output;
 }
