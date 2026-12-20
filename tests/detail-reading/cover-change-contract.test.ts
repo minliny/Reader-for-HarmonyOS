@@ -25,12 +25,23 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.ok(sheet.includes("Text('封面更换')"));
   assert.ok(sheet.includes("Text('原封面')"));
   assert.ok(sheet.includes("Text('默认封面')"));
-  assert.ok(sheet.includes("Text('输入图片链接')"));
-  assert.ok(sheet.includes("readerUiSymbol('link')"), '2A: footer pill must include link icon');
-  assert.ok(sheet.includes("readerAppColor('TOK_PRIMARY_SOFT', this.scheme)"), '2A: footer pill must use soft tint');
-  assert.equal((sheet.match(/'native', 'native'/g) ?? []).length, 2, '2A: both action and footer capsules must use native press radius');
+  assert.ok(sheet.includes("Text('自定义图片链接')"));
+  assert.ok(sheet.includes('hasFooter: false'), 'floating pill replaces footer bar');
+  assert.equal(sheet.includes('sheetFooter'), false, 'sheetFooter builder must be removed');
+  assert.equal(sheet.includes('footer:'), false, 'ReaderBottomSheet footer callback must be removed');
+  assert.ok(sheet.includes("readerSurfaceElevation('floating', this.scheme)"), 'floating pill must use floating elevation');
+  assert.ok(sheet.includes("readerAppColor('app.navigation.floatingSurface', this.scheme)"), 'floating pill must lift positively in day and night');
+  assert.ok(sheet.includes('.clip(false)'), 'floating pill shadow must remain unclipped');
+  assert.ok(sheet.includes('radius: 999'), 'floating pill border must specify capsule radius');
+  assert.ok(sheet.includes('minHeight: 44'), 'floating pill must meet 44vp touch target');
+  assert.ok(sheet.includes('bottom: this.showEmptyCard() ? 12 : 76'), 'emptyState must not stack 76vp grid bottom padding');
+  assert.ok(sheet.includes('.opacity(this.snapshot.showApplySpinner ? 0.48 : 1)'), 'applying dim must wait for showApplySpinner and only fade foreground');
+  assert.ok(sheet.includes("readerUiSymbol('link')"), 'floating pill must include link icon');
+  assert.equal((sheet.match(/'native', 'native'/g) ?? []).length, 2, '2A: both action and floating capsules must use native press radius');
   assert.ok(sheet.includes('.scrollBar(BarState.Off)'), '2A: grid scrollbar must not overlap column 3 covers');
-  assert.ok(sheet.includes("'点按封面即可应用'"));
+  assert.equal(sheet.includes('点按封面即可应用'), false, 'redundant footer helper text must be removed');
+  assert.equal(sheet.includes('正在应用封面'), false, 'applying footer copy must be removed');
+  assert.equal(sheet.includes('输入图片链接'), false, 'old button copy must be replaced with 自定义图片链接');
   assert.ok(sheet.includes("message: '封面保存失败，请重试'"));
   assert.ok(sheet.includes('minToastBottomOffset: COVER_CHANGE_TOAST_BOTTOM_OFFSET_VP'));
   assert.ok(sheet.includes('struct CoverFailedHatch'), 'failed card must render diagonal hatch');
@@ -48,9 +59,11 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.equal((hero.match(/\.hitTestBehavior\(HitTestMode\.BLOCK_DESCENDANTS\)/g) ?? []).length, 2,
     'floatingCover and DetailClippedCover must block descendant hit-testing so long-press reaches target underneath');
   assert.ok(hero.includes('this.pressed && !this.reduceMotion'), '1B: cover scale must respect reduceMotion');
+  assert.equal(hero.includes('.opacity(this.pressed'), false, 'cover long-press must stay opaque without transparency bleed');
   assert.equal(hero.includes('#1F000000'), false, '1B: cover must not apply instant dark scrim overlay');
 
   const dialog = readEts('entry/src/main/ets/features/reading/ui/CoverUrlInputDialog.ets');
+  assert.ok(dialog.includes("title: '自定义图片链接'"));
   assert.ok(dialog.includes('.bindContentCover(this.visible,'));
   assert.ok(dialog.includes('priority: 30'));
   assert.ok(dialog.includes('bottomOffset: COVER_CHANGE_TOAST_BOTTOM_OFFSET_VP'));

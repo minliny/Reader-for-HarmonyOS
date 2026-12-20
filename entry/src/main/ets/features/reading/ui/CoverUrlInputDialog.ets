@@ -216,7 +216,7 @@ export struct CoverUrlInputDialog {
     ReaderDialogSurface({
       specId: 'json-import',
       containerWidthVp: widthVp,
-      title: '输入图片链接',
+      title: '自定义图片链接',
       showCloseButton: true,
       closeEnabled: !this.applying,
       nativeId: 'reader-cover-url-dialog-surface',

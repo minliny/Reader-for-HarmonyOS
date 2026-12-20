@@ -64,7 +64,6 @@ export struct DetailClippedCover {
     .width(this.coverWidth).height(this.coverHeight)
     .borderRadius(COVER_CORNER_RADIUS).clip(true)
     .scale(this.pressed && !this.reduceMotion ? { x: COVER_CHANGE_PRESS_SCALE, y: COVER_CHANGE_PRESS_SCALE } : { x: 1, y: 1 })
-    .opacity(this.pressed ? 0.92 : 1)
     .shadow(readerSurfaceElevation('cover', this.scheme))
     .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS)
     .accessibilityLevel('no-hide-descendants');

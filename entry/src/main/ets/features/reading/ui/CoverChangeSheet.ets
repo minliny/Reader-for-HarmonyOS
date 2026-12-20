@@ -12,6 +12,7 @@ import { TYPE_APP_ROW_DETAIL, TYPE_APP_SEGMENT_LABEL, readerLineHeightFp } from 
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
+import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import {
   CoverChangeSession,
   emptyCoverChangeSnapshot,
@@ -96,6 +97,7 @@ export struct CoverChangeSheet {
   @State private contentWidthVp: number = 350;
   @State private originalFailed: boolean = false;
   @State private loadedImageKeys: Record<string, boolean> = {};
+  @State private urlPillHeightVp: number = 44;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private session: CoverChangeSession | undefined = undefined;
   private mounted: boolean = false;
@@ -355,15 +357,14 @@ export struct CoverChangeSheet {
       nativeId: this.nativeId,
       drainPendingClose: true,
       hasHeader: true,
-      hasFooter: true,
+      hasFooter: false,
       scrollable: false,
       fillSurfaceHeight: true,
       maxSurfaceHeight: this.maxSurfaceHeight(),
       hostTransientToast: true,
-      minToastBottomOffset: COVER_CHANGE_TOAST_BOTTOM_OFFSET_VP,
+      minToastBottomOffset: COVER_CHANGE_TOAST_BOTTOM_OFFSET_VP + Math.max(0, this.urlPillHeightVp - 44),
       header: (): void => { this.sheetHeader(); },
       content: (): void => { this.sheetBody(); },
-      footer: (): void => { this.sheetFooter(); },
       onContentBoundsChange: (width: number, _height: number): void => {
         const usable = Math.max(0, width - DRAWER_SIDE_INSET * 2);
         if (Math.abs(usable - this.contentWidthVp) > 0.5) this.contentWidthVp = usable;
@@ -452,32 +453,76 @@ export struct CoverChangeSheet {
 
   @Builder
   private sheetBody() {
-    Column() {
-      Grid() {
-        ForEach(this.gridCells(), (cell: GridCell): void => {
-          GridItem() {
-            if (cell.kind === 'original') {
-              this.originalCard();
-            } else if (cell.kind === 'default') {
-              this.defaultCoverCard();
-            } else {
-              this.candidateCard(cell.candidateIndex);
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() {
+        Grid() {
+          ForEach(this.gridCells(), (cell: GridCell): void => {
+            GridItem() {
+              if (cell.kind === 'original') {
+                this.originalCard();
+              } else if (cell.kind === 'default') {
+                this.defaultCoverCard();
+              } else {
+                this.candidateCard(cell.candidateIndex);
+              }
             }
-          }
-        }, (cell: GridCell): string => cell.key);
-      }
-      .columnsTemplate(this.columnsTemplate())
-      .columnsGap(COVER_CHANGE_COLUMN_GAP_VP)
-      .rowsGap(COVER_CHANGE_ROW_GAP_VP)
-      .width('100%')
-      .padding({ left: DRAWER_SIDE_INSET, right: DRAWER_SIDE_INSET, top: 4, bottom: 12 })
-      .layoutWeight(this.showEmptyCard() ? 0 : 1)
-      .scrollBar(BarState.Off)
-      .onScrollIndex((start: number, end: number): void => this.updateVisibleWindow(start, end));
+          }, (cell: GridCell): string => cell.key);
+        }
+        .columnsTemplate(this.columnsTemplate())
+        .columnsGap(COVER_CHANGE_COLUMN_GAP_VP)
+        .rowsGap(COVER_CHANGE_ROW_GAP_VP)
+        .width('100%')
+        .padding({ left: DRAWER_SIDE_INSET, right: DRAWER_SIDE_INSET, top: 4, bottom: this.showEmptyCard() ? 12 : 76 })
+        .layoutWeight(this.showEmptyCard() ? 0 : 1)
+        .scrollBar(BarState.Off)
+        .onScrollIndex((start: number, end: number): void => this.updateVisibleWindow(start, end));
 
-      if (this.showEmptyCard()) {
-        this.emptyState();
+        if (this.showEmptyCard()) {
+          Scroll() {
+            this.emptyState();
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .align(Alignment.Top)
+          .scrollBar(BarState.Off);
+        }
       }
+      .width('100%')
+      .height('100%');
+
+      Button({ type: ButtonType.Capsule, stateEffect: false }) {
+        Row({ space: 6 }) {
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('link'),
+            iconSize: 15,
+            iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
+          });
+          Text('自定义图片链接')
+            .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
+            .fontWeight(FontWeight.Medium)
+            .fontSize(13)
+            .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        }
+        .alignItems(VerticalAlign.Center)
+        .opacity(this.snapshot.showApplySpinner ? 0.48 : 1);
+      }
+      .id('reader-cover-change-url-button')
+      .constraintSize({ minHeight: 44 })
+      .padding({ left: 18, right: 20, top: 10, bottom: 10 })
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme), radius: 999 })
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('app.navigation.floatingSurface', this.scheme), this.scheme, 'native', 'native', this.snapshot.applyingKey.length === 0))
+      .shadow(readerSurfaceElevation('floating', this.scheme))
+      .clip(false)
+      .enabled(this.snapshot.applyingKey.length === 0)
+      .margin({ bottom: 4 })
+      .onAreaChange((_old: Area, next: Area): void => {
+        const h = Number(next.height);
+        if (this.mounted && Number.isFinite(h) && h > 0 && Math.abs(h - this.urlPillHeightVp) > 0.5) {
+          this.urlPillHeightVp = h;
+        }
+      })
+      .onClick((): void => this.onOpenUrlDialog());
     }
     .width('100%')
     .layoutWeight(1);
@@ -761,7 +806,7 @@ export struct CoverChangeSheet {
       }
     }
     .width('100%')
-    .padding({ top: 28, bottom: 28, left: 24, right: 24 })
+    .padding({ top: 28, bottom: 84, left: 24, right: 24 })
     .alignItems(HorizontalAlign.Center);
   }
 
@@ -774,47 +819,6 @@ export struct CoverChangeSheet {
   private emptyHint(): string {
     if (this.snapshot.phase === 'offline') return '检查网络连接后重试';
     if (this.snapshot.phase === 'noSources') return '至少启用一个书源后才能搜索封面';
-    return '按书名与作者精确匹配。可以重新搜索，或者直接输入图片链接';
-  }
-
-  @Builder
-  private sheetFooter() {
-    Row({ space: 12 }) {
-      Button({ type: ButtonType.Capsule, stateEffect: false }) {
-        Row({ space: 6 }) {
-          ReaderSymbolIcon({
-            symbol: readerUiSymbol('link'),
-            iconSize: 15,
-            iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
-          });
-          Text('输入图片链接')
-            .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
-            .fontWeight(FontWeight.Medium)
-            .fontSize(13)
-            .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
-        }
-        .alignItems(VerticalAlign.Center);
-      }
-      .id('reader-cover-change-url-button')
-      .constraintSize({ minHeight: 40 })
-      .padding({ left: 14, right: 16, top: 8, bottom: 8 })
-      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme, 'native', 'native', true))
-      .onClick((): void => this.onOpenUrlDialog());
-
-      Blank().layoutWeight(1);
-
-      if (this.contentWidthVp >= 300) {
-        Text(this.snapshot.applyingKey.length > 0 && this.snapshot.showApplySpinner ? '正在应用封面…' : '点按封面即可应用')
-          .flexShrink(1)
-          .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
-          .fontSize(12)
-          .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-      }
-    }
-    .width('100%')
-    .padding({ left: DRAWER_SIDE_INSET, right: DRAWER_SIDE_INSET, top: 10, bottom: 2 })
-    .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
-    .alignItems(VerticalAlign.Center);
+    return '按书名与作者精确匹配。可以重新搜索，或者自定义图片链接';
   }
 }
