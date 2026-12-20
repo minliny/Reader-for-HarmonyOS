@@ -222,7 +222,6 @@ export class ReadingEntryPresentation {
     this.requestedMangaOfflineChapterId = this.contentKind === 'manga' && chapterIndex !== undefined ? mangaOfflineChapterId : undefined;
     this.requestedMangaDirectoryTargetProof = this.contentKind === 'manga' ? proof : undefined;
     this.requestedBookmarkAnchor = bookmark;
-    this.resetDirectoryPosition();
     this.startReading(owner);
   }
 

@@ -57,6 +57,10 @@ export type ReaderTtsState = {
   rate: number;
   consecutiveFailures: number;
   timerDeadlineMs?: number;
+  /** True when the sleep timer countdown is frozen while TTS playback is paused/interrupted. */
+  timerPaused?: boolean;
+  /** Remaining sleep timer milliseconds captured when paused/interrupted. */
+  timerRemainingMs?: number;
   pauseReason?: ReaderTtsPauseReason;
   stopReason?: ReaderTtsStopReason;
   errorMessage?: string;

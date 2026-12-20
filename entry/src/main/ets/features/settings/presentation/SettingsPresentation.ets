@@ -26,7 +26,7 @@ export interface SettingsRenderModeRowPresentation {
 }
 
 export const SETTINGS_TTS_HIDE_TITLE_DESCRIPTION =
-  '在锁屏与媒体中心隐藏书名、作者、章节名及封面，仅显示“Reader 朗读”与播放进度';
+  '在锁屏与媒体中心隐藏书名、作者、章节名及封面，仅显示“Reader 朗读”与播放状态';
 
 /** Classic solid chrome ignores renderMode; disable edits there while disclosing
  * the persisted preset that will apply when native chrome is enabled. */

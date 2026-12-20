@@ -232,7 +232,7 @@ export struct ReaderDirectoryList {
     .contentStartOffset(this.effectiveContentStartOffset())
     .contentEndOffset(this.materializedInsets ? 0 : this.naturalRowHeight ? (this.listPaddingBottom >= 0 ? this.listPaddingBottom : this.listPaddingY) :
       readerScrollEndOffset(this.scrollLayout))
-    .scrollBar(BarState.Off)
+    .scrollBar(BarState.Auto)
     .edgeEffect(this.edgeEffectMode)
     .cachedCount(4)
     .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })

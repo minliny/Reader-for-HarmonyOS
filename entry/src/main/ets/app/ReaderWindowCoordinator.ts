@@ -191,6 +191,7 @@ class ReaderWindowCoordinatorState {
   limitedChromeRevision: number = -1;
   chromeRequestedEpoch: number = -1;
   chromeFlushRunning: boolean = false;
+  readerChromeActive: boolean = false;
   readonly overlayStyles: Map<string, ReaderOverlayStyleRecord> = new Map();
   appliedStatusBarContentColor: string = '';
   appOrientation: window.Orientation = window.Orientation.UNSPECIFIED;
@@ -338,6 +339,7 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.state.appliedChromeRevision = -1;
     ReaderWindowCoordinator.state.limitedChromeRevision = -1;
     ReaderWindowCoordinator.state.overlayStyles.clear();
+    ReaderWindowCoordinator.state.readerChromeActive = false;
     ReaderWindowCoordinator.state.appliedStatusBarContentColor = '';
     ReaderWindowCoordinator.chromeCoordinator.detach(ReaderWindowCoordinator.state.installEpoch);
     if (win !== undefined) ReaderWindowCoordinator.publishUiConfigurationRevision();
@@ -413,14 +415,30 @@ export class ReaderWindowCoordinator {
   }
 
   static requestAppChrome(): void {
+    ReaderWindowCoordinator.state.readerChromeActive = false;
     ReaderWindowCoordinator.chromeCoordinator.requestAppChrome();
   }
 
   static setReaderChromeAllowed(allowed: boolean): void {
+    ReaderWindowCoordinator.state.readerChromeActive = allowed;
     ReaderWindowCoordinator.chromeCoordinator.setReaderChromeAllowed(allowed);
+    if (allowed) {
+      ReaderWindowCoordinator.pruneStaleAppOverlayChrome();
+    }
     if (!allowed && ReaderWindowCoordinator.state.desiredWindowPolicyOwner === 'reader') {
       void ReaderWindowCoordinator.requestAppWindowPolicy().catch((_error: Error): void => {});
     }
+  }
+
+  static isReaderChromeActive(): boolean {
+    return ReaderWindowCoordinator.state.readerChromeActive;
+  }
+
+  static isAppOverlayChromeActive(token: string, leaseId: number): boolean {
+    const record = ReaderWindowCoordinator.state.overlayStyles.get(token);
+    if (record === undefined || record.leaseId !== leaseId) return false;
+    if (record.accepts === undefined) return true;
+    try { return record.accepts(); } catch (_error) { return false; }
   }
 
   static updateAppChromeStyle(style: ReaderWindowChromeStyle): void {
@@ -428,6 +446,10 @@ export class ReaderWindowCoordinator {
   }
 
   static requestReaderChrome(style: ReaderWindowChromeStyle): void {
+    if (ReaderWindowCoordinator.chromeCoordinator.isReaderChromeAllowed()) {
+      ReaderWindowCoordinator.state.readerChromeActive = true;
+      ReaderWindowCoordinator.pruneStaleAppOverlayChrome();
+    }
     ReaderWindowCoordinator.chromeCoordinator.requestReaderChrome(style);
   }
 
@@ -435,6 +457,10 @@ export class ReaderWindowCoordinator {
     // Current reader overlays do not paint an independent full system-bar band.
     // They inherit the exact reading underlay/tone pair instead of overriding
     // only the icon tone and disconnecting it from the pixels below the bar.
+    if (ReaderWindowCoordinator.chromeCoordinator.isReaderChromeAllowed()) {
+      ReaderWindowCoordinator.state.readerChromeActive = true;
+      ReaderWindowCoordinator.pruneStaleAppOverlayChrome();
+    }
     ReaderWindowCoordinator.chromeCoordinator.requestOverlayChrome(inheritedReaderStyle);
   }
 
@@ -492,6 +518,15 @@ export class ReaderWindowCoordinator {
   }
 
   static pruneStaleAppOverlayChrome(): void {
+    for (const entry of Array.from(ReaderWindowCoordinator.state.overlayStyles.entries())) {
+      const token = entry[0];
+      const record = entry[1];
+      let accepted = true;
+      if (record.accepts !== undefined) {
+        try { accepted = record.accepts(); } catch (_error) { accepted = false; }
+      }
+      if (!accepted) ReaderWindowCoordinator.state.overlayStyles.delete(token);
+    }
     ReaderWindowCoordinator.chromeCoordinator.pruneStaleLeases();
   }
 
@@ -1183,6 +1218,11 @@ export class ReaderWindowCoordinator {
       ReaderWindowCoordinator.state.limitedChromeRevision === revision;
   }
 
+  private static isTranslucentScrimOverlayOwner(owner: string): boolean {
+    return owner === 'bottom-sheet' || owner === 'dialog' || owner === 'book-removal' ||
+      owner === 'json-import' || owner === 'local-import' || owner === 'local-recovery';
+  }
+
   private static nativeStatusBarColor(request: ReaderWindowChromeRequest): string {
     if (request.style.transparentSystemBars) return '#00000000';
     // An opaque native bar hides the authored paper texture even when its RGB
@@ -1197,7 +1237,7 @@ export class ReaderWindowCoordinator {
       return request.style.contentColor;
     }
     const active = ReaderWindowCoordinator.chromeCoordinator.activeOverlayEntry();
-    if (active === undefined || (active.owner !== 'bottom-sheet' && active.owner !== 'dialog')) {
+    if (active === undefined || !ReaderWindowCoordinator.isTranslucentScrimOverlayOwner(active.owner)) {
       return request.style.contentColor;
     }
     // A translucent sheet/dialog scrim over dark-cover book detail stays visually dark;

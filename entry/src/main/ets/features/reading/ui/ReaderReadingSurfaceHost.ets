@@ -45,7 +45,10 @@ import {
   READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT,
   readerEffectiveHideStatusBar,
 } from './ReaderPageChromeLayout';
-import type { ReaderControlGeometryHost } from './ReaderControlLayout';
+import type {
+  ReaderControlBackdropTouchSample,
+  ReaderControlGeometryHost,
+} from './ReaderControlLayout';
 import { readerControlHostVisible, type ReaderControlIntentHandler } from '../presentation/ReaderControlState';
 import {
   ReaderContinuousReadingStage,
@@ -948,7 +951,21 @@ export struct ReaderMountedReadingScene {
     .backgroundColor(readerAppearanceThemeStyle(this.chrome.appearanceSnapshot.activeTheme).paperStart)
     .focusable(true)
     .defaultFocus(true)
-    .onTouch((event: TouchEvent): void => this.actors!.controlGeometry.onBackdropTouch(event))
+    .onTouch((event: TouchEvent): void => {
+      const kind = event.type === TouchType.Down ? 'down'
+        : event.type === TouchType.Up ? 'up'
+          : event.type === TouchType.Cancel ? 'cancel'
+            : 'move';
+      const source = event.changedTouches.length > 0 ? event.changedTouches : event.touches;
+      this.actors!.controlGeometry.onBackdropTouch({
+        kind,
+        pointers: source.map((pointer: TouchObject): ReaderControlBackdropTouchSample => ({
+          id: pointer.id,
+          windowX: pointer.windowX,
+          windowY: pointer.windowY,
+        })),
+      });
+    })
     .onAreaChange((_prev: Area, next: Area): void => {
       const w = typeof next.width === 'number' ? next.width : 0;
       const h = typeof next.height === 'number' ? next.height : 0;

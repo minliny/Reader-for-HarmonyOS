@@ -2,9 +2,26 @@ import util from '@ohos.util';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../common/BookRequestTypes';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
 import type { LocalReadingAnchor, LocalReadingLayout, LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
-import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
+import { RemoteReadingGatewayError, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReadingPositionGateway, readingProgressWriteDidNotExecute, readingProgressWriteFailure, type ReadingPositionSaveRequest, type ReadingProgressSettlement } from './ReadingPositionGateway';
+
+const HOST_CORE_REQUEST_TIMEOUT_PATTERN = /^Reader-Core request timed out: \d+$/;
+
+function isHostCoreRequestTimeout(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current !== undefined; depth += 1) {
+    if (current instanceof Error && HOST_CORE_REQUEST_TIMEOUT_PATTERN.test(current.message)) {
+      return true;
+    }
+    if (current instanceof RemoteReadingGatewayError && current.causeValue !== current) {
+      current = current.causeValue;
+      continue;
+    }
+    break;
+  }
+  return false;
+}
 
 /** A source switch has its own Core transaction receipt and does not accept operationId. */
 export interface ReadingSessionProgressReceipt extends LocalReadingProgress {
@@ -427,6 +444,7 @@ export class ReadingSessionProgressOwner {
 
   private isTransientPrepareError(error: unknown): boolean {
     if (readingProgressWriteDidNotExecute(error)) return true;
+    if (isHostCoreRequestTimeout(error)) return true;
     const failure = readingProgressWriteFailure(error);
     if (failure === undefined) return false;
     if (failure.retryable === true) return true;

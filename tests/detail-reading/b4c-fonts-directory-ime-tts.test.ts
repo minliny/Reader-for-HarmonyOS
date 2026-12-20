@@ -333,11 +333,16 @@ test('X-P1-6: TTS displays live remaining countdown with honest pause/call seman
     '剩余 02:05',
   );
   assert.equal(
-    (ttsContent as Record<string, unknown>).readerControlTtsTimerDisplay('duration', 25, 0, 125_000 + 1000, 'paused', 1000),
-    '剩余 02:05 · 继续计时',
+    (ttsContent as Record<string, unknown>).readerControlTtsTimerDisplay('duration', 25, 0, undefined, 'paused', 1000, true, 125_000),
+    '剩余 02:05 · 已暂停',
   );
-  const note = (ttsContent as Record<string, unknown>).readerControlTtsTimerSemanticNote('duration', 125_000, 'interrupted') as string;
-  assert.match(note, /自然时间/);
+  assert.equal(
+    (ttsContent as Record<string, unknown>).readerControlTtsTimerDisplay('duration', 25, 0, 125_000 + 1000, 'paused', 1000),
+    '剩余 02:05 · 已暂停',
+  );
+  const note = (ttsContent as Record<string, unknown>).readerControlTtsTimerSemanticNote('duration', undefined, 'interrupted', true, 125_000) as string;
+  assert.match(note, /同步暂停/);
+  assert.match(note, /恢复朗读/);
   assert.match(note, /暂停|中断/);
 
   // Real ReaderTtsSessionCoordinator behavior at chapter start (slice 0):

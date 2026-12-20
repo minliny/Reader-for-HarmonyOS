@@ -454,7 +454,7 @@ export class ReadingRenderState {
     const map = this.published.currentLayoutMap;
     const total = Math.max(1, map?.scalarCount() ?? 1);
     const ratio = this.progressAt(chapterIndex, scalar, total);
-    return Math.max(READER_CONTROL_PROGRESS_MIN, Math.min(READER_CONTROL_PROGRESS_MAX, Math.round(ratio * 1000) / 10));
+    return Math.max(READER_CONTROL_PROGRESS_MIN, Math.min(READER_CONTROL_PROGRESS_MAX, ratio * 100));
   }
 
   progressAt(chapterIndex: number, pageStartScalar: number, chapterScalarCount: number): number {

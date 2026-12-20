@@ -8,6 +8,7 @@ import {
   type ReaderOverlayChromeLease,
   type ReaderWindowChromeStyleSpec,
 } from '../../../common/ReaderOverlayChromePort';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
@@ -825,7 +826,8 @@ export struct LocalBookDetail {
 
   private ownsDetailChrome(identity: string = this.detailScrollIdentity()): boolean {
     return this.mounted && this.appForeground && this.narrowHero() && this.secondaryNativeTitle() &&
-      this.directoryFocusContext !== 'directory' && this.detailScrollIdentity() === identity &&
+      this.directoryFocusContext !== 'directory' && !ReaderWindowCoordinator.isReaderChromeActive() &&
+      this.detailScrollIdentity() === identity &&
       (this.acceptsDetailInput() || (this.directoryFocusContext === 'inactive' && this.statusOnHeroBackdrop));
   }
 
@@ -833,9 +835,12 @@ export struct LocalBookDetail {
     const identity = this.detailScrollIdentity();
     const active = this.ownsDetailChrome(identity);
     const coveredByOverlay = this.directoryFocusContext === 'inactive' && this.statusOnHeroBackdrop;
-    const transparentSystemBars = !coveredByOverlay;
-    const key = active ? JSON.stringify([identity, this.statusOnHeroBackdrop, this.appThemeScheme, transparentSystemBars]) : '';
-    if (key === this.detailChromeKey && (key.length === 0 || this.detailChromeLease?.isActive())) return;
+    // Keep system bars transparent (uncovered detail already did) so overlay scrims avoid an opaque white nav band.
+    const transparentSystemBars = true;
+    const key = active ? JSON.stringify([identity, this.statusOnHeroBackdrop, this.appThemeScheme, coveredByOverlay]) : '';
+    const leaseActive = this.detailChromeLease !== undefined && this.detailChromeLease.isActive() &&
+      ReaderWindowCoordinator.isAppOverlayChromeActive(this.detailChromeLease.token, this.detailChromeLease.leaseId);
+    if (key === this.detailChromeKey && (key.length === 0 || leaseActive)) return;
     if (active) {
       const scheme = this.statusOnHeroBackdrop ? 'night' : this.appThemeScheme;
       const paper = readerAppColor('TOK_PAPER', this.appThemeScheme);
@@ -843,12 +848,13 @@ export struct LocalBookDetail {
         tone: scheme === 'night' ? 'light' : 'dark',
         underlayColor: this.statusOnHeroBackdrop ? readerAppColor('app.window.background', 'night') : paper,
         contentColor: readerAppColor('app.window.foreground', scheme),
-        navigationUnderlayColor: paper,
+        navigationUnderlayColor: coveredByOverlay ? '#00000000' : paper,
         navigationContentColor: readerAppColor('app.window.foreground', this.appThemeScheme),
         paperThemeId: '', transparentSystemBars,
       };
       // Update the live lease in place when identity matches so covered detail never re-acquires on top of open sheets.
-      if (this.detailChromeIdentity === identity && this.detailChromeLease?.isActive()) {
+      if (this.detailChromeIdentity === identity && this.detailChromeLease?.isActive() &&
+        ReaderWindowCoordinator.isAppOverlayChromeActive(this.detailChromeLease.token, this.detailChromeLease.leaseId)) {
         this.detailChromeKey = key;
         this.detailChromeLease.updateStyle(nextStyle);
         return;

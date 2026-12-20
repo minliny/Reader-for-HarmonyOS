@@ -86,7 +86,7 @@ export interface ReaderChapterEffects {
     playbackCurrent?: () => boolean) => void;
   readonly admitExpandedWindow: (chapter: ReadingSessionChapter, expanded: ReadingSessionChapter,
     ranges: ParagraphRange[], map: ReadingSurfaceLayoutMap) => boolean;
-  readonly invalidateChapterTurn: () => void;
+  readonly invalidateChapterTurn: (preserveTtsFollow?: boolean) => void;
   readonly indexVisibleChapterImages: (chapter: ReadingSessionChapter) => void;
   readonly reprojectRestoredChapter: (scalar: number) => void;
   readonly discardCatalogPreparations: () => void;
@@ -334,7 +334,9 @@ export class ReaderChapterSessionController {
     if (origin !== undefined && origin.chapterIndex !== request.chapterIndex) {
       this.effects.retireNavigationPlayback(request.ttsOwner === undefined ? undefined : 'speech');
     }
-    this.effects.invalidateChapterTurn();
+    this.effects.invalidateChapterTurn(
+      request.ttsOwner !== undefined || request.playbackRequest?.owner === 'speech' || !request.stopTts,
+    );
     const requestedOffset = request.requestedProgress !== undefined && !request.requireChapterStart &&
       request.chapterOffset === 0 ? undefined : request.chapterOffset;
     void this.loadAndPresentChapter(
@@ -586,6 +588,7 @@ export class ReaderChapterSessionController {
   closeGateway(): void {
     this.remoteSessionSubscription?.();
     this.remoteSessionSubscription = undefined;
+    this.gateway?.releaseProgressOwnerIfIdle();
     this.gateway = undefined;
     this.gatewayIdentity = undefined;
   }
@@ -974,7 +977,7 @@ export class ReaderChapterSessionController {
       return;
     }
     this.effects.retireNavigationPlayback(request?.owner);
-    this.effects.invalidateChapterTurn();
+    this.effects.invalidateChapterTurn(source === 'tts');
     const selectionToken = this.ctx.route.advanceChapterSelectionToken();
     const playback: ReadingPlaybackChapterSelection | undefined = request === undefined ? undefined :
       { request, selection: selectionToken, lifecycle: this.lifecycleToken, originLayoutSignature: this.playbackOriginLayout() };

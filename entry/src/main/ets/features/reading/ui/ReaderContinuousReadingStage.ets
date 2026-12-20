@@ -170,6 +170,7 @@ export struct ReaderContinuousReadingStage {
   private mounted: boolean = false;
   private listAttached: boolean = false;
   private touchMoved: boolean = false;
+  private touchStartedWithSelection: boolean = false;
   private touchStartX: number = 0;
   private touchStartY: number = 0;
   private touchStartTimeMs: number = 0;
@@ -406,6 +407,7 @@ export struct ReaderContinuousReadingStage {
         .find((pointer: TouchObject): boolean => pointer.id === this.touchPointerId);
     if (event.type === TouchType.Down) {
       if (this.touchActive) return;
+      this.touchStartedWithSelection = this.textSelectionActive;
       if (this.textSelectionActive) {
         this.completedStationaryTouch = false;
         this.manualInteractionReported = false;
@@ -452,21 +454,33 @@ export struct ReaderContinuousReadingStage {
       Math.abs(touch.y - this.touchStartY) > CONTINUOUS_TAP_SLOP;
     this.touchMoved = this.touchMoved || moved;
     if (event.type === TouchType.Move) {
-      if (this.touchMoved && !this.textSelectionActive) {
+      if (this.touchMoved && !this.textSelectionActive && !this.touchStartedWithSelection) {
         this.reportManualInteraction();
       }
       return;
     }
     const deltaX = touch.x - this.touchStartX;
     const deltaY = touch.y - this.touchStartY;
+    const startedWithSelection = this.touchStartedWithSelection;
+    const stationaryTap = event.type === TouchType.Up && !this.touchMoved &&
+      eventTimeMs - this.touchStartTimeMs < READER_PAGE_GESTURE_LONG_PRESS_MS;
+    if (startedWithSelection || this.textSelectionActive) {
+      // Clear selection once and consume the entire touch so releasing selection
+      // never penetrates into onOpenControl(), onTurn(), or boundary drags.
+      if (stationaryTap && this.textSelectionActive &&
+        !readerPagePointerBlocksTap(touch.y, this.layout.viewportHeight, this.layout.pageChromeInteractiveSafeBottom)) {
+        this.onClearTextSelection();
+      }
+      this.completedStationaryTouch = false;
+      this.resetTouch();
+      return;
+    }
     // List can recognize a stationary six-second press as a TapGesture.
     // Use the same input clock and long-press boundary as paged reading.
-    this.completedStationaryTouch = event.type === TouchType.Up && !this.touchMoved &&
-      eventTimeMs - this.touchStartTimeMs < READER_PAGE_GESTURE_LONG_PRESS_MS;
+    this.completedStationaryTouch = stationaryTap;
     const boundaryDirection = event.type === TouchType.Up && Math.abs(deltaY) > CONTINUOUS_TAP_SLOP &&
       Math.abs(deltaY) > Math.abs(deltaX) ? (deltaY < 0 ? 'next' : 'previous') : undefined;
     this.resetTouch();
-    if (this.textSelectionActive) return;
     if (boundaryDirection === 'next' && this.isScrollerAtEnd()) {
       this.onBoundaryDrag('next');
     } else if (boundaryDirection === 'previous' && this.isScrollerAtStart()) {
@@ -495,9 +509,10 @@ export struct ReaderContinuousReadingStage {
       return;
     }
     this.completedStationaryTouch = false;
-    if (this.textSelectionActive) {
+    if (this.touchStartedWithSelection || this.textSelectionActive) {
       const localY = event.fingerList[0].localY;
-      if (!readerPagePointerBlocksTap(localY, this.layout.viewportHeight, this.layout.pageChromeInteractiveSafeBottom)) {
+      if (this.textSelectionActive &&
+        !readerPagePointerBlocksTap(localY, this.layout.viewportHeight, this.layout.pageChromeInteractiveSafeBottom)) {
         this.onClearTextSelection();
       }
       return;
@@ -542,6 +557,7 @@ export struct ReaderContinuousReadingStage {
     this.touchOwnsPointerLease = false;
     this.touchPointerId = -1;
     this.touchMoved = false;
+    this.touchStartedWithSelection = false;
   }
 
   private resetTouch(): void {
@@ -551,6 +567,7 @@ export struct ReaderContinuousReadingStage {
     this.touchOwnsPointerLease = false;
     this.touchPointerId = -1;
     this.touchMoved = false;
+    this.touchStartedWithSelection = false;
     if (pointerId >= 0 && ownsLease) this.onPointerEnd(pointerId);
   }
 

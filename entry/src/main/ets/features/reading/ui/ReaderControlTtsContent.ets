@@ -137,7 +137,7 @@ export function readerControlTtsRemainingSeconds(
   return Math.max(0, Math.ceil((timerDeadlineMs - nowMs) / 1000));
 }
 
-/** Format TTS timer caption using live remaining countdown when armed. */
+/** Format TTS timer caption using paused remainder or live countdown when armed. */
 export function readerControlTtsTimerDisplay(
   mode: ReaderTtsTimerMode,
   minutes: number,
@@ -145,30 +145,42 @@ export function readerControlTtsTimerDisplay(
   timerDeadlineMs: number | undefined,
   status: ReaderTtsSessionStatus,
   nowMs: number = Date.now(),
+  timerPaused?: boolean,
+  timerRemainingMs?: number,
 ): string {
   if (mode === 'chapterEnd') return '本章结束';
   if (mode === 'off' || (minutes === 0 && seconds === 0)) return '不开启';
+  if (timerPaused === true && timerRemainingMs !== undefined && Number.isFinite(timerRemainingMs)) {
+    const remaining = Math.max(0, Math.ceil(timerRemainingMs / 1000));
+    const mins = Math.floor(remaining / 60);
+    const secs = remaining % 60;
+    return `剩余 ${twoDigits(mins)}:${twoDigits(secs)} · 已暂停`;
+  }
   const remaining = readerControlTtsRemainingSeconds(timerDeadlineMs, nowMs);
   if (remaining !== undefined) {
     const mins = Math.floor(remaining / 60);
     const secs = remaining % 60;
     const countdown = `${twoDigits(mins)}:${twoDigits(secs)}`;
-    return status === 'paused' || status === 'interrupted' ? `剩余 ${countdown} · 继续计时` : `剩余 ${countdown}`;
+    return status === 'paused' || status === 'interrupted' ? `剩余 ${countdown} · 已暂停` : `剩余 ${countdown}`;
   }
   return seconds === 0 ? `${minutes} 分钟` : `${twoDigits(minutes)}:${twoDigits(seconds)}`;
 }
 
-/** Honest semantic note matching ReaderTtsSessionCoordinator's wall-clock timer behavior. */
+/** Semantic note matching ReaderTtsSessionCoordinator's pause/resume sleep timer behavior. */
 export function readerControlTtsTimerSemanticNote(
   mode: ReaderTtsTimerMode,
   timerDeadlineMs: number | undefined,
   status: ReaderTtsSessionStatus,
+  timerPaused?: boolean,
+  timerRemainingMs?: number,
 ): string {
-  if (mode !== 'duration' || timerDeadlineMs === undefined) return '';
-  if (status === 'paused' || status === 'interrupted') {
-    return '当前已暂停或中断，睡眠定时仍按自然时间继续倒计时，到期后自动停止';
+  if (mode !== 'duration') return '';
+  if ((timerPaused === true && timerRemainingMs !== undefined && Number.isFinite(timerRemainingMs)) ||
+    (timerDeadlineMs !== undefined && (status === 'paused' || status === 'interrupted'))) {
+    return '当前已暂停或中断，睡眠定时已同步暂停，恢复朗读后继续倒计时';
   }
-  return '暂停或来电期间仍按自然时间倒计时，到期后自动停止';
+  if (timerDeadlineMs === undefined) return '';
+  return '暂停或来电时睡眠定时同步暂停，恢复朗读后继续倒计时';
 }
 
 function readerTtsVoiceId(voice: ReaderTtsVoiceOption): string {
@@ -717,7 +729,8 @@ export struct ReaderControlTtsContent {
     const now = Date.now();
     this.timerNowMs = now;
     const activeTimer = this.mounted && this.sourceOnly === 'none' &&
-      this.speech.timerMode === 'duration' && deadline !== undefined && deadline > now;
+      this.speech.timerMode === 'duration' && this.speech.state.timerPaused !== true &&
+      deadline !== undefined && deadline > now;
     if (!activeTimer) {
       this.clearTimerTicker();
       return;
@@ -1000,6 +1013,8 @@ export struct ReaderControlTtsContent {
           this.speech.state.timerDeadlineMs,
           this.speech.state.status,
           this.timerNowMs,
+          this.speech.state.timerPaused,
+          this.speech.state.timerRemainingMs,
         ))
           .fontSize(12.5).lineHeight('17fp').fontFeature('"tnum" 1').fontWeight(FontWeight.Medium)
           .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme));
@@ -1008,11 +1023,15 @@ export struct ReaderControlTtsContent {
         this.speech.timerMode,
         this.speech.state.timerDeadlineMs,
         this.speech.state.status,
+        this.speech.state.timerPaused,
+        this.speech.state.timerRemainingMs,
       ).length > 0) {
         Text(readerControlTtsTimerSemanticNote(
           this.speech.timerMode,
           this.speech.state.timerDeadlineMs,
           this.speech.state.status,
+          this.speech.state.timerPaused,
+          this.speech.state.timerRemainingMs,
         ))
           .fontSize(11.5).lineHeight('16fp')
           .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
@@ -1915,6 +1934,8 @@ export struct ReaderControlTtsContent {
                   this.speech.state.timerDeadlineMs,
                   this.speech.state.status,
                   this.timerNowMs,
+                  this.speech.state.timerPaused,
+                  this.speech.state.timerRemainingMs,
                 ),
                 moreText: '音色与更多',
                 enabledInput: this.canControl(),
@@ -1928,6 +1949,8 @@ export struct ReaderControlTtsContent {
                     this.speech.state.timerDeadlineMs,
                     this.speech.state.status,
                     this.timerNowMs,
+                    this.speech.state.timerPaused,
+                    this.speech.state.timerRemainingMs,
                   ),
                   true,
                 ),

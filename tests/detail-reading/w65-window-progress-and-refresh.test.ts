@@ -301,7 +301,7 @@ test('ReadingRenderState.controlProgress falls back to navigation.current.index 
   renderState.published.catalogNavigation = navigationFixture(200, 433, 200);
 
   const progress = renderState.controlProgress();
-  assert.equal(progress, Math.round((200 / 433) * 1000) / 10);
+  assert.equal(progress, (200 / 433) * 100);
 
   renderState.published.catalogNavigation = undefined;
   assert.equal(renderState.controlProgress(), 0);

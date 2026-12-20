@@ -733,7 +733,9 @@ export class ReaderPageChromeAndContinuousController {
       const afterOffset = this.readContinuousOffsetY(scroller, beforeOffset);
       if (Math.abs(afterOffset - beforeOffset) <= 0.5 && this.continuousProgressRevision === beforeRevision) {
         if (direction === 'next' ? this.isContinuousScrollerAtEnd() : this.isContinuousScrollerAtStart()) {
-          this.advanceContinuousBoundary(direction);
+          if (this.advanceContinuousBoundary(direction) === undefined && direction === 'next') {
+            this.ctx.shared.autoPage.endAtBookEnd();
+          }
         } else {
           this.onContinuousScrollStopped();
         }

@@ -581,7 +581,18 @@ export class ReaderControlMotionFrameCache {
   }
 }
 
-type ReaderControlBackdropTouchKind = 'down' | 'move' | 'up' | 'cancel';
+export type ReaderControlBackdropTouchKind = 'down' | 'move' | 'up' | 'cancel';
+
+export interface ReaderControlBackdropTouchSample {
+  id: number;
+  windowX: number;
+  windowY: number;
+}
+
+export interface ReaderControlBackdropTouchInput {
+  kind: ReaderControlBackdropTouchKind;
+  pointers: ReaderControlBackdropTouchSample[];
+}
 
 export interface ReaderControlBackdropRect {
   x: number;
@@ -1024,17 +1035,16 @@ export class ReaderControlGeometryHost {
     this.backdropTouch = createReaderControlBackdropTouchState();
   }
 
-  onBackdropTouch(event: TouchEvent): void {
-    if (!this.scene.controlInputEnabled() || event.type === TouchType.Cancel) {
+  onBackdropTouch(input: ReaderControlBackdropTouchInput): void {
+    if (!this.scene.controlInputEnabled() || input.kind === 'cancel') {
       this.backdropTouch = createReaderControlBackdropTouchState();
       return;
     }
-    const pointers = event.changedTouches.length > 0 ? event.changedTouches : event.touches;
     const now = this.scene.nowMs !== undefined ? this.scene.nowMs() : Date.now();
-    for (let index = 0; index < pointers.length; index += 1) {
-      const pointer = pointers[index];
+    for (let index = 0; index < input.pointers.length; index += 1) {
+      const pointer = input.pointers[index];
       const touch: ReaderControlBackdropTouchEvent = {
-        kind: event.type === TouchType.Down ? 'down' : event.type === TouchType.Up ? 'up' : 'move',
+        kind: input.kind,
         pointerId: pointer.id,
         windowX: pointer.windowX,
         windowY: pointer.windowY,

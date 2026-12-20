@@ -517,7 +517,7 @@ export class ReaderPageTurnController {
     });
   }
 
-  private hasOnlySpeculativeReversePreparation(): boolean {
+  hasOnlySpeculativeReversePreparation(): boolean {
     const work = this.ctx.renderState.published.paginationWork;
     if (!work.busy) return false;
     const activeDir = this.activePreparation?.direction;
@@ -1406,7 +1406,7 @@ export class ReaderPageTurnController {
       if (this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
         this.inputPhase() !== 'idle' ||
         this.coordinator.inFlightDirection !== undefined ||
-        this.ctx.renderState.published.paginationWork.busy) {
+        (this.ctx.renderState.published.paginationWork.busy && !this.hasOnlySpeculativeReversePreparation())) {
         if (this.pageInputEnabled()) {
           this.coordinator.requestControl();
           this.drain();
