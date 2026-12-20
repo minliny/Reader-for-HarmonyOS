@@ -239,18 +239,46 @@ export function resolveSourceLoginFailureMessage(error: unknown): string | undef
     const stage = details?.['stage'];
     const category = details?.['category'];
     if ((stage === 'loginUi' || stage === 'loginUrl' || stage === 'loginAction' || stage === 'loginCheckJs') &&
-      typeof category === 'string') {
+      typeof category === 'string' && Object.prototype.hasOwnProperty.call(SOURCE_LOGIN_JS_MESSAGES, category)) {
       const knownMessage = SOURCE_LOGIN_JS_MESSAGES[category];
       if (typeof knownMessage?.english === 'string' && details?.['message'] === knownMessage.english) {
         return `${knownMessage.chinese}（${stage} / ${category}）`;
       }
     }
-    if (error.reason === 'SOURCE_LOGIN_URL_INVALID') return '书源登录地址无效，请检查登录规则';
+    const reasonMessage = ownMessageLookup(SOURCE_LOGIN_REASON_MESSAGES, error.reason);
+    if (reasonMessage !== undefined) return reasonMessage;
+    const coreMessage = ownMessageLookup(SOURCE_LOGIN_CORE_MESSAGES, error.event.error.message);
+    if (coreMessage !== undefined) return coreMessage;
   }
   const message = errorMessageOf(error);
   if (message === '书源登录地址无效' || message === '当前书源未配置登录入口') return message;
   return '书源登录失败，请检查登录规则后重试';
 }
+
+function ownMessageLookup(table: Record<string, string>, key: string | undefined): string | undefined {
+  return key !== undefined && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+}
+
+const SOURCE_LOGIN_REASON_MESSAGES: Record<string, string> = {
+  SOURCE_LOGIN_URL_INVALID: '书源登录地址无效，请检查登录规则',
+  SOURCE_LOGIN_REQUIRED: '当前书源需要先完成登录后再继续操作',
+  SOURCE_LOGIN_WEBVIEW_REQUIRED: '当前书源需要打开网页完成登录',
+  SOURCE_LOGIN_CHECK_FAILED: '书源登录状态校验未通过，请重新登录',
+};
+
+const SOURCE_LOGIN_CORE_MESSAGES: Record<string, string> = {
+  'source loginUi must be valid JSON': '书源登录表单规则（loginUi）格式无效',
+  'source loginUi is too large': '书源登录表单规则（loginUi）内容过大',
+  'source loginUi must be an array': '书源登录表单规则（loginUi）必须是数组',
+  'source loginUi field must be an object': '书源登录表单字段须为对象',
+  'source loginUi field name is required': '书源登录表单字段缺少名称',
+  'source login form values are invalid': '书源登录表单内容无效',
+  'source loginUrl is not configured': '当前书源未配置登录地址或脚本（loginUrl）',
+  'source login source not found': '未找到该书源，请刷新列表后重试',
+  'source login JavaScript returned an invalid value': '书源登录脚本返回了无效结果',
+  'source login session state is invalid': '当前登录状态无效，请重新打开登录弹窗后重试',
+  'source login submission is invalid': '登录提交内容无效，请检查表单后重试',
+};
 
 const SOURCE_LOGIN_JS_MESSAGES: Record<string, { english: string; chinese: string }> = {
   EXCEPTION: { english: 'source login JavaScript exception', chinese: '书源登录脚本运行异常' },
