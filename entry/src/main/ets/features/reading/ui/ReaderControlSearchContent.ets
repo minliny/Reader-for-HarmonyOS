@@ -121,6 +121,7 @@ export struct ReaderControlSearchContent {
   onBack: () => void = (): void => {};
   onQueryChange: (query: string) => void = (_query: string): void => {};
   onSearch: () => void = (): void => {};
+  onCancelSearch: () => void = (): void => {};
   onLoadMore: () => void = (): void => {};
   onNeedMore: () => void = (): void => {};
   onSelectResult: (row: ReadingContentSearchResult, scope: number, ordinal: number) => void =
@@ -200,7 +201,7 @@ export struct ReaderControlSearchContent {
     if (resetScroll) {
       this.visibleStart = -1;
       this.visibleEnd = -1;
-      if (scope === 0) this.pressTarget = undefined;
+      if (scope === 0 || this.pressTarget?.key === 'cancel') this.pressTarget = undefined;
     }
     this.resultScope = scope;
     if (state.kind === 'results') {
@@ -230,6 +231,10 @@ export struct ReaderControlSearchContent {
 
   private canSubmit(): boolean {
     return this.submitAvailable() && (this.actionable() || this.editorCurrent());
+  }
+
+  private cancelAvailable(): boolean {
+    return this.actionable() || this.editorCurrent();
   }
 
   private submit(): void {
@@ -363,19 +368,39 @@ export struct ReaderControlSearchContent {
           .hitTestBehavior(HitTestMode.Default)
           .onClick((): void => { if (this.editorCurrent()) this.onQueryChange(''); })
       }
-      Button('搜索', { type: ButtonType.Normal, stateEffect: false }).id('reader-control-search-submit').accessibilityText('搜索正文')
-        .height(this.searchHeight()).padding({ left: 14, right: 14 }).borderRadius(this.searchHeight() / 2)
-        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).fontWeight(FontWeight.Medium)
-        .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appScheme))
-        .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_PRIMARY', this.appScheme),
-          this.appScheme, this.searchHeight() / 2, this.searchHeight() / 2, this.canSubmit(), this.pressTarget?.key === 'submit', false))
-        .scale(readerPressScale(this.pressTarget?.key === 'submit', this.reduceMotion))
-        .opacity(readerPressOpacity(this.pressTarget?.key === 'submit', this.reduceMotion, this.submitAvailable() ? 1 : 0.45))
-        .animation(readerPressAnimation(this.reduceMotion))
-        .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'submit', this.canSubmit()); })
-        .responseRegion(readerActionTouchRegion('100%', this.searchHeight()))
-        .enabled(this.submitAvailable())
-        .hitTestBehavior(this.submitAvailable() ? HitTestMode.Default : HitTestMode.None).onClick((): void => this.submit())
+      if (this.state().kind === 'loading') {
+        Button('取消', { type: ButtonType.Normal, stateEffect: false }).id('reader-control-search-cancel').accessibilityText('取消搜索')
+          .height(this.searchHeight()).padding({ left: 14, right: 14 }).borderRadius(this.searchHeight() / 2)
+          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
+          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_STRIP', this.appScheme),
+            this.appScheme, this.searchHeight() / 2, this.searchHeight() / 2, this.cancelAvailable(),
+            this.pressTarget?.key === 'cancel', false))
+          .scale(readerPressScale(this.pressTarget?.key === 'cancel', this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressTarget?.key === 'cancel', this.reduceMotion))
+          .animation(readerPressAnimation(this.reduceMotion))
+          .onTouch((event: TouchEvent): void => {
+            this.pressTarget = readerPressTarget(event, this.pressTarget, 'cancel', this.cancelAvailable());
+          })
+          .responseRegion(readerActionTouchRegion('100%', this.searchHeight()))
+          .hitTestBehavior(this.cancelAvailable() ? HitTestMode.Default : HitTestMode.None)
+          .onClick((): void => { if (this.cancelAvailable()) this.onCancelSearch(); })
+      } else {
+        Button('搜索', { type: ButtonType.Normal, stateEffect: false }).id('reader-control-search-submit').accessibilityText('搜索正文')
+          .height(this.searchHeight()).padding({ left: 14, right: 14 }).borderRadius(this.searchHeight() / 2)
+          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appScheme))
+          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_PRIMARY', this.appScheme),
+            this.appScheme, this.searchHeight() / 2, this.searchHeight() / 2, this.canSubmit(), this.pressTarget?.key === 'submit', false))
+          .scale(readerPressScale(this.pressTarget?.key === 'submit', this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressTarget?.key === 'submit', this.reduceMotion, this.submitAvailable() ? 1 : 0.45))
+          .animation(readerPressAnimation(this.reduceMotion))
+          .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'submit', this.canSubmit()); })
+          .responseRegion(readerActionTouchRegion('100%', this.searchHeight()))
+          .enabled(this.submitAvailable())
+          .hitTestBehavior(this.submitAvailable() ? HitTestMode.Default : HitTestMode.None).onClick((): void => this.submit())
+      }
     }.width('100%').padding(6)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
       .borderRadius(14)

@@ -89,6 +89,11 @@ export class ReaderWindowMetricsSnapshot {
   /** Last nonimmersive interactive top band for the current window geometry. */
   stableSafeTop: number;
   stableVisualSafeTop: number;
+  /** Last nonimmersive interactive left/right bands for the current window geometry. */
+  stableSafeLeft: number;
+  stableVisualSafeLeft: number;
+  stableSafeRight: number;
+  stableVisualSafeRight: number;
   foldable: boolean;
   foldStatus: ReaderFoldStatus;
   foldCreaseRects: ReaderRectVp[];
@@ -120,6 +125,12 @@ export class ReaderWindowMetricsSnapshot {
     foldable: boolean = false,
     foldStatus: ReaderFoldStatus = 'unknown',
     foldCreaseRects: ReaderRectVp[] = [],
+    stableSafeLeft: number = Math.max(finiteInset(systemInsets.left), finiteInset(cutoutInsets.left),
+      finiteInset(gestureInsets.left), finiteInset(navigationInsets.left)),
+    stableVisualSafeLeft: number = Math.max(finiteInset(systemInsets.left), finiteInset(cutoutInsets.left)),
+    stableSafeRight: number = Math.max(finiteInset(systemInsets.right), finiteInset(cutoutInsets.right),
+      finiteInset(gestureInsets.right), finiteInset(navigationInsets.right)),
+    stableVisualSafeRight: number = Math.max(finiteInset(systemInsets.right), finiteInset(cutoutInsets.right)),
   ) {
     this.windowRect = windowRect;
     this.globalRect = globalRect;
@@ -142,6 +153,10 @@ export class ReaderWindowMetricsSnapshot {
     this.stableSafeBottom = Math.max(this.stableVisualSafeBottom, finiteInset(stableSafeBottom));
     this.stableVisualSafeTop = finiteInset(stableVisualSafeTop);
     this.stableSafeTop = Math.max(this.stableVisualSafeTop, finiteInset(stableSafeTop));
+    this.stableVisualSafeLeft = finiteInset(stableVisualSafeLeft);
+    this.stableSafeLeft = Math.max(this.stableVisualSafeLeft, finiteInset(stableSafeLeft));
+    this.stableVisualSafeRight = finiteInset(stableVisualSafeRight);
+    this.stableSafeRight = Math.max(this.stableVisualSafeRight, finiteInset(stableSafeRight));
     this.foldable = foldable;
     this.foldStatus = foldStatus;
     this.foldCreaseRects = foldCreaseRects;
@@ -272,6 +287,18 @@ export function readerStableVisualSafeBottom(metrics: ReaderWindowMetricsSnapsho
   return finiteInset(metrics.stableVisualSafeBottom);
 }
 
+export function readerStableVisualSafeLeft(metrics: ReaderWindowMetricsSnapshot): number {
+  return finiteInset(metrics.stableVisualSafeLeft);
+}
+
+export function readerStableVisualSafeRight(metrics: ReaderWindowMetricsSnapshot): number {
+  return finiteInset(metrics.stableVisualSafeRight);
+}
+
+export function readerStableContentSafeHorizontal(metrics: ReaderWindowMetricsSnapshot): number {
+  return Math.max(readerStableVisualSafeLeft(metrics), readerStableVisualSafeRight(metrics));
+}
+
 /** The ordinary page band is available before system bars have visibly returned. */
 export function readerStableInteractiveSafeBottom(metrics: ReaderWindowMetricsSnapshot,
   includeKeyboard: boolean = false): number {
@@ -397,6 +424,10 @@ export function readerWindowRevisionChanges(previous: ReaderWindowMetricsSnapsho
       previous.stableVisualSafeBottom !== next.stableVisualSafeBottom ||
       previous.stableSafeTop !== next.stableSafeTop ||
       previous.stableVisualSafeTop !== next.stableVisualSafeTop ||
+      previous.stableSafeLeft !== next.stableSafeLeft ||
+      previous.stableVisualSafeLeft !== next.stableVisualSafeLeft ||
+      previous.stableSafeRight !== next.stableSafeRight ||
+      previous.stableVisualSafeRight !== next.stableVisualSafeRight ||
       !sameRectVp(previous.statusBarRect, next.statusBarRect) ||
       !sameRectVp(previous.statusBarCutoutRect, next.statusBarCutoutRect) ||
       !sameCornerVp(previous.topLeftCorner, next.topLeftCorner) ||

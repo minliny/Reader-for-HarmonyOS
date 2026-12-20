@@ -104,8 +104,8 @@ test('P1-H #1: retrying failed sources from input mode after editing keyword onl
   assert.equal(presentation.host.isRunning(), false);
   assert.equal(presentation.host.viewState.keywordDraft, 'new');
 
-  // Even calling retrySearch() while still in input mode must not revive 'old'.
-  presentation.retrySearch();
+  // Even calling retryOrResearch() while still in input mode must not revive 'old'.
+  presentation.retryOrResearch();
   await setImmediate();
   assert.deepEqual(searchedKeywords, []);
 
@@ -337,9 +337,9 @@ test('P1-H #3: local shelf hits do not mask online source-list failure and resul
   assert.ok(failedStatus.onlineSourceFailureMessage.length > 0);
   assert.ok(failedStatus.onlineSourceRetryLabel.length > 0);
 
-  // Recovering via results-mode retrySearch() reloads sources, runs online search, clears sourcesFailed, and keeps local hit.
+  // Recovering via results-mode retryOrResearch() reloads sources, runs online search, clears sourcesFailed, and keeps local hit.
   sourceMode = 'ready';
-  failedOnline.retrySearch();
+  failedOnline.retryOrResearch();
   await waitFor(() => !failedOnline.host.isRunning() && failedOnline.host.presentation().results.length === 2);
   const recoveredSnap = failedOnline.host.presentation();
   const recoveredStatus = failedOnline.resultsStatus(recoveredSnap.results.length);

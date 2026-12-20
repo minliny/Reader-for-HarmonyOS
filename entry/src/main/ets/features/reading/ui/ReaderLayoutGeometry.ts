@@ -2,6 +2,7 @@ import {
   ReaderWindowMetricsSnapshot,
   createDefaultReaderWindowMetrics,
   readerContentSafeHorizontal,
+  readerStableContentSafeHorizontal,
   readerContentSafeTop,
   readerInteractiveSafeBottom,
   readerInteractiveSafeRight,
@@ -386,7 +387,11 @@ export function resolveReaderReadingLayout(
     Number.isFinite(metrics.systemInsets.left) ? Math.max(0, metrics.systemInsets.left) : 0,
     Number.isFinite(metrics.systemInsets.right) ? Math.max(0, metrics.systemInsets.right) : 0,
   );
-  const safeHorizontal = Math.max(systemHorizontal, readerContentSafeHorizontal(metrics));
+  const safeHorizontal = Math.max(
+    systemHorizontal,
+    readerContentSafeHorizontal(metrics),
+    readerStableContentSafeHorizontal(metrics),
+  );
   // Reading text is a centred optical track. A one-sided cutout or system
   // inset therefore expands both authored margins by the same amount instead
   // of shifting the body and making the two screen-edge gaps visibly uneven.

@@ -15,6 +15,7 @@ import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import {
   READER_PAGE_GESTURE_LONG_PRESS_MS,
+  readerPagePointerBlocksTap,
   type ReaderPageTurnDirection,
   type ReaderPageTurnOutcome,
   ReaderPageInputClock,
@@ -121,9 +122,12 @@ export struct ReaderContinuousReadingStage {
   @Prop autoPageHighlightStart: number | undefined = undefined;
   @Prop autoPageHighlightEnd: number | undefined = undefined;
   @Prop longPressSelectText: boolean = false;
+  @Prop textSelectionActive: boolean = false;
+  @Prop clearTextSelectionRevision: number = 0;
   selectionInputCurrent: (() => boolean) | undefined = undefined;
   quoteCardAction: ReaderQuoteCardAction | undefined = undefined;
   onSelectionActivity: ((owner: string, active: boolean) => void) | undefined = undefined;
+  onClearTextSelection: () => void = (): void => {};
   @Prop @Watch('onInteractionEnabledChanged') interactionEnabled: boolean = true;
   @Prop @Watch('onInputRevisionChanged') inputRevision: number = 0;
   inputCurrent: ((revision: number) => boolean) | undefined = undefined;
@@ -161,6 +165,7 @@ export struct ReaderContinuousReadingStage {
   @State private listOwnerTop: number = 0;
   private titleItemCount: number = 0;
   private touchActive: boolean = false;
+  private touchOwnsPointerLease: boolean = false;
   private touchPointerId: number = -1;
   private mounted: boolean = false;
   private listAttached: boolean = false;
@@ -248,6 +253,7 @@ export struct ReaderContinuousReadingStage {
                       fragment.nativeParagraph?.key === this.initialParagraphKey ? this.initialParagraph?.resource : undefined,
                     inkColor: readerAppearanceThemeStyle(this.appearance.activeTheme).ink,
                     selectionEnabled: this.longPressSelectText,
+                    clearSelectionRevision: this.clearTextSelectionRevision,
                     selectionInputCurrent: (): boolean => this.selectionInputCurrent?.() !== false,
                     quoteCardAction: this.quoteCardAction,
                     onSelectionActivity: this.onSelectionActivity,
@@ -400,6 +406,23 @@ export struct ReaderContinuousReadingStage {
         .find((pointer: TouchObject): boolean => pointer.id === this.touchPointerId);
     if (event.type === TouchType.Down) {
       if (this.touchActive) return;
+      if (this.textSelectionActive) {
+        this.completedStationaryTouch = false;
+        this.manualInteractionReported = false;
+        if (touch === undefined) {
+          this.resetTouch();
+          return;
+        }
+        this.touchPointerId = touch.id;
+        this.touchActive = true;
+        this.touchOwnsPointerLease = false;
+        this.touchMoved = false;
+        this.touchStartX = touch.x;
+        this.touchStartY = touch.y;
+        this.inputClock = new ReaderPageInputClock();
+        this.touchStartTimeMs = this.inputClock.sample(event.timestamp, readerMotionNowMs());
+        return;
+      }
       this.completedStationaryTouch = false;
       this.manualInteractionReported = false;
       if (touch === undefined) {
@@ -413,6 +436,7 @@ export struct ReaderContinuousReadingStage {
       this.viewport.cancelInitialForInput();
       this.touchPointerId = touch.id;
       this.touchActive = true;
+      this.touchOwnsPointerLease = true;
       this.touchMoved = false;
       this.touchStartX = touch.x;
       this.touchStartY = touch.y;
@@ -428,7 +452,7 @@ export struct ReaderContinuousReadingStage {
       Math.abs(touch.y - this.touchStartY) > CONTINUOUS_TAP_SLOP;
     this.touchMoved = this.touchMoved || moved;
     if (event.type === TouchType.Move) {
-      if (this.touchMoved) {
+      if (this.touchMoved && !this.textSelectionActive) {
         this.reportManualInteraction();
       }
       return;
@@ -442,6 +466,7 @@ export struct ReaderContinuousReadingStage {
     const boundaryDirection = event.type === TouchType.Up && Math.abs(deltaY) > CONTINUOUS_TAP_SLOP &&
       Math.abs(deltaY) > Math.abs(deltaX) ? (deltaY < 0 ? 'next' : 'previous') : undefined;
     this.resetTouch();
+    if (this.textSelectionActive) return;
     if (boundaryDirection === 'next' && this.isScrollerAtEnd()) {
       this.onBoundaryDrag('next');
     } else if (boundaryDirection === 'previous' && this.isScrollerAtStart()) {
@@ -470,6 +495,13 @@ export struct ReaderContinuousReadingStage {
       return;
     }
     this.completedStationaryTouch = false;
+    if (this.textSelectionActive) {
+      const localY = event.fingerList[0].localY;
+      if (!readerPagePointerBlocksTap(localY, this.layout.viewportHeight, this.layout.pageChromeInteractiveSafeBottom)) {
+        this.onClearTextSelection();
+      }
+      return;
+    }
     const localX = event.fingerList[0].localX;
     if (localX >= this.layout.viewportWidth / 3 &&
       localX <= this.layout.viewportWidth * 2 / 3) {
@@ -507,16 +539,19 @@ export struct ReaderContinuousReadingStage {
     // The parent has already retired the old pointer. A delayed child receipt
     // must not release a newer pointer with the same native id.
     this.touchActive = false;
+    this.touchOwnsPointerLease = false;
     this.touchPointerId = -1;
     this.touchMoved = false;
   }
 
   private resetTouch(): void {
     const pointerId = this.touchPointerId;
+    const ownsLease = this.touchOwnsPointerLease;
     this.touchActive = false;
+    this.touchOwnsPointerLease = false;
     this.touchPointerId = -1;
     this.touchMoved = false;
-    if (pointerId >= 0) this.onPointerEnd(pointerId);
+    if (pointerId >= 0 && ownsLease) this.onPointerEnd(pointerId);
   }
 
   private reportCurrentVisibleRange(): void {

@@ -290,9 +290,6 @@ export class LibrarySearchPresentation {
   retrySources(): void {
     if (this.mode !== 'idle') this.host.retrySources();
   }
-  retrySearch(): void {
-    if (this.mode === 'results') this.host.retry();
-  }
   retryOrResearch(): void {
     if (this.mode !== 'results') return;
     const snap = this.host.presentation();

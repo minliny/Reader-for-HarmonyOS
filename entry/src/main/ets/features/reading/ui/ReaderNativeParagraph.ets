@@ -209,6 +209,7 @@ export class ReaderNativeParagraphController extends NodeController {
     quoteAvailable: boolean = false): void {
     this.window?.selection(enabled, background, onCopy, onShare, onActivity, quoteAvailable);
   }
+  clearSelection(): void { this.window?.clearSelection(); }
   visibleStartUtf16(): number { return this.window?.visibleStartUtf16() ?? 0; }
   visibleEndUtf16(): number { return this.window?.visibleEndUtf16() ?? 0; }
   lineTopForUtf16(offset: number): number { return this.window?.lineTopForUtf16(offset) ?? 0; }
@@ -514,6 +515,16 @@ export class ReaderNativeTextWindow {
           return true;
         },
       });
+  }
+
+  clearSelection(): void {
+    if (this.closed) return;
+    try { this.controller.closeSelectionMenu(); } catch (_) {
+      hilog.warn(0x5244, 'Reader', 'Native text window closeSelectionMenu failed');
+    }
+    try { this.controller.setTextSelection(0, 0); } catch (_) {
+      hilog.warn(0x5244, 'Reader', 'Native text window setTextSelection clear failed');
+    }
   }
 
   close(): void {

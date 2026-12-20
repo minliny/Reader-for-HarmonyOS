@@ -51,4 +51,6 @@ export class ReaderTextSelectionActivity {
   }
 
   active(): boolean { return this.selected.size > 0; }
+
+  clear(): void { this.selected.clear(); }
 }

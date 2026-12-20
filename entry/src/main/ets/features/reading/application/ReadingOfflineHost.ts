@@ -215,11 +215,20 @@ export class ReadingOfflineHost {
         await this.prepareMangaMutation(binding, chapterIndex);
         if (!current()) return undefined;
         if (action !== 'updateChapter') {
+          const selectedIndexes = chapterIndex === undefined ? undefined : [chapterIndex];
           const outcome = action === 'deleteDownloads' ? await gateway.deleteSelectedDownloads(binding.session,
-            chapterIndex === undefined ? undefined : [chapterIndex], expectedChapters, current) : undefined;
+            selectedIndexes, expectedChapters, current) : undefined;
           const releaseSnapshot = action === 'releaseRetention'
             ? await gateway.releaseRetention(binding.session, chapterIndex, current, expectedChapters)
             : undefined;
+          if (action === 'releaseRetention' || (outcome !== undefined && outcome.removedVersions > 0)) {
+            await this.dependencies.coordinator?.notifyMangaBookChanged?.({
+              ...binding.session.book,
+              ...binding.session.identity,
+              contentKind: binding.session.contentKind,
+              addedAt: 0,
+            }, action, selectedIndexes, outcome);
+          }
           try {
             const entries = await this.dependencies.gateway.loadProjection(binding.session, current);
             if (current()) this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), entries)));

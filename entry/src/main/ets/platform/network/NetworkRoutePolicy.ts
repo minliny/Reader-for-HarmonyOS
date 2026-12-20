@@ -23,7 +23,7 @@ let cachedSelectedNetworkEntry: CachedMetadataEntry<SelectedNetwork> | undefined
 let cachedDefaultHttpProxyEntry: CachedMetadataEntry<connection.HttpProxy> | undefined;
 let lastObservedPacFileUrl: string | undefined;
 const cachedConnectionPropertiesByNetId = new Map<number, CachedMetadataEntry<connection.ConnectionProperties>>();
-let retainedNetConnection: connection.NetConnection | undefined;
+let retainedNetConnections: connection.NetConnection[] = [];
 let netMetadataObserverReady: Promise<boolean> | undefined;
 let netMetadataObserverRegistered = false;
 let networkMetadataGeneration = 0;
@@ -60,23 +60,39 @@ function readFreshPacFileUrl(): string {
   return pacFileUrl;
 }
 
+function attachNetConnectionEvents(netConnection: connection.NetConnection, includeUnavailable: boolean = true): void {
+  netConnection.on('netAvailable', invalidateNetworkMetadataCache);
+  netConnection.on('netCapabilitiesChange', invalidateNetworkMetadataCache);
+  netConnection.on('netConnectionPropertiesChange', invalidateNetworkMetadataCache);
+  netConnection.on('netLost', invalidateNetworkMetadataCache);
+  if (includeUnavailable) netConnection.on('netUnavailable', invalidateNetworkMetadataCache);
+}
+
+function unregisterNetConnectionSafely(target: connection.NetConnection): void {
+  try { target.unregister((): void => {}); } catch (_) {
+    // A native monitor can already be retired while its process route is released.
+  }
+}
+
 function ensureNetConnectionObserver(): Promise<boolean> {
   if (netMetadataObserverReady !== undefined) return netMetadataObserverReady;
   let resolveRegistration: (registered: boolean) => void = (): void => {};
   const registration = new Promise<boolean>((resolve): void => { resolveRegistration = resolve; });
   netMetadataObserverReady = registration;
+  const activeConnections: connection.NetConnection[] = [];
+  retainedNetConnections = activeConnections;
   try {
     const netConnection = connection.createNetConnection();
-    retainedNetConnection = netConnection;
-    netConnection.on('netAvailable', invalidateNetworkMetadataCache);
-    netConnection.on('netCapabilitiesChange', invalidateNetworkMetadataCache);
-    netConnection.on('netConnectionPropertiesChange', invalidateNetworkMetadataCache);
-    netConnection.on('netLost', invalidateNetworkMetadataCache);
-    netConnection.on('netUnavailable', invalidateNetworkMetadataCache);
+    activeConnections.push(netConnection);
+    attachNetConnectionEvents(netConnection, true);
     netConnection.register((error): void => {
       netMetadataObserverRegistered = !error;
       if (error) {
-        if (retainedNetConnection === netConnection) retainedNetConnection = undefined;
+        if (retainedNetConnections === activeConnections) {
+          for (const entry of activeConnections) unregisterNetConnectionSafely(entry);
+          activeConnections.length = 0;
+          retainedNetConnections = [];
+        }
         if (netMetadataObserverReady === registration) netMetadataObserverReady = undefined;
       } else {
         // Registration installs the observer. It does not replace the active
@@ -86,9 +102,44 @@ function ensureNetConnectionObserver(): Promise<boolean> {
       }
       resolveRegistration(netMetadataObserverRegistered);
     });
+    // Default registration may invoke its callback synchronously with an error.
+    if (retainedNetConnections !== activeConnections) return registration;
+    if (connection.NetBearType?.BEARER_VPN !== undefined) {
+      try {
+        const vpnConnection = connection.createNetConnection({
+          netCapabilities: { bearerTypes: [connection.NetBearType.BEARER_VPN] },
+        });
+        activeConnections.push(vpnConnection);
+        // Omit netUnavailable for BEARER_VPN: when no VPN is active, HarmonyOS
+        // fires netUnavailable immediately on register without a route change.
+        attachNetConnectionEvents(vpnConnection, false);
+        vpnConnection.register((error): void => {
+          if (error) {
+            if (retainedNetConnections === activeConnections) {
+              const index = activeConnections.indexOf(vpnConnection);
+              if (index >= 0) activeConnections.splice(index, 1);
+              unregisterNetConnectionSafely(vpnConnection);
+            }
+            const failure = NetworkEnvironmentError.fromPlatform('route', 'VPN network observer registration failed',
+              'vpn.register', error);
+            hilog.warn(0x5244, 'Reader', 'VPN network observer registration failed: type=%{public}s code=%{public}d',
+              failure.details.platformType ?? 'unknown', failure.details.platformCode ?? 0);
+          } else if (retainedNetConnections === activeConnections) {
+            clearNetworkMetadataCache();
+          }
+        });
+      } catch (error) {
+        const failure = NetworkEnvironmentError.fromPlatform('route', 'VPN network observer unavailable',
+          'vpn.create', error);
+        hilog.warn(0x5244, 'Reader', 'VPN network observer unavailable: type=%{public}s code=%{public}d',
+          failure.details.platformType ?? 'unknown', failure.details.platformCode ?? 0);
+      }
+    }
   } catch (_) {
     netMetadataObserverRegistered = false;
-    retainedNetConnection = undefined;
+    for (const entry of activeConnections) unregisterNetConnectionSafely(entry);
+    activeConnections.length = 0;
+    retainedNetConnections = [];
     if (netMetadataObserverReady === registration) netMetadataObserverReady = undefined;
     resolveRegistration(false);
   }
@@ -128,14 +179,11 @@ export function resetNetworkDnsResolutionCacheForTests(): void {
 }
 
 export function resetNetworkMetadataObserverForTests(): void {
-  const retained = retainedNetConnection;
-  retainedNetConnection = undefined;
+  const retained = retainedNetConnections;
+  retainedNetConnections = [];
   netMetadataObserverReady = undefined;
   netMetadataObserverRegistered = false;
-  if (retained === undefined) return;
-  try { retained.unregister((): void => {}); } catch (_) {
-    // A native monitor can already be retired while its process route is released.
-  }
+  for (const entry of retained) unregisterNetConnectionSafely(entry);
 }
 
 export type NetworkTarget = {

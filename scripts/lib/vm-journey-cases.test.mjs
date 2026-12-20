@@ -870,3 +870,75 @@ test('VM profile admission proves the original local title even when reading rec
     }
   }
 });
+
+test('J5 accepts B3-B queued/downloading labels honestly and rejects stale/unrecognized labels', async () => {
+  for (const mode of ['queued', 'downloading', 'queued-to-downloading', 'stale', 'stale-on-resume']) {
+    const notes = [];
+    const externals = [];
+    let submitted = false;
+    let resumed = false;
+    let saved = false;
+    const isRowText = (selector, label) => selector.text instanceof RegExp
+      ? selector.text.test(label)
+      : selector.text === label;
+    const hasMatch = selector => {
+      if (selector.id === 'reader-download:sheet-action:download') return true;
+      if (selector.id instanceof RegExp && selector.id.source.includes('chapter-reading')) return saved;
+      if (selector.within?.type === 'ListItem') {
+        if (!submitted) return false;
+        if (saved) return isRowText(selector, '已下载');
+        if (mode === 'queued') return isRowText(selector, '等待中');
+        if (mode === 'downloading') return isRowText(selector, '下载中');
+        if (mode === 'queued-to-downloading') return isRowText(selector, resumed ? '下载中' : '等待中');
+        if (mode === 'stale') return isRowText(selector, '排队中');
+        if (mode === 'stale-on-resume') return isRowText(selector, resumed ? '排队中' : '等待中');
+      }
+      return true;
+    };
+    const ui = {
+      profile: {},
+      scheme: () => 'day',
+      assertProfile() {},
+      observedReadingMode() {},
+      environment: () => ({ nativeChrome: false, widthVp: 390, fontScale: 1 }),
+      note: (message, detail) => notes.push({ message, detail }),
+      externalCoverage: (step, reason) => externals.push({ step, reason }),
+      has: hasMatch,
+      scrollPosition: () => '0',
+      async key() {},
+      async swipe() {},
+      async wait(_desc, outcome) {
+        if (outcome.all?.some(target => target.text === '已下载')) saved = true;
+        if (outcome.any && !outcome.any.some(hasMatch)) throw new Error('J5_PENDING_MISSING');
+      },
+      async tap(desc, selector, outcome) {
+        if (selector.id === 'reader-download:sheet-action:download') submitted = true;
+        if (outcome.any && !outcome.any.some(hasMatch)) {
+          throw new Error(`J5_UNACCEPTED_STATE:${desc}`);
+        }
+      },
+      async resumeDownloadFixture(_desc, outcome) {
+        resumed = true;
+        if (outcome.any && !outcome.any.some(hasMatch)) throw new Error('J5_RESUME_PENDING_MISSING');
+      },
+    };
+    if (mode === 'stale') {
+      await assert.rejects(journeys.J5(ui), /J5_UNACCEPTED_STATE/);
+    } else if (mode === 'stale-on-resume') {
+      await assert.rejects(journeys.J5(ui), /J5_RESUME_PENDING_MISSING/);
+    } else {
+      await journeys.J5(ui);
+      assert.ok(notes.length >= 1, `expected note for ${mode}`);
+      if (mode === 'queued') {
+        assert.equal(notes[0].detail.uiState, '等待中');
+        assert.ok(externals.some(item => item.step.includes('活动传输')), 'queued must not claim active transfer continuity');
+      } else if (mode === 'queued-to-downloading') {
+        assert.equal(notes[0].detail.uiState, '等待中→下载中');
+        assert.ok(externals.some(item => item.step.includes('活动传输')), 'mixed phase must not claim active transfer continuity');
+      } else {
+        assert.equal(notes[0].detail.uiState, '下载中');
+        assert.equal(externals.some(item => item.step.includes('活动传输')), false, 'inProgress satisfies active transfer continuity');
+      }
+    }
+  }
+});

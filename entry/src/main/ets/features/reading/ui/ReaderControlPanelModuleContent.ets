@@ -253,6 +253,7 @@ function ReaderControlModuleSearch($$: ReaderControlPanelModuleProps) {
     onBack: (): void => $$.scene.input.requestHome(),
     onQueryChange: (query: string): void => { $$.scene.dispatch({ kind: 'searchQueryChange', query }); },
     onSearch: (): void => { $$.scene.dispatch({ kind: 'search' }); },
+    onCancelSearch: (): void => { $$.scene.dispatch({ kind: 'searchCancel' }); },
     onLoadMore: (): void => { $$.scene.dispatch({ kind: 'searchLoadMore' }); },
     onNeedMore: (): void => { $$.scene.dispatch({ kind: 'searchNeedMore' }); },
     onSelectResult: (result: ReadingContentSearchResult, scope: number, ordinal: number): void => {

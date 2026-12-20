@@ -855,20 +855,32 @@ export const journeys = {
       });
       await ui.tap('重新打开第二章操作', secondChapterActions, chapterSheet);
     }
-    const pending = { ...text('下载中'), within: secondChapterActions.within };
+    const queued = { ...text('等待中'), within: secondChapterActions.within };
+    const transferring = { ...text('下载中'), within: secondChapterActions.within };
+    const pending = { ...text(/^(等待中|下载中)$/u), within: secondChapterActions.within };
     const downloaded = { ...text('已下载'), within: secondChapterActions.within };
     const downloadState = { route: 'downloads', all: [text(SECOND_REMOTE_CHAPTER)], modalOpen: false, requiredRules: ['R13'] };
     const downloadAccepted = { ...downloadState, any: [pending, downloaded] };
     await ui.tap('提交第二章下载，核对待处理或已保存状态', downloadChapter, downloadAccepted);
     const pendingBefore = ui.has(pending);
+    const transferringBefore = ui.has(transferring);
+    const queuedBefore = ui.has(queued);
     await ui.resumeDownloadFixture('返回同一 Reader 实例，核对原章节下载状态', downloadAccepted);
     const pendingAfter = ui.has(pending);
-    if (pendingBefore && pendingAfter) {
-      ui.note('公开样本章节在切换前后均保留待处理状态', { chapter: SECOND_REMOTE_CHAPTER, uiState: '下载中（排队或传输中）' });
+    const transferringAfter = ui.has(transferring);
+    const queuedAfter = ui.has(queued);
+    if (transferringBefore && transferringAfter) {
+      ui.note('公开样本章节在切换前后均保留活动传输状态', { chapter: SECOND_REMOTE_CHAPTER, uiState: '下载中' });
+    } else if (pendingBefore && pendingAfter) {
+      const uiState = queuedBefore && queuedAfter
+        ? '等待中'
+        : (transferringBefore ? '下载中→等待中' : '等待中→下载中');
+      ui.note('公开样本章节在切换前后均保留待处理状态', { chapter: SECOND_REMOTE_CHAPTER, uiState });
+      ui.externalCoverage('活动传输的前后台续传', '切换前后未同时捕捉到活动传输（下载中）状态，仅观察到等待中或阶段切换');
     } else {
-      ui.externalCoverage('前后两侧的待处理状态连续性', '公开样本未能在切换前后均捕捉到下载中状态');
+      ui.externalCoverage('前后两侧的待处理状态连续性', '公开样本未能在切换前后均捕捉到等待中或下载中状态');
+      ui.externalCoverage('活动传输的前后台续传', '公开样本未能在切换前后均捕捉到活动传输（下载中）状态');
     }
-    ui.externalCoverage('活动传输的前后台续传', '原生下载中标签同时表示排队和传输中，缺少独立的活动传输状态证据');
     await ui.wait('确认返回前台后第二章已保存', {
       ...downloadState, all: [...downloadState.all, downloaded, savedChapter], screenCapture: true,
     });

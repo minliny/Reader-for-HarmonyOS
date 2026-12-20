@@ -125,6 +125,7 @@ export interface ReaderMountedReadingSceneView {
   readonly textSelectionAllowed: () => boolean;
   readonly quoteCard: ReaderQuoteCardAction;
   readonly selectionActivity: (owner: string, active: boolean) => void;
+  readonly clearTextSelection: () => void;
   readonly controlIntent: ReaderControlIntentHandler;
   readonly onSwitchSource: (focusId?: string) => void;
   readonly onDismissSourceSwitchFailure: (scope: number) => void;
@@ -414,7 +415,7 @@ export struct ReaderMountedReadingScene {
     ReaderContinuousReadingStage({
       inputRevision: this.pageTurn.pageTurnInputRevision,
       inputCurrent: (revision: number): boolean =>
-        revision === this.view!.inputRevision() && !this.pageTurn.textSelectionActive &&
+        revision === this.view!.inputRevision() &&
         this.actors!.playback.isReaderPageInteractionEnabled(),
       onInputLost: (revision: number): void => {
         if (revision === this.view!.inputRevision()) this.actors!.turn.retirePointer();
@@ -432,7 +433,7 @@ export struct ReaderMountedReadingScene {
       },
       layout: this.actors!.viewport.layoutSnapshot(),
       appearance: this.actors!.viewport.appearanceSnapshot(),
-      interactionEnabled: !this.pageTurn.textSelectionActive &&
+      interactionEnabled:
         this.session.phase !== 'failed' &&
         this.sourceSwitchFailureMessage.length === 0 &&
         !this.showChapterLoading() &&
@@ -445,9 +446,12 @@ export struct ReaderMountedReadingScene {
       autoPageHighlightStart: this.actors!.playback.autoPageHighlightFragment()?.startScalar,
       autoPageHighlightEnd: this.actors!.playback.autoPageHighlightFragment()?.endScalar,
       longPressSelectText: this.view!.textSelectionAllowed(),
+      textSelectionActive: this.pageTurn.textSelectionActive,
+      clearTextSelectionRevision: this.pageTurn.clearTextSelectionRevision,
       selectionInputCurrent: (): boolean => this.view!.textSelectionAllowed(),
       quoteCardAction: this.view!.quoteCard,
       onSelectionActivity: this.view!.selectionActivity,
+      onClearTextSelection: this.view!.clearTextSelection,
       onVisibleRangeChanged: (start: number, end: number, progress: number): void => {
         this.actors!.pageChrome.onContinuousVisibleRangeChanged(start, end, progress);
         this.actors!.playback.onSourceSwitchPagePresented(this.pageTurn.continuousRenderRevision, true);
@@ -491,6 +495,7 @@ export struct ReaderMountedReadingScene {
       autoPageHighlightStart: this.actors!.playback.autoPageHighlightFragment()?.startScalar,
       autoPageHighlightEnd: this.actors!.playback.autoPageHighlightFragment()?.endScalar,
       longPressSelectText: this.view!.textSelectionAllowed(),
+      clearTextSelectionRevision: this.pageTurn.clearTextSelectionRevision,
       selectionInputCurrent: (): boolean => this.view!.textSelectionAllowed(),
       quoteCardAction: this.view!.quoteCard,
       onSelectionActivity: this.view!.selectionActivity,
@@ -536,7 +541,7 @@ export struct ReaderMountedReadingScene {
     ReaderPageInteractionLayer({
       inputRevision: this.pageTurn.pageTurnInputRevision,
       inputCurrent: (revision: number): boolean =>
-        revision === this.view!.inputRevision() && !this.pageTurn.textSelectionActive &&
+        revision === this.view!.inputRevision() &&
         this.actors!.playback.isReaderPageInteractionEnabled(),
       onInputLost: (revision: number): void => {
         if (revision === this.view!.inputRevision()) this.actors!.turn.retirePointer();
@@ -564,6 +569,15 @@ export struct ReaderMountedReadingScene {
       viewportHeight: this.chrome.viewportHeight,
       allowTextSelection: this.view!.textSelectionAllowed(),
       textSelectionActive: this.pageTurn.textSelectionActive,
+      selectionClearCurrent: (): boolean =>
+        this.pageTurn.textSelectionActive &&
+        this.session.phase !== 'failed' &&
+        this.sourceSwitchFailureMessage.length === 0 &&
+        !this.showChapterLoading() &&
+        !this.showSourceSwitchPreparation() &&
+        (this.chrome.readerSettingsSnapshot.navigationMode === 'paged' || !this.hasContinuousContent()) &&
+        this.readingPageInteractionEnabled(),
+      onClearTextSelection: this.view!.clearTextSelection,
       systemGestureLeftInset: this.actors!.viewport.readerSystemGestureLeftInset(),
       systemGestureRightInset: this.actors!.viewport.readerSystemGestureRightInset(),
       systemGestureBottomInset: this.actors!.viewport.readerSystemGestureBottomInset(),

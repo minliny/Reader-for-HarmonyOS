@@ -352,8 +352,15 @@ export class BookAcquisitionCoordinator {
     this.execute = execute;
     this.supportsCapability = supportsCapability;
     this.scheduler = new BookRequestScheduler(execute);
-    if (runtime !== undefined) this.stopForegroundObservation = readerForegroundWork(runtime).observe(
-      (): void => this.scheduler.visibilityChanged());
+    if (runtime !== undefined) {
+      let observedForeground = readerForegroundWork(runtime).isForeground();
+      this.stopForegroundObservation = readerForegroundWork(runtime).observe((): void => {
+        const foreground = readerForegroundWork(runtime).isForeground();
+        if (observedForeground === foreground) return;
+        observedForeground = foreground;
+        this.scheduler.visibilityChanged();
+      });
+    }
     this.readingPreparations = new ReadingPreparationRunner({
       request: (method: string, params: JsonObject, options: BookRequestOptions, priority: BookRequestPriority): Promise<ReaderCoreResultEvent> =>
         this.request(method, params, options, priority),

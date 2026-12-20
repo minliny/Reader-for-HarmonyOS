@@ -63,7 +63,8 @@ export struct ReaderPageInteractionLayer {
   @Prop @Watch('onPointerGeometryInputsChanged') viewportWidth: number = 0;
   @Prop @Watch('onPointerGeometryInputsChanged') viewportHeight: number = 0;
   @Prop allowTextSelection: boolean = false;
-  @Prop textSelectionActive: boolean = false;
+  @Prop @Watch('onTextSelectionActiveChanged') textSelectionActive: boolean = false;
+  selectionClearCurrent: (() => boolean) | undefined = undefined;
   /** Full system insets. Only the innermost side bands reject DOWN. */
   @Prop @Watch('onPointerGeometryInputsChanged') systemGestureLeftInset: number = 16;
   @Prop @Watch('onPointerGeometryInputsChanged') systemGestureRightInset: number = 16;
@@ -135,9 +136,77 @@ export struct ReaderPageInteractionLayer {
   private lastInputX: number = 0;
   private lastInputY: number = 0;
   private bookmarkUnavailableReported: boolean = false;
+  private selectionClearPointerId: number = -1;
+  private selectionClearStartX: number = 0;
+  private selectionClearStartY: number = 0;
+  private selectionClearStartTimeMs: number = 0;
+  private selectionClearMoved: boolean = false;
+  private selectionClearClock: ReaderPageInputClock = new ReaderPageInputClock();
 
   aboutToDisappear(): void {
+    this.resetSelectionClearPointer();
     this.cancelRawPointer();
+  }
+
+  private onTextSelectionActiveChanged(): void {
+    this.resetSelectionClearPointer();
+    if (this.textSelectionActive) {
+      this.cancelRawPointer();
+    }
+  }
+
+  private resetSelectionClearPointer(): void {
+    this.selectionClearPointerId = -1;
+    this.selectionClearMoved = false;
+  }
+
+  private canClearTextSelectionNow(): boolean {
+    return this.textSelectionActive && (this.selectionClearCurrent?.() ?? this.allowTextSelection);
+  }
+
+  private handleSelectionClearTouch(event: TouchEvent): void {
+    if (!this.canClearTextSelectionNow()) {
+      this.resetSelectionClearPointer();
+      return;
+    }
+    if (event.type === TouchType.Cancel) {
+      this.resetSelectionClearPointer();
+      return;
+    }
+    if (event.type === TouchType.Down) {
+      this.cancelRawPointer();
+      // A dropped UP must not lock out subsequent taps; replace the stale pointer cleanly.
+      this.resetSelectionClearPointer();
+      const pointer = event.changedTouches.length > 0 ? event.changedTouches[0] : event.touches[0];
+      if (pointer === undefined) return;
+      this.selectionClearClock = new ReaderPageInputClock();
+      this.selectionClearPointerId = pointer.id;
+      this.selectionClearStartX = pointer.x;
+      this.selectionClearStartY = pointer.y;
+      this.selectionClearStartTimeMs = this.selectionClearClock.sample(event.timestamp, readerMotionNowMs());
+      this.selectionClearMoved = false;
+      return;
+    }
+    if (this.selectionClearPointerId < 0) return;
+    const pointer = event.type === TouchType.Up
+      ? this.changedPointerForEvent(event, this.selectionClearPointerId)
+      : this.pointerForEvent(event, this.selectionClearPointerId);
+    if (pointer === undefined) return;
+    const moved = Math.abs(pointer.x - this.selectionClearStartX) > READER_PAGE_GESTURE_TOUCH_SLOP ||
+      Math.abs(pointer.y - this.selectionClearStartY) > READER_PAGE_GESTURE_TOUCH_SLOP;
+    this.selectionClearMoved = this.selectionClearMoved || moved;
+    if (event.type === TouchType.Up) {
+      const elapsed = this.selectionClearClock.sample(event.timestamp, readerMotionNowMs()) -
+        this.selectionClearStartTimeMs;
+      const shouldClear = !this.selectionClearMoved &&
+        elapsed < READER_PAGE_TAP_MAX_DURATION_MS &&
+        !readerPagePointerBlocksTap(pointer.y, this.targetExtent(event.target.area.height, this.viewportHeight),
+          this.systemGestureBottomInset);
+      this.resetSelectionClearPointer();
+      if (shouldClear && this.canClearTextSelectionNow()) {
+        this.onClearTextSelection();
+      }
+    }
   }
 
   build() {
@@ -151,8 +220,9 @@ export struct ReaderPageInteractionLayer {
       // input owner explicitly higher while leaving the capsule at zIndex 8.
       .zIndex(7)
       .backgroundColor('#00000000')
-      .hitTestBehavior(this.interactionEnabled ?
-        (this.allowTextSelection ? HitTestMode.Transparent : HitTestMode.Block) : HitTestMode.None)
+      .hitTestBehavior(this.textSelectionActive
+        ? (this.canClearTextSelectionNow() ? HitTestMode.Transparent : HitTestMode.None)
+        : (this.interactionEnabled ? (this.allowTextSelection ? HitTestMode.Transparent : HitTestMode.Block) : HitTestMode.None))
       .accessibilityLevel('no')
       .accessibilityVirtualNode(this.accessiblePageActions)
       .onTouch((event: TouchEvent): void => this.handleTouch(event));
@@ -174,8 +244,7 @@ export struct ReaderPageInteractionLayer {
       .width(readerPageTapSegmentWidth(this.viewportWidth)).height(this.accessibleActionHeight())
       .accessibilityText(label)
       .accessibilityRole(AccessibilityRoleType.BUTTON)
-      .accessibilityLevel(this.accessibleActionsAvailable() ? 'yes' : 'no')
-      .enabled(this.accessibleActionsAvailable() && !this.tapOnly)
+      .accessibilityLevel((this.accessibleActionsAvailable() && !this.tapOnly) || this.canClearTextSelectionNow() ? 'yes' : 'no')
       .onClick((): void => this.activatePageFromAccessibility(intent));
   }
 
@@ -196,15 +265,15 @@ export struct ReaderPageInteractionLayer {
   }
 
   private activatePageFromAccessibility(intent: ReaderPageTapIntent): void {
-    if (this.activePointerId >= 0 || this.tapOnlyNow() || this.gestureState.phase !== 'idle' ||
-      !this.acceptCurrentInput()) return;
+    if (this.activePointerId >= 0 || this.gestureState.phase !== 'idle' || !this.acceptCurrentInput()) return;
     if (this.textSelectionActive) {
-      if (readerPageTapSegmentWidth(this.viewportWidth) > 0 && this.accessibleActionHeight() > 0) {
+      if (this.canClearTextSelectionNow() && readerPageTapSegmentWidth(this.viewportWidth) > 0 &&
+        this.accessibleActionHeight() > 0) {
         this.onClearTextSelection();
       }
       return;
     }
-    if (!this.accessibleActionsAvailable()) return;
+    if (this.tapOnlyNow() || !this.accessibleActionsAvailable()) return;
     if (intent === 'control') {
       this.onOpenControl();
       return;
@@ -221,7 +290,14 @@ export struct ReaderPageInteractionLayer {
   }
 
   private handleTouch(event: TouchEvent): void {
-    if (!this.acceptCurrentInput()) return;
+    if (!this.acceptCurrentInput()) {
+      this.resetSelectionClearPointer();
+      return;
+    }
+    if (this.textSelectionActive) {
+      this.handleSelectionClearTouch(event);
+      return;
+    }
     if (!this.interactionEnabled) {
       this.cancelRawPointer();
       return;

@@ -29,6 +29,9 @@ interface NetState {
   createdSessions: Array<{ id: number; closed: boolean }>;
   capabilitiesLookup?: (netId: number) => Promise<{ networkCap?: number[]; bearerTypes?: number[] }>;
   netListeners: Map<string, Array<() => void>>;
+  vpnListeners: Map<string, Array<() => void>>;
+  createdConnections: Array<{ specifier?: unknown; unregistered: boolean }>;
+  failDefaultRegisterSync: boolean;
 }
 
 const state: NetState = {
@@ -41,6 +44,9 @@ const state: NetState = {
   capabilitiesByNetId: new Map(),
   createdSessions: [],
   netListeners: new Map(),
+  vpnListeners: new Map(),
+  createdConnections: [],
+  failDefaultRegisterSync: false,
 };
 
 (globalThis as Record<string, unknown>)['__b3cNetState'] = state;
@@ -106,15 +112,25 @@ const hooks = registerStrictHarmonyHooks({
           if (st.capabilitiesLookup) return await st.capabilitiesLookup(network.netId);
           return st.capabilitiesByNetId.get(network.netId) ?? { networkCap: [11], bearerTypes: [1] };
         },
-        createNetConnection() {
+        createNetConnection(specifier) {
+          const st = globalThis.__b3cNetState;
+          const isVpn = Boolean(specifier?.netCapabilities?.bearerTypes?.includes(4));
+          const targetMap = isVpn ? st.vpnListeners : st.netListeners;
+          const record = { specifier, unregistered: false };
+          st.createdConnections.push(record);
           return {
-            register(callback) { callback(undefined); },
-            unregister() {},
+            register(callback) {
+              if (!isVpn && st.failDefaultRegisterSync) {
+                callback(new Error('sync register failure'));
+                return;
+              }
+              callback(undefined);
+            },
+            unregister() { record.unregistered = true; },
             on(event, cb) {
-              const st = globalThis.__b3cNetState;
-              const list = st.netListeners.get(event) ?? [];
+              const list = targetMap.get(event) ?? [];
               list.push(cb);
-              st.netListeners.set(event, list);
+              targetMap.set(event, list);
             },
           };
         },
@@ -152,6 +168,10 @@ function resetState(): void {
 
 function fireNetEvent(event: string): void {
   for (const cb of state.netListeners.get(event) ?? []) cb();
+}
+
+function fireVpnEvent(event: string): void {
+  for (const cb of state.vpnListeners.get(event) ?? []) cb();
 }
 
 test('B3-C item 5A: DNS resolution invalidated by netCapabilitiesChange rejects even when netId stays unchanged', async () => {
@@ -302,5 +322,78 @@ test('B3-C item 5E: netCapabilitiesChange retires the active HttpExecuteHost RCP
   assert.equal(state.createdSessions.length, 2, 'next request after VPN capability change must create a fresh RCP session');
   assert.equal(state.createdSessions[1].closed, false);
   HttpExecuteHost.resetRcpSession();
+  resetNetworkMetadataObserverForTests();
+});
+
+test('U-P0-7: BEARER_VPN observer invalidates cache, retires/closes RCP pool, and unregisters symmetrically', async () => {
+  resetState();
+  state.netListeners.clear();
+  state.vpnListeners.clear();
+  state.createdConnections.length = 0;
+  state.failDefaultRegisterSync = false;
+  HttpExecuteHost.resetRcpSession();
+
+  await HttpExecuteHost.instance.execute({ url: 'https://vpn-observer.example/first' });
+  assert.equal(state.createdSessions.length, 1);
+  assert.equal(state.createdSessions[0].closed, false);
+  assert.ok(
+    state.createdConnections.some((conn) => {
+      const spec = conn.specifier as { netCapabilities?: { bearerTypes?: number[] } } | undefined;
+      return spec?.netCapabilities?.bearerTypes?.includes(4) === true;
+    }),
+    'NetworkRoutePolicy must register a dedicated BEARER_VPN NetConnection observer',
+  );
+  assert.equal(
+    state.vpnListeners.has('netUnavailable'),
+    false,
+    'BEARER_VPN observer must not listen to netUnavailable (fires immediately when no VPN is active)',
+  );
+
+  // Fire only on the BEARER_VPN observer (default net callback stays silent on same Wi-Fi).
+  state.dnsAddresses = ['198.18.0.77'];
+  state.propertiesByNetId.set(100, { interfaceName: 'wlan0', routes: [] });
+  state.allNets = [{ netId: 100 }, { netId: 300 }];
+  state.capabilitiesByNetId.set(300, { networkCap: [11], bearerTypes: [4] });
+  state.propertiesByNetId.set(300, {
+    interfaceName: 'tun0',
+    routes: [{ interface: 'tun0', destination: { prefixLength: 15, address: { address: '198.18.0.0' } } }],
+  });
+  fireVpnEvent('netConnectionPropertiesChange');
+  assert.equal(state.createdSessions[0].closed, true, 'VPN event alone must close idle RCP session');
+
+  await HttpExecuteHost.instance.execute({ url: 'https://vpn-observer.example/second' });
+  assert.equal(state.createdSessions.length, 2, 'request after VPN event must open a fresh RCP session');
+
+  resetNetworkMetadataObserverForTests();
+  assert.ok(state.createdConnections.length >= 2);
+  assert.ok(state.createdConnections.every((conn) => conn.unregistered), 'teardown must unregister default and VPN observers');
+  HttpExecuteHost.resetRcpSession();
+});
+
+test('U-P0-7: synchronous default net registration failure does not create or leak BEARER_VPN observer', async () => {
+  resetState();
+  state.netListeners.clear();
+  state.vpnListeners.clear();
+  state.createdConnections.length = 0;
+  resetNetworkMetadataObserverForTests();
+
+  state.failDefaultRegisterSync = true;
+  await prepareNetworkTarget('https://sync-fail.example/chapter');
+  assert.ok(state.createdConnections.length >= 1, 'default observer registration should be attempted');
+  assert.equal(
+    state.createdConnections.some((conn) => {
+      const spec = conn.specifier as { netCapabilities?: { bearerTypes?: number[] } } | undefined;
+      return spec?.netCapabilities?.bearerTypes?.includes(4) === true;
+    }),
+    false,
+    'VPN observer must not be created after default registration failed synchronously',
+  );
+  assert.ok(
+    state.createdConnections.every((conn) => conn.unregistered),
+    'every failed default observer must be unregistered',
+  );
+  assert.equal(state.vpnListeners.size, 0);
+
+  state.failDefaultRegisterSync = false;
   resetNetworkMetadataObserverForTests();
 });

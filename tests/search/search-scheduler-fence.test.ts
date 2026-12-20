@@ -279,8 +279,8 @@ test('R2-D #2: 9th search request queued behind foreground detail is NOT dispatc
     assert.equal(snap.results.some(b => b.bookId === `late-${i}`), false, `late-${i} must be discarded after source.list failure`);
   }
 
-  // Subsequent recovery via retrySearch() reloads valid src-9 and dispatches it cleanly.
-  presentation.retrySearch();
+  // Subsequent recovery via retryOrResearch() reloads valid src-9 and dispatches it cleanly.
+  presentation.retryOrResearch();
   await waitFor(() => harness.dispatchedSearchSources.includes('src-9'));
   harness.resolveSearch('src-9', 'recovered-9');
   await waitFor(() => !presentation.host.isRunning());

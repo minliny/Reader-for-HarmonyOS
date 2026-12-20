@@ -138,6 +138,7 @@ struct ReaderPageTurnSurface {
   @Prop autoPageHighlightEnd: number | undefined = undefined;
   @Prop bottomJustifyGap: number = 0;
   @Prop longPressSelectText: boolean = false;
+  @Prop clearTextSelectionRevision: number = 0;
   selectionInputCurrent: (() => boolean) | undefined = undefined;
   quoteCardAction: ReaderQuoteCardAction | undefined = undefined;
   onSelectionActivity: ((owner: string, active: boolean) => void) | undefined = undefined;
@@ -207,6 +208,7 @@ struct ReaderPageTurnSurface {
           autoPageHighlightEnd: this.autoPageHighlightEnd,
           bottomJustifyGap: this.bottomJustifyGap,
           longPressSelectText: this.longPressSelectText,
+          clearTextSelectionRevision: this.clearTextSelectionRevision,
           selectionInputCurrent: (): boolean => this.selectionInputCurrent?.() !== false,
           quoteCardAction: this.quoteCardAction,
           onSelectionActivity: this.onSelectionActivity,
@@ -276,6 +278,7 @@ export struct ReaderPageTurnStage {
   @Prop autoPageHighlightStart: number | undefined = undefined;
   @Prop autoPageHighlightEnd: number | undefined = undefined;
   @Prop longPressSelectText: boolean = false;
+  @Prop clearTextSelectionRevision: number = 0;
   selectionInputCurrent: (() => boolean) | undefined = undefined;
   quoteCardAction: ReaderQuoteCardAction | undefined = undefined;
   onSelectionActivity: ((owner: string, active: boolean) => void) | undefined = undefined;
@@ -398,6 +401,7 @@ export struct ReaderPageTurnStage {
       bookmarkPaperTop: this.currentPageSlot === slot && this.bookmarkPullActive &&
         this.offsetX === 0 && this.turnDirection === undefined ? this.bookmarkPaperTop : undefined,
       longPressSelectText: this.currentPageSlot === slot && this.longPressSelectText,
+      clearTextSelectionRevision: this.clearTextSelectionRevision,
       selectionInputCurrent: (): boolean => this.currentPageSlot === slot && this.selectionInputCurrent?.() !== false,
       quoteCardAction: this.quoteCardAction,
       onSelectionActivity: this.onSelectionActivity,

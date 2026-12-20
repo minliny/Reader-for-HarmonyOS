@@ -26,6 +26,7 @@ export struct ReaderNativeParagraphView {
   @Prop @Watch('prepare') gapVp: number = 0;
   @Prop @Watch('updateInk') inkColor: ResourceColor = '#222222';
   @Prop @Watch('updateSelection') selectionEnabled: boolean = false;
+  @Prop @Watch('clearNativeSelection') clearSelectionRevision: number = 0;
   selectionInputCurrent: (() => boolean) | undefined = undefined;
   quoteCardAction: ReaderQuoteCardAction | undefined = undefined;
   onSelectionActivity: ((owner: string, active: boolean) => void) | undefined = undefined;
@@ -52,6 +53,8 @@ export struct ReaderNativeParagraphView {
   private mounted: boolean = false;
   private epoch: number = 0;
   private selectionEpoch: number = 0;
+  private lastClearSelectionRevision: number = 0;
+  private selectionActiveLocal: boolean = false;
   private preparedKey: string = '';
   private x: number = 0;
   private y: number = 0;
@@ -62,9 +65,14 @@ export struct ReaderNativeParagraphView {
   @State private localHighlightTop: number = 0;
   @State private localHighlightHeight: number = 0;
 
-  aboutToAppear(): void { this.mounted = true; this.prepare(); }
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.lastClearSelectionRevision = this.clearSelectionRevision;
+    this.prepare();
+  }
   aboutToDisappear(): void {
     this.transientFeedback.reset();
+    this.selectionActiveLocal = false;
     this.onSelectionActivity?.(this.selectionShareAnchor, false);
     this.mounted = false; this.epoch += 1; this.preparedKey = '';
     this.controller.close(); this.map = undefined; this.onHighlightGeometry([]);
@@ -77,6 +85,7 @@ export struct ReaderNativeParagraphView {
     const key = `${this.recipe.key}:${this.recipe.firstLine}:${this.recipe.lastLine}:${this.recipe.wholeParagraph}:${this.gapVp}:` +
       `${readerNativeTextGeometryKey(this.recipe.style)}:${context.vp2px(1)}:${context.fp2px(1)}`;
     if (key === this.preparedKey) return;
+    this.selectionActiveLocal = false;
     this.onSelectionActivity?.(this.selectionShareAnchor, false);
     this.epoch += 1;
     const resource = this.reuseSharedParagraphResources ?
@@ -111,9 +120,21 @@ export struct ReaderNativeParagraphView {
     }
   }
 
+  private clearNativeSelection(): void {
+    if (!this.mounted || this.clearSelectionRevision === this.lastClearSelectionRevision) return;
+    this.lastClearSelectionRevision = this.clearSelectionRevision;
+    if (!this.selectionEnabled && !this.selectionActiveLocal) return;
+    this.selectionActiveLocal = false;
+    this.controller.clearSelection();
+    this.onSelectionActivity?.(this.selectionShareAnchor, false);
+  }
+
   private updateSelection(): void {
     if (!this.mounted) return;
-    if (!this.selectionEnabled) this.onSelectionActivity?.(this.selectionShareAnchor, false);
+    if (!this.selectionEnabled) {
+      this.selectionActiveLocal = false;
+      this.onSelectionActivity?.(this.selectionShareAnchor, false);
+    }
     const epoch = this.epoch;
     const selectionEpoch = ++this.selectionEpoch;
     const current = (): boolean => this.mounted && this.selectionEnabled && epoch === this.epoch &&
@@ -132,7 +153,9 @@ export struct ReaderNativeParagraphView {
       if (original !== undefined && original.length > 0) void this.shareSelection(original, current, quoteRequested);
     }, (active: boolean): void => {
       if (epoch === this.epoch && selectionEpoch === this.selectionEpoch) {
-        this.onSelectionActivity?.(this.selectionShareAnchor, active && current());
+        const nextActive = active && current();
+        this.selectionActiveLocal = nextActive;
+        this.onSelectionActivity?.(this.selectionShareAnchor, nextActive);
       }
     }, this.quoteCardAction !== undefined);
   }

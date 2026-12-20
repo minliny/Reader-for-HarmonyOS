@@ -1108,6 +1108,8 @@ export struct ReadingExperience {
     quoteCard: this.quoteCardAction(),
     selectionActivity: (owner: string, active: boolean): void =>
       this.pageChromeAndContinuous.admitTextSelectionActivity(this.textSelectionActivity, owner, active),
+    clearTextSelection: (): void =>
+      this.pageChromeAndContinuous.clearTextSelection(this.textSelectionActivity),
     controlIntent: readerControlIntent(this.sessionResources,
       (intent: ReaderControlIntent): ReaderControlIntentResult => this.dispatchControlIntent(intent)),
     onSwitchSource: (focusId?: string): void => this.onSwitchSource(focusId),
@@ -1209,6 +1211,8 @@ export struct ReadingExperience {
         return this.playbackAndControl.updateQuickSearchQuery(intent.query);
       case 'search':
         return this.playbackAndControl.runQuickSearch();
+      case 'searchCancel':
+        return this.playbackAndControl.cancelQuickSearch();
       case 'searchLoadMore':
         return this.playbackAndControl.loadMoreQuickSearch(false);
       case 'searchNeedMore':

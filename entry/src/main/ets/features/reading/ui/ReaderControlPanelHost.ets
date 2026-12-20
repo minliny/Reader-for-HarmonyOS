@@ -166,9 +166,9 @@ export struct ReaderControlPanel {
   @StorageProp('readerControlAlignment') @Watch('refreshDockPlacement') private manualControlAlignment: string = 'center';
   @StorageProp('readerAppForeground') @Watch('refreshDockPlacement') private gripForeground: boolean = true;
   @StorageProp('readerWindowMetricsRevision') @Watch('onEditingWindowChanged') private editingMetricsRevision: number = 0;
-  @StorageProp('readerAppScheme') private appScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
+  @StorageProp('readerAppScheme') @Watch('syncNativeDirectSheetMount') private appScheme: string = 'day';
+  @StorageProp('readerSystemScheme') @Watch('syncNativeDirectSheetMount') private systemScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('syncNativeDirectSheetMount') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @Link @Watch('onControlSessionChanged') controlSession: ReaderControlSessionState;
   @State private pageBookmarkFill: number = 0;
@@ -431,6 +431,8 @@ export struct ReaderControlPanel {
   private syncNativeDirectSheetMount(): void {
     if (!this.usesNativeDirectSheet()) {
       this.nativeDirectSheetMounted = false;
+      this.nativeDirectSheetBodyWidth = 0;
+      this.nativeDirectSheetBodyHeight = 0;
       return;
     }
     if (this.nativeDirectSheetRequested() && !this.nativeDirectSheetMounted) {
@@ -546,6 +548,7 @@ export struct ReaderControlPanel {
     const previous = this.deliveredFrame;
     const next = this.panelFrame;
     this.deliveredFrame = next;
+    this.syncNativeDirectSheetMount();
     if (next.geometry.temporary.layer !== '' || !next.geometry.inputEnabled || next.geometry.obscured) {
       this.clearQuickOrModulePress();
     }

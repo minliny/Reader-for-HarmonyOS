@@ -575,8 +575,21 @@ test('X-P1-1: all 4 night themes provide readable selection contrast and ReaderP
     new URL('../../entry/src/main/ets/features/reading/ui/ReaderPageInteractionLayer.ets', import.meta.url),
     'utf8',
   );
-  assert.match(interaction, /@Prop\s+textSelectionActive:\s*boolean\s*=\s*false;/);
+  assert.match(interaction, /@Prop(?:\s+@Watch\('[^']+'\))?\s+textSelectionActive:\s*boolean\s*=\s*false;/);
   assert.match(interaction, /onClearTextSelection:\s*\(\)\s*=>\s*void/);
+  const handleTouchStart = interaction.indexOf('private handleTouch(');
+  const handleTouchEnd = interaction.indexOf('private startRawPointer(');
+  assert.ok(handleTouchStart >= 0 && handleTouchEnd > handleTouchStart, 'handleTouch block must exist');
+  assert.match(
+    interaction.slice(handleTouchStart, handleTouchEnd),
+    /if\s*\(!this\.acceptCurrentInput\(\)\)\s*\{[\s\S]*?return;\s*\}\s*if\s*\(this\.textSelectionActive\)\s*\{\s*this\.handleSelectionClearTouch\(event\);\s*return;\s*\}/,
+    'handleTouch must check acceptCurrentInput() before routing active selection to handleSelectionClearTouch',
+  );
+  assert.match(
+    interaction,
+    /private handleSelectionClearTouch\([\s\S]*?this\.selectionClearMoved[\s\S]*?if\s*\(shouldClear\s*&&\s*this\.canClearTextSelectionNow\(\)\)\s*\{\s*this\.onClearTextSelection\(\);/,
+    'handleSelectionClearTouch must distinguish stationary blank tap from handle drag before clearing selection',
+  );
   const rawTapStart = interaction.indexOf('private handleRawTap(');
   const rawTapEnd = interaction.indexOf('private targetExtent(');
   assert.ok(rawTapStart >= 0 && rawTapEnd > rawTapStart, 'handleRawTap block must exist');

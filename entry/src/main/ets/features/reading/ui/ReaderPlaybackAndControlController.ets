@@ -384,13 +384,24 @@ export class ReaderPlaybackAndControlController {
   }
 
   resetQuickSearch(): void {
-    this.ctx.shared.quickSearchPublication.cancel();
     this.ctx.renderState.chrome.quickSearchQuery = '';
+    this.cancelQuickSearch();
+  }
+
+  cancelQuickSearch(): void {
+    this.quickSearchScope += 1;
+    this.ctx.shared.quickSearchPublication.cancel();
     this.ctx.renderState.chrome.quickSearchRevision += 1;
   }
 
   updateQuickSearchQuery(query: string): void {
     this.ctx.renderState.chrome.quickSearchQuery = query;
+    const state = this.ctx.shared.quickSearchPublication.stateAt(this.ctx.renderState.chrome.quickSearchRevision);
+    if (query.trim().length === 0 &&
+      (state.kind === 'loading' || (state.kind === 'results' && state.loadingMore === true))) {
+      this.quickSearchScope += 1;
+      this.ctx.shared.quickSearchPublication.cancel();
+    }
     this.ctx.renderState.chrome.quickSearchRevision += 1;
   }
 

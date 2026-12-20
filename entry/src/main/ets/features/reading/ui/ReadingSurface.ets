@@ -109,6 +109,7 @@ export struct ReadingSurface {
   /** Per-gap full-page adjustment; zero for short/image-ending pages. */
   @Prop bottomJustifyGap: number = 0;
   @Prop longPressSelectText: boolean = false;
+  @Prop clearTextSelectionRevision: number = 0;
   selectionInputCurrent: (() => boolean) | undefined = undefined;
   quoteCardAction: ReaderQuoteCardAction | undefined = undefined;
   onSelectionActivity: ((owner: string, active: boolean) => void) | undefined = undefined;
@@ -200,6 +201,7 @@ export struct ReadingSurface {
                   inkColor: this.themeStyle().ink,
                   gapVp: this.bottomJustifyGap,
                   selectionEnabled: this.longPressSelectText,
+                  clearSelectionRevision: this.clearTextSelectionRevision,
                   selectionInputCurrent: (): boolean => this.selectionInputCurrent?.() !== false,
                   quoteCardAction: this.quoteCardAction,
                   onSelectionActivity: this.onSelectionActivity,

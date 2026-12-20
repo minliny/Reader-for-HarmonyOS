@@ -771,6 +771,12 @@ export class ReaderPageChromeAndContinuousController {
     }
   }
 
+  clearTextSelection(activity: ReaderTextSelectionActivity): void {
+    activity.clear();
+    this.ctx.renderState.pageTurn.textSelectionActive = false;
+    this.ctx.renderState.pageTurn.clearTextSelectionRevision += 1;
+  }
+
   handleKeyEvent(event: KeyEvent): boolean {
     if (!this.ctx.renderState.published.mounted) return false;
     if (readerHardwareKeyboardShortcut(event, {

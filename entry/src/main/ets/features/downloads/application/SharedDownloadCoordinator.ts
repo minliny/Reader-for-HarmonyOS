@@ -312,6 +312,22 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     }
   }
 
+  private async resolveQueueBook(book: ShelfBook, current: () => boolean): Promise<ShelfBook> {
+    if (book.addedAt > 0) return book;
+    try {
+      if (this.runtime.supportsCoreCapability?.('bookshelf.v1') === true) {
+        return await this.core.qualifyBook(book, current, false, true);
+      }
+      if (this.hasShelfProvider) {
+        const shelf = await this.shelf(current, false);
+        return shelf.find(row => row.sourceId === book.sourceId && row.bookId === book.bookId) ?? book;
+      }
+    } catch (error) {
+      console.warn(`Download queue book qualification unavailable: ${diagnosticCodeOf(errorMessageOf(error))}`);
+    }
+    return book;
+  }
+
   private async prunePersistedQueue(
     book: ShelfBook,
     removedIndexes: ReadonlySet<number>,
@@ -1131,6 +1147,76 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       }
     };
     return action === 'resume' ? this.withForegroundAdmission(key, operation) : this.serial(key, operation);
+  }
+
+  async notifyMangaBookChanged(
+    book: ShelfBook,
+    action: 'deleteDownloads' | 'releaseRetention',
+    chapterIndexes?: number[],
+    deleteOutcome?: { removedVersions: number; protectedVersions: number },
+  ): Promise<void> {
+    if (!this.current()) return;
+    if (action === 'deleteDownloads' && (deleteOutcome === undefined || deleteOutcome.removedVersions <= 0)) {
+      return;
+    }
+    const key = downloadKey(book.sourceId, book.bookId);
+    if (action === 'releaseRetention' || (deleteOutcome?.protectedVersions ?? 0) > 0) {
+      this.publish(this.work.get(key), true, book);
+      return;
+    }
+    const epoch = this.restoreEpoch;
+    const current = (): boolean => this.current() && epoch === this.restoreEpoch;
+    await this.serial(key, async (): Promise<void> => {
+      if (!current()) return;
+      const item = this.work.get(key);
+      if (item === undefined || item.busy !== undefined) {
+        let queueBook = item?.job.book ?? book;
+        if (chapterIndexes === undefined) {
+          await this.clearPersistedQueue(book.sourceId, book.bookId, current);
+        } else {
+          if (queueBook.addedAt === 0) {
+            queueBook = await this.resolveQueueBook(queueBook, current);
+            if (!current()) return;
+          }
+          if (queueBook.addedAt > 0) {
+            await this.prunePersistedQueue(queueBook, new Set(chapterIndexes), current);
+          }
+        }
+        if (current()) this.publish(item, true, queueBook);
+        return;
+      }
+      if (chapterIndexes === undefined) {
+        await this.clearPersistedQueue(book.sourceId, book.bookId, current);
+        if (!current()) return;
+        this.work.delete(key);
+        this.publish(undefined, true, book);
+        return;
+      }
+      const removed = new Set(chapterIndexes);
+      item.remaining = item.remaining.filter(index => !removed.has(index));
+      item.job.pausedIndexes = item.job.pausedIndexes.filter(index => !removed.has(index));
+      item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !removed.has(index));
+      item.job.requestedIndexes = item.job.requestedIndexes.filter(index => !removed.has(index));
+      for (const index of removed) {
+        item.completed.delete(index);
+        item.processed.delete(index);
+        item.failed.delete(index);
+      }
+      item.job.totalChapters = item.job.requestedIndexes.length;
+      if (item.remaining.length === 0 && item.job.pausedIndexes.length === 0 &&
+        item.job.retainedIndexes.length === 0 && item.completed.size === 0) {
+        await this.clearPersistedQueue(book.sourceId, book.bookId, current);
+        if (!current()) return;
+        this.work.delete(key);
+        this.publish(undefined, true, book);
+        return;
+      }
+      item.job.status = item.remaining.length > 0
+        ? (item.stopped ? 'failed' : 'queued')
+        : (item.job.pausedIndexes.length > 0 ? 'paused' : item.failed.size > 0 ? 'failed' : 'cancelled');
+      await this.syncPersistedQueue(item, current);
+      if (current()) this.publish(item, true, book);
+    });
   }
 
   async releaseRetention(target: SharedDownloadTarget): Promise<void> {

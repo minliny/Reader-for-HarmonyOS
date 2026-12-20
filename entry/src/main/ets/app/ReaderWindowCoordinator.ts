@@ -21,6 +21,8 @@ import { ReaderTopSafeAreaMeasurement, type ReaderTopAvoidAreas, type ReaderTopS
   from './ReaderTopSafeAreaMeasurement';
 import { ReaderBottomSafeAreaMeasurement, type ReaderBottomAvoidAreas, type ReaderBottomSafeAreaPhase }
   from './ReaderBottomSafeAreaMeasurement';
+import { ReaderHorizontalSafeAreaMeasurement, type ReaderHorizontalAvoidAreas, type ReaderHorizontalSafeAreaPhase }
+  from './ReaderHorizontalSafeAreaMeasurement';
 import { ReaderNativeAlertWindow } from '../ui/platform/ReaderNativeAlertWindow';
 import { ReaderDocumentPickerActivity } from '../platform/ReaderDocumentPickerActivity';
 import { bindReaderWindowMetricsSource } from '../ui/foundation/ReaderWindowEnvironment';
@@ -164,6 +166,7 @@ class ReaderWindowCoordinatorState {
   configurationFontScale: number | undefined = undefined;
   uiConfigurationRevision: number = 0;
   statusBarMeasurement: ReaderStatusBarMeasurement = new ReaderStatusBarMeasurement();
+  horizontalSafeAreaMeasurement: ReaderHorizontalSafeAreaMeasurement = new ReaderHorizontalSafeAreaMeasurement();
   statusBarHiddenApplied: boolean = false;
   // A visibility Promise acknowledges the request, not the visible avoid area.
   // Retain this window geometry's measured band until the reveal is observed.
@@ -174,6 +177,7 @@ class ReaderWindowCoordinatorState {
   navigationIndicatorHiddenApplied: boolean = false;
   bottomSafeAreaRevealPending: boolean = false;
   bottomSafeAreaAwaitingWrite: boolean = false;
+  horizontalSafeAreaRevealPending: boolean = false;
   windowRectListener: ((options: window.RectChangeOptions) => void) | undefined = undefined;
   displayChangeListener: ((id: number) => void) | undefined = undefined;
   foldStatusListener: ((status: display.FoldStatus) => void) | undefined = undefined;
@@ -245,6 +249,7 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.state.topSafeAreaAwaitingWrite = true;
     ReaderWindowCoordinator.state.bottomSafeAreaRevealPending = true;
     ReaderWindowCoordinator.state.bottomSafeAreaAwaitingWrite = true;
+    ReaderWindowCoordinator.state.horizontalSafeAreaRevealPending = true;
     ReaderWindowCoordinator.state.appOrientation = appOrientation ?? window.Orientation.UNSPECIFIED;
     ReaderWindowCoordinator.state.appKeepScreenOn = properties.isKeepScreenOn;
     ReaderWindowCoordinator.registerWindowListeners(win);
@@ -290,10 +295,12 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.state.topSafeAreaRevealPending = false;
     ReaderWindowCoordinator.state.topSafeAreaAwaitingWrite = false;
     ReaderWindowCoordinator.bottomSafeAreaMeasurement.reset();
+    ReaderWindowCoordinator.state.horizontalSafeAreaMeasurement.reset();
     ReaderWindowCoordinator.state.navigationBarHiddenApplied = false;
     ReaderWindowCoordinator.state.navigationIndicatorHiddenApplied = false;
     ReaderWindowCoordinator.state.bottomSafeAreaRevealPending = false;
     ReaderWindowCoordinator.state.bottomSafeAreaAwaitingWrite = false;
+    ReaderWindowCoordinator.state.horizontalSafeAreaRevealPending = false;
     const win = ReaderWindowCoordinator.state.mainWindow;
     if (win !== undefined && ReaderWindowCoordinator.state.appKeyboardAvoidMode !== undefined) {
       try { win.getUIContext().setKeyboardAvoidMode(ReaderWindowCoordinator.state.appKeyboardAvoidMode); }
@@ -735,6 +742,7 @@ export class ReaderWindowCoordinator {
   private static beginTopSafeAreaPolicyChange(hidden: boolean): void {
     if (hidden || ReaderWindowCoordinator.state.statusBarHiddenApplied) {
       ReaderWindowCoordinator.state.topSafeAreaRevealPending = true;
+      ReaderWindowCoordinator.state.horizontalSafeAreaRevealPending = true;
     }
     ReaderWindowCoordinator.state.topSafeAreaAwaitingWrite = ReaderWindowCoordinator.state.topSafeAreaRevealPending;
   }
@@ -742,6 +750,7 @@ export class ReaderWindowCoordinator {
   private static beginBottomSafeAreaPolicyChange(hidden: boolean): void {
     if (hidden || ReaderWindowCoordinator.state.navigationBarHiddenApplied || ReaderWindowCoordinator.state.navigationIndicatorHiddenApplied) {
       ReaderWindowCoordinator.state.bottomSafeAreaRevealPending = true;
+      ReaderWindowCoordinator.state.horizontalSafeAreaRevealPending = true;
     }
     ReaderWindowCoordinator.state.bottomSafeAreaAwaitingWrite = ReaderWindowCoordinator.state.bottomSafeAreaRevealPending;
   }
@@ -882,6 +891,23 @@ export class ReaderWindowCoordinator {
       safeAreaKey, landscape,
       bottomAreas, bottomPhase, bottomPhase === 'stable' ? undefined : ReaderWindowCoordinator.independentBottomAreas(density));
     if (bottomPhase === 'revealing' && stableBottom.restored) ReaderWindowCoordinator.state.bottomSafeAreaRevealPending = false;
+    const horizontalPhase: ReaderHorizontalSafeAreaPhase = (topPhase === 'hidden' || bottomPhase === 'hidden')
+      ? 'hidden'
+      : ((topPhase === 'revealing' || bottomPhase === 'revealing' ||
+          ReaderWindowCoordinator.state.horizontalSafeAreaRevealPending) ? 'revealing' : 'stable');
+    const leftAreas: ReaderHorizontalAvoidAreas = { system: systemArea?.left, cutout: cutoutArea?.left,
+      gesture: gestureArea?.left, navigation: navigationArea?.left };
+    const rightAreas: ReaderHorizontalAvoidAreas = { system: systemArea?.right, cutout: cutoutArea?.right,
+      gesture: gestureArea?.right, navigation: navigationArea?.right };
+    const independentHorizontal = horizontalPhase === 'stable' ? undefined : ReaderWindowCoordinator.independentHorizontalAreas(density);
+    const stableHorizontal = ReaderWindowCoordinator.state.horizontalSafeAreaMeasurement.observe(
+      safeAreaKey, landscape, leftAreas, rightAreas, horizontalPhase,
+      independentHorizontal?.left,
+      independentHorizontal?.right,
+    );
+    if (horizontalPhase === 'revealing' && stableHorizontal.restored) {
+      ReaderWindowCoordinator.state.horizontalSafeAreaRevealPending = false;
+    }
     const statusBarCutoutRect = ReaderWindowCoordinator.topAvoidRectVp(window.AvoidAreaType.TYPE_CUTOUT, density);
     const corners = ReaderWindowCoordinator.topCornersVp(displayInfo, globalRectVp, density);
     const foldable = ReaderWindowCoordinator.isDeviceFoldable();
@@ -903,6 +929,8 @@ export class ReaderWindowCoordinator {
       statusBarHeight,
       statusBarRect, statusBarCutoutRect, corners[0], corners[1], keyboardArea, stableBottom.interactive, stableBottom.visual,
       stableTop.interactive, stableTop.visual, foldable, foldStatus, foldCreaseRects,
+      stableHorizontal.interactiveLeft, stableHorizontal.visualLeft,
+      stableHorizontal.interactiveRight, stableHorizontal.visualRight,
     );
     const changes = readerWindowRevisionChanges(previous, next);
     if (!changes.layout && !changes.avoidance) return;
@@ -962,6 +990,19 @@ export class ReaderWindowCoordinator {
       system: ReaderWindowCoordinator.avoidInsetsVp(window.AvoidAreaType.TYPE_SYSTEM, density, true)?.bottom,
       gesture: ReaderWindowCoordinator.avoidInsetsVp(window.AvoidAreaType.TYPE_SYSTEM_GESTURE, density, true)?.bottom,
       navigation: ReaderWindowCoordinator.avoidInsetsVp(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR, density, true)?.bottom,
+    };
+  }
+
+  private static independentHorizontalAreas(density: number): {
+    left: ReaderHorizontalAvoidAreas;
+    right: ReaderHorizontalAvoidAreas;
+  } {
+    const sys = ReaderWindowCoordinator.avoidInsetsVp(window.AvoidAreaType.TYPE_SYSTEM, density, true);
+    const ges = ReaderWindowCoordinator.avoidInsetsVp(window.AvoidAreaType.TYPE_SYSTEM_GESTURE, density, true);
+    const nav = ReaderWindowCoordinator.avoidInsetsVp(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR, density, true);
+    return {
+      left: { system: sys?.left, gesture: ges?.left, navigation: nav?.left },
+      right: { system: sys?.right, gesture: ges?.right, navigation: nav?.right },
     };
   }
 

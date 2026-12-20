@@ -252,6 +252,12 @@ export interface ReadingDownloadAcceptance {
 export interface ReadingDownloadCoordinatorPort {
   submit(session: RemoteReadingSession, indexes?: number[]): Promise<ReadingDownloadAcceptance>;
   operate(action: ReadingDownloadAction, target: ReadingDownloadTarget): Promise<ReadingDownloadAcceptance | undefined>;
+  notifyMangaBookChanged?(
+    book: ReadingDownloadTarget['book'],
+    action: 'deleteDownloads' | 'releaseRetention',
+    chapterIndexes?: number[],
+    deleteOutcome?: { removedVersions: number; protectedVersions: number },
+  ): Promise<void> | void;
 }
 
 export interface ReadingBookAcquisitionPort {

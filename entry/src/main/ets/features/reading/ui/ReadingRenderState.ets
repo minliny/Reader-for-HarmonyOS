@@ -130,6 +130,7 @@ export class ReadingPageTurnState {
   @Track bookTurnSurfaceOpacity: number = 0;
   @Track pageTurnInputOwned: boolean = false;
   @Track textSelectionActive: boolean = false;
+  @Track clearTextSelectionRevision: number = 0;
   @Track pageTurnInputRevision: number = 0;
   @Track pageTurnReadinessRevision: number = 0;
   @Track pageTurnRenderRevision: number = 0;

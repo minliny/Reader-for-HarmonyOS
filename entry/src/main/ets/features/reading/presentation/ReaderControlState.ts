@@ -335,6 +335,7 @@ export type ReaderControlIntent =
   | { readonly kind: 'brightnessAuto' }
   | { readonly kind: 'searchQueryChange'; readonly query: string }
   | { readonly kind: 'search' }
+  | { readonly kind: 'searchCancel' }
   | { readonly kind: 'searchLoadMore' }
   | { readonly kind: 'searchNeedMore' }
   | { readonly kind: 'searchResultSelect'; readonly result: ReadingContentSearchResult; readonly scope: number; readonly ordinal: number }
