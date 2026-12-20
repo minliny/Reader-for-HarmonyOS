@@ -701,8 +701,14 @@ test('J13 requires completed source evidence before revealing a clipped recheck 
     async tap(_description, selector, outcome) {
       assert.deepEqual(selector, start);
       assert.deepEqual(outcome.all, [report, { text: 'ReaderJourneyImportV9', within: report },
-        { text: /PUBLIC_FIXTURE_NETWORK_DISABLED$/u, within: report }, { text: 'fail · network', within: report }]);
-      assert.deepEqual(outcome.none, [start]);
+        { text: '失败 · 网络请求失败', within: report },
+        { text: /^建议：/u, within: report },
+        { label: /^展开技术细节 \(\d+\)$/u, type: 'Button', within: report }]);
+      assert.deepEqual(outcome.none, [
+        start,
+        { text: 'fail · network', within: report },
+        { text: /PUBLIC_FIXTURE_NETWORK_DISABLED$/u, within: report },
+      ]);
       assert.equal(outcome.modalOpen, true);
       assert.deepEqual(outcome.requiredRules, ['R9', 'R10']);
       submitted = true;
@@ -941,4 +947,121 @@ test('J5 accepts B3-B queued/downloading labels honestly and rejects stale/unrec
       }
     }
   }
+});
+
+test('J8 asserts no-source guidance and rejects the legacy 0/0 no-match wording', async () => {
+  const node = (type, attributes = {}, children = []) =>
+    ({ attributes: { type, bounds: '[0,0][1280,2832]', visible: 'true', ...attributes }, children });
+  const checkOutcome = (frame, outcome) => {
+    assert.equal(outcome.route, 'search');
+    assert.deepEqual(outcome.requiredRules, ['R7', 'R12']);
+    assert.ok((outcome.all ?? []).every(sel => matchingNodes(frame, sel).length > 0), 'missing expected J8 node');
+    assert.ok((outcome.none ?? []).every(sel => matchingNodes(frame, sel).length === 0), 'forbidden legacy J8 node present');
+  };
+  const validFrame = node('root', {}, [
+    node('Text', { text: '无可用在线书源' }),
+    node('Text', { text: '请前往管理书源启用支持搜索的在线书源' }),
+    node('Button', { id: 'reader-search-retry', enabled: 'true', clickable: 'true' }, [node('Text', { text: '重新搜索' })]),
+    node('Button', { enabled: 'true', clickable: 'true' }, [node('Text', { text: '管理书源' })]),
+  ]);
+  const legacyZeroZeroFrame = node('root', {}, [
+    node('Text', { text: '没有找到相关书籍' }),
+    node('Text', { text: '已搜索 0 个书源，未找到「ReaderNoMatchKeyword99999」的相关结果' }),
+  ]);
+  const runJ8 = async (frame) => {
+    const reached = new Error('j8-search-checked');
+    const ui = {
+      has: () => true,
+      async wait() {},
+      async input() {},
+      async tap(_desc, selector, outcome) {
+        if (selector.id === 'reader-bookshelf-search-submit') {
+          checkOutcome(frame, outcome);
+          throw reached;
+        }
+      },
+    };
+    await assert.rejects(journeys.J8(ui), err => err === reached);
+  };
+  await runJ8(validFrame);
+  await assert.rejects(() => runJ8(legacyZeroZeroFrame));
+});
+
+test('J12 matches Button child Text via label and rejects U01 0% / 开始阅读 regressions', async () => {
+  const node = (type, attributes = {}, children = []) =>
+    ({ attributes: { type, bounds: '[0,0][1280,2832]', visible: 'true', ...attributes }, children });
+  const detailFrame = (btnLabel, labelText, metaText) => node('root', {}, [
+    node('Button', { id: 'reader-detail-primary-action', enabled: 'true', clickable: 'true', text: '' }, [
+      node('Text', { text: btnLabel }),
+    ]),
+    node('Text', { id: 'reader-detail-reading-label', text: labelText }),
+    node('Text', { id: 'reader-detail-reading-meta', text: metaText }),
+  ]);
+  const checkOutcome = (frame, outcome) => {
+    assert.equal(outcome.route, 'detail');
+    assert.ok((outcome.all ?? []).every(sel => matchingNodes(frame, sel).length > 0), 'missing expected J12 detail node');
+    assert.ok((outcome.none ?? []).every(sel => matchingNodes(frame, sel).length === 0), 'forbidden U01 regression node present');
+  };
+  const runJ12Back = async (frame) => {
+    const checked = new Error('j12-detail-checked');
+    const ui = {
+      profile: {},
+      environment: () => ({ fontScale: 1, reducedMotion: true }),
+      has: selector => selector.id !== 'reader-control-more' && selector.id !== 'reader-reading-interaction-host-continuous',
+      value: () => undefined,
+      visibleFrame: () => undefined,
+      density: () => 3,
+      observedReadingMode() {},
+      note() {},
+      async wait() {},
+      async tap() {},
+      async swipe() {},
+      async key(_desc, _key, outcome) {
+        if (outcome.route === 'detail') {
+          checkOutcome(frame, outcome);
+          throw checked;
+        }
+      },
+    };
+    await assert.rejects(journeys.J12(ui), err => err === checked);
+  };
+  await runJ12Back(detailFrame('继续阅读', '正在阅读', '第 32 / 32 章 · 96%'));
+  await assert.rejects(() => runJ12Back(detailFrame('开始阅读', '尚未阅读', '第 1 / 32 章 · 0%')));
+  await assert.rejects(() => runJ12Back(detailFrame('继续阅读', '正在阅读', '第 32 / 32 章 · 0%')));
+});
+
+test('J13 checkPublicSourceReport rejects raw technical error dumping when collapsed', async () => {
+  const node = (type, attributes = {}, children = []) =>
+    ({ attributes: { type, bounds: '[0,0][1280,2832]', visible: 'true', ...attributes }, children });
+  const wrap = (children) => node('root', {}, [
+    node('Column', { id: 'reader-source-v9-check-sheet' }, [
+      node('Text', { text: 'ReaderJourneyImportV9' }),
+      ...children,
+    ]),
+  ]);
+  const good = wrap([
+    node('Text', { text: '失败 · 网络请求失败' }),
+    node('Text', { text: '建议：检查网络或代理设置后重测此源' }),
+    node('Button', { enabled: 'true', clickable: 'true' }, [node('Text', { text: '展开技术细节 (2)' })]),
+  ]);
+  const rawDump = wrap([
+    node('Text', { text: 'fail · network' }),
+    node('Text', { text: 'PUBLIC_FIXTURE_NETWORK_DISABLED' }),
+  ]);
+  const runCheck = async (frame) => {
+    const ui = {
+      keyboardVisible: () => false,
+      has: () => true,
+      async tap(_desc, _sel, outcome) {
+        assert.equal(outcome.modalOpen, true);
+        assert.deepEqual(outcome.requiredRules, ['R9', 'R10']);
+        assert.ok((outcome.all ?? []).every(sel => matchingNodes(frame, sel).length > 0), 'missing expected J13 report node');
+        assert.ok((outcome.none ?? []).every(sel => matchingNodes(frame, sel).length === 0), 'raw technical error leaked');
+      },
+      async wait() {},
+    };
+    await checkPublicSourceReport(ui, 'check report', 'ReaderJourneyImportV9');
+  };
+  await runCheck(good);
+  await assert.rejects(() => runCheck(rawDump));
 });

@@ -54,7 +54,7 @@ export function projectSearchResultsStatus(snapshot: SearchSnapshot, displayedCo
   const hasLocalOnly = displayedCount > 0 && snapshot.results.length > 0 &&
     snapshot.results.every((book: SearchBook): boolean => book.sourceId === 'local');
   const hasOnlineFailure = snapshot.failedSourceCount > 0 || snapshot.skippedSourceCount > 0;
-  const hasFailureOrSkipped = snapshot.sourcesFailed || snapshot.localFailed || hasOnlineFailure || snapshot.hasMore;
+  const hasFailureOrSkipped = snapshot.sourcesFailed || snapshot.localFailed || hasOnlineFailure;
   if (snapshot.sourcesFailed) {
     return {
       summaryText: displayedCount > 0
@@ -135,9 +135,9 @@ export function projectSearchResultsStatus(snapshot: SearchSnapshot, displayedCo
       onlineSourcesFailed: false,
       onlineSourceFailureTitle: '',
       onlineSourceFailureMessage: '',
-      onlineSourceRetryLabel: snapshot.localFailed || snapshot.hasMore ? '重试' : '重新搜索',
-      taskActionLabel: snapshot.localFailed || snapshot.hasMore ? '重试' : '重新搜索',
-      taskActionKind: snapshot.localFailed || snapshot.hasMore ? 'retry' : 'research',
+      onlineSourceRetryLabel: snapshot.localFailed ? '重试' : '重新搜索',
+      taskActionLabel: snapshot.localFailed ? '重试' : '重新搜索',
+      taskActionKind: snapshot.localFailed ? 'retry' : 'research',
       hasFailureOrSkipped,
     };
   }

@@ -495,12 +495,10 @@ export struct LibrarySearchResults {
     for (let at = 0; at < items.length; at += this.layout.columns) {
       const cells = items.slice(at, at + this.layout.columns);
       let rowKeys = cells[0].row.key;
-      let key = cells[0].renderKey;
       for (let i = 1; i < cells.length; i += 1) {
         rowKeys += '\u0000' + cells[i].row.key;
-        key += '\u0000' + cells[i].renderKey;
       }
-      lines.push({ items: cells, rowKeys, key });
+      lines.push(this.buildResultLine(cells, rowKeys));
     }
     this.data.syncRows(lines, (line: ResultLine): string => line.rowKeys,
       (prev: ResultLine, next: ResultLine): boolean => prev.key !== next.key);
@@ -509,10 +507,53 @@ export struct LibrarySearchResults {
     this.prepareVisible();
   }
 
+  private buildResultLine(items: PaintedResult[], rowKeys: string): ResultLine {
+    let key = items[0].renderKey;
+    for (let i = 1; i < items.length; i += 1) {
+      key += '\u0000' + items[i].renderKey;
+    }
+    return { items, rowKeys, key };
+  }
+
   private recordCoverFailure(url: string): void {
     if (url.length === 0) return;
-    BookCoverFailureCache.recordFailure(url);
-    this.syncRows();
+    const failedCovers = new Set<string>(BookCoverFailureCache.recordFailure(url));
+    if (!this.mounted || !this.presented || !this.isCurrent()) return;
+    const count = this.data.totalCount();
+    if (count === 0) return;
+    let changed = false;
+    const nextLines: ResultLine[] = [];
+    for (let lineIndex = 0; lineIndex < count; lineIndex += 1) {
+      const line = this.data.getData(lineIndex);
+      let lineChanged = false;
+      const nextItems = line.items.map((item: PaintedResult): PaintedResult => {
+        if (item.cover !== url) return item;
+        const nextCover = resolveSearchRowCoverUrl(item.row, failedCovers);
+        if (nextCover === item.cover) return item;
+        const nextRevision = item.renderRevision + 1;
+        const updated: PaintedResult = {
+          row: item.row,
+          sourceCount: item.sourceCount,
+          intro: item.intro,
+          renderKey: `${item.row.key}#${nextRevision}`,
+          renderRevision: nextRevision,
+          cover: nextCover,
+        };
+        this.latestRows.set(item.row.key, updated);
+        lineChanged = true;
+        return updated;
+      });
+      if (!lineChanged) {
+        nextLines.push(line);
+        continue;
+      }
+      changed = true;
+      nextLines.push(this.buildResultLine(nextItems, line.rowKeys));
+    }
+    if (!changed) return;
+    this.data.syncRows(nextLines, (line: ResultLine): string => line.rowKeys,
+      (prev: ResultLine, next: ResultLine): boolean => prev.key !== next.key);
+    this.prepareVisible();
   }
 
   private applyFilter(source: string, media: SearchContentType): void {

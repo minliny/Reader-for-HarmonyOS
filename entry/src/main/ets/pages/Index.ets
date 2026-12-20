@@ -404,8 +404,12 @@ struct Index {
   }
 
   private retapPrimaryBottomTab(key: string): void {
-    if (!this.primaryBottomNavigationInputAllowed() || key !== this.route ||
-      !this.settingsPresentation.snapshot.tapBottomScrollTop) return;
+    if (!this.primaryBottomNavigationInputAllowed()) return;
+    if (key === 'settings' && this.expandedLayout() && this.wideSettingsPane() !== undefined && this.route !== 'settings') {
+      this.requestWideSettingsMainTab('settings');
+      return;
+    }
+    if (key !== this.route || !this.settingsPresentation.snapshot.tapBottomScrollTop) return;
     if (key === 'bookshelf') this.shelfRead.scrollTopToken += 1;
     else if (key === 'settings') this.settingsHomeScrollTopRequest += 1;
   }
@@ -941,6 +945,10 @@ struct Index {
     if (!this.wideSettingsInputAllowed()) return;
     if (tab === 'bookshelf') this.journeys.libraryJourney.returnToBookshelf(undefined, 'tab');
     else if (tab === 'discover') this.journeys.openDiscover(false, 'tab');
+    else if (tab === 'settings') {
+      if (this.route !== 'settings') this.journeys.settingsNavigation.returnToSettings('general');
+      else if (this.settingsPresentation.snapshot.tapBottomScrollTop) this.settingsHomeScrollTopRequest += 1;
+    }
   }
 
   @Builder

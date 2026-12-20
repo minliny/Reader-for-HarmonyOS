@@ -26,6 +26,8 @@ import {
   type HopResponse,
   type HttpAssetSink,
   type HttpBytesResponse,
+  type HttpControlErrorCode,
+  HttpExecuteControlError,
   isProxyTransportFailureCode,
   LOG_DOMAIN,
   MAX_REQUEST_BODY_BYTES,
@@ -268,7 +270,7 @@ export class HttpExecuteHost {
           // A failed ownership probe cannot authorize more network work.
         }
         if (cancelled) {
-          this.cancelDeadline(deadline, 'http.execute: cancelled by caller');
+          this.cancelDeadline(deadline, 'http.execute: cancelled by caller', 'CANCELLED');
           return;
         }
         cancellationPoll = setTimeout(pollCancellation, 50);
@@ -333,7 +335,7 @@ export class HttpExecuteHost {
 
   cancel(requestId: number): void {
     this.activeByRequestId.forEach(requestId, (state: DeadlineState): void => {
-      this.cancelDeadline(state, 'http.execute: cancelled by Core request');
+      this.cancelDeadline(state, 'http.execute: cancelled by Core request', 'CANCELLED');
     });
   }
 
@@ -342,7 +344,7 @@ export class HttpExecuteHost {
     this.runtimeEpoch += 1;
     this.sourceDiagnosticsByRequestId.clear();
     this.activeByRequestId.drainAll((state: DeadlineState): void => {
-      this.cancelDeadline(state, 'http.execute: runtime closed');
+      this.cancelDeadline(state, 'http.execute: runtime closed', 'CANCELLED');
     });
   }
 
@@ -431,21 +433,27 @@ export class HttpExecuteHost {
       rejectExpired: rejectDeadline,
     };
     state.timer = setTimeout((): void => {
-      this.cancelDeadline(state, 'http.execute: exceeded total deadline');
+      this.cancelDeadline(state, 'http.execute: exceeded total deadline', 'TIMEOUT');
     }, deadlineMs);
     return state;
   }
 
-  private cancelDeadline(state: DeadlineState, message: string): void {
+  private controlError(state: DeadlineState, fallbackCode: HttpControlErrorCode, fallbackMessage: string): HttpExecuteControlError {
+    const code: HttpControlErrorCode = state.failureCode ?? fallbackCode;
+    return new HttpExecuteControlError(code, state.failureReason ?? fallbackMessage);
+  }
+
+  private cancelDeadline(state: DeadlineState, message: string, code: HttpControlErrorCode = 'CANCELLED'): void {
     if (state.cancelled) {
       return;
     }
     state.cancelled = true;
+    state.failureCode = code;
     state.failureReason = message;
     const cancelRequest = state.activeRcpCancel;
     state.activeRcpCancel = null;
     cancelRequest?.();
-    state.rejectExpired(new Error(message));
+    state.rejectExpired(new HttpExecuteControlError(code, message));
   }
 
   private disposeDeadline(state: DeadlineState): void {
@@ -457,14 +465,14 @@ export class HttpExecuteHost {
 
   private assertWithinDeadline(state: DeadlineState): void {
     if (state.cancelled || state.deadlineAt - Date.now() <= 0) {
-      throw new Error(state.failureReason ?? 'http.execute: exceeded total deadline');
+      throw this.controlError(state, state.cancelled ? 'CANCELLED' : 'TIMEOUT', 'http.execute: exceeded total deadline');
     }
   }
 
   private raceDeadline<T>(operation: Promise<T>, state: DeadlineState): Promise<T> {
     // Session.cancel() may settle after the public deadline.
     const expiry: Promise<T> = state.expired.then((): T => {
-      throw new Error('http.execute: exceeded total deadline');
+      throw this.controlError(state, 'TIMEOUT', 'http.execute: exceeded total deadline');
     });
     return Promise.race([operation, expiry]);
   }
@@ -530,7 +538,7 @@ export class HttpExecuteHost {
         );
       } catch (error) {
         if (deadline.cancelled) {
-          throw new Error('http.execute: cancelled');
+          throw this.controlError(deadline, 'CANCELLED', 'http.execute: cancelled');
         }
         lastError = error instanceof Error ? error : new Error(errorMessageOf(error));
         if (attempt >= attempts || !this.isRetryableHttpFailure(error)) {
@@ -538,7 +546,7 @@ export class HttpExecuteHost {
         }
         const remaining = deadline.deadlineAt - Date.now();
         if (remaining <= 0) {
-          throw new Error('http.execute: exceeded total deadline');
+          throw this.controlError(deadline, 'TIMEOUT', 'http.execute: exceeded total deadline');
         }
         await sleepRetryBackoff(retry, attempt, remaining);
       }
@@ -813,7 +821,7 @@ export class HttpExecuteHost {
         deadline.rawBinaryPayload : requestPayload(body, requestCharset, effectiveHeaders);
       const remaining = deadline.deadlineAt - Date.now();
       if (remaining <= 0) {
-        throw new Error('http.execute: exceeded total deadline');
+        throw this.controlError(deadline, 'TIMEOUT', 'http.execute: exceeded total deadline');
       }
       const activeReq = new rcp.Request(
         requestUrl,
@@ -908,7 +916,9 @@ export class HttpExecuteHost {
         response = await session.fetch(activeReq);
       } catch (error) {
         if (byteLimitError !== undefined) throw byteLimitError;
-        if (deadline.cancelled) throw error;
+        if (deadline.cancelled) {
+          throw this.controlError(deadline, 'CANCELLED', errorMessageOf(error));
+        }
         const platformCode = this.platformErrorCode(error);
         this.reportPlatformError(platformCode);
         this.reportTypeError(error, stage);

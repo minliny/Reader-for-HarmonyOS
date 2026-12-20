@@ -2125,13 +2125,18 @@ export struct SourceJourneySurface {
     }
   }
 
+  private catalogDockVisible(): boolean {
+    return this.pane !== 'catalog' || !this.editorKeyboardVisible();
+  }
+
   private catalogBottomBlurBand(): number {
+    if (!this.catalogDockVisible()) return 0;
     const dock = this.grouping.batch ? this.batchDockHeight() : sourceActionDockHeight();
     return dock + 18;
   }
 
   private catalogBottomBlur(): ReaderTopGradientBlur | undefined {
-    if (!this.nativeSecondaryTitle() || !isReaderRealtimeBlurEnabled(this.navigationAppearance) ||
+    if (!this.catalogDockVisible() || !this.nativeSecondaryTitle() || !isReaderRealtimeBlurEnabled(this.navigationAppearance) ||
       this.catalogViewportHeight <= 0) {
       return undefined;
     }
@@ -2140,7 +2145,7 @@ export struct SourceJourneySurface {
   }
 
   private catalogFooterVeilPaint(): ReaderFloatingFooterVeilPaint {
-    if (!this.nativeSecondaryTitle() || !isReaderRealtimeBlurEnabled(this.navigationAppearance)) {
+    if (!this.catalogDockVisible() || !this.nativeSecondaryTitle() || !isReaderRealtimeBlurEnabled(this.navigationAppearance)) {
       return { height: 0, colors: [] };
     }
     const geometry = new ReaderPageFooterGeometry();
@@ -2215,15 +2220,17 @@ export struct SourceJourneySurface {
         this.catalog();
       }.width('100%').height('100%');
       this.catalogFooterVeil({ paint: this.catalogFooterVeilPaint() });
-      Column() {
-        this.catalogFooterContent();
+      if (this.catalogDockVisible()) {
+        Column() {
+          this.catalogFooterContent();
+        }
+          .width('100%')
+          .padding({ bottom: 18 })
+          .layoutGravity(LocalizedAlignment.BOTTOM)
+          .zIndex(20)
+          .hitTestBehavior($$.interactive ? HitTestMode.Default : HitTestMode.None)
+          .responseRegion(readerLayoutCarrierResponseRegion());
       }
-        .width('100%')
-        .padding({ bottom: 18 })
-        .layoutGravity(LocalizedAlignment.BOTTOM)
-        .zIndex(20)
-        .hitTestBehavior($$.interactive ? HitTestMode.Default : HitTestMode.None)
-        .responseRegion(readerLayoutCarrierResponseRegion());
       if (!$$.interactive) {
         Column()
           .id('reader-source-catalog-input-shield')
@@ -2463,7 +2470,7 @@ export struct SourceJourneySurface {
         }
       }
     }.id('reader-source-content').width('100%').height('100%')
-      .contentEndOffset(92)
+      .contentEndOffset(this.catalogDockVisible() ? 92 : 16)
       .attributeModifier(new ReaderTopBlurModifier(this.catalogBottomBlur(), this.catalogBlurAttachment))
       .scrollBar(BarState.Off)
       .onScrollStart((): void => { this.scrollCancelSeq += 1; })
@@ -3056,7 +3063,11 @@ export struct SourceJourneySurface {
             }
           }
         }.width('100%')
-          .constraintSize({ maxHeight: this.groupFilterSheetLayout().listMaxHeight })
+          .constraintSize({
+            maxHeight: this.editorKeyboardVisible()
+              ? Math.max(120, this.groupFilterSheetLayout().listMaxHeight)
+              : this.groupFilterSheetLayout().listMaxHeight,
+          })
           .cachedCount(8)
           .scrollBar(BarState.Auto)
           .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
@@ -3064,11 +3075,16 @@ export struct SourceJourneySurface {
       }.width('100%').borderRadius(12).clip(true)
         .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) });
+      if (this.editorKeyboardVisible()) {
+        Row() {
+          this.groupSelectorSheetFooterActions();
+        }.width('100%').padding({ top: 8 });
+      }
     }.width('100%').padding({ left: 16, right: 16 });
   }
 
   @Builder
-  private groupSelectorSheetFooter() {
+  private groupSelectorSheetFooterActions() {
     Row({ space: 10 }) {
       SourceActionButton({
         label: '重置', layout: 'full', variant: 'subtle', scheme: this.scheme, busy: this.busy,
@@ -3085,7 +3101,14 @@ export struct SourceJourneySurface {
         acceptsAction: (): boolean => this.acceptsAction(),
         onAction: (): void => { this.grouping.closeGroupPanel(); this.publishBack(); },
       }).layoutWeight(1);
-    }.width('100%').padding({ left: 16, right: 16, top: this.editorKeyboardVisible() ? 8 : 12 });
+    }.width('100%');
+  }
+
+  @Builder
+  private groupSelectorSheetFooter() {
+    Row() {
+      this.groupSelectorSheetFooterActions();
+    }.width('100%').padding({ left: 16, right: 16, top: 12 });
   }
 
   @Builder
@@ -3486,7 +3509,7 @@ export struct SourceJourneySurface {
         maxSurfaceHeight: this.groupFilterSheetLayout().maxSurfaceHeight,
         scrollable: true,
         hasHeader: true,
-        hasFooter: true,
+        hasFooter: !this.editorKeyboardVisible(),
         drainPendingClose: true,
         hostTransientToast: true,
         header: (): void => { this.groupSelectorSheetHeader(); },
