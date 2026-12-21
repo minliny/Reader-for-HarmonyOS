@@ -195,3 +195,96 @@ test('M4-6 (A2-D3): DataSource admit() registers pending before refetching evict
     dsHooks.deregister();
   }
 });
+
+test('M4-6: gateway.page() coalesces concurrent evicted reopens and rejects asymmetric identity', async () => {
+  let openCount = 0;
+  let seq = 0;
+  const activeViews = new Set<string>();
+  const runtime = {
+    supportsCoreCapability: (cap: string) => cap === 'reading.directory.view.v2',
+    request: async (method: string, params: Record<string, unknown>) => {
+      if (method === 'reading.directory.view.open.v2') {
+        openCount += 1;
+        await new Promise((r) => setTimeout(r, 10));
+        const viewId = `v-${++seq}`;
+        activeViews.add(viewId);
+        if (activeViews.size > 4) activeViews.delete(activeViews.values().next().value as string);
+        return {
+          data: {
+            status: 'ready',
+            viewId,
+            sourceId: 'src',
+            bookId: 'book',
+            catalogRevision: 'cat-1',
+            structureRevision: 'rev-1',
+            navigationRevision: 'rev-1',
+            visibleTotal: 600,
+            nextOffset: 2,
+            nodes: makeNumericNodes(0, 2),
+          },
+        };
+      }
+      if (method === 'reading.directory.view.page.v2') {
+        const viewId = String(params['viewId']);
+        if (!activeViews.has(viewId)) throw new Error('directory view was evicted');
+        const offset = Number(params['offset']);
+        return {
+          data: {
+            viewId,
+            sourceId: 'src',
+            bookId: 'book',
+            catalogRevision: 'cat-1',
+            structureRevision: 'rev-1',
+            visibleTotal: 600,
+            nodes: makeNumericNodes(offset, 2),
+          },
+        };
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  };
+  const gateway = new ReaderDirectoryNavigationGateway(runtime as never);
+  await gateway.open({ sourceId: 'src', bookId: 'book', query: 'q1', limit: 256 });
+  for (let i = 2; i <= 5; i += 1) {
+    await gateway.open({ sourceId: 'src', bookId: 'book', query: `q${i}`, limit: 256 });
+  }
+  assert.equal(openCount, 5);
+  const [p1, p2] = await Promise.all([
+    gateway.page('book', 'v-1', 256),
+    gateway.page('book', 'v-1', 512),
+  ]);
+  assert.equal(openCount, 6, 'concurrent page() misses for the same evicted viewId must coalesce into 1 reopen');
+  assert.equal(p1.viewId, 'v-6');
+  assert.equal(p2.viewId, 'v-6');
+});
+
+test('M4-6: volume header at index 0 + 300 numeric chapters keeps item 256 at column 3 after evicting page 0', () => {
+  const volumeHeader: ReaderDirectoryNavigationNode = {
+    nodeId: 'vol-0',
+    title: '第一卷',
+    depth: 0,
+    kind: 'group',
+    hasChildren: true,
+    expanded: true,
+  };
+  const chapters = makeNumericNodes(0, 300).map((node) => ({
+    ...node,
+    parentId: 'vol-0',
+    depth: 1,
+  }));
+  const allNodes: ReaderDirectoryNavigationNode[] = [volumeHeader, ...chapters];
+  const page0 = allNodes.slice(0, 256);
+  const page1 = allNodes.slice(256, 301);
+  const knownGroupStarts = new Map<string, number>();
+
+  // Step 1: Observe page 0 (index 0 is volume header, index 1..255 are numeric chapters).
+  mangaDirectoryNodeRows(page0, false, 0, 1, 360, 0, '', knownGroupStarts);
+  // Step 2: Evict page 0 and lay out only page 1 (offset = 256).
+  const page1Rows = mangaDirectoryNodeRows(page1, false, 256, 1, 360, 0, '', knownGroupStarts);
+  // Item 256 is the 256th chapter (0-based ordinal 255 in its group -> column 3 of a 4-column grid).
+  // So its leading row fragment must contain exactly 1 item (column 3), and the next row starts at 257 with 4 items.
+  assert.equal(page1Rows[0].startIndex, 256);
+  assert.equal(page1Rows[0].nodes.length, 1, 'item 256 must stay in column 3 (1 trailing cell) after page 0 eviction');
+  assert.equal(page1Rows[1].startIndex, 257);
+  assert.equal(page1Rows[1].nodes.length, 4, 'next row at index 257 must be a full 4-column row');
+});

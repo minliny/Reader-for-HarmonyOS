@@ -60,11 +60,38 @@ export function cachedDirectoryPage(
   };
 }
 
+interface MigratedDirectoryPageEntry {
+  readonly key: string;
+  readonly offset: string;
+  readonly nodes: ReaderDirectoryNavigationNode[];
+}
+
 export class ReaderDirectoryPageWindow {
   private prefix: string = '';
 
   bind(view: ReaderDirectoryNavigationReady): void {
     this.prefix = directoryPagePrefix(view);
+  }
+
+  rebind(view: ReaderDirectoryNavigationReady): void {
+    const nextPrefix = directoryPagePrefix(view);
+    const previousPrefix = this.prefix;
+    if (previousPrefix.length === 0 || previousPrefix === nextPrefix) {
+      this.prefix = nextPrefix;
+      return;
+    }
+    const cache = directoryPages();
+    const migrated: MigratedDirectoryPageEntry[] = [];
+    for (const key of Array.from(cache.keys())) {
+      if (!key.startsWith(previousPrefix)) continue;
+      const nodes = cache.get(key);
+      if (nodes !== undefined) {
+        migrated.push({ key, offset: key.substring(previousPrefix.length), nodes });
+      }
+    }
+    for (const entry of migrated) cache.remove(entry.key);
+    for (const entry of migrated) cache.put(`${nextPrefix}${entry.offset}`, entry.nodes);
+    this.prefix = nextPrefix;
   }
 
   clear(): void {

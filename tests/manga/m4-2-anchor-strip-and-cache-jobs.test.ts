@@ -72,6 +72,7 @@ test('M4-2 (NEW-A2-M7-3): trim + re-activate serializes cacheJobs with job-level
     completed: false,
   };
   internal['cacheJobs'] = new Map();
+  internal['drainingCacheJobs'] = new Set();
   internal['history'] = [entry];
   internal['active'] = undefined;
   internal['isInWindow'] = () => true;
@@ -116,4 +117,80 @@ test('M4-2 (NEW-A2-M7-3): trim + re-activate serializes cacheJobs with job-level
   await Promise.all([first, second]);
   assert.ok(events.includes('end:1:current=false'), 'old cancelled job must observe current=false and abort');
   assert.equal(events.includes('complete:1'), false, 'old cancelled job must never call onComplete');
+});
+
+test('M4-2: close() drains replaced old cacheJobs before invoking releaseProtection', async () => {
+  const events: string[] = [];
+  const oldGate = Promise.withResolvers<void>();
+  let callIndex = 0;
+
+  const coord = Object.create(MangaChapterPreparationCoordinator.prototype) as MangaChapterPreparationCoordinator;
+  const internal = coord as unknown as Record<string, unknown>;
+  const entry = {
+    chapter: {
+      manifest: {
+        manifestVersion: 'v1',
+        chapter: { sourceId: 'src', bookId: 'book', chapterId: 'ch-drain' },
+      },
+    },
+    total: 5,
+    optionalPaused: false,
+    completed: false,
+  };
+  internal['cacheJobs'] = new Map();
+  internal['drainingCacheJobs'] = new Set();
+  internal['history'] = [entry];
+  internal['active'] = entry;
+  internal['readingActive'] = true;
+  internal['runtimeEpoch'] = 9;
+  internal['sessionEpoch'] = 1;
+  internal['generation'] = 1;
+  internal['lane'] = {
+    queue: Promise.resolve() as Promise<unknown>,
+    enqueue<T>(work: () => Promise<T>): Promise<T> {
+      const next = this.queue.then(work, work);
+      this.queue = next.catch(() => {});
+      return next;
+    },
+  };
+  internal['gateway'] = {
+    releaseProtection: async () => {
+      events.push('releaseProtection');
+    },
+  };
+  internal['isInWindow'] = () => false;
+  internal['materialize'] = async (
+    _chapter: unknown,
+    _total: number,
+    _intent: string,
+    _current: () => boolean,
+    _modeOf: unknown,
+    _onComplete: () => void,
+  ) => {
+    const id = ++callIndex;
+    events.push(`start:${id}`);
+    if (id === 1) {
+      await oldGate.promise;
+      events.push('old-drained');
+      return;
+    }
+    events.push('new-done');
+  };
+
+  const prepareCache = (internal['prepareCache'] as (
+    e: unknown,
+    c: () => boolean,
+    m: () => 'chapter' | 'background',
+    onDone: () => void,
+  ) => Promise<void>).bind(coord);
+
+  void prepareCache(entry, () => true, () => 'background', () => {});
+  void prepareCache(entry, () => true, () => 'chapter', () => {});
+  const closePromise = coord.close();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(events.includes('releaseProtection'), false, 'close() must wait for replaced old cacheJob to drain before releasing protection');
+
+  oldGate.resolve();
+  await closePromise;
+  assert.ok(events.indexOf('old-drained') < events.indexOf('releaseProtection'), 'old cacheJob must finish strictly before releaseProtection');
 });

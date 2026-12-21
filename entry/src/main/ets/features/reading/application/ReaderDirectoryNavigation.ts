@@ -388,6 +388,7 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
   }
 
   private readonly savedQueries: Map<string, SavedDirectoryOpenQuery> = new Map();
+  private readonly pendingReopens: Map<string, Promise<ReaderDirectoryNavigationOpen>> = new Map();
 
   private rememberOpenQuery(viewId: string, entry: SavedDirectoryOpenQuery): void {
     this.savedQueries.delete(viewId);
@@ -395,6 +396,49 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
     while (this.savedQueries.size > 16) {
       this.savedQueries.delete(this.savedQueries.keys().next().value as string);
     }
+  }
+
+  private async reopenForEvictedView(
+    bookId: string,
+    viewId: string,
+    saved: SavedDirectoryOpenQuery,
+    originalError: unknown,
+    isCurrent?: () => boolean,
+  ): Promise<ReaderDirectoryNavigationReady> {
+    const reopenKey = `${bookId}:${viewId}`;
+    let reopenPromise = this.pendingReopens.get(reopenKey);
+    if (reopenPromise === undefined) {
+      // Do not tie the shared reopen to a single caller's cancellation token so
+      // sibling concurrent page() requests are not aborted if one caller leaves.
+      reopenPromise = this.open(saved.query, undefined);
+      this.pendingReopens.set(reopenKey, reopenPromise);
+      const clear = (): void => {
+        if (this.pendingReopens.get(reopenKey) === reopenPromise) {
+          this.pendingReopens.delete(reopenKey);
+        }
+      };
+      void reopenPromise.then(clear, clear);
+    }
+    const reopened = await reopenPromise;
+    if (isCurrent !== undefined && !isCurrent()) throw new Error('directory request was superseded');
+    if (reopened.status !== 'ready') throw originalError;
+    if (reopened.navigationRevision !== saved.expectedRevision ||
+      reopened.querySignature !== saved.expectedQuerySignature ||
+      reopened.visibleTotal !== saved.expectedVisibleTotal) {
+      throw new Error('directory structure changed');
+    }
+    if ((saved.expectedIdentity === undefined) !== (reopened.identity === undefined)) {
+      throw new Error('directory structure changed');
+    }
+    if (saved.expectedIdentity !== undefined && reopened.identity !== undefined) {
+      if (reopened.identity.sourceId !== saved.expectedIdentity.sourceId ||
+        reopened.identity.bookId !== saved.expectedIdentity.bookId ||
+        reopened.identity.catalogRevision !== saved.expectedIdentity.catalogRevision ||
+        reopened.identity.structureRevision !== saved.expectedIdentity.structureRevision) {
+        throw new Error('directory structure changed');
+      }
+    }
+    return reopened;
   }
 
   async page(bookId: string, viewId: string, offset: number, isCurrent?: () => boolean): Promise<ReaderDirectoryNavigationPage> {
@@ -405,23 +449,9 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
       const saved = this.savedQueries.get(viewId);
       if (saved === undefined || saved.query.bookId !== bookId) throw error;
       if (isCurrent !== undefined && !isCurrent()) throw new Error('directory request was superseded');
-      // Core keeps a strict FIFO=4 window. Transparently reopen once after eviction and
-      // revalidate target identity, structure revision, query signature, and total count.
-      const reopened = await this.open(saved.query, isCurrent);
-      if (reopened.status !== 'ready') throw error;
-      if (reopened.navigationRevision !== saved.expectedRevision ||
-        reopened.querySignature !== saved.expectedQuerySignature ||
-        reopened.visibleTotal !== saved.expectedVisibleTotal) {
-        throw new Error('directory structure changed');
-      }
-      if (saved.expectedIdentity !== undefined && reopened.identity !== undefined) {
-        if (reopened.identity.sourceId !== saved.expectedIdentity.sourceId ||
-          reopened.identity.bookId !== saved.expectedIdentity.bookId ||
-          reopened.identity.catalogRevision !== saved.expectedIdentity.catalogRevision ||
-          reopened.identity.structureRevision !== saved.expectedIdentity.structureRevision) {
-          throw new Error('directory structure changed');
-        }
-      }
+      // Core keeps a strict FIFO=4 window. Coalesce concurrent reopens for the same
+      // evicted viewId and revalidate identity, structure revision, query signature, and total.
+      const reopened = await this.reopenForEvictedView(bookId, viewId, saved, error, isCurrent);
       return this.fetchPageOnce(bookId, reopened.viewId, offset, isCurrent);
     }
   }

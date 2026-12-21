@@ -76,8 +76,12 @@ function partGroupEnd(atoms: DirectoryLayoutAtom[], start: number, fontScale: nu
   }
   return end;
 }
+function atomRunKey(atom: DirectoryLayoutAtom): string {
+  return `${atom.parent}\u0000${atom.depth ?? ''}\u0000${atom.label.kind}`;
+}
 function directoryAtomRows(atoms: DirectoryLayoutAtom[], narrow: boolean, fontScale: number,
-  contentWidth: number, offset: number, query: string): DirectoryAtomRow[] {
+  contentWidth: number, offset: number, query: string,
+  knownGroupStarts?: Map<string, number>): DirectoryAtomRow[] {
   const rows: DirectoryAtomRow[] = [];
   let start = 0;
   while (start < atoms.length) {
@@ -85,19 +89,21 @@ function directoryAtomRows(atoms: DirectoryLayoutAtom[], narrow: boolean, fontSc
     if (query.trim().length > 0 || !first.leaf || first.label.kind === 'named' || !atomFits(first, fontScale, contentWidth)) {
       rows.push({ kind: 'row', columns: 1, start, end: start + 1 }); start += 1; continue;
     }
+    const runKey = atomRunKey(first);
+    const hasObservedStart = start > 0 || offset === 0;
+    if (hasObservedStart && knownGroupStarts !== undefined) {
+      knownGroupStarts.set(runKey, offset + start);
+    }
+    const knownStart = hasObservedStart ? offset + start : knownGroupStarts?.get(runKey);
     if (first.label.kind === 'numeric') {
       const columns = atomColumns(first, narrow, fontScale, contentWidth, false);
       let end = start + 1;
       while (end < atoms.length && sameAtomBoundary(first, atoms[end]) && atomFits(atoms[end], fontScale, contentWidth) &&
         atomColumns(atoms[end], narrow, fontScale, contentWidth, false) === columns) end += 1;
-      // Absolute Core slots give the same later row boundaries regardless of
-      // which adjacent 256-slot pages happen to be resident. The first bounded
-      // fragment is real, possibly short; missing predecessors are never faked.
+      // Use the absolute group start index so a later page keeps identical
+      // 4-column phase even after page 0 (e.g. a leading volume header) is evicted.
       for (let at = start; at < end;) {
-        // A visible preceding boundary proves the run's own start. Only a
-        // bounded leading fragment without that predecessor uses Core slot
-        // phase; a known volume starts with its complete ordinary grid row.
-        const phase = start > 0 || offset === 0 ? at - start : offset + at;
+        const phase = knownStart !== undefined ? Math.max(0, offset + at - knownStart) : offset + at;
         const count = Math.min(end - at, columns - (phase % columns));
         rows.push({ kind: 'numeric', columns, start: at, end: at + count, runStart: at === start, runEnd: at + count === end });
         at += count;
@@ -109,10 +115,10 @@ function directoryAtomRows(atoms: DirectoryLayoutAtom[], narrow: boolean, fontSc
     const hasMiddle = group.some((atom: DirectoryLayoutAtom): boolean => atom.label.part === '中');
     const columns = group.length === 1 ? 1 : group.reduce((minimum: number, atom: DirectoryLayoutAtom): number =>
       Math.min(minimum, atomColumns(atom, narrow, fontScale, contentWidth, hasMiddle)), hasMiddle ? 3 : 4);
-    // Only two complete upper/lower groups can share four lanes. Absolute slot
-    // phase keeps later pair anchors stable after a bounded leading fragment is
-    // completed by its preceding page. A three-part group owns its own row.
-    if (columns === 4 && group.length === 2 && !hasMiddle && (start > 0 || offset === 0 || (offset + start) % 4 < 2) && end < atoms.length &&
+    // Only two complete upper/lower groups can share four lanes. Absolute group
+    // phase keeps later pair anchors stable after a leading page is evicted.
+    const leadingPhase = knownStart !== undefined ? Math.max(0, offset + start - knownStart) : offset + start;
+    if (columns === 4 && group.length === 2 && !hasMiddle && (hasObservedStart || leadingPhase % 4 < 2) && end < atoms.length &&
       sameAtomBoundary(first, atoms[end]) && atoms[end].label.kind === 'parts' && atomFits(atoms[end], fontScale, contentWidth)) {
       const nextEnd = partGroupEnd(atoms, end, fontScale, contentWidth);
       const next = atoms.slice(end, nextEnd);
@@ -134,7 +140,8 @@ export function mangaDirectorySameNodeRun(left: ReaderDirectoryNavigationNode, r
 
 export function mangaDirectoryNodeRows(nodes: ReaderDirectoryNavigationNode[], narrow: boolean = false,
   offset: number = 0, fontScale: number = 1, contentWidth: number = 0,
-  accessoryWidth: MangaDirectoryNodeAccessoryWidth = 0, query: string = ''): MangaDirectoryNodeLayoutRow[] {
+  accessoryWidth: MangaDirectoryNodeAccessoryWidth = 0, query: string = '',
+  knownGroupStarts?: Map<string, number>): MangaDirectoryNodeLayoutRow[] {
   const atoms = nodes.map((node: ReaderDirectoryNavigationNode): DirectoryLayoutAtom => {
     const display = mangaDirectoryDisplay(node);
     const accessory = typeof accessoryWidth === 'number' ? accessoryWidth : accessoryWidth(node);
@@ -142,16 +149,17 @@ export function mangaDirectoryNodeRows(nodes: ReaderDirectoryNavigationNode[], n
       parent: node.parentId ?? '', depth: node.depth,
       accessory: Math.max(0, accessory) + mangaDirectoryStatusWidth(display.statusText, fontScale) };
   });
-  return directoryAtomRows(atoms, narrow, fontScale, contentWidth, Math.max(0, offset), query).map((row: DirectoryAtomRow): MangaDirectoryNodeLayoutRow =>
+  return directoryAtomRows(atoms, narrow, fontScale, contentWidth, Math.max(0, offset), query, knownGroupStarts).map((row: DirectoryAtomRow): MangaDirectoryNodeLayoutRow =>
     ({ kind: row.kind, columns: row.columns, startIndex: offset + row.start, nodes: nodes.slice(row.start, row.end),
       labels: atoms.slice(row.start, row.end).map((atom: DirectoryLayoutAtom): MangaDirectoryLabel => atom.label) }));
 }
 
 export function mangaDirectoryNodePlacement(nodes: ReaderDirectoryNavigationNode[], ordinal: number,
   narrow: boolean = false, offset: number = 0, fontScale: number = 1, contentWidth: number = 0,
-  accessoryWidth: MangaDirectoryNodeAccessoryWidth = 0, query: string = ''): MangaDirectoryNodePlacement | undefined {
+  accessoryWidth: MangaDirectoryNodeAccessoryWidth = 0, query: string = '',
+  knownGroupStarts?: Map<string, number>): MangaDirectoryNodePlacement | undefined {
   if (!Number.isInteger(ordinal) || ordinal < 0 || ordinal >= nodes.length) return undefined;
-  const row = mangaDirectoryNodeRows(nodes, narrow, offset, fontScale, contentWidth, accessoryWidth, query)
+  const row = mangaDirectoryNodeRows(nodes, narrow, offset, fontScale, contentWidth, accessoryWidth, query, knownGroupStarts)
     .find((candidate: MangaDirectoryNodeLayoutRow): boolean => ordinal + offset >= candidate.startIndex &&
       ordinal + offset < candidate.startIndex + candidate.nodes.length);
   return row === undefined ? undefined : { ...row, leader: ordinal + offset === row.startIndex, rowLength: row.nodes.length };
@@ -159,9 +167,10 @@ export function mangaDirectoryNodePlacement(nodes: ReaderDirectoryNavigationNode
 
 export function mangaDirectoryNodePlacements(nodes: ReaderDirectoryNavigationNode[], narrow: boolean = false,
   offset: number = 0, fontScale: number = 1, contentWidth: number = 0,
-  accessoryWidth: MangaDirectoryNodeAccessoryWidth = 0, query: string = ''): MangaDirectoryNodePlacement[] {
+  accessoryWidth: MangaDirectoryNodeAccessoryWidth = 0, query: string = '',
+  knownGroupStarts?: Map<string, number>): MangaDirectoryNodePlacement[] {
   const result: MangaDirectoryNodePlacement[] = [];
-  for (const row of mangaDirectoryNodeRows(nodes, narrow, offset, fontScale, contentWidth, accessoryWidth, query)) {
+  for (const row of mangaDirectoryNodeRows(nodes, narrow, offset, fontScale, contentWidth, accessoryWidth, query, knownGroupStarts)) {
     for (let ordinal = 0; ordinal < row.nodes.length; ordinal += 1)
       result.push({ ...row, leader: ordinal === 0, rowLength: row.nodes.length });
   }

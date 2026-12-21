@@ -79,6 +79,7 @@ test('M4-1: MangaChapterPreparationCoordinator.close() failure preserves runtime
   sessionInternal['gateway'] = gateway;
   sessionInternal['lane'] = lane;
   sessionInternal['cacheJobs'] = new Map();
+  sessionInternal['drainingCacheJobs'] = new Set();
   sessionInternal['sessionEpoch'] = 1;
   sessionInternal['runtimeEpoch'] = 7;
   sessionInternal['readingActive'] = true;
@@ -148,4 +149,41 @@ test('M4-1: MangaSessionController.close("exit") failure preserves chapter, tile
   assert.equal(internal['chapterData'], undefined, 'chapterData must clear after release succeeds');
   assert.equal((internal['active'] as Map<string, unknown>).size, 0, 'active tiles must clear after release succeeds');
   assert.equal(leftChapters.length, 1);
+});
+
+test('M4-1: MangaSessionController.close("exit", true) force-tears down on unmount even when releaseProtection fails', async () => {
+  let resetDisposed = 0;
+  let displayEnded = 0;
+  const leftChapters: MangaChapterResult[] = [];
+  const chapter = makeChapter('c-unmount', 0);
+  const controller = Object.create(MangaSessionController.prototype) as MangaSessionController;
+  const internal = controller as unknown as Record<string, unknown>;
+  internal['generation'] = 1;
+  internal['pageGeneration'] = 1;
+  internal['active'] = new Map([['0:0', { ordinal: 0, tileIndex: 0 }]]);
+  internal['inflight'] = new Map();
+  internal['retained'] = { clear: () => {} };
+  internal['facts'] = new Map([[0, chapter.manifest.pages[0]]]);
+  internal['requests'] = new Map();
+  internal['geometries'] = new Map();
+  internal['wanted'] = new Map();
+  internal['native'] = new Map();
+  internal['renewedBindings'] = new Map();
+  internal['chapterData'] = chapter;
+  internal['disposeActivationReset'] = () => { resetDisposed += 1; };
+  internal['preparation'] = {
+    close: async () => { throw new Error('RELEASE_REJECTED_ON_UNMOUNT'); },
+    leaveCurrent: (ch: MangaChapterResult) => { leftChapters.push(ch); },
+  };
+  internal['resources'] = {
+    release: () => {},
+    endDisplaySession: () => { displayEnded += 1; },
+  };
+
+  await assert.rejects(() => controller.close('exit', true), /RELEASE_REJECTED_ON_UNMOUNT/);
+  assert.equal(resetDisposed, 1, 'unmount teardown must dispose activation reset listener even on release failure');
+  assert.equal(displayEnded, 1, 'unmount teardown must end display session / release PixelMaps even on release failure');
+  assert.equal(internal['chapterData'], undefined, 'unmount teardown must clear chapterData');
+  assert.equal((internal['active'] as Map<string, unknown>).size, 0, 'unmount teardown must clear active tiles');
+  assert.equal(leftChapters.length, 1, 'unmount teardown must call leaveCurrent');
 });

@@ -239,7 +239,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     if (previousViewId === nextViewId) return true;
     const rebound: ReaderDirectoryNavigationReady = withReaderDirectoryViewId(this.view, nextViewId);
     this.view = rebound;
-    this.pages.bind(rebound);
+    this.pages.rebind(rebound);
     return true;
   }
 
@@ -250,7 +250,10 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
   }
 
   admit(offset: number, page: ReaderDirectoryNavigationPage): void {
-    if (this.view === undefined || page.viewId !== this.view.viewId || page.visibleTotal !== this.view.visibleTotal) return;
+    if (this.view === undefined || page.viewId !== this.view.viewId || page.visibleTotal !== this.view.visibleTotal) {
+      this.pending.delete(offset);
+      return;
+    }
     if (page.nodes.length === 0) {
       const cached = this.pages.get(offset);
       if (cached === undefined) {
@@ -385,6 +388,10 @@ export interface MangaGridProjectionState {
   gridSpans: Map<number, number>;
   layoutByNode: Map<string, MangaDirectoryNodePlacement>;
   layoutPageRefs: Map<number, ReaderDirectoryNavigationNode[]>;
+  knownGroupStarts: Map<string, number>;
+  knownGroupViewId: string;
+  knownGroupGeneration: number;
+  knownGroupVisibleTotal: number;
   optionsRevision: number;
   optionsPrefix: number;
   optionsTail: number;
@@ -410,6 +417,10 @@ export function resetMangaGridProjectionState(state: MangaGridProjectionState): 
   state.layoutByNode.clear();
   state.gridSpans.clear();
   state.layoutPageRefs.clear();
+  state.knownGroupStarts.clear();
+  state.knownGroupViewId = '';
+  state.knownGroupGeneration = -1;
+  state.knownGroupVisibleTotal = -1;
   state.layoutSignature = '';
 }
 
@@ -420,6 +431,10 @@ export function createMangaGridProjectionState(): MangaGridProjectionState {
     gridSpans: new Map<number, number>(),
     layoutByNode: new Map<string, MangaDirectoryNodePlacement>(),
     layoutPageRefs: new Map<number, ReaderDirectoryNavigationNode[]>(),
+    knownGroupStarts: new Map<string, number>(),
+    knownGroupViewId: '',
+    knownGroupGeneration: -1,
+    knownGroupVisibleTotal: -1,
     optionsRevision: -1,
     optionsPrefix: -1,
     optionsTail: -1,
@@ -564,6 +579,13 @@ export function updateMangaGridProjection(
   const samePages = resident.length === state.layoutPageRefs.size &&
     resident.every((page: ReaderDirectoryLoadedPage): boolean => state.layoutPageRefs.get(page.offset) === page.nodes);
   if (signature === state.layoutSignature && samePages) return;
+  if (state.knownGroupViewId !== viewId || state.knownGroupGeneration !== generation ||
+    state.knownGroupVisibleTotal !== visibleTotal) {
+    state.knownGroupStarts.clear();
+    state.knownGroupViewId = viewId;
+    state.knownGroupGeneration = generation;
+    state.knownGroupVisibleTotal = visibleTotal;
+  }
   state.layoutSignature = signature;
   state.projectionRevision += 1;
   state.gridSpans.clear();
@@ -572,7 +594,7 @@ export function updateMangaGridProjection(
   for (const page of resident) state.layoutPageRefs.set(page.offset, page.nodes);
   for (const page of mangaLoadedRuns(resident)) {
     const placements = mangaDirectoryNodePlacements(page.nodes, narrow, page.offset, fontScale, contentWidth,
-      accessoryWidthOf, mangaSearchActive ? 'search' : '');
+      accessoryWidthOf, mangaSearchActive ? 'search' : '', state.knownGroupStarts);
     placements.forEach((placement: MangaDirectoryNodePlacement, ordinal: number): void => {
       const node = page.nodes[ordinal];
       if (node !== undefined) state.layoutByNode.set(node.nodeId, placement);
