@@ -1886,6 +1886,7 @@ export struct BookshelfDetailScene {
   @Prop @Watch('scheduleBodyUpdate') foreground: boolean = false;
   @Prop @Watch('scheduleBodyUpdate') laneActive: boolean = true;
   @Prop directoryRetained: boolean = false;
+  @Prop auditDetailRoute: boolean = false;
   @Prop @Watch('scheduleBodyUpdate') mutationEnabled: boolean = false;
   @Prop @Watch('scheduleBodyUpdate') headerTopSafeInset: number = -1;
   ports: BookshelfDetailScenePorts | undefined;
@@ -1919,6 +1920,10 @@ export struct BookshelfDetailScene {
 
   private detailForeground(): boolean {
     return this.foreground && (this.isActiveLane?.() ?? this.laneActive);
+  }
+
+  private detailIsTopRoute(): boolean {
+    return this.laneActive && (this.isActiveLane?.() ?? true);
   }
 
   private detailBodyActive(): boolean {
@@ -2006,7 +2011,7 @@ export struct BookshelfDetailScene {
     ForEach(['bookshelf-detail'], (_key: string): void => {
       LocalBookDetail({
         book: this.bodyBook!, secondaryChrome: this.secondaryChrome,
-        detailIsTopRoute: this.laneActive && (this.isActiveLane?.() ?? true),
+        detailIsTopRoute: this.detailIsTopRoute(),
         directoryFocusContext: this.detailBodyActive() ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
         toc: this.bodyToc,
         currentChapterIndex: this.bodyPaint!.chapterIndex,
@@ -2050,7 +2055,8 @@ export struct BookshelfDetailScene {
         .width('100%').height('100%')
         .focusable(this.detailBodyActive())
         .hitTestBehavior(this.detailBodyActive() ? HitTestMode.Default : HitTestMode.None)
-        .customProperty('readerLayoutDebugExcluded', !this.detailBodyActive())
+        // A modal can own input without retiring this visible detail or its dock.
+        .customProperty('readerLayoutDebugExcluded', !this.auditDetailRoute || !this.detailIsTopRoute())
         .accessibilityLevel(this.detailBodyActive() ? 'auto' : 'no-hide-descendants');
     }, (_key: string): string => _key);
   }

@@ -236,6 +236,50 @@ test('top-bar refresh retains the candidate while a new discovery runs', async t
   assert.deepEqual(f.calls('source.switch.commit'), []);
 });
 
+test('VM picker drops actual late search results after stop and after close', { timeout: 15000 }, async t => {
+  const { ReaderPublicFixtureBridge } = await import('../../entry/src/main/ets/app/ReaderPublicFixtureBridge.ts');
+  const { READER_VM_SHELF_SOURCE: sourceId, READER_VM_SHELF_TITLE: bookName, READER_VM_AUTHOR: author,
+    readerVmJourneyBookId, readerVmJourneyResponse, readerVmJourneySources } =
+    await import('../../entry/src/main/ets/common/diagnostics/ReaderVmJourneyData.ts');
+  const f = await fixture(t);
+  const vm = { kind: 'fixture', id: 'vm-journeys-l0' } as const;
+  const bridge = new ReaderPublicFixtureBridge(vm, () => true);
+  bridge.confirmSearchHttp(vm, true);
+  const bookId = readerVmJourneyBookId(sourceId, bookName);
+  const bookSource = readerVmJourneySources().find(s => s.bookSourceUrl === sourceId)!;
+  await f.cli.request('source.import', { sourceId, bookSource });
+  await f.cli.request('bookshelf.add', { sourceId, bookId, title: bookName, author });
+  const opening = { ...f.context, knownCandidates: [], query: { ...f.context.query, sourceId, bookId, bookName, author } };
+  const searchResponse = readerVmJourneyResponse({ method: 'GET', url: `${sourceId}/search?q=${bookName}` })!.body;
+  for (const action of ['stop', 'close'] as const) {
+    const held = Promise.withResolvers<void>(), delivered = Promise.withResolvers<void>();
+    f.intercept(async (cli, method, params, options) => {
+      if (method === 'book.search' && params.sourceId !== sourceId) throw new Error('fixture blocks unrelated source');
+      const response = await cli.request(method, method === 'book.search' ? { ...params, searchResponse } : params, options);
+      const result = Promise.resolve(response);
+      const pending = bridge.deliverRead(method, params, result, options?.shouldCancel);
+      if (method !== 'book.search') return pending;
+      if (pending === result || !Array.isArray(response.data.books) || response.data.books.length !== 1) {
+        held.reject(new Error('expected a real delayed VM discovery result'));
+      } else held.resolve();
+      const value = await pending;
+      delivered.resolve();
+      return value;
+    });
+    if (action === 'stop') assert.equal(f.host.open(opening, f.view.lease, true), true);
+    else f.host.refresh(f.host.current().scopeId);
+    await held.promise;
+    f.host[action](f.host.current().scopeId);
+    const after = structuredClone(f.host.current());
+    await delivered.promise;
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(f.host.current(), after);
+    assert.equal(after.visible, action === 'stop');
+    assert.deepEqual(f.calls('search-book.put'), []);
+    assert.deepEqual(f.calls('source.switch.commit'), []);
+  }
+});
+
 test('top-bar refresh through picker actions retries a discovery-error read', async t => {
   const f = await fixture(t);
   const presentation = new SourceSwitchPresentation();

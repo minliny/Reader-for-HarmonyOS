@@ -545,13 +545,17 @@ async function openShelfNovelDetail(ui) {
   });
 }
 
-function switchDrawerGuard(ui) {
+function switchDrawerIdentity(ui) {
   const closeId = ui.value?.(switchClose, 'id');
   const match = /^reader-source-close:(\d+):(\d+):0$/u.exec(closeId ?? '');
   if (!match) {
     throw Error(`当前换源抽屉缺少唯一的归属关闭锚点: ${closeId ?? 'undefined'}`);
   }
-  const [, scopeId, attachment] = match;
+  return match;
+}
+
+function switchDrawerGuard(ui) {
+  const [, scopeId, attachment] = switchDrawerIdentity(ui);
   const ownClose = { id: `reader-source-close:${scopeId}:${attachment}:0` };
   const ownDrawer = { id: `reader-source-drawer:${scopeId}:${attachment}:0`, nearestContaining: ownClose };
   return [
@@ -1833,13 +1837,27 @@ export const sourceSwitchJourneys = {
       route: 'reading', all: [switchClose, switchCandidateList], modalOpen: true,
     });
     await reveal(ui, switchCandidateB, switchCandidateList, '阅读换源候选');
-    await ui.tap('在阅读页直接发起换源并观察全屏过渡和完成提醒', switchCandidateB, {
+    const [, scopeId, attachment] = switchDrawerIdentity(ui);
+    const progress = { type: 'Stack', id: new RegExp(`^reader-source-progress:${scopeId}:${attachment}:0(?::status)?$`, 'u') };
+    const noInline = [id(/^reader-source-detail-switching:/u)];
+    const stage = ui.visibleFrame(readingStage);
+    await ui.tap('在阅读页发起换源并核对原抽屉交接到全屏等待', switchCandidateB, {
+      route: 'reading', all: [progress, { type: 'Text', text: '正在切换书源', within: progress },
+        { type: 'Text', text: 'ReaderNovelB', within: progress }], none: [switchClose, switchDrawer],
+      requireObserved: [progress], forbidObserved: noInline, modalOpen: true, screenCapture: true,
+    });
+    const frame = ui.visibleFrame(progress);
+    if (!stage || !frame || frame[0] > stage[0] + 2 || frame[1] > stage[1] + 2 ||
+        frame[2] < stage[2] - 2 || frame[3] < stage[3] - 2) {
+      throw Error(`换源等待未全屏覆盖正文 ${JSON.stringify({ stage, frame })}`);
+    }
+    ui.note('核对换源等待全屏覆盖正文', { stage, frame });
+    await ui.wait('等待结束后核对新源正文和完成提醒', {
       route: 'reading', all: [readingStage, bodyB, text('书源已切换'),
         { ...text(FIRST_REMOTE_CHAPTER), within: readingStage },
         { ...text('ReaderNovelB 验证正文 1。'), within: readingStage }],
-      requireObserved: [id(/^reader-source-progress:/u)],
-      forbidObserved: [id(/^reader-source-detail-switching:/u)],
-      none: [switchClose], modalOpen: false, screenCapture: true,
+      forbidObserved: noInline,
+      none: [switchClose, id(/^reader-source-progress:/u)], modalOpen: false, screenCapture: true,
     });
     await ui.key('退出阅读并核查新书源及首章进度真实可读', 'Back', {
       route: 'detail', all: [sourceB, removeBook, currentSourceName('ReaderNovelB'),
@@ -1850,7 +1868,8 @@ export const sourceSwitchJourneys = {
 
   async 'J2-picker'(ui) {
     await openShelfNovelDetail(ui);
-    const refresh = enabled(/^reader-source-discovery-action:/u);
+    const refresh = { ...enabled(/^reader-source-discovery-action:/u), within: switchDrawer };
+    const searching = { ...text(/^\d+\/\d+ · 已找到 \d+ 个书源$/u), within: switchDrawer };
     const stop = { ...refresh, label: '停止' };
     const recheck = { ...refresh, label: '重查' };
     const pickerOpen = { route: 'detail', all: [switchClose], modalOpen: true };
@@ -1866,13 +1885,13 @@ export const sourceSwitchJourneys = {
       ui.note('核对重查的 32vp 原生高度', { frame, density });
     }
     await ui.tap('点顶栏重查并确认真的重新开始查找', recheck, {
-      ...pickerOpen, all: [switchClose, stop], screenCapture: true,
+      ...pickerOpen, all: [switchClose, stop, searching], none: [recheck], screenCapture: true,
     });
     await ui.tap('点顶栏停止并核对重查恢复为可用', stop, {
-      ...pickerOpen, all: [switchClose, recheck], none: [stop], screenCapture: true,
+      ...pickerOpen, all: [switchClose, recheck], none: [stop, searching], screenCapture: true,
     });
     await ui.tap('停止后再次点顶栏重查并观察实际查找', recheck, {
-      ...pickerOpen, all: [switchClose, stop], screenCapture: true,
+      ...pickerOpen, all: [switchClose, stop, searching], none: [recheck], screenCapture: true,
     });
     await ui.tap('查找中点关闭并立即恢复详情可操作', switchClose, {
       route: 'detail', all: [sourceA, switchSource, readBook, removeBook], none: [switchClose],

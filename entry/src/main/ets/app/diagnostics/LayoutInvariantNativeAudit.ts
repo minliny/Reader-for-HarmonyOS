@@ -1,7 +1,7 @@
 import { evaluateReaderIslandContrast, readerIslandContrastPalette, type ReaderIslandContrastCheck }
   from '../../ui/layout/ReaderIslandContrastEvaluator';
 import { readerScaledControlHeight } from '../../ui/foundation/ReaderSurfaceResolvers';
-import { evaluateLayoutInvariants, type LayoutInvariantNode, type LayoutInvariantResult, type LayoutInvariantSample }
+import { evaluateLayoutInvariants, type LayoutInvariantResult, type LayoutInvariantSample }
   from '../../ui/layout/LayoutInvariantEvaluator';
 import type { LayoutAuditPlacement, LayoutInvariantRect, LayoutInvariantRule, LayoutInvariantSurfaceHint,
   LayoutInvariantViolation } from '../../ui/layout/LayoutInvariantTypes';
@@ -289,12 +289,9 @@ function add(violations: LayoutInvariantViolation[], rule: LayoutInvariantRule, 
   violations.push({ rule, nodeId, detail });
 }
 
-function checkFooters(sample: LayoutInvariantNativeSample, tagged: LayoutInvariantNode[], result: LayoutInvariantResult): void {
+function checkFooters(sample: LayoutInvariantNativeSample, result: LayoutInvariantResult): void {
   if (sample.dockBounds.length === 0) {
-    const coveredDetail = sample.route === 'detail' && tagged.some((node: LayoutInvariantNode): boolean =>
-      node.tag.role === 'modal-overlay' && node.tag.id.startsWith('source-switch:') && node.tag.active === true &&
-      node.opacity >= .1 && validRect(node.bounds));
-    if (sample.expectDock && !coveredDetail) result.missing.push('R8:footer-bounds');
+    if (sample.expectDock) result.missing.push('R8:footer-bounds');
     return;
   }
   const safe = sample.safeViewport;
@@ -758,7 +755,7 @@ export function evaluateLayoutAndNativeInvariants(sample: LayoutInvariantFullSam
   const nativeAudit: LayoutInvariantNativeCoverage = { textCount: 0, imageCount: 0, interactiveCount: 0, complete: native.complete };
   const result: LayoutInvariantFullResult = { violations: [...base.violations], missing: [...base.missing],
     observedRules: [...base.observedRules], nativeAudit, features: native.features };
-  checkFooters(native, sample.nodes, result);
+  checkFooters(native, result);
   checkSurfaces(native, result);
   checkContrast(native, result);
   checkDensity(native, sample.fontScale, result);

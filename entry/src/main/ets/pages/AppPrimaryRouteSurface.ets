@@ -247,6 +247,7 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
       secondaryChrome: $$.secondaryChrome,
       laneActive: $$.isActiveDestinationLane?.() ?? true,
       isActiveLane: $$.isActiveDestinationLane,
+      auditDetailRoute: $$.scope.route === 'detail',
       directoryRetained: $$.actions.detailDirectoryActive || $$.navigationOwner.retainsDetailDirectory(),
       headerTopSafeInset: $$.headerTopSafeInset ?? -1,
       mutationEnabled: $$.presentations.entry.book !== undefined &&

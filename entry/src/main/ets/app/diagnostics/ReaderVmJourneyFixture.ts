@@ -127,7 +127,7 @@ export async function prepareReaderVmJourneyFixture(owner: ReaderRuntimeOwner,
       if (seeded.data['stored'] !== true) throw new Error('VM_JOURNEY_FIXTURE_PROGRESS_NOT_STORED');
     }
   }
-  owner.confirmPublicSearchHttpFixture(fixture);
+  owner.confirmPublicSearchHttpFixture(fixture, sourceSwitchChapterStart);
   const session = await owner.bookAcquisitions().acquireBook({ sourceId: READER_VM_SHELF_SOURCE,
     bookId, detailUrl: bookId, title: READER_VM_SHELF_TITLE, author: READER_VM_AUTHOR, contentKind: 'text' }, { isCurrent: current });
   requireCurrent();

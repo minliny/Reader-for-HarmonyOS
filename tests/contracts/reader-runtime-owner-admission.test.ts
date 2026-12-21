@@ -35,6 +35,67 @@ test('only a verified fixture belonging to the current owner enables its HTTP ad
   assert.equal(normal.allowsBundledSources(), true);
 });
 
+test('source-switch VM scope keeps real pre-commit reads observable without delaying user data or writes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let current = true;
+  const scope: ReaderPublicFixtureScope = { kind: 'fixture', id: 'vm-journeys-l0' };
+  const probe = new ReaderPublicFixtureBridge(scope, () => current);
+  const normal = new ReaderPublicFixtureBridge(undefined, () => current);
+  const query = 'source.switch.transaction.query';
+  const params = { operationId: 'request-1' };
+  const result = Promise.resolve({ protocolVersion: 1, requestId: 3, type: 'result', data: { head: null, transaction: null } } as const);
+  assert.equal(normal.deliverRead(query, params, result), result);
+  assert.equal(probe.deliverRead(query, params, result), result);
+  probe.confirmSearchHttp(scope);
+  assert.equal(probe.deliverRead(query, params, result), result);
+  probe.confirmSearchHttp(scope, true);
+  assert.equal(probe.deliverRead('source.switch.commit', params, result), result);
+  assert.equal(probe.deliverRead(query, { ...params, expected: {} }, result), result);
+  assert.equal(probe.deliverRead('reading.progress.update', {}, result), result);
+  const existing = Promise.resolve({ protocolVersion: 1, requestId: 4, type: 'result',
+    data: { head: null, transaction: { operationId: 'prior' } } } as const);
+  let returnedPrior = false;
+  const prior = probe.deliverRead(query, params, existing).then(value => { returnedPrior = true; return value; });
+  let released = false;
+  const read = probe.deliverRead(query, params, result).then(value => { released = true; return value; });
+  await Promise.resolve();
+  t.mock.timers.tick(2000);
+  await Promise.resolve();
+  assert.equal(released, false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(returnedPrior, 'a pending operation must be readable without advancing the fixture clock');
+  assert.equal(await prior, await existing);
+  t.mock.timers.tick(4000);
+  assert.equal(await read, await result);
+  current = false;
+  assert.equal(probe.deliverRead(query, params, result), result);
+});
+
+test('VM picker releases the actual discovery reply on stop or close, without intercepting initial shelf search', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const scope: ReaderPublicFixtureScope = { kind: 'fixture', id: 'vm-journeys' };
+  const probe = new ReaderPublicFixtureBridge(scope, () => true);
+  probe.confirmSearchHttp(scope, true);
+  const query = { sourceId: 'https://novel-a.reader-journeys.invalid', keyword: 'ReaderShelfNovel', page: 1 };
+  const result = Promise.resolve({ protocolVersion: 1, requestId: 5, type: 'result', data: { books: [] } } as const);
+  let cancelled = false;
+  const load = () => probe.deliverRead('book.search', query, result, () => cancelled);
+  assert.equal(load(), result);
+  await probe.deliverRead('search-book.related', { name: query.keyword }, result);
+  assert.equal(probe.deliverRead('book.search', { ...query, keyword: 'ReaderNewNovel' }, result, () => false), result);
+  for (let round = 0; round < 2; round++) {
+    cancelled = false;
+    let released = false;
+    const current = load().then(value => { released = true; return value; });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(released, false);
+    cancelled = true;
+    t.mock.timers.tick(200);
+    assert.equal(await current, await result);
+  }
+});
+
 test('the offline probe tracks the exact sent request and keeps progress writes alive after release', () => {
   const scope = { sourceId: 'source', bookId: 'book' };
   const events: string[] = [];

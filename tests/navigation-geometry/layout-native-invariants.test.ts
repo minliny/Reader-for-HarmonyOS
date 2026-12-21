@@ -55,7 +55,7 @@ test('R8 detects a bottom action that enters the gesture band', () => {
   assert.deepEqual(gate({ dockBounds: [], expectDock: true }).missing, ['R8:footer-bounds']);
 });
 
-test('R8 requires the detail dock until an active modal covers detail', () => {
+test('R8 measures the current detail dock even while a source drawer owns input', () => {
   const detail = { route: 'detail', dockBounds: [], expectDock: true };
   assert.ok(gate(detail, 1, false).missing.includes('R8:footer-bounds'));
   const drawer: LayoutInvariantNode = {
@@ -63,7 +63,10 @@ test('R8 requires the detail dock until an active modal covers detail', () => {
   };
   const unrelated = { ...drawer, tag: { ...drawer.tag, id: 'detail-overflow:122' } };
   assert.ok(gate(detail, 1, true, [unrelated]).missing.includes('R8:footer-bounds'));
-  assert.ok(!gate(detail, 1, true, [drawer]).missing.includes('R8:footer-bounds'));
+  assert.ok(gate(detail, 1, true, [drawer]).missing.includes('R8:footer-bounds'));
+  const measured = gate({ ...detail, dockBounds: [rect(0, 518, 320, 54)] }, 1, true, [drawer]);
+  assert.ok(measured.observedRules.includes('R8'));
+  assert.deepEqual(measured.missing, []);
   assert.ok(gate({ ...detail, route: 'bookshelfMultiSelect' }, 1, true, [drawer]).missing.includes('R8:footer-bounds'));
   assert.ok(gate({ ...detail, dockBounds: [rect(0, 530, 320, 54)] }, 1, true, [drawer])
     .violations.some(issue => issue.rule === 'R8'));

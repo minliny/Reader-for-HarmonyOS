@@ -352,8 +352,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.fixtures.isCurrent(fixture);
   }
 
-  confirmPublicSearchHttpFixture(fixture: ReaderPublicFixtureScope): void {
-    this.fixtures.confirmSearchHttp(fixture);
+  confirmPublicSearchHttpFixture(fixture: ReaderPublicFixtureScope, sourceSwitch: boolean = false): void {
+    this.fixtures.confirmSearchHttp(fixture, sourceSwitch);
   }
 
   static current(): ReaderRuntimeOwner {
@@ -447,7 +447,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       return this.runtime.request(method, params, { ...options, timeoutMs: options.timeoutMs ?? readerCoreRequestTimeoutMs(method) });
     }
     const dispatch = (): Promise<ReaderCoreResultEvent> => this.bookAcquisitions().request(method, params, options);
-    return this.shouldTrackLocalRequest(method) ? readerForegroundWork(this).trackLocal(dispatch) : dispatch();
+    const result = this.shouldTrackLocalRequest(method) ? readerForegroundWork(this).trackLocal(dispatch) : dispatch();
+    return this.fixtures.hasPublicFixture() ? this.fixtures.deliverRead(method, params, result, options.shouldCancel) : result;
   }
 
   async requestBook(method: string, params: JsonObject = {}, options: RequestOptions = {},

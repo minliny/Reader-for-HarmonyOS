@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { commonLayoutFrame, findForbiddenJourneyNodes, matchingNodes } from '../vm-journeys.mjs';
-import { applyVmJourneyProfile, checkPublicSourceReport, journeys, readerTopBarEdgesAligned } from './vm-journey-cases.mjs';
+import { applyVmJourneyProfile, checkPublicSourceReport, journeys, readerTopBarEdgesAligned, sourceSwitchJourneys } from './vm-journey-cases.mjs';
 
 test('reader top bar evidence requires two visible 44vp actions contained by their edge slots', () => {
   const frames = { density: 3.5, back: [112, 164, 266, 318], more: [1014, 164, 1168, 318],
@@ -60,6 +60,57 @@ function expectJ2ShelfAction(outcome, action, phase) {
   assert.equal(selectors.length, 1, `J2 must verify native shelf membership ${phase}`);
   assert.equal(matchingNodes(native, selectors[0]).length, 1, `Unexpected native shelf action ${phase}`);
 }
+
+test('J2-reader requires its own full-screen wait before B, not just a progress button', async () => {
+  const run = async frame => {
+    const steps = [];
+    await sourceSwitchJourneys['J2-reader']({
+      profile: {}, has: selector => selector.id !== 'reader-reading-interaction-host-continuous',
+      input() {}, observedReadingMode() {}, key() {}, note() {},
+      value: () => 'reader-source-close:2:3:0',
+      visibleFrame: target => target.id === 'reader-reading-stage' ? [0, 137, 1280, 2832] : frame,
+      tap(_name, _target, outcome) { steps.push(outcome); },
+      wait(_name, outcome) { steps.push(outcome); },
+    });
+    const settled = steps.findIndex(step => step.all?.some(target => target.text === '书源已切换'));
+    assert.ok(settled > 0);
+    const wait = steps[settled - 1];
+    const panel = wait.all.find(target => target.type === 'Stack' && target.id?.test?.('reader-source-progress:2:3:0:status'));
+    assert.ok(panel && !panel.id.test('reader-source-progress:2:8:0:status'));
+    assert.ok(wait.screenCapture && wait.modalOpen);
+    const containsWait = (texts, id = 'reader-source-progress:2:3:0:status') => {
+      const bounds = '[0,0][1280,2832]';
+      const root = { attributes: { type: 'Stack', id, bounds, accessibilityText: '正在切换书源 ReaderNovelB' },
+        children: texts.map(text => ({ attributes: { type: 'Text', text, bounds } })) };
+      return wait.all.every(t => matchingNodes(root, t).length > 0);
+    };
+    assert.equal(containsWait([]), false);
+    assert.equal(containsWait(['正在切换书源', 'ReaderNovelA']), false);
+    assert.equal(containsWait(['正在切换书源', 'ReaderNovelB']), true);
+    assert.ok(steps[settled].none.some(target => target.id?.test?.('reader-source-progress:2:3:0')));
+  };
+  await run([0, 137, 1280, 2832]);
+  await assert.rejects(run([0, 513, 1280, 2832]), /全屏/);
+  await assert.rejects(run(undefined), /全屏/);
+});
+
+test('J2-picker witnesses actual search progress twice and requires it to end on stop', async () => {
+  const actions = [];
+  await sourceSwitchJourneys['J2-picker']({
+    profile: {}, has: () => true, input() {}, wait() {}, externalCoverage() {}, note() {},
+    value: () => 'reader-source-close:2:3:0',
+    environment: () => ({ fontScale: 1 }), density: () => 3.5, visibleFrame: () => [879, 583, 1091, 695],
+    tap(_name, target, outcome) {
+      if (target.label === '重查' || target.label === '停止') actions.push({ target, outcome });
+    },
+  });
+  assert.deepEqual(actions.map(({ target }) => target.label), ['重查', '停止', '重查']);
+  for (const { target, outcome } of actions) {
+    const match = selector => selector.text?.test?.('9/12 · 已找到 1 个书源') && selector.within;
+    assert.ok(target.within);
+    assert.ok((target.label === '停止' ? outcome.none : outcome.all).some(match));
+  }
+});
 
 async function runJ2Switch(pendingAction, finalizedAction, candidateBelowFold = false, forbiddenPhase = '') {
   const routes = [];
