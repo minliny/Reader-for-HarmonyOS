@@ -1060,6 +1060,11 @@ export class BookshelfOperationOwner {
             catch (_) { existedBeforeImport = false; }
             chunkTargets.push({ bookId: selection.input.bookId, existedBeforeImport });
           }
+          if (!current()) {
+            await gateway.localImport.releaseUnusedSelections(chunkSelections);
+            await persistCancelledPending();
+            return undefined;
+          }
           targets = recoveryPendingTargets.concat(chunkTargets);
           this.pendingImportTargets = targets;
           if (targets.length > 0 && !(await this.savePendingImportTargets(targets))) {
@@ -1072,6 +1077,13 @@ export class BookshelfOperationOwner {
               ? `已导入 ${importedTotal} 本，剩余文件未提交，请重试`
               : '导入未完成，请重试；已成功保存的书籍会保留';
             if (current()) this.showImport('fileSelection', message);
+            return undefined;
+          }
+          if (!current()) {
+            targets = recoveryPendingTargets.slice();
+            this.pendingImportTargets = targets;
+            await gateway.localImport.releaseUnusedSelections(chunkSelections);
+            await persistCancelledPending();
             return undefined;
           }
           this.showImport('importing', '', undefined, { stage: 'importing', completed: offset, total: totalUris });
@@ -1151,7 +1163,7 @@ export class BookshelfOperationOwner {
       const result = await gateway.importPreparedSelections(
         selections,
         (): void => evidence.dispatched(),
-        dropped !== undefined,
+        false,
         (completed: number, total: number): void => {
           if (current() && this.state.importPresentation?.state === 'importing') {
             this.showImport('importing', undefined, undefined, { stage: 'importing', completed, total });

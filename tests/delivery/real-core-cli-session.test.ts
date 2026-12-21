@@ -81,11 +81,11 @@ test('real Core promotes Library47, Library48 and Library49 in place and retains
   const libraryId = '1'.repeat(32);
 
   for (const version of [47, 48, 49]) {
-    await t.test(`Library${version} to Library50`, async (t) => {
-      const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-library50-'));
+    await t.test(`Library${version} to Library51`, async (t) => {
+      const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-library51-'));
       t.after(() => rm(dataDirectory, { recursive: true, force: true }));
       const databasePath = join(dataDirectory, 'reader-core.sqlite3');
-      // The new Core always creates Library50. Build each predecessor from
+      // The new Core always creates Library51. Build each predecessor from
       // Core's exact synthetic schema and DDL, then read facts only through RPC.
       const fixture = new DatabaseSync(databasePath);
       try {
@@ -102,8 +102,8 @@ test('real Core promotes Library47, Library48 and Library49 in place and retains
       const cli = await createRealCoreCliRuntime({ dataDirectory });
       try {
         const { data: info } = await cli.request('core.info');
-        assert.equal(info['sqliteUserVersion'], 50);
-        assert.equal((info['storageFormat'] as { format: string }).format, 'library50');
+        assert.equal(info['sqliteUserVersion'], 51);
+        assert.equal((info['storageFormat'] as { format: string }).format, 'library51');
         const after = await stat(databasePath);
         assert.deepEqual([after.dev, after.ino], [before.dev, before.ino]);
         assert.equal((await cli.readLibraryBackupIdentity())?.libraryId, libraryId);

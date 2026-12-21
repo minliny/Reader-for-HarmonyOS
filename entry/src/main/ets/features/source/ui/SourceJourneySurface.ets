@@ -2951,6 +2951,13 @@ export struct SourceJourneySurface {
     });
   }
 
+  private groupSheetBannerMessage(): string {
+    if (sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds)) {
+      return `${this.recoveryNotice().message}（请先关闭此面板并核对上次操作结果）`;
+    }
+    return this.grouping.quickGroupError;
+  }
+
   @Builder
   private groupSelectorSheetHeader() {
     Column() {
@@ -2962,6 +2969,12 @@ export struct SourceJourneySurface {
         scheme: this.scheme === 'night' ? 'night' : 'day',
         onClose: (): void => { this.grouping.closeGroupPanel(); this.publishBack(); },
       });
+    }.width('100%');
+  }
+
+  @Builder
+  private groupSelectorSheetBody() {
+    Column({ space: 12 }) {
       Column({ space: 12 }) {
         Column({ space: 6 }) {
           Text('书源类型').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
@@ -3048,25 +3061,12 @@ export struct SourceJourneySurface {
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
             .alignItems(VerticalAlign.Center);
         }.id('reader-source-group-panel').width('100%').alignItems(HorizontalAlign.Start);
-      }.width('100%').padding({ left: 16, right: 16, bottom: 12 });
-    }.width('100%');
-  }
-
-  private groupSheetBannerMessage(): string {
-    if (sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds)) {
-      return `${this.recoveryNotice().message}（请先关闭此面板并核对上次操作结果）`;
-    }
-    return this.grouping.quickGroupError;
-  }
-
-  @Builder
-  private groupSelectorSheetBody() {
-    Column() {
+      }.width('100%');
       if (this.groupSheetBannerMessage().length > 0) {
         Text(this.groupSheetBannerMessage()).fontSize(12).lineHeight('16fp')
           .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('TOK_DANGER', this.scheme))
-          .width('100%').padding({ left: 16, right: 16, bottom: 8 });
+          .width('100%');
       }
       Column() {
         List({ space: 0 }) {

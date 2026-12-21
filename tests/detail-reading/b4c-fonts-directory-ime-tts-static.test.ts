@@ -76,11 +76,11 @@ test('X-P1-11 static: ReaderBottomSheet unifies cover drag dismiss, nestedScroll
   assert.doesNotMatch(filterHeader, /TextInput\(/);
   const filterBody = sliceBetween(sourceSrc, 'private groupSelectorSheetBody()', 'private groupSelectorSheetFooterActions()');
   assert.match(filterBody, /TextInput\(/);
-  const filterLayoutBlock = sliceBetween(sourceSrc, 'private groupFilterSheetLayout(): SourceFilterSheetLayout', 'private editorViewportHeight()');
+  const filterLayoutBlock = sliceBetween(sourceSrc, 'private groupFilterSheetLayout(', 'private editorViewportHeight()');
   assert.match(filterLayoutBlock, /resolveSourceFilterSheetLayout\(\s*viewport\.viewport\.height,\s*viewport\.bottomSafeInset,\s*this\.fontScale,\s*this\.editorKeyboardVisible\(\),?\s*\)/);
   assert.match(
     filterBody,
-    /\.constraintSize\(\{\s*maxHeight:\s*this\.groupFilterSheetLayout\(\)\.listMaxHeight,?\s*\}\)/,
+    /\.constraintSize\(\{\s*maxHeight:\s*this\.groupFilterSheetLayout\((?:this\.groupSheetBannerMessage\(\)\.length > 0)?\)\.listMaxHeight,?\s*\}\)/,
   );
   assert.doesNotMatch(filterBody, /Math\.max\(120,\s*this\.groupFilterSheetLayout\(\)\.listMaxHeight\)/);
   assert.match(filterBody, /if \(this\.editorKeyboardVisible\(\)\) \{\s*Row\(\) \{\s*this\.groupSelectorSheetFooterActions\(\);/);
@@ -95,7 +95,8 @@ test('X-P1-6 static: TTS view drives live countdown ticker and enables previous 
   assert.match(ttsSrc, /readerControlTtsTimerDisplay\(/);
   assert.match(ttsSrc, /readerControlTtsTimerSemanticNote\(/);
   const transportAvailBlock = sliceBetween(ttsSrc, 'private transportAvailable(', 'private transport(');
-  assert.match(transportAvailBlock, /action === 'previous' \? this\.speech\.state\.sliceIndex >= 0/);
+  assert.match(transportAvailBlock, /const state = this\.visualState\(\);/);
+  assert.match(transportAvailBlock, /action === 'previous' \? state\.sliceIndex >= 0/);
   const syncTickerBlock = sliceBetween(ttsSrc, 'private syncTimerTicker(): void', 'private stateChanged(): void');
   assert.match(syncTickerBlock, /if \(currentDeadline <= currentNow\) \{\s*this\.clearTimerTicker\(\);\s*\}/);
 });

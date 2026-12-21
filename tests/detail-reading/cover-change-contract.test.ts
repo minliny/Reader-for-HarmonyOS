@@ -157,5 +157,5 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
 
   const bottomSheet = readEts('entry/src/main/ets/ui/surfaces/ReaderBottomSheet.ets');
   assert.ok(bottomSheet.includes('@Prop minToastBottomOffset: number = 0;'));
-  assert.ok(bottomSheet.includes('Math.max(this.minToastBottomOffset,'));
+  assert.match(bottomSheet, /Math\.max\(\s*this\.minToastBottomOffset,/);
 });

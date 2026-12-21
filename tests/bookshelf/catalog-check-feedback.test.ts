@@ -17,6 +17,7 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@kit.BasicServicesKit': 'export const pasteboard = {}; export default {};',
     '@kit.ArkUI': 'export class FrameCallback {}',
   },
   suffixes: {

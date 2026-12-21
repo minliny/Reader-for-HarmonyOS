@@ -128,6 +128,7 @@ export struct CoverChangeSheet {
       this.ensureSession();
     } else {
       this.urlPillPressPointer = -1;
+      this.transientFeedback.reset();
       this.disposeSession();
     }
   }
@@ -152,6 +153,7 @@ export struct CoverChangeSheet {
   }
 
   private onBookChanged(): void {
+    this.transientFeedback.reset();
     this.session?.updateBook({
       sourceId: this.book.sourceId,
       bookId: this.book.bookId,
@@ -357,7 +359,7 @@ export struct CoverChangeSheet {
       message: '封面保存失败，请重试',
       tone: 'error',
       duration: READER_FEEDBACK_BRIEF_MS,
-      key: 'cover-change-save-failed',
+      key: `cover-change-save-failed:${this.book.sourceId}:${this.book.bookId}`,
     }, (): boolean => this.mounted && this.visible);
   }
 
