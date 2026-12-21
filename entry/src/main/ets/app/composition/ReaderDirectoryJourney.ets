@@ -118,7 +118,10 @@ export class ReaderDirectoryJourney {
     const entry = this.ports.entry();
     const next = this.navigation.openDirectory(target, (): boolean => entry.prepareDirectory(target === 'readerControl'));
     if (next === undefined) return;
-    if (pendingPreview !== undefined) this.pendingPreviewSelection = pendingPreview;
+    if (pendingPreview !== undefined) {
+      this.settlePendingPreview();
+      this.pendingPreviewSelection = pendingPreview;
+    }
     this.ports.publish(next);
     this.operations.loadDirectory();
     if (target === 'detail') this.refreshDetailPosition();

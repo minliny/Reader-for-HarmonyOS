@@ -662,6 +662,7 @@ export class SourceSwitchHost {
   }
 
   private async executeRollback(transactionId: string, readerTarget?: RemoteReadingIdentity): Promise<void> {
+    if (this.activeRollback !== undefined) return;
     const scope = this.snapshot.scopeId, activation = this.libraryActivation, previous = this.snapshot.write;
     const generation = ++this.generation, evidence = new ReaderWriteEvidence();
     const rollbackOwner = this.beginRollback(transactionId, scope, generation);

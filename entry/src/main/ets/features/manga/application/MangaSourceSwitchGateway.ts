@@ -317,7 +317,8 @@ export class MangaSwitchOperations {
           }
           if (!dispatched || error instanceof BookRequestNotDispatchedError || isReaderCoreTransactionPendingError(error) ||
             this.isDeterministicNonExecutionRejection(error)) {
-            await this.save(existing).catch(() => {});
+            try { await this.save(existing); }
+            catch (_) { throw new MangaSwitchRecoveryError('漫画换源已拒绝，原请求尚未清理'); }
             throw new BookRequestNotDispatchedError('MANGA_SWITCH_REJECTED');
           }
           const reconcileNow = async (): Promise<boolean> => {

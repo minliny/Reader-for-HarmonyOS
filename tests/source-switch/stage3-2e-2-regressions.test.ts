@@ -268,6 +268,58 @@ test('2E-2 ① D2-1.1: rollbackInFlight is cleared by its own owner even after s
     'host must not stay wedged after owning rollback finishes across a rebind');
 });
 
+test('2E-2 ① D2-1.1 (P1): re-entrant executeRollback does not advance generation or invalidate active rollback', async t => {
+  const f = await createSwitchFixture(t);
+  const committed = await f.cli.request('source.switch.commit', {
+    from: f.origin,
+    target: { ...f.target, title: 'Novel', author: 'Author' },
+    newToc: [{ chapterId: '1', chapterTitle: 'Chapter 1', chapterUrl: 'https://new.example/ch1', order: 0 }],
+    currentChapterTitle: 'Chapter 1',
+    currentChapterIndex: 0,
+    updatedAt: 1000,
+  });
+  const transactionId = committed.data['transactionId'] as string;
+  const rollbackStarted = Promise.withResolvers<void>();
+  const releaseRollback = Promise.withResolvers<void>();
+  const effects: SourceSwitchEffect[] = [];
+  let canDispatchDuringRelease: boolean | undefined;
+  const lease: SourceSwitchLease = {
+    isCurrent: () => Boolean(f.runtime.__current),
+    changed: () => {},
+    effect: (effect) => { effects.push(effect); },
+  };
+  f.intercept(async (method, params, options) => {
+    if (method === 'source.switch.rollback') {
+      rollbackStarted.resolve();
+      await releaseRollback.promise;
+      canDispatchDuringRelease = options?.canDispatch?.();
+    }
+    return f.cli.request(method, params, options);
+  });
+
+  const targetContext: SourceSwitchContext = {
+    ...f.context,
+    query: { ...f.target, bookName: 'Novel', author: 'Author', currentChapterIndex: 0, currentChapterTitle: 'Chapter 1' },
+  };
+  assert.equal(await f.host.resolveTransaction(f.target, () => true), transactionId);
+  assert.equal(f.host.bindReader(targetContext, lease), true);
+  const hostInternal = f.host as unknown as {
+    generation: number;
+    executeRollback: (id: string, target?: { sourceId: string; bookId: string }) => Promise<void>;
+  };
+  const firstRollback = hostInternal.executeRollback(transactionId, f.target);
+  await rollbackStarted.promise;
+  const activeGeneration = hostInternal.generation;
+  // Re-entrant call must return before incrementing generation.
+  await hostInternal.executeRollback(transactionId, f.target);
+  assert.equal(hostInternal.generation, activeGeneration, 're-entrant executeRollback must not increment generation');
+  releaseRollback.resolve();
+  await firstRollback;
+  assert.equal(canDispatchDuringRelease, true, 'active rollback admitted() must remain true');
+  assert.equal(effects.some(e => e.kind === 'rollbackReady'), true, 'active rollback must deliver rollbackReady');
+  assert.equal(f.host.current().rollbackInFlight, false);
+});
+
 test('2E-2 ① D2-1.2: pick closed before dispatch releases local intent; closed after dispatch retains exact query', async t => {
   const f = await createSwitchFixture(t);
   let beforeDispatch = Promise.withResolvers<void>();
