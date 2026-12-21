@@ -65,6 +65,7 @@ export default class EntryAbility extends UIAbility {
   private fixtureAdmissionRejected: boolean = false;
   private windowStageGeneration: number = 0;
   private activeWindowStage: window.WindowStage | undefined = undefined;
+  private activeWindowId: number | undefined = undefined;
   private startupContent: ReaderStartupContentOwner | undefined = undefined;
   private coldStartPage: string = 'pages/Index';
   private runtimeOwner: ReaderRuntimeOwner | undefined = undefined;
@@ -79,6 +80,7 @@ export default class EntryAbility extends UIAbility {
   private mangaPlatformDiagnostic: ReaderMangaPlatformDiagnostic | undefined = undefined;
   private preparedReadingFontOwner: ReaderRuntimeOwner | undefined = undefined;
   private preparedReadingFontSnapshot: ReaderAppearanceSnapshot | undefined = undefined;
+  private consumedColorModeEchoEpoch: number = 0;
 
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     try {
@@ -179,9 +181,15 @@ export default class EntryAbility extends UIAbility {
         ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
       if (mode !== ReaderThemeHost.appliedColorMode()) {
         try {
+          if (mode === 'day' || mode === 'night') {
+            ReaderThemeHost.expectColorModeEcho(mode);
+          } else {
+            ReaderThemeHost.clearColorModeEcho();
+          }
           appContext.setColorMode(targetMode);
           ReaderThemeHost.setAppliedColorMode(mode);
         } catch (error) {
+          ReaderThemeHost.clearColorModeEcho();
           ReaderThemeHost.setAppliedColorMode('system');
           hilog.warn(DOMAIN, 'Reader', 'App colorMode sync failed: %{private}s', errorMessageOf(error));
           return false;
@@ -189,6 +197,7 @@ export default class EntryAbility extends UIAbility {
       }
       return true;
     };
+    this.consumedColorModeEchoEpoch = ReaderThemeHost.colorModeEchoEpoch();
     this.themeReady = trace.measure('startup.theme', (): Promise<void> => ReaderThemeHost.install(owner,
       initialSystemScheme, syncColorMode))
       .catch((error: Error): void => {
@@ -197,18 +206,19 @@ export default class EntryAbility extends UIAbility {
     const sync = new SyncGateway(owner);
     const fixture = this.publicFixture;
     const requiresFixtureSeed = fixture !== undefined && isReaderNamedPublicFixture(fixture.id);
-    const storageFailurePreview = this.publicFixture === undefined
+    const storageFailurePreview = fixture === undefined
       ? readerStartupStorageFailurePreview(DEBUG, BUILD_MODE_NAME, parameters?.readerStartupStorageFailurePreview)
       : undefined;
-    let coreStarted = false;
-    const ensureStartupRecovery = createSingleFlightRecoveryGate(async (): Promise<void> => {
+    const appFilesDir = appContext.filesDir;
+    const abilityFilesDir = this.context.filesDir;
+    const runStartupRecovery = async (): Promise<void> => {
       if (storageFailurePreview !== undefined) {
         throw syntheticStartupStoragePreviewError(storageFailurePreview);
       }
       await trace.measure('startup.core', (): Promise<void> => owner.start());
-      coreStarted = true;
+      owner.markStartupCoreStarted();
       await Promise.all([this.themeReady, this.bookshelfModeReady]);
-      const current = (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner);
+      const current = (): boolean => ReaderRuntimeOwner.isCurrent(owner);
       if (!current()) return;
       try {
         const restored = await trace.measure('startup.sync-recovery', (): Promise<boolean> => sync.recoverInterruptedRestore());
@@ -218,20 +228,22 @@ export default class EntryAbility extends UIAbility {
         if (!current()) return;
         await trace.measure('startup.configuration-recovery', (): Promise<boolean> => recoverInterruptedRestoreDefaults(owner, current));
       } catch (error) {
-        if (this.publicFixture === undefined && current()) {
-          const pending = await readerSystemMigrationNeedsRecovery(appContext.filesDir);
+        if (fixture === undefined && current()) {
+          const pending = await readerSystemMigrationNeedsRecovery(appFilesDir);
           if (pending && current()) AppStorage.setOrCreate('readerSystemMigrationState', 'interrupted');
         }
         const failure = error instanceof Error ? error : new Error(errorMessageOf(error));
         throw failure;
       }
-      if (this.publicFixture !== undefined || !current()) return;
+      if (fixture !== undefined || !current()) return;
       // Fresh restores reconcile in ReaderRuntimeOwner, resumed current receipts in LocalRecoveryGateway.
-      const state = await resumeReaderSystemMigration(appContext.filesDir, owner, current, this.context.filesDir);
+      const state = await resumeReaderSystemMigration(appFilesDir, owner, current, abilityFilesDir);
       if (current()) AppStorage.setOrCreate('readerSystemMigrationState', state);
-    });
+    };
+    owner.registerStartupRecovery(this.foregroundLease, runStartupRecovery);
+    owner.installStartupRecoveryGate(createSingleFlightRecoveryGate);
     const runStartupAttempt = (): Promise<void> => {
-      const systemMigrationReady = ensureStartupRecovery();
+      const systemMigrationReady = owner.ensureStartupRecovery();
       let dataReady = systemMigrationReady;
       if (fixture?.id === 'empty-sources' && want.parameters?.readerPublicFixtureBook === 'long-directory') {
         dataReady = systemMigrationReady.then(async (): Promise<void> => {
@@ -285,25 +297,25 @@ export default class EntryAbility extends UIAbility {
           // so user data stays untouched; post-open recovery failures still allow UI retry.
           hilog.error(DOMAIN, 'Reader', 'Core or confirmed restore recovery failed summary=%{public}s detail=%{private}s',
             localReadFailureSummary(error), errorMessageOf(error));
-          if (shouldRethrowStartupFailure(coreStarted, requiresFixtureSeed, error)) throw error;
+          if (shouldRethrowStartupFailure(owner.hasStartupCoreStarted(), requiresFixtureSeed, error)) throw error;
         });
     };
     void ReaderControlPlacementPreferences.install(this.context,
       (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner)).catch((): void => {});
-    installReaderStartupThemeRecoveryBarrier({
-      awaitReady: (): Promise<void> => ensureStartupRecovery(),
-      isCurrent: (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner),
-    });
+    if (!owner.hasOtherLiveAbilities()) {
+      installReaderStartupThemeRecoveryBarrier({
+        awaitReady: (): Promise<void> => owner.ensureStartupRecovery(),
+        isCurrent: (): boolean => ReaderRuntimeOwner.isCurrent(owner),
+      });
+    }
     this.retryCoreRecovery = runStartupAttempt;
     this.recoveryReady = runStartupAttempt();
     void this.recoveryReady.catch((): void => {});
     // Method-level probes may execute onCreate without private helpers; the
     // production class still owns the concrete scheduler below.
     if (this.publicFixture === undefined) this.scheduleRebuildableCacheClear?.(want, owner);
-    const previousSystemFileOpenHost = owner.systemFileOpenHost;
     this.systemFileOpenHost = new ReaderSystemFileOpenHost(owner, (): Promise<void> => this.recoveryReady);
-    owner.systemFileOpenHost = this.systemFileOpenHost;
-    if (previousSystemFileOpenHost !== this.systemFileOpenHost) previousSystemFileOpenHost?.dispose();
+    owner.installSystemFileOpenHost(this.foregroundLease, this.systemFileOpenHost);
     if (this.publicFixture === undefined) {
       owner.systemFileOpenHost?.receive(want);
       ReaderAppShortcutHost.receive(want);
@@ -481,14 +493,24 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    this.mountWindowStage(windowStage);
+  }
+
+  onWindowStageRestore(windowStage: window.WindowStage): void {
+    this.mountWindowStage(windowStage);
+  }
+
+  private mountWindowStage(windowStage: window.WindowStage): void {
     if (this.fixtureAdmissionRejected) return;
     this.activeWindowStage = windowStage;
+    this.activeWindowId = undefined;
     ReaderStartupTrace.current()?.mark('window.create');
     const generation = ++this.windowStageGeneration;
     this.startupContent?.close();
     let windowReady: Promise<boolean>;
     try {
       const win = windowStage.getMainWindowSync();
+      this.activeWindowId = ReaderWindowCoordinator.resolveWindowId(win);
       windowReady = ReaderStartupTrace.measure('startup.window', (): Promise<boolean> => ReaderWindowCoordinator.install(win, this.context.config))
         .catch((error: Error): boolean => {
           hilog.error(DOMAIN, 'Reader', 'Window metrics setup failed: %{private}s', error.message);
@@ -538,16 +560,24 @@ export default class EntryAbility extends UIAbility {
     this.startupContent = undefined;
     this.windowStageGeneration += 1;
     this.activeWindowStage = undefined;
-    ReaderWindowCoordinator.destroyWindow();
+    const windowId = this.activeWindowId;
+    this.activeWindowId = undefined;
+    if (windowId !== undefined) ReaderWindowCoordinator.destroyWindow(windowId);
   }
 
   onConfigurationUpdate(newConfig: Configuration): void {
     if (this.fixtureAdmissionRejected) return;
-    if (ReaderThemeHost.appliedColorMode() === 'system' &&
-        (newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ||
-         newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT)) {
-      void ReaderThemeHost.systemChanged(newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'night' : 'day')
-        .catch((error: Error): void => hilog.error(DOMAIN, 'Reader', 'System theme write failed: %{private}s', error.message));
+    if (newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ||
+        newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT) {
+      const incomingScheme: ReaderThemeScheme =
+        newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'night' : 'day';
+      const echoEpoch = ReaderThemeHost.consumeColorModeEcho(incomingScheme, this.consumedColorModeEchoEpoch);
+      if (echoEpoch !== undefined) {
+        this.consumedColorModeEchoEpoch = echoEpoch;
+      } else if (ReaderThemeHost.appliedColorMode() === 'system') {
+        void ReaderThemeHost.systemChanged(incomingScheme)
+          .catch((error: Error): void => hilog.error(DOMAIN, 'Reader', 'System theme write failed: %{private}s', error.message));
+      }
     }
     // Configuration can change while Display density and window size stay fixed.
     const stage = this.activeWindowStage;
@@ -559,8 +589,10 @@ export default class EntryAbility extends UIAbility {
   onForeground(): void {
     if (this.fixtureAdmissionRejected) return;
     this.updateAbilityForeground(true);
-    ReaderWindowCoordinator.reapplyChrome();
-    ReaderWindowCoordinator.reapplyWindowPolicy();
+    let currentWindow: window.Window | undefined = undefined;
+    try { currentWindow = this.activeWindowStage?.getMainWindowSync(); } catch (_) { currentWindow = undefined; }
+    ReaderWindowCoordinator.reapplyChrome(currentWindow);
+    ReaderWindowCoordinator.reapplyWindowPolicy(currentWindow);
   }
 
   onBackground(): void {
@@ -625,13 +657,14 @@ export default class EntryAbility extends UIAbility {
     this.startupContent = undefined;
     this.windowStageGeneration += 1;
     this.activeWindowStage = undefined;
+    const windowId = this.activeWindowId;
+    this.activeWindowId = undefined;
+    if (windowId !== undefined) ReaderWindowCoordinator.destroyWindow(windowId);
     const owner = this.runtimeOwner;
     const releaseGlobals = owner !== undefined && ReaderRuntimeOwner.isCurrent(owner) && !owner.hasOtherLiveAbilities();
     if (releaseGlobals) {
-      ReaderThemeHost.detach();
-      ReaderNavigationAppearancePreferences.detach();
+      ReaderThemeHost.detach(owner);
       HarmonySmartGestureHost.detachCurrent();
-      ReaderWindowCoordinator.destroyWindow();
       this.publishAppForeground(false);
       ReaderKnockShareHost.clear();
       ReaderAppShortcutHost.clear();
@@ -640,18 +673,18 @@ export default class EntryAbility extends UIAbility {
       this.updateAbilityForeground(false);
     }
     if (this.systemFileOpenHost !== undefined) {
-      if (owner?.systemFileOpenHost === this.systemFileOpenHost) {
-        owner.systemFileOpenHost = undefined;
-        this.systemFileOpenHost.dispose();
-      }
+      if (owner !== undefined) owner.releaseSystemFileOpenHost(this.foregroundLease, this.systemFileOpenHost);
+      else this.systemFileOpenHost.dispose();
       this.systemFileOpenHost = undefined;
     }
     this.runtimeOwner = undefined;
+    owner?.unregisterStartupRecovery(this.foregroundLease);
     try {
       await owner?.release(this.foregroundLease);
     } catch (error) {
       hilog.error(DOMAIN, 'Reader', 'Core close failed: %{private}s', errorMessageOf(error));
     } finally {
+      ReaderNavigationAppearancePreferences.detach(this.context);
       ReaderSmartGesturePreferences.detach(this.context);
       ReaderTtsPrivacyPreferences.detach(this.context);
       ReaderControlPlacementPreferences.detach(this.context);

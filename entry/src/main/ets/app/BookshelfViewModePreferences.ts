@@ -36,6 +36,7 @@ export class BookshelfViewModePreferences implements BookshelfViewModePort {
   private readonly store: BookshelfViewModeStore;
   private readonly legacyConfigReader: () => Promise<StoredWebDavConfig | null>;
   private context: common.UIAbilityContext | undefined;
+  private readonly attachedContexts: common.UIAbilityContext[] = [];
   private localPreferences: ReaderHostPreferencesStore | undefined;
   private localPreferencesNeedsReload: boolean = false;
 
@@ -58,6 +59,9 @@ export class BookshelfViewModePreferences implements BookshelfViewModePort {
   }
 
   attachContext(context: common.UIAbilityContext): void {
+    const existingIndex = this.attachedContexts.indexOf(context);
+    if (existingIndex >= 0) this.attachedContexts.splice(existingIndex, 1);
+    this.attachedContexts.push(context);
     if (this.context === context) return;
     this.context = context;
     this.localPreferences = undefined;
@@ -66,8 +70,13 @@ export class BookshelfViewModePreferences implements BookshelfViewModePort {
   }
 
   detachContext(context: common.UIAbilityContext): void {
+    for (let i = this.attachedContexts.length - 1; i >= 0; i -= 1) {
+      if (this.attachedContexts[i] === context) this.attachedContexts.splice(i, 1);
+    }
     if (this.context !== context) return;
-    this.context = undefined;
+    this.context = this.attachedContexts.length > 0
+      ? this.attachedContexts[this.attachedContexts.length - 1]
+      : undefined;
     this.localPreferences = undefined;
     this.localPreferencesNeedsReload = false;
     this.store.resetContext();

@@ -468,7 +468,7 @@ test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRest
     await assert.rejects(() => ReaderThemeHost.prepareUserChange(), /CONFIGURATION_OWNER_CHANGED/);
     assert.equal(barrierCallCount, 4, 'a retired barrier owner alone cannot rerun restore-defaults recovery');
   } finally {
-    ReaderNavigationAppearancePreferences.detach();
+    ReaderNavigationAppearancePreferences.detach(context);
     ReaderControlPlacementPreferences.detach(context);
     ReaderSmartGesturePreferences.detach();
     ReaderTtsPrivacyPreferences.detach();
@@ -572,7 +572,7 @@ test('R18: startup recovery single-flight coalesces recovery probes without swal
     assert.equal(resetCounts.get('readerSettings'), 2);
   } finally {
     delete (globalThis as Record<string, unknown>).__readerSettingsLatch;
-    ReaderNavigationAppearancePreferences.detach();
+    ReaderNavigationAppearancePreferences.detach(context);
     ReaderControlPlacementPreferences.detach(context);
     ReaderSmartGesturePreferences.detach();
     ReaderTtsPrivacyPreferences.detach();

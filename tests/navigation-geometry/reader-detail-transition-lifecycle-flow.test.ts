@@ -783,8 +783,8 @@ test('SDK AST binds the detail lane and retained reader to the observed input, p
   assert.equal(argument(lane, 'translate'), '{ x: this.laneX(route, lane) }');
   assert.equal(argument(lane, 'opacity'), 'this.laneOpacity(route, lane)');
   assert.equal(argument(lane, 'visibility'),
-    "route === 'detail' && this.readerDetailScene?.phase === 'retired' ? Visibility.Hidden : Visibility.Visible");
-  assert.equal(argument(lane, 'enabled'), "!(route === 'detail' && this.readerDetailScene?.phase === 'retired')");
+    "this.isOverlayRoute(route) && this.readerDetailScene?.phase === 'retired' ? Visibility.Hidden : Visibility.Visible");
+  assert.equal(argument(lane, 'enabled'), "!(this.isOverlayRoute(route) && this.readerDetailScene?.phase === 'retired')");
   assert.equal(argument(lane, 'hitTestBehavior'), 'this.laneAcceptsInput(route) ? HitTestMode.Default : HitTestMode.None');
   assert.equal(argument(lane, 'accessibilityLevel'), "this.laneAcceptsInput(route) ? 'auto' : 'no-hide-descendants'");
 

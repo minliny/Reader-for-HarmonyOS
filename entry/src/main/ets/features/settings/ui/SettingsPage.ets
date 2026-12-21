@@ -1,7 +1,8 @@
 import util from '@ohos.util';
 import { DEFAULT_READER_SMART_GESTURES, type ReaderSmartGestureSettings, type ReaderSmartTapAction } from '@reader/foundation-contracts';
-import type { SettingsSection } from '../../../app/navigation/ReaderNavigation';
+import type { ReaderRouteMotionKind, SettingsSection } from '../../../app/navigation/ReaderNavigation';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../../../app/navigation/ReaderRouteStackSurface';
+import { buildSurfaceTransitionPlan, resolveSettingsSubrouteMotion, type ReaderTransitionPlan } from '../../../app/navigation/ReaderTransitionPlan';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderControlPlacementPreferences } from '../../../app/ReaderControlPlacementPreferences';
 import { ReaderNavigationAppearancePreferences } from '../../../app/ReaderNavigationAppearancePreferences';
@@ -200,6 +201,12 @@ export struct SettingsPage {
   @StorageProp('readerSystemMigrationState') private migrationState: string = 'none';
   @StorageLink('readerDeveloperToolsUnlocked') private developerToolsUnlocked: boolean = false;
   @State private subpage: SettingsSubpage = 'root';
+  @State private subrouteMotion: ReaderRouteMotionKind = 'push';
+  @State private subrouteTransitionPlan: ReaderTransitionPlan | undefined = undefined;
+  private subrouteTransitionId: number = 0;
+  private subrouteVisitId: number = 1;
+  private subrouteVisitIds: Map<ReaderRouteSurfaceKey, number> = new Map<ReaderRouteSurfaceKey, number>();
+  private lastSettingsRoute: ReaderRouteSurfaceKey = 'settings-home';
   @State private saving: boolean = false;
   @State private appearanceSwitching: boolean = false;
   @State private localBusy: boolean = false;
@@ -251,7 +258,11 @@ export struct SettingsPage {
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
     (_handler: (() => boolean) | undefined, _identity: string): void => {};
 
-  aboutToAppear(): void { this.mounted = true; this.sectionChanged(); }
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.lastSettingsRoute = this.embeddedWide ? this.rootRoute() : 'settings-home';
+    this.sectionChanged();
+  }
   aboutToDisappear(): void {
     this.mounted = false;
     this.clearAppearanceSwitchCooldown();
@@ -267,6 +278,7 @@ export struct SettingsPage {
     this.versionTapTimestamp = 0;
     if (this.subpage === 'webdav') this.webdavBusy = false;
     this.subpage = 'root';
+    this.syncSubrouteMotion(this.route());
     this.alerts.retire();
     if (this.activeSection === 'about') this.buildInfo = readReaderAppBuildInfo();
     if (this.bridge.length > 0) this.onTemporaryBackBridge(undefined, this.bridge);
@@ -307,7 +319,34 @@ export struct SettingsPage {
   private popSubpage(): boolean {
     if (this.subpage === 'root' || this.saving) return false;
     this.subpage = this.subpage === 'license' ? 'licenses' : 'root';
+    this.syncSubrouteMotion(this.route());
     return true;
+  }
+  private syncSubrouteMotion(next: ReaderRouteSurfaceKey): void {
+    if (next !== this.lastSettingsRoute) {
+      const from = this.lastSettingsRoute;
+      const root = this.embeddedWide ? this.rootRoute() : 'settings-home';
+      const motion = resolveSettingsSubrouteMotion(from, next);
+      this.subrouteMotion = motion;
+      const fromVisitId = this.subrouteVisitIds.get(from) ?? 1;
+      let toVisitId = this.subrouteVisitIds.get(next);
+      if (toVisitId === undefined || motion === 'push') {
+        toVisitId = ++this.subrouteVisitId;
+        this.subrouteVisitIds.set(next, toVisitId);
+      }
+      this.subrouteTransitionPlan = buildSurfaceTransitionPlan({
+        transitionId: ++this.subrouteTransitionId,
+        generation: this.navigationGeneration,
+        fromRoute: from,
+        fromVisitId,
+        toRoute: next,
+        toVisitId,
+        rootRoute: root,
+        motion,
+        animated: true,
+      });
+      this.lastSettingsRoute = next;
+    }
   }
   private consumeTemporaryBack(): boolean {
     const remoteBack = this.subpage === 'root' ? this.remoteBack : undefined;
@@ -363,7 +402,8 @@ export struct SettingsPage {
     return true;
   }
   build() {
-    ReaderRouteStackSurface({ route: this.route(), initialRoot: this.embeddedWide ? this.rootRoute() : 'settings-home', routeMotion: 'push',
+    ReaderRouteStackSurface({ route: this.route(), initialRoot: this.embeddedWide ? this.rootRoute() : 'settings-home', routeMotion: this.subrouteMotion,
+      transitionPlan: this.subrouteTransitionPlan,
       surfaceId: this.embeddedWide ? `reader-wide-settings-${this.activeSection}-subroute-stack` : 'reader-settings-subroute-stack',
       extendsToWindowEdges: !this.embeddedWide, viewportWidth: this.paneWidth, reduceMotion: this.reduceMotion,
       backGestureEnabled: this.isOpeningCurrent() && !settingsBackGestureBlocked(this.busyState(), this.remoteRequestPending),
@@ -645,7 +685,12 @@ export struct SettingsPage {
     ReaderWebDavLibraryPanel({ navigationGeneration: this.navigationGeneration, configurationId: String(this.configRevision),
       editingHost: this.editing, externalBusy: this.localBusy || this.saving,
       isInputAllowed: (): boolean => this.current() && this.subpage === 'root' && !this.localBusy && !this.saving,
-      onOpenConfig: (): void => { if (this.current() && !this.localBusy && !this.remoteBusy) this.subpage = 'webdav'; },
+      onOpenConfig: (): void => {
+        if (this.current() && !this.localBusy && !this.remoteBusy) {
+          this.subpage = 'webdav';
+          this.syncSubrouteMotion(this.route());
+        }
+      },
       onBackConsumer: (handler: (() => boolean) | undefined): void => { this.remoteBack = handler; },
       onBusyChange: (busy: boolean, requestPending: boolean, requestAbortable?: boolean): void => {
         this.remoteBusy = busy;
@@ -673,7 +718,10 @@ export struct SettingsPage {
     }
     CategorySection({ title: '开源与声明' }) {
       ReaderFormRow({ label: '查看开源许可与声明', showTopDivider: false, disclosure: true, onAction: (): void => {
-        if (this.route() === 'settings-about' && this.current()) this.subpage = 'licenses';
+        if (this.route() === 'settings-about' && this.current()) {
+          this.subpage = 'licenses';
+          this.syncSubrouteMotion(this.route());
+        }
       } });
     }
     if (this.developerToolsUnlocked || this.snapshot.developerMode) {
@@ -705,6 +753,7 @@ export struct SettingsPage {
     this.licenseOpening += 1;
     this.license = document;
     this.subpage = 'license';
+    this.syncSubrouteMotion(this.route());
   }
   private tapVersion(): void {
     if (!this.current()) return;

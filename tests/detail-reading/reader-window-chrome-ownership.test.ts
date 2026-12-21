@@ -357,7 +357,7 @@ test('inactive retained reading surface cannot reclaim chrome ownership from app
     await flushMicrotasks();
     assert.equal(fakeWin.chromeWrites.at(-1)?.statusBarContentColor, '#FF1D1B18');
   } finally {
-    ReaderWindowCoordinator.destroyWindow();
+    ReaderWindowCoordinator.destroyWindow(1);
     if (prevAppStorage === undefined) delete globalThis['AppStorage'];
     else globalThis['AppStorage'] = prevAppStorage;
   }
@@ -429,7 +429,7 @@ test('concurrent ensureAppearanceLoaded and ensureSettingsLoaded do not cancel e
   } finally {
     deferredSettingsResolver = undefined;
     deferredAppearanceResolver = undefined;
-    ReaderWindowCoordinator.destroyWindow();
+    ReaderWindowCoordinator.destroyWindow(1);
     if (prevAppStorage === undefined) delete globalThis['AppStorage'];
     else globalThis['AppStorage'] = prevAppStorage;
   }
@@ -480,7 +480,7 @@ test('stageFlying (launchRenderWorkBlocked === true) keeps system status bar vis
     assert.equal(fakeWin.barWrites.filter(entry => entry.bar === 'status').at(-1)?.enable, false);
   } finally {
     delete globalThis['__readerTestDeps'].onTopInfoSuppressed;
-    ReaderWindowCoordinator.destroyWindow();
+    ReaderWindowCoordinator.destroyWindow(1);
     if (prevAppStorage === undefined) delete globalThis['AppStorage'];
     else globalThis['AppStorage'] = prevAppStorage;
   }

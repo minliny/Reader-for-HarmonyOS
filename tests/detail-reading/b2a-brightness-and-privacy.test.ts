@@ -310,7 +310,7 @@ test('U-P0-4: ReaderViewportAndPrefsController restores window brightness on dis
     assert.equal(nativeBrightness, 0.35, 'dispose() must restore baseline brightness instead of only cancel()');
     assert.deepEqual(brightnessWrites, [manual, 0.35, manual2, 0.35]);
   } finally {
-    ReaderWindowCoordinator.destroyWindow();
+    ReaderWindowCoordinator.destroyWindow(1);
     restoreAppStorage();
   }
 });

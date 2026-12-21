@@ -1,6 +1,6 @@
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
-import type { ReaderNavigation, ReaderNavigationSnapshot, ReaderReturnContext } from '../navigation/ReaderNavigation';
+import { retainedReaderRoute, type ReaderNavigation, type ReaderNavigationSnapshot, type ReaderReturnContext } from '../navigation/ReaderNavigation';
 import { ReaderSystemFileOpenNavigationHost, type SystemFileOpenNavigationView,
   type SystemFileOpenReaderIdentity } from '../navigation/ReaderSystemFileOpenNavigationHost';
 import type { SharedDownloadOpeningIntent } from '../../features/downloads/presentation/SharedDownloadUiContract';
@@ -140,9 +140,26 @@ export class ReaderExitActions {
       this.ports.showDownloads({ kind: 'fresh', detailKey });
       return;
     }
+    const route = this.navigation.snapshot();
+    if (retainedReaderRoute(route.route, route.directoryReturnTarget) !== undefined) {
+      // Keep the active reading session alive; Downloads slides over it as a cover.
+      this.ports.showDownloads({ kind: 'readerRequest', detailKey });
+      return;
+    }
     const exit = entry.currentExitLease();
     if (exit === undefined) { this.ports.unavailableDownloads(); return; }
     this.navigation.returns.requestDownloadsAfterExit(book, this.ports.captureReturn(), exit, detailKey);
+  }
+
+  requestDownloadChapterSwitch(run: () => boolean, canAdmit?: () => boolean): boolean {
+    const owner = this.ports.runtime();
+    const entry = this.ports.entry();
+    if (owner === undefined || !entry.sessionActive) return false;
+    if (canAdmit !== undefined && !canAdmit()) return false;
+    const exit = entry.currentExitLease();
+    if (exit === undefined) { this.ports.unavailableDownloads(); return false; }
+    this.navigation.returns.requestDownloadChapterAfterExit(exit, owner, run);
+    return true;
   }
 
   cancel(identity: string): void {
@@ -171,6 +188,24 @@ export class ReaderExitActions {
         };
         this.ports.showDownloads(intent, endReading);
         endReading();
+      },
+      openDownloadChapter: (run: () => boolean): void => {
+        // Admission and contentKind resolution already ran before handoff.
+        // Preserve a lightweight nav snapshot only for an unexpected synchronous refusal/throw.
+        const savedNav = this.navigation.captureRollbackState();
+        entry.endReading(owner);
+        let switched = false;
+        try {
+          switched = run();
+        } finally {
+          if (!switched) {
+            this.navigation.restoreRollbackState(savedNav);
+            this.ports.publish(this.navigation.snapshot());
+            entry.beginReaderPresentation();
+            entry.startReading(owner);
+            this.ports.bindReader();
+          }
+        }
       },
       // Book information reuses the admitted book and catalog after the exit.
       showReaderDetail: (): void => this.completeReturn(),

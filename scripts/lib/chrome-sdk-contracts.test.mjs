@@ -2128,10 +2128,18 @@ test('primary bottom navigation uses reactive rootFooter state without ArkUI V1 
   }
   const detailSceneProp = propNamed(stackStruct, 'readerDetailScene');
   assert.ok(hasDecorator(detailSceneProp, 'Prop'));
-  assert.ok(hasWatchTarget(detailSceneProp, 'syncRootFooterState'), "readerDetailScene must @Watch('syncRootFooterState')");
+  assert.ok(hasWatchTarget(detailSceneProp, 'onReaderDetailSceneChanged'),
+    "readerDetailScene must @Watch('onReaderDetailSceneChanged')");
+  assert.ok(descendants(method(stackFile, 'onReaderDetailSceneChanged'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.syncRootFooterState').length > 0,
+  'onReaderDetailSceneChanged syncs rootFooter state');
 
-  assert.ok(descendants(method(stackFile, 'onRouteChanged'), node => ts.isCallExpression(node) &&
-    node.expression.getText() === 'this.syncRootFooterState').length > 0, 'onRouteChanged syncs rootFooter state');
+  const routeChangedCallsSchedule = descendants(method(stackFile, 'onRouteChanged'), node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.scheduleReconcile').length > 0;
+  const scheduleSyncsFooter = descendants(method(stackFile, 'scheduleReconcile'), node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.syncRootFooterState').length > 0;
+  assert.ok(routeChangedCallsSchedule && scheduleSyncsFooter,
+    'onRouteChanged syncs rootFooter state via scheduleReconcile()');
   assert.ok(descendants(method(stackFile, 'syncRootFooterState'), node => ts.isCallExpression(node) &&
     node.expression.getText() === 'this.onRootFooterStateChange').length > 0, 'syncRootFooterState notifies host');
 
@@ -2236,7 +2244,7 @@ test('route stack lifecycle keeps root title bar active until push covers root a
   const reconcile = method(stackFile, 'reconcile');
   assert.ok(descendants(reconcile, node => ts.isCallExpression(node) &&
     node.expression.getText() === 'this.setPendingPushLane' &&
-    node.arguments[0]?.getText() === 'this.route' &&
+    node.arguments[0]?.getText() === 'cmd.route' &&
     node.arguments[1]?.getText() === 'names.length === 0 && !this.hasDestination').length === 1);
 
   const setPendingPushLane = method(stackFile, 'setPendingPushLane');

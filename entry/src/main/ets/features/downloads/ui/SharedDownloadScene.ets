@@ -221,6 +221,7 @@ export struct SharedDownloadScene {
       this.identity = identity;
       this.primaryActionBusy = false;
       this.view = this.presentation.initialView();
+      this.sortTitle = this.view.sortTitle === true;
       this.resetSelectionState();
       this.focus = this.presentation.takeReadingFocus(identity);
       this.onTemporaryBackBridge((): boolean => this.consumeBack(), identity,
@@ -266,6 +267,7 @@ export struct SharedDownloadScene {
       detailKey: patch.detailKey ?? this.view.detailKey,
       listScroll: patch.listScroll ?? this.view.listScroll,
       chapterScroll: patch.chapterScroll ?? this.view.chapterScroll,
+      sortTitle: patch.sortTitle ?? this.view.sortTitle === true,
     };
     this.view = next;
     return next;
@@ -330,8 +332,10 @@ export struct SharedDownloadScene {
     const snapshot = captureDownloadScroll(this.scroll.currentOffset()?.yOffset, this.startInset,
       this.scrollLayoutKey(), list ? this.bookCount : this.chapterCount);
     if (snapshot !== undefined) {
-      if (list) this.assignView({ listScroll: snapshot });
-      else this.assignView({ chapterScroll: snapshot });
+      if (list) this.assignView({ listScroll: snapshot, sortTitle: this.sortTitle });
+      else this.assignView({ chapterScroll: snapshot, sortTitle: this.sortTitle });
+    } else {
+      this.assignView({ sortTitle: this.sortTitle });
     }
     this.presentation.updateView(this.identity, this.view);
   }
@@ -359,7 +363,7 @@ export struct SharedDownloadScene {
 
   private updateListFilter(patch: Partial<SharedDownloadViewState>): void {
     const next = this.assignView({
-      query: patch.query, state: patch.state, type: patch.type, listScroll: SHARED_DOWNLOAD_SCROLL_TOP,
+      query: patch.query, state: patch.state, type: patch.type, sortTitle: patch.sortTitle, listScroll: SHARED_DOWNLOAD_SCROLL_TOP,
     });
     const wasBookRelease = this.sheet === 'releaseRetention' && this.frozenChapters === undefined;
     const wasBookDelete = this.sheet === 'delete' && this.frozenChapters === undefined;
@@ -812,7 +816,7 @@ export struct SharedDownloadScene {
                 onAction: (): void => {
                   if (!this.booksCurrent()) return;
                   this.sortTitle = !this.sortTitle;
-                  this.updateListFilter({});
+                  this.updateListFilter({ sortTitle: this.sortTitle });
                 },
               });
             }.alignItems(VerticalAlign.Center);

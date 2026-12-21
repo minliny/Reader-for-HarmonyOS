@@ -8,22 +8,32 @@ import {
   type ReaderRouteMotionKind,
   type ReadingOriginRoute,
 } from './navigation/ReaderNavigation';
+import {
+  buildReaderTransitionPlan,
+  type ReaderTransitionPlan,
+} from './navigation/ReaderTransitionPlan';
 import type { SettingsPane } from '../features/settings/presentation/SettingsNavigationItems';
 
 type ExtensionRoute = 'discover' | 'sync';
 export type AppSettingsLane = Exclude<SettingsPane, 'general' | 'backup' | 'about'> |
   'settings-general' | 'settings-backup' | 'settings-about' | 'sourceTools';
 
-interface RouteTransitionContext {
+export interface RouteTransitionContext {
   readonly routeMotion: ReaderRouteMotionKind;
   readonly foreground: boolean;
   readonly readingSessionActive: boolean;
   readonly hasReadingBook: boolean;
   readonly readingOrigin: ReadingOriginRoute;
   readonly currentLane: () => ReaderRoute;
+  readonly stackVisitIds?: readonly number[];
+  readonly rootRoute?: ReaderRoute;
 }
 
-interface RoutePublication {
+export interface RouteTransitionPlanContext extends RouteTransitionContext {
+  readonly targetVisitId?: number;
+}
+
+export interface RoutePublication {
   readonly fromReader: boolean;
   readonly toReader: boolean;
   readonly incomingDetail: boolean;
@@ -52,23 +62,60 @@ export interface AppExtensionOpeningPorts {
 /** Coordinates paint lanes and extension openings while feature journeys own navigation and business state. */
 export class AppRouteCoordinator {
   private readerOriginLane: ReaderRoute = 'bookshelf';
+  private nextTransitionId: number = 0;
+
+  planTransition(
+    from: ReaderRoute,
+    directoryTarget: DirectoryReturnTarget,
+    fromVisitId: number,
+    next: ReaderNavigationSnapshot,
+    context: RouteTransitionPlanContext,
+  ): ReaderTransitionPlan {
+    const changed = next.route !== from || (context.targetVisitId ?? next.visitId ?? fromVisitId) !== fromVisitId;
+    const fromReader = retainedReaderRoute(from, directoryTarget) !== undefined;
+    const toReader = retainedReaderRoute(next.route, next.directoryReturnTarget) !== undefined;
+    const previousLane = changed && !fromReader && toReader ? context.currentLane() : this.readerOriginLane;
+    const fromLane = fromReader ? context.readingOrigin : from;
+    const toLane = toReader ? context.readingOrigin : next.route;
+    const toVisitId = context.targetVisitId ?? next.visitId ?? (fromVisitId + (changed ? 1 : 0));
+    const plan = buildReaderTransitionPlan({
+      transitionId: ++this.nextTransitionId,
+      generation: next.generation,
+      fromRoute: from,
+      fromVisitId,
+      fromLane,
+      toRoute: next.route,
+      toVisitId,
+      toLane,
+      toDirectoryTarget: next.directoryReturnTarget,
+      fromReader,
+      toReader,
+      routeMotion: context.routeMotion,
+      foreground: context.foreground,
+      readingSessionActive: context.readingSessionActive,
+      hasReadingBook: context.hasReadingBook,
+      previousLane,
+      stackVisitIds: context.stackVisitIds,
+      rootRoute: context.rootRoute,
+    });
+    return plan;
+  }
 
   transition(from: ReaderRoute, directoryTarget: DirectoryReturnTarget,
     next: ReaderNavigationSnapshot, context: RouteTransitionContext): RoutePublication {
     const changed = next.route !== from;
-    const fromReader = retainedReaderRoute(from, directoryTarget) !== undefined;
-    const toReader = retainedReaderRoute(next.route, next.directoryReturnTarget) !== undefined;
-    const previousLane = changed && !fromReader && toReader ? context.currentLane() : this.readerOriginLane;
-    const incomingDetail = changed && fromReader && next.route === 'detail' && context.routeMotion === 'push' &&
-      context.foreground && context.hasReadingBook;
-    const returningFromDetail = changed && from === 'detail' && toReader && context.readingSessionActive &&
-      context.routeMotion === 'pop' && context.foreground;
-    const shelfSearch = (from === 'bookshelf' && next.route === 'search') ||
-      (from === 'search' && next.route === 'bookshelf');
-    const readerChangesHost = !fromReader && toReader && previousLane !== context.readingOrigin;
-    const keepLane = shelfSearch || (fromReader && toReader) || readerChangesHost || incomingDetail || returningFromDetail;
-    return { fromReader, toReader, incomingDetail, returningFromDetail, previousLane,
-      paintMotion: changed ? (keepLane ? 'none' : context.routeMotion) : undefined };
+    const plan = this.planTransition(from, directoryTarget, 1, next, {
+      ...context,
+      targetVisitId: changed ? 2 : 1,
+    });
+    return {
+      fromReader: plan.fromReader,
+      toReader: plan.toReader,
+      incomingDetail: plan.incomingDetail,
+      returningFromDetail: plan.returningFromDetail,
+      previousLane: plan.previousLane,
+      paintMotion: changed ? (plan.animator === 'readerCover' ? 'none' : plan.motion) : undefined,
+    };
   }
 
   recordReaderParentLane(transition: RoutePublication, lane: ReaderRoute): boolean {
@@ -77,8 +124,9 @@ export class AppRouteCoordinator {
   }
 
   appLane(route: ReaderRoute, directoryTarget: DirectoryReturnTarget, detailPopping: boolean,
-    readingOrigin: ReadingOriginRoute, presentationLane: () => ReaderRoute): ReaderRoute {
-    if (detailPopping) return 'detail';
+    readingOrigin: ReadingOriginRoute, presentationLane: () => ReaderRoute,
+    overlayPoppingRoute?: 'detail' | 'downloads'): ReaderRoute {
+    if (detailPopping) return overlayPoppingRoute ?? 'detail';
     if (route === 'search') return 'bookshelf';
     if (retainedReaderRoute(route, directoryTarget) !== undefined) return readingOrigin;
     return presentationLane();

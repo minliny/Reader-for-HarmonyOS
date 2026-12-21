@@ -11,6 +11,8 @@ import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDire
 import type { ReaderBookmarkAnchorRequest } from '../../features/reading/presentation/ReaderBookmarkProjection';
 import type { RemoteReadingBookSeed, RemoteReadingEntryInput, RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import { readingEntryInputForSearchContext, readingEntryInputForShelfSnapshot } from '../../features/reading/presentation/ReadingEntryDto';
+import { LOCAL_SOURCE_ID } from '../../common/reading/LocalReadingFlowTypes';
+import { remoteReadingEntryKind } from '../../common/reading/ReadingBookDetail';
 import type { PreparedReaderOpening, ReadingEntryPorts, ReadingEntryPresentation, ReadingShelfEntryIntent,
   RemoteDetailOpening } from '../../features/reading/presentation/ReadingEntryPresentation';
 
@@ -41,6 +43,7 @@ export interface ReaderReadingEntryActionPorts {
   afterOpening: (project: () => void) => void;
   postFrame: (action: () => void) => void;
   refreshNearEnd: (session: RemoteReadingSession, chapterIndex: number) => void;
+  requestDownloadChapterSwitch?: (run: () => boolean, canAdmit?: () => boolean) => boolean;
 }
 
 /** Connects the reading entry owner to navigation and the retained scene. */
@@ -64,6 +67,10 @@ export class ReaderReadingEntryActions {
     this.shelfPreparing = false;
     this.detailReadGeneration += 1;
     this.detailContinuation = undefined;
+  }
+
+  cancelPendingDetailRead(): void {
+    this.detailReadGeneration += 1;
   }
 
   async refreshDetailAcquisition(): Promise<void> {
@@ -103,7 +110,7 @@ export class ReaderReadingEntryActions {
       (chapterIndex: number): void => this.ports.refreshNearEnd(session, chapterIndex));
   }
 
-  resumeShelf(book: ShelfBook, chapterIndex?: number): boolean {
+  resumeShelf(book: ShelfBook, chapterIndex?: number, mangaOfflineChapterId?: string): boolean {
     const owner = this.ports.runtime();
     if (owner === undefined) return false;
     const entry = this.ports.entry();
@@ -115,11 +122,11 @@ export class ReaderReadingEntryActions {
       this.startup.beginShelf(route.generation);
       this.navigation.returns.rememberBookshelfReaderOrigin();
     }
-    return this.openShelfEntry(book, 'resume', undefined, undefined, chapterIndex);
+    return this.openShelfEntry(book, 'resume', undefined, undefined, chapterIndex, mangaOfflineChapterId);
   }
 
   openShelfEntry(book: ShelfBook, intent: ReadingShelfEntryIntent, parent?: DetailReturnRoute,
-    sourceNameOverride?: string, chapterIndex?: number): boolean {
+    sourceNameOverride?: string, chapterIndex?: number, mangaOfflineChapterId?: string): boolean {
     const owner = this.ports.runtime();
     if (owner === undefined) return false;
     const overrideName = sourceNameOverride?.trim();
@@ -127,13 +134,64 @@ export class ReaderReadingEntryActions {
       sourceName: (): string => overrideName !== undefined && overrideName.length > 0
         ? overrideName : this.ports.sourceName(book.sourceId, book.sourceName),
       local: (selection: ShelfBook, resume: boolean): boolean => this.openLocalDetail(selection, resume, parent, undefined, chapterIndex),
-      remote: (input: RemoteReadingEntryInput): boolean => this.openRemoteDetail(input, parent, undefined, undefined, chapterIndex),
+      remote: (input: RemoteReadingEntryInput): boolean => this.openRemoteDetail(input, parent, undefined, undefined, chapterIndex, mangaOfflineChapterId),
     });
   }
 
-  openDownloadChapter(download: DownloadReadingEntry, restoreDownloads: (intent: SharedDownloadOpeningIntent) => void): void {
-    if (this.ports.runtime() === undefined || this.ports.removalPending()) return;
-    this.navigation.openDownloadChapter({
+  private canAdmitDownloadChapter(download: DownloadReadingEntry): boolean {
+    const owner = this.ports.runtime();
+    if (owner === undefined || this.ports.removalPending()) return false;
+    if (download.seed === undefined) return download.shelfBook.sourceId === LOCAL_SOURCE_ID;
+    if (download.shelfBook.contentKind === undefined) return true;
+    const kind = remoteReadingEntryKind(download.seed, download.shelfBook, download.session) ??
+      owner.bookAcquisitions().presentationContentKind?.(download.seed);
+    return kind !== 'audio';
+  }
+
+  openDownloadChapter(download: DownloadReadingEntry, restoreDownloads: (intent: SharedDownloadOpeningIntent) => void): boolean {
+    const owner = this.ports.runtime();
+    if (owner === undefined || this.ports.removalPending()) return false;
+    if (download.seed !== undefined && download.shelfBook.contentKind === undefined) {
+      const readGeneration = ++this.detailReadGeneration;
+      const opening = this.navigation.snapshot();
+      const mounting = this.ports.mounting();
+      const current = (): boolean => {
+        const live = this.navigation.snapshot();
+        return this.ports.runtime() === owner &&
+          live.route === opening.route &&
+          live.visitId === opening.visitId &&
+          live.generation === opening.generation &&
+          this.ports.mounting() === mounting &&
+          readGeneration === this.detailReadGeneration;
+      };
+      const seed = download.seed;
+      void new ReaderCoreGateway(owner).loadShelfBook(seed.sourceId, seed.bookId, current).then((book): void => {
+        if (!current() || this.ports.detailReadAllowed?.() === false) return;
+        if (book?.contentKind === undefined) {
+          this.ports.failure('书籍类型尚未确认', '请重试读取书架信息。');
+          return;
+        }
+        const resolved = readingEntryInputForShelfSnapshot({
+          seed,
+          sourceName: download.sourceLabel,
+          shelfSnapshot: book,
+          resumeImmediately: true,
+          validatedSession: download.session,
+        }, book);
+        this.openDownloadChapter({
+          shelfBook: book,
+          chapterIndex: download.chapterIndex,
+          mangaOfflineChapterId: download.mangaOfflineChapterId,
+          seed: resolved.seed,
+          sourceLabel: download.sourceLabel,
+          session: download.session,
+        }, restoreDownloads);
+      }).catch((_error: Error): void => {
+        if (current() && this.ports.detailReadAllowed?.() !== false) this.ports.failure('读取书架信息失败', '请重试读取书架信息。');
+      });
+      return true;
+    }
+    return this.navigation.openDownloadChapter({
       openBook: (parent: DetailReturnRoute): void => {
         const book = download.shelfBook;
         if (download.seed === undefined) {
@@ -141,10 +199,16 @@ export class ReaderReadingEntryActions {
         } else {
           this.openRemoteDetail({ seed: download.seed, sourceName: download.sourceLabel, shelfSnapshot: book,
             resumeImmediately: true, validatedSession: download.session }, parent, download,
-            (resolved: DownloadReadingEntry): void => this.openDownloadChapter(resolved, restoreDownloads));
+            (resolved: DownloadReadingEntry): void => { this.openDownloadChapter(resolved, restoreDownloads); });
         }
       },
       readingActive: (): boolean => this.ports.entry().sessionActive,
+      requestReaderHandoff: (): void => {
+        this.ports.requestDownloadChapterSwitch?.(
+          (): boolean => this.openDownloadChapter(download, restoreDownloads),
+          (): boolean => this.canAdmitDownloadChapter(download),
+        );
+      },
       restoreDownloads,
     });
   }
@@ -163,14 +227,22 @@ export class ReaderReadingEntryActions {
   }
 
   openRemoteDetail(input: RemoteReadingEntryInput, parent?: DetailReturnRoute, download?: DownloadReadingEntry,
-    retryDownload?: (resolved: DownloadReadingEntry) => void, chapterIndex?: number): boolean {
+    retryDownload?: (resolved: DownloadReadingEntry) => void, chapterIndex?: number,
+    mangaOfflineChapterId?: string): boolean {
     const owner = this.ports.runtime();
     if (owner === undefined) return false;
     const readGeneration = ++this.detailReadGeneration;
     if (download !== undefined && input.shelfSnapshot !== undefined && input.shelfSnapshot.contentKind === undefined) {
-      const route = this.navigation.snapshot(), mounting = this.ports.mounting();
-      const current = (): boolean => this.ports.runtime() === owner && this.navigation.snapshot() === route &&
-        this.ports.mounting() === mounting && readGeneration === this.detailReadGeneration;
+      const opening = this.navigation.snapshot(), mounting = this.ports.mounting();
+      const current = (): boolean => {
+        const live = this.navigation.snapshot();
+        return this.ports.runtime() === owner &&
+          live.route === opening.route &&
+          live.visitId === opening.visitId &&
+          live.generation === opening.generation &&
+          this.ports.mounting() === mounting &&
+          readGeneration === this.detailReadGeneration;
+      };
       void new ReaderCoreGateway(owner).loadShelfBook(input.seed.sourceId, input.seed.bookId, current).then((book): void => {
         if (!current() || this.ports.detailReadAllowed?.() === false) return;
         if (book?.contentKind === undefined) {
@@ -213,7 +285,7 @@ export class ReaderReadingEntryActions {
       }, this.ports.failure);
     if (!admitted) return false;
     if (resume) {
-      this.resumeDetail(owner, download, chapterIndex);
+      this.resumeDetail(owner, download, chapterIndex, mangaOfflineChapterId);
       return true;
     }
     const route = this.navigation.snapshot();
@@ -226,7 +298,8 @@ export class ReaderReadingEntryActions {
     return true;
   }
 
-  private resumeDetail(owner: ReaderRuntimeOwner, download: DownloadReadingEntry | undefined, chapterIndex?: number): void {
+  private resumeDetail(owner: ReaderRuntimeOwner, download: DownloadReadingEntry | undefined, chapterIndex?: number,
+    mangaOfflineChapterId?: string): void {
     if (download === undefined) {
       if (chapterIndex !== undefined) {
         const entry = this.ports.entry();
@@ -235,7 +308,7 @@ export class ReaderReadingEntryActions {
         // Cross-device continuation carries an explicit chapter before the
         // local directory has loaded; beginReading forwards it directly.
         if (!entry.isKnownChapter(chapterIndex)) entry.requestedChapterIndex = chapterIndex;
-        this.startReading(owner, chapterIndex);
+        this.startReading(owner, chapterIndex, undefined, mangaOfflineChapterId);
         return;
       }
       this.openReading(undefined, undefined, 'resume');
@@ -246,7 +319,7 @@ export class ReaderReadingEntryActions {
       book.sourceId !== download.shelfBook.sourceId || book.bookId !== download.shelfBook.bookId) return;
     // The download projection has already admitted this chapter. A local
     // resume mounts before its own directory is available.
-    this.startReading(owner, download.chapterIndex ?? chapterIndex, undefined, download.mangaOfflineChapterId);
+    this.startReading(owner, download.chapterIndex ?? chapterIndex, undefined, download.mangaOfflineChapterId ?? mangaOfflineChapterId);
   }
 
   private prepareDetailRoute(owner: ReaderRuntimeOwner, resume: boolean, parent?: DetailReturnRoute,

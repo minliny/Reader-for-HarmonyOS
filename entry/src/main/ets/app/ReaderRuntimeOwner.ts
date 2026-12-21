@@ -74,6 +74,21 @@ export type { ReaderLegacySnapshotRecovery } from './ReaderRuntimeStartup';
 
 type RuntimeState = 'new' | 'starting' | 'ready' | 'closing' | 'closed';
 
+interface SystemFileOpenHostEntry {
+  lease: object;
+  host: ReaderSystemFileOpenHost;
+}
+
+interface AbilityContextEntry {
+  lease?: object;
+  context: common.UIAbilityContext;
+}
+
+interface StartupRecoveryRunnerEntry {
+  lease: object;
+  run: () => Promise<void>;
+}
+
 // The SDK's generic 2s default is unsuitable; callers may still opt into a
 // narrower explicit limit.
 const LOG_DOMAIN = 0x5244;
@@ -185,6 +200,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   supportsCoreCapability(capability: string): boolean { return this.coreCapabilities.has(capability); }
 
   systemFileOpenHost: ReaderSystemFileOpenHost | undefined = undefined;
+  private readonly systemFileOpenHosts: SystemFileOpenHostEntry[] = [];
+  private readonly abilityContexts: AbilityContextEntry[] = [];
+  private readonly startupRecoveryRunners: StartupRecoveryRunnerEntry[] = [];
+  private startupRecoveryGate: (() => Promise<void>) | undefined = undefined;
+  private startupRecoveryCoreStarted: boolean = false;
   activeLibraryAcquisition: ReaderLibraryAcquisitionBinding | undefined = undefined;
   /** Number of live UIAbility instances sharing this process runtime. */
   private abilityLeases: number = 0;
@@ -301,14 +321,14 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       clearReaderDirectoryBookStates();
       ReaderRuntimeOwner.instance = new ReaderRuntimeOwner(context, predecessorClose, disableOptionalEntryMemory,
         mangaOfflineScope, mangaReadingScope, mangaSelectionMode, publicFixture);
+      ReaderRuntimeOwner.instance.recordAbilityContext(abilityLease, context);
       if (disableOptionalEntryMemory) {
         ReaderRuntimeOwner.instance.readingEntryPreparations().releaseOptionalMemory();
         releaseReadingEntryMemory(ReaderRuntimeOwner.instance);
       }
     } else {
-      current.hostRegistry.attachAbilityContext(context);
-      current.ttsRouter.attachAbilityContext(context);
-      current.imageResources.attachAbilityContext(context);
+      current.recordAbilityContext(abilityLease, context);
+      current.attachAbilityContextToHosts(context);
       if (typeof context.cacheDir === 'string' && context.cacheDir.trim().length > 0) {
         MangaImageTransferHost.instance.coverStore.configure(readerHostCacheDirectory(context.cacheDir));
       }
@@ -317,6 +337,100 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     const owner = ReaderRuntimeOwner.instance;
     if (abilityLease === undefined || readerForegroundWork(owner).registerAbility(abilityLease)) owner.abilityLeases += 1;
     return owner;
+  }
+
+  private recordAbilityContext(lease: object | undefined, context: common.UIAbilityContext): void {
+    if (lease !== undefined) {
+      for (let i = this.abilityContexts.length - 1; i >= 0; i -= 1) {
+        if (this.abilityContexts[i].lease === lease) this.abilityContexts.splice(i, 1);
+      }
+    }
+    this.abilityContexts.push({ lease, context });
+  }
+
+  private attachAbilityContextToHosts(context: common.UIAbilityContext): void {
+    this.hostRegistry.attachAbilityContext(context);
+    this.ttsRouter.attachAbilityContext(context);
+    this.imageResources.attachAbilityContext(context);
+  }
+
+  installSystemFileOpenHost(lease: object, host: ReaderSystemFileOpenHost): void {
+    let previousForLease: ReaderSystemFileOpenHost | undefined = undefined;
+    for (let i = this.systemFileOpenHosts.length - 1; i >= 0; i -= 1) {
+      if (this.systemFileOpenHosts[i].lease === lease) {
+        previousForLease = this.systemFileOpenHosts[i].host;
+        this.systemFileOpenHosts.splice(i, 1);
+      }
+    }
+    this.systemFileOpenHosts.push({ lease, host });
+    this.systemFileOpenHost = host;
+    if (previousForLease !== undefined && previousForLease !== host) {
+      previousForLease.dispose();
+    }
+  }
+
+  releaseSystemFileOpenHost(lease: object, host: ReaderSystemFileOpenHost): void {
+    for (let i = this.systemFileOpenHosts.length - 1; i >= 0; i -= 1) {
+      const entry = this.systemFileOpenHosts[i];
+      if (entry.lease === lease && entry.host === host) {
+        this.systemFileOpenHosts.splice(i, 1);
+      }
+    }
+    // Restore the surviving live Ability's host BEFORE disposing this host so
+    // any navigation observer bound here rebinds to a live queue cleanly.
+    if (this.systemFileOpenHost === host) {
+      this.systemFileOpenHost = this.systemFileOpenHosts.length > 0
+        ? this.systemFileOpenHosts[this.systemFileOpenHosts.length - 1].host
+        : undefined;
+    }
+    host.dispose();
+  }
+
+  registerStartupRecovery(lease: object, run: () => Promise<void>): void {
+    this.unregisterStartupRecovery(lease);
+    this.startupRecoveryRunners.push({ lease, run });
+  }
+
+  unregisterStartupRecovery(lease: object): void {
+    for (let i = this.startupRecoveryRunners.length - 1; i >= 0; i -= 1) {
+      if (this.startupRecoveryRunners[i].lease === lease) {
+        this.startupRecoveryRunners.splice(i, 1);
+      }
+    }
+  }
+
+  installStartupRecoveryGate(createGate: (run: () => Promise<void>) => () => Promise<void>): void {
+    if (this.startupRecoveryGate !== undefined) return;
+    this.startupRecoveryGate = createGate(async (): Promise<void> => {
+      if (!ReaderRuntimeOwner.isCurrent(this)) {
+        throw new Error('CONFIGURATION_OWNER_CHANGED');
+      }
+      const entry = this.startupRecoveryRunners.length > 0
+        ? this.startupRecoveryRunners[this.startupRecoveryRunners.length - 1]
+        : undefined;
+      if (entry === undefined) {
+        throw new Error('CONFIGURATION_OWNER_CHANGED');
+      }
+      await entry.run();
+      if (!ReaderRuntimeOwner.isCurrent(this)) {
+        throw new Error('CONFIGURATION_OWNER_CHANGED');
+      }
+    });
+  }
+
+  ensureStartupRecovery(): Promise<void> {
+    if (this.startupRecoveryGate === undefined) {
+      return Promise.reject(new Error('CONFIGURATION_OWNER_CHANGED'));
+    }
+    return this.startupRecoveryGate();
+  }
+
+  markStartupCoreStarted(): void {
+    this.startupRecoveryCoreStarted = true;
+  }
+
+  hasStartupCoreStarted(): boolean {
+    return this.startupRecoveryCoreStarted;
   }
 
   hasOtherLiveAbilities(): boolean {
@@ -410,6 +524,20 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       if (this.abilityLeases === 1) this.autoBackup?.beginDrain();
       const wasForeground = work.isForeground();
       work.releaseAbility(lease);
+      this.unregisterStartupRecovery(lease);
+      const previousTop = this.abilityContexts.length > 0
+        ? this.abilityContexts[this.abilityContexts.length - 1].context
+        : undefined;
+      for (let i = this.abilityContexts.length - 1; i >= 0; i -= 1) {
+        if (this.abilityContexts[i].lease === lease) this.abilityContexts.splice(i, 1);
+      }
+      const nextTop = this.abilityContexts.length > 0
+        ? this.abilityContexts[this.abilityContexts.length - 1].context
+        : undefined;
+      if (this.abilityLeases > 1 && nextTop !== undefined && nextTop !== previousTop &&
+        ReaderRuntimeOwner.isCurrent(this) && this.acceptsNewWork()) {
+        this.attachAbilityContextToHosts(nextTop);
+      }
       if (this.abilityLeases > 1 && wasForeground !== work.isForeground() &&
         ReaderRuntimeOwner.isCurrent(this) && this.acceptsNewWork())
         this.readingEntryPreparations().setForeground(work.isForeground());
@@ -715,7 +843,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
 
   getAppearanceStore(): ReaderAppearanceStore {
     if (this.appearanceStore === undefined) {
-      this.appearanceStore = new ReaderAppearanceStore(new ReaderAppearancePreferences(this.hostRegistry.getContext()));
+      this.appearanceStore = new ReaderAppearanceStore(
+        new ReaderAppearancePreferences((): common.UIAbilityContext => this.hostRegistry.getContext()),
+      );
     }
     return this.appearanceStore;
   }
@@ -803,8 +933,15 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     const libraryAcquisition = this.activeLibraryAcquisition;
     this.activeLibraryAcquisition = undefined;
     libraryAcquisition?.dispose();
-    this.systemFileOpenHost?.dispose();
+    const systemFileOpenHosts = new Set<ReaderSystemFileOpenHost>();
+    if (this.systemFileOpenHost !== undefined) systemFileOpenHosts.add(this.systemFileOpenHost);
+    for (const entry of this.systemFileOpenHosts) systemFileOpenHosts.add(entry.host);
+    this.systemFileOpenHosts.length = 0;
     this.systemFileOpenHost = undefined;
+    for (const host of systemFileOpenHosts) host.dispose();
+    this.abilityContexts.length = 0;
+    this.startupRecoveryRunners.length = 0;
+    this.startupRecoveryGate = undefined;
     this.sourceManagementObservers.clear();
     this.state = 'closing';
     readerForegroundWork(this).close();

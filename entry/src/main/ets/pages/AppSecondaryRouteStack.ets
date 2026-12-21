@@ -9,6 +9,7 @@ import { DiscoverSurface } from '../features/discover/ui/DiscoverSurface';
 import { BookshelfMultiSelectSurface, BookshelfManagementSurface } from '../features/bookshelf/ui/BookshelfSecondary';
 import { SyncSurface } from '../features/sync/ui/SyncSurface';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../app/navigation/ReaderRouteStackSurface';
+import type { ReaderTransitionPlan } from '../app/navigation/ReaderTransitionPlan';
 import type { ReaderRoute, ReaderRouteMotionKind, SettingsSection, TemporaryBackScope } from '../app/navigation/ReaderNavigation';
 import type { ReaderRootTitleBarActionHost } from '../app/navigation/ReaderRootTitleBarActionPolicy';
 import type { ReaderRouteHeaderMode } from '../app/navigation/ReaderRouteChromePolicy';
@@ -113,6 +114,7 @@ export interface AppWideSettingsRouteInput {
   readonly pane: SettingsPane;
   readonly lane: ReaderRouteSurfaceKey;
   readonly motion: ReaderRouteMotionKind | 'none';
+  readonly transitionPlan?: ReaderTransitionPlan;
   readonly foreground: boolean;
   readonly scheme: string;
   readonly reduceMotion: boolean;
@@ -136,7 +138,9 @@ export interface AppWideSettingsStackParams {
 function AppWideSettingsStackInner($$: AppWideSettingsStackParams) {
   ReaderRouteStackSurface({
     route: $$.input.lane, surfaceId: 'reader-wide-settings-route-stack',
-    routeMotion: $$.input.foreground ? $$.input.motion : 'none', reduceMotion: $$.input.reduceMotion,
+    routeMotion: $$.input.foreground ? $$.input.motion : 'none',
+    transitionPlan: $$.input.transitionPlan,
+    reduceMotion: $$.input.reduceMotion,
     viewportWidth: $$.width, backGestureEnabled: $$.input.backGestureEnabled,
     content: $$.input.routeContent,
     onBack: $$.input.onBack,

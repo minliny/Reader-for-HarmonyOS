@@ -497,6 +497,7 @@ export class AppRouteJourneyBindings {
       advanceNavigation: (publish: boolean = true): number => this.nextNavigationGeneration(publish),
       publishNavigation: (snapshot: ReaderNavigationSnapshot): void => this.publishNavigation(snapshot),
       openFullDirectory: (): void => this.directoryJourney.open('detail'),
+      openReaderControlDirectory: (): void => this.directoryJourney.open('readerControl'),
       showOfflineDownloadFeedback: (message: string): void => this.showOfflineDownloadFeedback(message),
     }));
 
@@ -896,6 +897,8 @@ export class AppRouteJourneyBindings {
       afterOpening: (project: () => void): void => project(),
       postFrame: (action: () => void): void => this.getUIContext().postFrameCallback(new AppRouteFrameCallback(action)),
       refreshNearEnd: (session: RemoteReadingSession, chapterIndex: number): void => this.readingCommits.refreshNearEnd(session, chapterIndex),
+      requestDownloadChapterSwitch: (run: () => boolean, canAdmit?: () => boolean): boolean =>
+        this.readingExitActions.requestDownloadChapterSwitch(run, canAdmit),
     };
   }
 

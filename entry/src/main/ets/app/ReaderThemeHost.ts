@@ -26,12 +26,16 @@ export interface ReaderMangaThemeRollback {
 }
 
 class ReaderThemeHostState {
+  owner: ReaderRuntimeOwner | undefined = undefined;
   store: ReaderAppearanceStore | undefined = undefined;
   // A no-op selection reuses its appearance revision but still supersedes older compensation.
   mangaSelection: ReaderMangaThemeRollback | undefined = undefined;
   systemScheme: ReaderThemeScheme = 'day';
   appliedColorMode: ReaderAppThemeMode = 'system';
+  pendingEchoScheme: ReaderThemeScheme | undefined = undefined;
+  colorModeEchoEpoch: number = 0;
   generation: number = 0;
+  installTask: Promise<void> | undefined = undefined;
   recoveryBarrier: (() => Promise<void>) | undefined = undefined;
   unsubscribe: (() => void) | undefined = undefined;
   colorModeSync: ((mode: ReaderAppThemeMode, scheme: ReaderThemeScheme) => boolean) | undefined = undefined;
@@ -41,46 +45,73 @@ class ReaderThemeHostState {
 export class ReaderThemeHost {
   private static readonly state: ReaderThemeHostState = new ReaderThemeHostState();
 
-  static async install(
+  static install(
     owner: ReaderRuntimeOwner,
     scheme: ReaderThemeScheme,
     onColorModeSync?: (mode: ReaderAppThemeMode, scheme: ReaderThemeScheme) => boolean,
   ): Promise<void> {
-    ReaderThemeHost.detach();
-    const generation = ReaderThemeHost.state.generation;
-    ReaderThemeHost.state.systemScheme = scheme;
-    ReaderThemeHost.state.colorModeSync = onColorModeSync;
-    AppStorage.setOrCreate('readerSystemScheme', scheme);
-    await owner.waitForPredecessorClose();
-    if (generation !== ReaderThemeHost.state.generation || !ReaderRuntimeOwner.isCurrent(owner)) return;
-    const store = owner.getAppearanceStore();
-    ReaderThemeHost.state.store = store;
-    const snapshot = await store.load();
-    if (generation !== ReaderThemeHost.state.generation) return;
-    // Keep a chosen same-scheme reading theme across restart. A changed system
-    // scheme must reconcile both scopes before the first page is mounted.
-    let reconciled: ReaderAppearanceCommit | undefined;
-    if (snapshot.appThemeMode === 'system' && readerThemeDefinition(snapshot.activeTheme).scheme !== ReaderThemeHost.state.systemScheme) {
-      reconciled = await store.change((current: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
-        changeAppearanceThemeSelection(current, 'system', '', ReaderThemeHost.state.systemScheme),
-        (): boolean => generation === ReaderThemeHost.state.generation && store === ReaderThemeHost.state.store && ReaderRuntimeOwner.isCurrent(owner));
+    const state = ReaderThemeHost.state;
+    if (state.owner === owner) {
+      if (state.installTask !== undefined) {
+        return state.installTask;
+      }
+      if (state.store !== undefined && state.unsubscribe !== undefined) {
+        return Promise.resolve();
+      }
+      if (state.colorModeSync === undefined && onColorModeSync !== undefined) {
+        state.colorModeSync = onColorModeSync;
+      }
+    } else {
+      ReaderThemeHost.detach();
+      state.owner = owner;
+      state.systemScheme = scheme;
+      state.colorModeSync = onColorModeSync;
+      AppStorage.setOrCreate('readerSystemScheme', scheme);
     }
-    if (generation !== ReaderThemeHost.state.generation) return;
-    ReaderThemeHost.state.unsubscribe = store.subscribe((current: ReaderAppearanceSnapshot, revision: number): void => {
-      if (generation === ReaderThemeHost.state.generation) ReaderThemeHost.publish(current, revision);
+    const generation = state.generation;
+    const task = (async (): Promise<void> => {
+      await owner.waitForPredecessorClose();
+      if (generation !== state.generation || !ReaderRuntimeOwner.isCurrent(owner)) return;
+      const store = owner.getAppearanceStore();
+      state.store = store;
+      const snapshot = await store.load();
+      if (generation !== state.generation) return;
+      // Keep a chosen same-scheme reading theme across restart. A changed system
+      // scheme must reconcile both scopes before the first page is mounted.
+      let reconciled: ReaderAppearanceCommit | undefined;
+      if (snapshot.appThemeMode === 'system' && readerThemeDefinition(snapshot.activeTheme).scheme !== state.systemScheme) {
+        reconciled = await store.change((current: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
+          changeAppearanceThemeSelection(current, 'system', '', state.systemScheme),
+          (): boolean => generation === state.generation && store === state.store && ReaderRuntimeOwner.isCurrent(owner));
+      }
+      if (generation !== state.generation) return;
+      state.unsubscribe = store.subscribe((current: ReaderAppearanceSnapshot, revision: number): void => {
+        if (generation === state.generation) ReaderThemeHost.publish(current, revision);
+      });
+      await reconciled?.saved;
+    })();
+    state.installTask = task;
+    return task.finally((): void => {
+      if (state.installTask === task) {
+        state.installTask = undefined;
+      }
     });
-    await reconciled?.saved;
   }
 
-  static detach(): void {
+  static detach(expectedOwner?: ReaderRuntimeOwner): void {
+    if (expectedOwner !== undefined && ReaderThemeHost.state.owner !== expectedOwner) return;
     ReaderThemeHost.state.generation += 1;
+    ReaderThemeHost.state.installTask = undefined;
     ReaderThemeHost.state.unsubscribe?.();
     ReaderThemeHost.state.unsubscribe = undefined;
+    ReaderThemeHost.state.owner = undefined;
     ReaderThemeHost.state.store = undefined;
     ReaderThemeHost.state.mangaSelection = undefined;
     ReaderThemeHost.state.recoveryBarrier = undefined;
     ReaderThemeHost.state.colorModeSync = undefined;
     ReaderThemeHost.state.appliedColorMode = 'system';
+    ReaderThemeHost.state.pendingEchoScheme = undefined;
+    ReaderThemeHost.state.colorModeEchoEpoch = 0;
   }
 
   static appliedColorMode(): ReaderAppThemeMode {
@@ -89,6 +120,33 @@ export class ReaderThemeHost {
 
   static setAppliedColorMode(mode: ReaderAppThemeMode): void {
     ReaderThemeHost.state.appliedColorMode = mode;
+  }
+
+  static colorModeEchoEpoch(): number {
+    return ReaderThemeHost.state.colorModeEchoEpoch;
+  }
+
+  static expectColorModeEcho(scheme: ReaderThemeScheme): void {
+    ReaderThemeHost.state.pendingEchoScheme = scheme;
+    ReaderThemeHost.state.colorModeEchoEpoch += 1;
+  }
+
+  static clearColorModeEcho(): void {
+    ReaderThemeHost.state.pendingEchoScheme = undefined;
+  }
+
+  /** Matches only the single echo produced by the app's own setColorMode override. */
+  static consumeColorModeEcho(scheme: ReaderThemeScheme, seenEpoch: number): number | undefined {
+    const state = ReaderThemeHost.state;
+    if (state.pendingEchoScheme === undefined) return undefined;
+    if (state.pendingEchoScheme !== scheme) {
+      state.pendingEchoScheme = undefined;
+      return undefined;
+    }
+    if (seenEpoch === state.colorModeEchoEpoch) {
+      return undefined;
+    }
+    return state.colorModeEchoEpoch;
   }
 
   static setRecoveryBarrier(barrier: () => Promise<void>): void {
@@ -107,6 +165,7 @@ export class ReaderThemeHost {
   }
 
   static async systemChanged(scheme: ReaderThemeScheme): Promise<void> {
+    if (ReaderThemeHost.state.appliedColorMode !== 'system') return;
     if (scheme === ReaderThemeHost.state.systemScheme) return;
     const generation = ReaderThemeHost.state.generation;
     ReaderThemeHost.state.systemScheme = scheme;

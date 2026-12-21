@@ -43,30 +43,55 @@ export class ReaderNativeAlertAttachment {
   }
 }
 
+class ReaderNativeAlertRuntime {
+  readonly scopes: Map<number, ReaderNativeAlertScope> = new Map<number, ReaderNativeAlertScope>();
+  activeWindowId: number | undefined = undefined;
+  readonly listeners: Set<() => void> = new Set<() => void>();
+  notificationPending: boolean = false;
+}
+
 export class ReaderNativeAlertWindow {
-  private static scope: ReaderNativeAlertScope | undefined;
-  private static readonly listeners: Set<() => void> = new Set<() => void>();
-  private static notificationPending: boolean = false;
+  private static readonly runtime: ReaderNativeAlertRuntime = new ReaderNativeAlertRuntime();
+
+  private static activeScope(): ReaderNativeAlertScope | undefined {
+    const id = ReaderNativeAlertWindow.runtime.activeWindowId;
+    if (id === undefined) return undefined;
+    return ReaderNativeAlertWindow.runtime.scopes.get(id);
+  }
 
   static bind(windowId: number): void {
     if (!Number.isSafeInteger(windowId) || windowId < 0) throw new Error('Native Alert main-window identity is invalid');
-    if (ReaderNativeAlertWindow.scope?.windowId === windowId && ReaderNativeAlertWindow.scope.active) return;
-    ReaderNativeAlertWindow.retireScope();
-    ReaderNativeAlertWindow.scope = new ReaderNativeAlertScope(windowId, (): void => ReaderNativeAlertWindow.notify());
+    const existing = ReaderNativeAlertWindow.runtime.scopes.get(windowId);
+    if (existing !== undefined && existing.active) {
+      if (ReaderNativeAlertWindow.runtime.activeWindowId === windowId) return;
+      ReaderNativeAlertWindow.runtime.activeWindowId = windowId;
+      ReaderNativeAlertWindow.notify();
+      return;
+    }
+    const scope = new ReaderNativeAlertScope(windowId, (): void => ReaderNativeAlertWindow.notify());
+    ReaderNativeAlertWindow.runtime.scopes.set(windowId, scope);
+    ReaderNativeAlertWindow.runtime.activeWindowId = windowId;
     ReaderNativeAlertWindow.notify();
   }
 
   /** Called for actual window destruction, never component/Root retirement. */
-  static destroy(): void {
-    ReaderNativeAlertWindow.retireScope();
+  static destroy(expectedWindowId?: number): void {
+    const targetId = expectedWindowId ?? ReaderNativeAlertWindow.runtime.activeWindowId;
+    if (targetId === undefined) return;
+    const scope = ReaderNativeAlertWindow.runtime.scopes.get(targetId);
+    if (scope === undefined) return;
+    ReaderNativeAlertWindow.retireScope(scope);
+    if (ReaderNativeAlertWindow.runtime.activeWindowId === targetId) {
+      ReaderNativeAlertWindow.runtime.activeWindowId = undefined;
+    }
     ReaderNativeAlertWindow.notify();
   }
 
-  static hasWindow(): boolean { return ReaderNativeAlertWindow.scope?.active === true; }
-  static isPresented(): boolean { return (ReaderNativeAlertWindow.scope?.attachments.size ?? 0) > 0; }
+  static hasWindow(): boolean { return ReaderNativeAlertWindow.activeScope()?.active === true; }
+  static isPresented(): boolean { return (ReaderNativeAlertWindow.activeScope()?.attachments.size ?? 0) > 0; }
 
   static reserve(retired: () => void = (): void => {}): ReaderNativeAlertAttachment | undefined {
-    const scope = ReaderNativeAlertWindow.scope;
+    const scope = ReaderNativeAlertWindow.activeScope();
     if (scope === undefined || !scope.active) return undefined;
     const attachment = new ReaderNativeAlertAttachment(scope, retired);
     scope.attachments.add(attachment);
@@ -75,27 +100,25 @@ export class ReaderNativeAlertWindow {
   }
 
   static subscribe(listener: () => void): () => void {
-    ReaderNativeAlertWindow.listeners.add(listener);
+    ReaderNativeAlertWindow.runtime.listeners.add(listener);
     ReaderNativeAlertWindow.notify();
-    return (): void => { ReaderNativeAlertWindow.listeners.delete(listener); };
+    return (): void => { ReaderNativeAlertWindow.runtime.listeners.delete(listener); };
   }
 
-  private static retireScope(): void {
-    const scope = ReaderNativeAlertWindow.scope;
-    ReaderNativeAlertWindow.scope = undefined;
-    if (scope === undefined) return;
+  private static retireScope(scope: ReaderNativeAlertScope): void {
+    ReaderNativeAlertWindow.runtime.scopes.delete(scope.windowId);
     scope.active = false;
     Array.from(scope.attachments).forEach((attachment: ReaderNativeAlertAttachment): void => attachment.windowRetired());
     scope.attachments.clear();
   }
 
   private static notify(): void {
-    if (ReaderNativeAlertWindow.notificationPending) return;
-    ReaderNativeAlertWindow.notificationPending = true;
+    if (ReaderNativeAlertWindow.runtime.notificationPending) return;
+    ReaderNativeAlertWindow.runtime.notificationPending = true;
     void Promise.resolve().then((): void => {
-      ReaderNativeAlertWindow.notificationPending = false;
-      Array.from(ReaderNativeAlertWindow.listeners).forEach((listener: () => void): void => {
-        if (!ReaderNativeAlertWindow.listeners.has(listener)) return;
+      ReaderNativeAlertWindow.runtime.notificationPending = false;
+      Array.from(ReaderNativeAlertWindow.runtime.listeners).forEach((listener: () => void): void => {
+        if (!ReaderNativeAlertWindow.runtime.listeners.has(listener)) return;
         try { listener(); } catch (_) { /* A subscriber cannot undo physical retirement. */ }
       });
     });

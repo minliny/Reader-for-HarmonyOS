@@ -13,6 +13,14 @@ import {
 } from './ReaderRootTitleBarActionPolicy';
 import { readerRebaseSettingsViewport } from './ReaderSettingsPresentationPolicy';
 import type { ReaderRoute, ReaderRouteMotionKind } from './ReaderNavigation';
+import {
+  admitTransitionCallback,
+  isRetainedReaderOverlayRoute,
+  resolveNativeTransitionMotion,
+  resolveOverlayPopStackAction,
+  type ReaderRouteSurfaceKey,
+  type ReaderTransitionPlan,
+} from './ReaderTransitionPlan';
 import { READER_RETAINED_DETAIL_LANE, READER_ROUTE_EDGE_BACK_COMMIT_FRACTION, READER_ROUTE_PARENT_DIM,
   readerDetailSceneOpacity, readerRouteMotionPose, type ReaderDetailSceneSnapshot } from './ReaderRouteMotionModel';
 import { ReaderAppearanceFadeController, ReaderPostLayoutFrame } from '../../ui/layout/ReaderPostLayoutFrame';
@@ -26,6 +34,7 @@ import { readerMotionNowMs } from '../../ui/foundation/ReaderMotionClock';
 import { READER_DETAIL_TRANSITION_HEADER, readerBeginTransition, readerRouteTransitionLaneId, readerTransitionActorX,
   readerTransitionFrameSamplingEnabled, readerTransitionsEnabled } from '../../ui/foundation/ReaderTransitionSignals';
 import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
+export type { ReaderRouteSurfaceKey } from './ReaderTransitionPlan';
 
 const ROOT_LANE = 'reader-route-root';
 const EDGE_WIDTH_VP = 18;
@@ -34,9 +43,6 @@ const NATIVE_END_GRACE_MS = 100;
 const PREVIEW_END_TIMEOUT_MS = 1000;
 
 type ReaderRouteSurfaceMotion = ReaderRouteMotionKind | 'none';
-export type ReaderRouteSurfaceKey = ReaderRoute |
-  'settings-home' | 'settings-general' | 'settings-backup' | 'settings-webdav-config' |
-  'settings-about' | 'settings-licenses' | 'settings-license';
 
 export interface ReaderRootFooterState {
   readonly route: ReaderRouteSurfaceKey;
@@ -65,6 +71,9 @@ interface ReaderRouteBackPreview {
 }
 
 interface ReaderRouteAnimation {
+  readonly transitionId: number;
+  readonly fromVisitId: number;
+  readonly toVisitId: number;
   proxy?: NavigationTransitionProxy;
   settled: boolean;
   interactiveReady?: boolean;
@@ -95,6 +104,7 @@ export struct ReaderRouteStackSurface {
   @Prop @Watch('onRouteChanged') wideSettingsLayout: boolean = false;
   @Prop settingsPresentationRoot: ReaderRouteSurfaceKey | undefined = undefined;
   @Prop @Watch('onRouteChanged') routeMotion: ReaderRouteSurfaceMotion = 'none';
+  @Prop @Watch('onTransitionPlanChanged') transitionPlan: ReaderTransitionPlan | undefined = undefined;
   @Prop @Watch('onEdgeAvailabilityChanged') reduceMotion: boolean = false;
   @Prop @Watch('onEdgeAvailabilityChanged') viewportWidth: number = 0;
   @Prop @Watch('onEdgeAvailabilityChanged') backGestureEnabled: boolean = false;
@@ -106,7 +116,7 @@ export struct ReaderRouteStackSurface {
   @BuilderParam titleBarMenus: () => void = this.emptyTitleBarMenus;
   // The detail cover is a single live destination above an external retained reader.
   @Prop @Watch('onRouteChanged') readerDetailActive: boolean = false;
-  @Prop @Watch('syncRootFooterState') readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
+  @Prop @Watch('onReaderDetailSceneChanged') readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
   @BuilderParam content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome,
     isActiveRootLane?: () => boolean, isActiveDestinationLane?: () => boolean) => void;
   @BuilderParam rootFooter?: () => void;
@@ -131,9 +141,12 @@ export struct ReaderRouteStackSurface {
   private lastRootFooterActive: boolean | undefined = undefined;
   private lastRootDestinationCovered: boolean | undefined = undefined;
   private rootFooterSyncGeneration: number = 0;
-  private routeUpdate: number = 0;
   private animationGeneration: number = 0;
   private tabGeneration: number = 0;
+  private lastReconciledTransitionId: number = -1;
+  private reconcileScheduled: boolean = false;
+  private destinationVisitIds: number[] = [];
+  private activeOverlayRoute: ReaderRouteSurfaceKey | undefined = undefined;
   private pendingRootClear: ReaderRootClear | undefined = undefined;
   private activeRouteAnimation: ReaderRouteAnimation | undefined = undefined;
   private routeAnimator: AnimatorResult | undefined = undefined;
@@ -148,7 +161,7 @@ export struct ReaderRouteStackSurface {
     this.appliedWideSettingsLayout = this.wideSettingsLayout;
     this.rootRoute = this.initialRoot ?? this.settingsPresentationRoot ?? this.route;
     if (this.rootRoute !== this.route) {
-      this.pathStack.pushPath(this.routePath(this.route), false);
+      this.pushDestination(this.route, this.transitionPlan?.to.visitId ?? 0, false);
     }
     this.publishDestinationPresence(this.pathStack.size() > 0);
     this.syncRootFooterState();
@@ -159,7 +172,6 @@ export struct ReaderRouteStackSurface {
     this.titleAppearanceFade.cancel();
     this.secondaryTitleAppearanceOpacity = 1;
     this.setPendingPushLane(undefined);
-    this.routeUpdate += 1;
     this.resolvePreview('cancel');
     const preview = this.preview;
     if (preview?.animation !== undefined) this.settleAnimation(preview.animation, preview.result === 'commit');
@@ -167,6 +179,8 @@ export struct ReaderRouteStackSurface {
     this.stopRouteAnimator();
     this.animationGeneration += 1;
     this.activeRouteAnimation = undefined;
+    this.activeOverlayRoute = undefined;
+    this.destinationVisitIds = [];
     this.pendingRootClear = undefined;
     this.preview = undefined;
     this.paint = undefined;
@@ -209,17 +223,109 @@ export struct ReaderRouteStackSurface {
       this.viewportWidth !== this.preview.width)) this.resolvePreview('cancel');
   }
 
-  private onRouteChanged(): void {
-    if (!this.mounted) return;
-    this.syncRootFooterState();
-    const update = ++this.routeUpdate;
-    // Let the other props from the same Index publication reach the host first.
+  private scheduleReconcile(): void {
+    if (!this.mounted || this.reconcileScheduled) return;
+    this.reconcileScheduled = true;
     void Promise.resolve().then((): void => {
-      if (this.mounted && update === this.routeUpdate) this.reconcile();
+      this.reconcileScheduled = false;
+      if (!this.mounted) return;
+      this.syncRootFooterState();
+      this.reconcile();
     });
   }
 
+  private onTransitionPlanChanged(): void {
+    this.scheduleReconcile();
+  }
+
+  private onReaderDetailSceneChanged(): void {
+    this.syncRootFooterState();
+    if (this.mounted && this.readerDetailScene?.phase === 'retired') {
+      this.scheduleReconcile();
+    }
+  }
+
+  private onRouteChanged(): void {
+    this.scheduleReconcile();
+  }
+
+  private pushDestination(route: ReaderRouteSurfaceKey, visitId: number, animated: boolean): void {
+    this.pathStack.pushPath(this.routePath(route), animated);
+    this.destinationVisitIds.push(visitId);
+  }
+
+  private replaceDestination(route: ReaderRouteSurfaceKey, visitId: number, animated: boolean): void {
+    this.pathStack.replacePath(this.routePath(route), animated);
+    if (this.destinationVisitIds.length > 0) this.destinationVisitIds[this.destinationVisitIds.length - 1] = visitId;
+    else this.destinationVisitIds.push(visitId);
+  }
+
+  private popToDestination(route: ReaderRouteSurfaceKey, targetVisitId: number | undefined, animated: boolean): void {
+    const names = this.pathStack.getAllPathName();
+    if (names.length === 0) {
+      this.rootRoute = route;
+      return;
+    }
+    if (route === this.rootRoute) {
+      this.clearRootDestinations(names[names.length - 1], animated, false);
+      return;
+    }
+    let targetIndex = -1;
+    if (targetVisitId !== undefined && targetVisitId > 0) {
+      targetIndex = this.destinationVisitIds.lastIndexOf(targetVisitId);
+    }
+    if (targetIndex >= 0 && targetIndex < names.length - 1) {
+      const popCount = names.length - 1 - targetIndex;
+      if (popCount === 1) {
+        this.pathStack.pop(animated);
+        this.destinationVisitIds.pop();
+      } else {
+        this.pathStack.popToIndex(targetIndex, animated);
+        this.destinationVisitIds = this.destinationVisitIds.slice(0, targetIndex + 1);
+      }
+      return;
+    }
+    if (targetIndex < 0) {
+      this.replaceDestination(route, targetVisitId ?? 0, animated);
+    }
+  }
+
+  private activeOverlayKey(): ReaderRouteSurfaceKey | undefined {
+    if (this.activeOverlayRoute !== undefined) return this.activeOverlayRoute;
+    if (isRetainedReaderOverlayRoute(this.transitionPlan?.overlayRoute)) return this.transitionPlan?.overlayRoute;
+    if (this.readerDetailActive || this.readerDetailScene !== undefined) return 'detail';
+    return undefined;
+  }
+
+  private isOverlayRoute(route: ReaderRouteSurfaceKey): boolean {
+    const overlay = this.activeOverlayKey();
+    return overlay !== undefined && route === overlay;
+  }
+
+  private popOverlayByVisitId(overlayVisitId: number): void {
+    const names = this.pathStack.getAllPathName();
+    const topMatchesActiveOverlay = this.activeOverlayRoute !== undefined &&
+      names.length > 0 && names[names.length - 1] === this.activeOverlayRoute;
+    const action = resolveOverlayPopStackAction(this.destinationVisitIds, overlayVisitId, topMatchesActiveOverlay);
+    if (action.kind === 'popTop') {
+      this.pathStack.pop(false);
+      this.destinationVisitIds.pop();
+    } else if (action.kind === 'clear') {
+      this.pathStack.clear(false);
+      this.destinationVisitIds = [];
+    } else if (action.kind === 'popToIndex') {
+      this.pathStack.popToIndex(action.index, false);
+      this.destinationVisitIds = this.destinationVisitIds.slice(0, action.index + 1);
+    }
+    this.activeOverlayRoute = undefined;
+  }
+
   private reconcile(): void {
+    const plan = this.transitionPlan !== undefined &&
+      (this.transitionPlan.to.lane === this.route || this.transitionPlan.to.route === this.route)
+      ? this.transitionPlan
+      : undefined;
+    if (plan !== undefined && plan.transitionId === this.lastReconciledTransitionId) return;
     const settingsRoot = this.settingsPresentationRoot;
     const rebaseSettings = readerRebaseSettingsViewport(this.appliedWideSettingsLayout, this.wideSettingsLayout,
       settingsRoot !== undefined);
@@ -235,14 +341,28 @@ export struct ReaderRouteStackSurface {
     }
     const names = this.pathStack.getAllPathName();
     const top = names.length > 0 ? names[names.length - 1] : this.rootRoute;
-    const showsReaderDetail = this.readerDetailActive && this.route === 'detail';
-    // Reconcile the latest destination after the native end acknowledgement.
+    const showsOverlay = (plan !== undefined && plan.incomingOverlay) ||
+      (this.readerDetailActive && this.route === 'detail');
+    // When a newer plan arrives while an animation is still active, settle the
+    // superseded animation so rapid consecutive navigations never deadlock.
     if (this.activeRouteAnimation !== undefined) {
-      if (!showsReaderDetail && names.length > 0 && top !== this.route &&
-        (this.route === this.rootRoute || names.includes(this.route) || this.routeMotion === 'pop' || this.routeMotion === 'tab')) {
-        this.activeRouteAnimation.retiredDestination = top;
+      const active = this.activeRouteAnimation;
+      const superseded = plan !== undefined &&
+        (plan.transitionId !== active.transitionId || plan.to.visitId !== active.toVisitId);
+      if (superseded) {
+        this.settleAnimation(active, false);
+        this.clearRouteDeadline();
+        this.stopRouteAnimator();
+        this.activeRouteAnimation = undefined;
+        this.paint = undefined;
+        this.progress = 1;
+      } else {
+        if (!showsOverlay && names.length > 0 && top !== this.route &&
+          (this.route === this.rootRoute || this.routeMotion === 'pop' || this.routeMotion === 'tab')) {
+          active.retiredDestination = top;
+        }
+        return;
       }
-      return;
     }
     this.appliedWideSettingsLayout = this.wideSettingsLayout;
     if (rebaseSettings && settingsRoot !== undefined && (this.rootRoute !== settingsRoot || top !== this.route)) {
@@ -254,7 +374,8 @@ export struct ReaderRouteStackSurface {
       this.setPendingPushLane(undefined);
       this.rootRoute = settingsRoot;
       this.pathStack.clear(false);
-      if (this.route !== settingsRoot) this.pathStack.pushPath(this.routePath(this.route), false);
+      this.destinationVisitIds = [];
+      if (this.route !== settingsRoot) this.pushDestination(this.route, plan?.to.visitId ?? 0, false);
       this.publishDestinationPresence(this.pathStack.size() > 0);
       return;
     }
@@ -264,36 +385,45 @@ export struct ReaderRouteStackSurface {
       if (this.routeMotion === 'tab' && !rebaseSettings) this.rootRoute = this.route;
       return;
     }
-    if (top === this.route) return;
-    if (this.routeMotion !== 'tab') this.finishTabTransition();
-    const animate = this.routeMotion !== 'none';
-    if (showsReaderDetail) {
-      // Treat detail as the foreground even when a detail ancestor exists below a directory.
-      // Index samples this lane's actual coverage, so there is no concurrent native push.
-      this.pathStack.pushPath(this.routePath(this.route), false);
-    } else if (this.routeMotion === 'tab') {
+    if (plan === undefined) return;
+    const cmd = plan.stackCommand;
+    if (cmd.kind === 'overlayPop') {
+      if (this.readerDetailScene !== undefined && this.readerDetailScene.phase !== 'retired') return;
+      this.lastReconciledTransitionId = plan.transitionId;
+      this.popOverlayByVisitId(plan.from.visitId);
+      this.publishDestinationPresence(this.pathStack.size() > 0);
+      return;
+    }
+    this.lastReconciledTransitionId = plan.transitionId;
+    if (cmd.kind === 'overlayPush') {
+      this.activeOverlayRoute = cmd.route;
+      this.pushDestination(cmd.route, cmd.visitId, false);
+      this.publishDestinationPresence(this.pathStack.size() > 0);
+      return;
+    }
+    this.activeOverlayRoute = undefined;
+    if (cmd.kind === 'noop') return;
+    if (top === this.route && cmd.kind !== 'switchTab' && cmd.kind !== 'clearToRoot') return;
+    if (cmd.kind !== 'switchTab') this.finishTabTransition();
+    if (cmd.kind === 'switchTab') {
       if (names.length === 0) {
-        this.switchRootTab(this.route);
+        this.switchRootTab(cmd.rootRoute);
       } else {
-        // Reveal the new root under the actual outgoing destination. Clearing
-        // without a native transition would show the previous tab's root first.
         this.finishTabTransition();
-        this.rootRoute = this.route;
+        this.rootRoute = cmd.rootRoute;
         this.clearRootDestinations(top, true, true);
         return;
       }
-    } else if (this.route === this.rootRoute) {
-      this.clearRootDestinations(top, animate);
+    } else if (cmd.kind === 'clearToRoot') {
+      this.clearRootDestinations(top, cmd.animated, cmd.switchesTab);
       return;
-    } else if (this.routeMotion === 'pop') {
-      if (names.includes(this.route)) this.pathStack.popToName(this.route, animate);
-      else if (names.length > 0) this.pathStack.replacePath(this.routePath(this.route), animate);
-      else this.rootRoute = this.route;
-    } else if (names.includes(this.route)) {
-      this.pathStack.popToName(this.route, animate);
+    } else if (cmd.kind === 'pop') {
+      this.popToDestination(cmd.targetRoute, cmd.targetVisitId, cmd.animated);
+    } else if (cmd.kind === 'replace') {
+      this.replaceDestination(cmd.route, cmd.visitId, cmd.animated);
     } else {
-      if (animate) this.setPendingPushLane(this.route, names.length === 0 && !this.hasDestination);
-      this.pathStack.pushPath(this.routePath(this.route), animate);
+      if (cmd.animated) this.setPendingPushLane(cmd.route, names.length === 0 && !this.hasDestination);
+      this.pushDestination(cmd.route, cmd.visitId, cmd.animated);
     }
     this.publishDestinationPresence(this.pathStack.size() > 0);
   }
@@ -322,6 +452,7 @@ export struct ReaderRouteStackSurface {
       });
     }
     this.pathStack.clear(animate);
+    this.destinationVisitIds = [];
     if (!animate) {
       this.publishDestinationPresence(this.pathStack.size() > 0);
     } else if (resolveRootDestinationPopInitiationPresence(switchesTab, this.pathStack.size()) === false) {
@@ -455,45 +586,69 @@ export struct ReaderRouteStackSurface {
       this.pathStack.getAllPathName()[this.pathStack.size() - 1] === this.route) {
       // An exit and re-entry may be admitted while the previous native push is still settling.
       this.pathStack.replacePath(this.routePath(this.route), { animated: false, launchMode: LaunchMode.NEW_INSTANCE });
+      const replacementVisitId = this.transitionPlan?.to.visitId ?? 0;
+      if (this.destinationVisitIds.length > 0) this.destinationVisitIds[this.destinationVisitIds.length - 1] = replacementVisitId;
+      else this.destinationVisitIds.push(replacementVisitId);
     }
     this.activeRouteAnimation = undefined;
     this.paint = undefined;
     this.progress = 1;
-    if (preview !== undefined && this.preview === preview) this.preview = undefined;
+    if (preview !== undefined && this.preview === preview) {
+      if (preview.result === 'commit') this.destinationVisitIds = this.destinationVisitIds.slice(0, this.pathStack.size());
+      this.preview = undefined;
+    }
     this.publishDestinationPresence(this.pathStack.size() > 0);
     this.onRouteChanged();
   }
 
   private nativeTransition(from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation): NavigationAnimatedTransition {
-    const nativePop = operation === NavigationOperation.POP;
+    const isPopOp = operation === NavigationOperation.POP;
     const clearing = this.pendingRootClear;
-    if (clearing !== undefined && (!nativePop || from.name !== clearing.from || to.name !== undefined)) {
+    if (clearing !== undefined && (!isPopOp || from.name !== clearing.from || to.name !== undefined)) {
       // A late callback from the previous mutation must leave the root clear's deadline armed.
       return { timeout: NATIVE_START_TIMEOUT_MS, transition: (proxy: NavigationTransitionProxy): void => {
-        this.settleAnimation({ proxy, settled: false }, true);
+        this.settleAnimation({ transitionId: 0, fromVisitId: 0, toVisitId: 0, proxy, settled: false }, true);
       } };
     }
     const ticket = ++this.animationGeneration;
-    const preview = nativePop && from.name === this.preview?.from ? this.preview : undefined;
+    const preview = isPopOp && from.name === this.preview?.from ? this.preview : undefined;
     const tabReset = clearing?.switchesTab === true;
     if (clearing !== undefined) {
       this.pendingRootClear = undefined;
       this.clearRouteDeadline();
     }
-    const motion: ReaderRouteSurfaceMotion = tabReset ? 'tab' : nativePop || this.routeMotion === 'pop' ?
-      'pop' : this.routeMotion === 'tab' ? 'tab' : 'push';
+    const plan = this.transitionPlan;
+    const transitionId = plan?.transitionId ?? ticket;
+    const fromVisitId = plan?.from.visitId ?? 0;
+    const toVisitId = plan?.to.visitId ?? ticket;
+    const motion: ReaderRouteSurfaceMotion = preview !== undefined
+      ? 'pop'
+      : resolveNativeTransitionMotion(plan, this.routeMotion, tabReset);
     const id = motion === 'pop' ? 'app.navigation.pop' : motion === 'tab' ? 'app.navigation.tab' : 'app.navigation.push';
     const fade = this.reduceMotion || motion === 'tab';
-    const duration = this.reduceMotion ? motionSpecGet('app.motion.reduced.fade')?.durationMs : motionSpecGet(id)?.durationMs;
+    const duration = motion === 'none'
+      ? 0
+      : (this.reduceMotion ? motionSpecGet('app.motion.reduced.fade')?.durationMs : motionSpecGet(id)?.durationMs);
     const timeout = preview !== undefined ? undefined : duration === undefined ? 1000 : duration + 300;
     const animation: ReaderRouteAnimation = {
-      settled: false, deadline: timeout === undefined ? undefined : readerMotionNowMs() + timeout,
+      transitionId,
+      fromVisitId,
+      toVisitId,
+      settled: false,
+      deadline: timeout === undefined ? undefined : readerMotionNowMs() + timeout,
+    };
+    const isCurrentCallback = (): boolean => {
+      const active = this.activeRouteAnimation;
+      if (!this.mounted || active !== animation || ticket !== this.animationGeneration) return false;
+      return admitTransitionCallback(active, transitionId, toVisitId);
     };
     if (this.mounted) {
       this.activeRouteAnimation = animation;
       if (preview !== undefined) preview.animation = animation;
       if (timeout !== undefined) {
-        this.armRouteDeadline(timeout + NATIVE_END_GRACE_MS, (): void => this.completeRouteAnimation(animation));
+        this.armRouteDeadline(timeout + NATIVE_END_GRACE_MS, (): void => {
+          if (isCurrentCallback()) this.completeRouteAnimation(animation);
+        });
       }
     }
     return {
@@ -502,13 +657,18 @@ export struct ReaderRouteStackSurface {
       transition: (proxy: NavigationTransitionProxy): void => {
         if (animation.settled || animation.proxy !== undefined) return;
         animation.proxy = proxy;
-        if (!this.mounted || ticket !== this.animationGeneration || this.activeRouteAnimation !== animation) {
+        if (!isCurrentCallback()) {
           if (preview !== undefined) this.settleAnimation(animation, preview.result === 'commit');
+          return;
+        }
+        if (motion === 'none') {
+          this.settleAnimation(animation, true);
+          this.completeRouteAnimation(animation, preview);
           return;
         }
         this.stopRouteAnimator();
         this.paint = { from: from.name ?? ROOT_LANE, to: to.name ?? ROOT_LANE, motion, fade,
-          fadeOutgoing: nativePop || motion === 'pop' };
+          fadeOutgoing: motion === 'pop' };
         if (motion === 'push' || motion === 'pop') {
           if (preview?.result === undefined) this.observeRouteMotion(preview === undefined ? motion : 'preview',
             motion === 'pop' ? from.name ?? ROOT_LANE : to.name ?? ROOT_LANE, preview?.originX);
@@ -516,7 +676,7 @@ export struct ReaderRouteStackSurface {
         this.setPendingPushLane(undefined);
         this.progress = 0;
         const finish = (): void => {
-          if (preview === undefined && this.activeRouteAnimation === animation) this.settleAnimation(animation, true);
+          if (preview === undefined && isCurrentCallback()) this.settleAnimation(animation, true);
         };
         const parameters = this.reduceMotion ? readerMotionReducedFadeParam(finish) : motionAnimateParam(id, finish);
         if (duration !== undefined) parameters.duration = duration;
@@ -524,7 +684,7 @@ export struct ReaderRouteStackSurface {
         if (preview !== undefined) parameters.curve = Curve.Linear;
         const context = this.getUIContext();
         const start = (): void => {
-          if (!this.mounted || this.activeRouteAnimation !== animation || animation.settled) return;
+          if (!isCurrentCallback() || animation.settled) return;
           try {
             if (readerTransitionFrameSamplingEnabled() && preview === undefined && !fade && duration !== undefined && duration > 0) {
               this.stopRouteAnimator();
@@ -534,14 +694,14 @@ export struct ReaderRouteStackSurface {
               });
               this.routeAnimator = animator;
               animator.onFrame = (fraction: number): void => {
-                if (this.routeAnimator === animator && this.mounted && this.activeRouteAnimation === animation && !animation.settled) {
+                if (this.routeAnimator === animator && isCurrentCallback() && !animation.settled) {
                   this.progress = readerMotionStandardCurve().interpolate(fraction);
                 }
               };
               animator.onFinish = (): void => {
                 if (this.routeAnimator === animator) {
                   this.routeAnimator = undefined;
-                  if (this.mounted && this.activeRouteAnimation === animation && !animation.settled) {
+                  if (isCurrentCallback() && !animation.settled) {
                     this.progress = 1;
                     finish();
                   }
@@ -550,7 +710,7 @@ export struct ReaderRouteStackSurface {
               animator.play();
             } else {
               context.animateTo(parameters, (): void => {
-                if (this.activeRouteAnimation === animation) this.progress = 1;
+                if (isCurrentCallback()) this.progress = 1;
               });
               if (preview !== undefined) {
                 animation.interactiveReady = true;
@@ -575,6 +735,7 @@ export struct ReaderRouteStackSurface {
         }
       },
       onTransitionEnd: (_success: boolean): void => {
+        if (!isCurrentCallback()) return;
         animation.settled = true;
         this.completeRouteAnimation(animation, preview);
       },
@@ -584,7 +745,7 @@ export struct ReaderRouteStackSurface {
   private laneX(route: ReaderRouteSurfaceKey, lane: string): number {
     const width = Math.max(0, this.viewportWidth);
     const detail = this.readerDetailScene;
-    if (detail !== undefined && route === 'detail') {
+    if (detail !== undefined && this.isOverlayRoute(route)) {
       return readerRouteMotionPose('push', 'child', width, detail.coverage, this.reduceMotion);
     }
     if (detail !== undefined && detail.phase !== 'retired') return 0;
@@ -610,7 +771,7 @@ export struct ReaderRouteStackSurface {
   private laneOpacity(route: ReaderRouteSurfaceKey, lane: string): number {
     const detail = this.readerDetailScene;
     if (detail !== undefined && detail.phase !== 'retired') {
-      return route !== 'detail' ? 0 : readerDetailSceneOpacity(detail.coverage, this.reduceMotion);
+      return !this.isOverlayRoute(route) ? 0 : readerDetailSceneOpacity(detail.coverage, this.reduceMotion);
     }
     const paint = this.paint;
     if (paint === undefined && this.pendingPushLane === lane && this.reduceMotion) return 0;
@@ -622,7 +783,7 @@ export struct ReaderRouteStackSurface {
   private laneAcceptsInput(route: ReaderRouteSurfaceKey): boolean {
     if (route !== this.route) return false;
     const detail = this.readerDetailScene;
-    return detail === undefined || (detail.phase === 'retired' ? route !== 'detail' : detail.phase === 'covered');
+    return detail === undefined || (detail.phase === 'retired' ? !this.isOverlayRoute(route) : detail.phase === 'covered');
   }
 
   private laneId(route: ReaderRouteSurfaceKey, lane: string): string | undefined {
@@ -709,6 +870,7 @@ export struct ReaderRouteStackSurface {
           this.settleAnimation(preview.animation, result === 'commit');
           this.completeRouteAnimation(preview.animation, preview);
         } else {
+          if (result === 'commit') this.destinationVisitIds = this.destinationVisitIds.slice(0, this.pathStack.size());
           this.preview = undefined;
           this.publishDestinationPresence(this.pathStack.size() > 0);
           this.onRouteChanged();
@@ -757,8 +919,8 @@ export struct ReaderRouteStackSurface {
       this.extendsToWindowEdges ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : [])
     .translate({ x: this.laneX(route, lane) })
     .opacity(this.laneOpacity(route, lane))
-    .visibility(route === 'detail' && this.readerDetailScene?.phase === 'retired' ? Visibility.Hidden : Visibility.Visible)
-    .enabled(!(route === 'detail' && this.readerDetailScene?.phase === 'retired'))
+    .visibility(this.isOverlayRoute(route) && this.readerDetailScene?.phase === 'retired' ? Visibility.Hidden : Visibility.Visible)
+    .enabled(!(this.isOverlayRoute(route) && this.readerDetailScene?.phase === 'retired'))
     .hitTestBehavior(this.laneAcceptsInput(route) ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(this.laneAcceptsInput(route) ? 'auto' : 'no-hide-descendants');
   }
@@ -816,7 +978,7 @@ export struct ReaderRouteStackSurface {
           expectedHeightVp: READER_TOP_BAR_HEIGHT_VP, expectedTopGapVp: 0 } as LayoutInvariantTag : undefined)
     .translate({ x: this.laneX(route, route) })
     .opacity(this.laneOpacity(route, route) * this.secondaryTitleAppearanceOpacity)
-    .visibility(route === 'detail' && this.readerDetailScene?.phase === 'retired' ? Visibility.Hidden : Visibility.Visible)
+    .visibility(this.isOverlayRoute(route) && this.readerDetailScene?.phase === 'retired' ? Visibility.Hidden : Visibility.Visible)
     .hitTestBehavior(this.laneAcceptsInput(route) ? HitTestMode.Transparent : HitTestMode.None)
     .accessibilityLevel(this.laneAcceptsInput(route) ? 'auto' : 'no-hide-descendants');
   }

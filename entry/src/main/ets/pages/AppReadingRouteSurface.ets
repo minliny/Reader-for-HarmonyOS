@@ -9,6 +9,7 @@ import type { ReadingCommitPresentation } from '../features/reading/presentation
 import type { ReadingEntryPresentation } from '../features/reading/presentation/ReadingEntryPresentation';
 import type { MangaSourceSwitchPresentation } from '../features/manga/presentation/MangaSourceSwitchPresentation';
 import type { SourceSwitchPresentation } from '../features/source/presentation/SourceSwitchPresentation';
+import { admitTransitionCallback, type ActiveTransitionCallbackToken } from '../app/navigation/ReaderTransitionPlan';
 import { ReaderPostLayoutFrame } from '../ui/layout/ReaderPostLayoutFrame';
 import { motionSpecGet, readerMotionStandardCurve } from '../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../ui/foundation/ReaderMotionPolicy';
@@ -37,6 +38,7 @@ export class AppReadingDetailMotion {
   private animator: AnimatorResult | undefined;
   private deadline: number = -1;
   private backOriginX: number | undefined;
+  private activeToken: ActiveTransitionCallbackToken | undefined;
 
   private readonly ports: AppReadingDetailMotionPorts;
 
@@ -48,20 +50,27 @@ export class AppReadingDetailMotion {
     return this.book === this.ports.bookKey();
   }
 
-  open(): void {
+  open(transitionId?: number, targetVisitId?: number): void {
     this.book = this.ports.bookKey() ?? '';
+    this.activeToken = transitionId !== undefined && targetVisitId !== undefined
+      ? { transitionId, toVisitId: targetVisitId }
+      : undefined;
     this.ports.publish(this.transition.open(true));
   }
 
-  back(): void {
+  back(transitionId?: number, targetVisitId?: number): void {
     if (this.ports.current() === undefined) {
       this.book = this.ports.bookKey() ?? '';
       this.transition.open(false);
     }
+    this.activeToken = transitionId !== undefined && targetVisitId !== undefined
+      ? { transitionId, toVisitId: targetVisitId }
+      : undefined;
     this.ports.publish(this.transition.back());
   }
 
   clear(): void {
+    this.activeToken = undefined;
     this.transition.clear();
     this.stop();
     this.ports.publish(undefined);
@@ -107,7 +116,9 @@ export class AppReadingDetailMotion {
     const target = motion.phase === 'pop' ? 0 : 1;
     const distance = Math.abs(target - motion.coverage);
     if (motion.phase === 'cancel') this.observe('cancel', distance < .001);
-    const current = (): boolean => this.transition.snapshot()?.generation === motion.generation;
+    const capturedToken = this.activeToken;
+    const current = (): boolean => this.transition.snapshot()?.generation === motion.generation &&
+      (capturedToken === undefined || admitTransitionCallback(this.activeToken, capturedToken.transitionId, capturedToken.toVisitId));
     const finish = (): void => {
       if (!current()) return;
       this.ports.publish(this.transition.settle(motion.generation));

@@ -1,6 +1,6 @@
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
-import type { DetailReturnRoute, ReaderNavigation, ReaderNavigationSnapshot, ReaderReturnContext } from '../navigation/ReaderNavigation';
+import type { DetailReturnRoute, DownloadOrigin, DownloadReadingLaunchMeta, ReaderNavigation, ReaderNavigationSnapshot, ReaderReturnContext } from '../navigation/ReaderNavigation';
 import { downloadBookFromReadingDetail, remoteReadingSeedForShelf } from '../../common/reading/ReadingBookDetail';
 import { readingEntrySeedForContentKind } from '../../features/reading/presentation/ReadingEntryDto';
 import { LOCAL_SOURCE_ID } from '../../common/reading/LocalReadingFlowTypes';
@@ -30,6 +30,7 @@ export interface ReaderDownloadJourneyPorts {
   showBookshelf: () => void;
   showSettings: () => void;
   openDetailDirectory: () => void;
+  openReaderControlDirectory?: () => void;
   feedback: (message: string) => void;
 }
 
@@ -45,14 +46,28 @@ export class ReaderDownloadJourney {
   open(intent: SharedDownloadOpeningIntent = { kind: 'fresh', detailKey: '' }, afterRoutePublish?: () => void): void {
     const owner = this.ports.runtime();
     if (owner === undefined) return;
-    if (this.ports.reading().sessionActive && afterRoutePublish === undefined) return;
+    const reading = this.ports.reading();
+    if (reading.sessionActive && afterRoutePublish === undefined && intent.kind === 'fresh') return;
+    const activeReaderRequest = reading.sessionActive && intent.kind === 'readerRequest';
+    const launchMeta: DownloadReadingLaunchMeta | undefined = activeReaderRequest ? {
+      chapterIndex: reading.requestedChapterIndex ?? (reading.directoryCurrentChapterIndex >= 0 ? reading.directoryCurrentChapterIndex : undefined),
+      mangaOfflineChapterId: reading.requestedMangaOfflineChapterId,
+    } : undefined;
     const next = this.navigation.openDownloads(intent, (): ShelfBook | undefined => this.currentBook(),
-      this.ports.advance, this.ports.reading().seed);
+      this.ports.advance, reading.seed,
+      afterRoutePublish === undefined && activeReaderRequest
+        ? (): ReaderReturnContext | undefined => this.captureReaderReturn()
+        : undefined,
+      launchMeta);
     if (next === undefined) return;
     const generation = next.generation, scope = this.ports.scope();
     const identity = JSON.stringify([scope.instance, scope.mounting, generation, 'downloads']);
     this.ports.publish(next);
     if (afterRoutePublish !== undefined) afterRoutePublish();
+    if (intent.kind === 'resume') {
+      this.navigation.returns.flushPendingDownloadViewRestore(owner, (state: SharedDownloadReturnState): void =>
+        this.ports.downloads().restoreReturn(owner, state));
+    }
     this.ports.downloads().open(owner, identity,
       (): boolean => this.ports.runtime() === owner && this.navigation.snapshot().route === 'downloads' &&
         this.navigation.snapshot().generation === generation,
@@ -73,7 +88,73 @@ export class ReaderDownloadJourney {
       showBookshelf: this.ports.showBookshelf,
       showSettings: this.ports.showSettings,
       restoreReader: (context: ReaderReturnContext | undefined): boolean => this.restoreReaderReturn(context),
-      resumeReader: (book: ShelfBook): void => { this.ports.readingActions().resumeShelf(book); },
+      revealReader: (book: ShelfBook, context: ReaderReturnContext | undefined, origin: DownloadOrigin,
+        commitReveal?: () => void): boolean => {
+        const owner = this.ports.runtime();
+        const reading = this.ports.reading();
+        if (owner === undefined || !reading.sessionActive || reading.book === undefined) return false;
+        if (context !== undefined && context.owner !== owner) return false;
+        if (reading.book.sourceId !== book.sourceId || reading.book.bookId !== book.bookId) return false;
+        const targetRoute = origin.readerRoute === 'directory' ? 'directory' : 'reading';
+        const next = this.navigation.show(targetRoute, 'pop');
+        commitReveal?.();
+        this.ports.publish(next);
+        return true;
+      },
+      resumeReader: (book: ShelfBook, context?: ReaderReturnContext, origin?: DownloadOrigin): boolean => {
+        const owner = this.ports.runtime();
+        if (owner === undefined) return false;
+        const actions = this.ports.readingActions();
+        const reading = this.ports.reading();
+        const chapterIndex = origin?.chapterIndex ?? context?.chapterIndex;
+        const offlineId = origin?.mangaOfflineChapterId ?? context?.mangaOfflineChapterId;
+        const detailSeed = origin?.detailSeed ?? context?.detailSeed;
+        let admitted = false;
+        let matched = false;
+        try {
+          if (book.sourceId !== LOCAL_SOURCE_ID &&
+            (book.addedAt === 0 || detailSeed !== undefined || offlineId !== undefined)) {
+            const retained = reading.book?.sourceId === book.sourceId && reading.book.bookId === book.bookId;
+            const validatedSession = retained && reading.session?.identity.sourceId === book.sourceId &&
+              reading.session.identity.bookId === book.bookId ? reading.session : undefined;
+            const shelf = book.addedAt === 0 ? undefined : this.ports.shelfBooks().find((row: ShelfBook): boolean =>
+              row.sourceId === book.sourceId && row.bookId === book.bookId);
+            const seed = detailSeed ?? remoteReadingSeedForShelf(book);
+            const downloadEntry: DownloadReadingEntry | undefined = chapterIndex !== undefined || offlineId !== undefined ? {
+              shelfBook: book,
+              chapterIndex: chapterIndex ?? 0,
+              mangaOfflineChapterId: offlineId,
+              seed: readingEntrySeedForContentKind(seed, book.contentKind ?? seed.contentKind),
+              sourceLabel: book.sourceName ?? '',
+              session: validatedSession,
+            } : undefined;
+            admitted = actions.openRemoteDetail({
+              seed: readingEntrySeedForContentKind(seed, book.contentKind ?? seed.contentKind),
+              sourceName: book.sourceName ?? '',
+              shelfSnapshot: shelf,
+              resumeImmediately: true,
+              validatedSession,
+              displayCoverUrl: retained ? reading.book?.displayCoverUrl : undefined,
+            }, context?.detailParent ?? origin?.detailParent, downloadEntry, undefined, chapterIndex);
+          } else {
+            admitted = actions.resumeShelf(book, chapterIndex, offlineId);
+          }
+          if (!admitted) return false;
+          const after = this.navigation.snapshot();
+          const current = this.ports.reading().book;
+          matched = after.route === 'reading' && this.ports.reading().sessionActive &&
+            current?.sourceId === book.sourceId && current?.bookId === book.bookId;
+          if (!matched) return false;
+          if (origin?.readerRoute === 'directory') {
+            this.ports.openReaderControlDirectory?.();
+          }
+          return true;
+        } finally {
+          if (!admitted || !matched) {
+            actions.cancelPendingDetailRead();
+          }
+        }
+      },
       showBook: (book: ShelfBook, parent: DetailReturnRoute, restoreDirectory: boolean, detailSeed?: RemoteReadingBookSeed): void => {
         this.reopenDetail(book, parent, detailSeed);
         const current = this.ports.reading().book;
@@ -112,8 +193,13 @@ export class ReaderDownloadJourney {
   captureReaderReturn(): ReaderReturnContext | undefined {
     const owner = this.ports.runtime();
     if (owner === undefined) return undefined;
+    const reading = this.ports.reading();
     return this.navigation.returns.captureReaderReturn(owner, (): SharedDownloadReturnState =>
-      this.ports.downloads().captureReturn(owner));
+      this.ports.downloads().captureReturn(owner), {
+      detailSeed: reading.seed,
+      chapterIndex: reading.requestedChapterIndex ?? (reading.directoryCurrentChapterIndex >= 0 ? reading.directoryCurrentChapterIndex : undefined),
+      mangaOfflineChapterId: reading.requestedMangaOfflineChapterId,
+    });
   }
 
   restoreReaderReturn(context: ReaderReturnContext | undefined): boolean {

@@ -921,7 +921,7 @@ function createIntegratedControlHarness(options: { reduceMotion: boolean; usesNa
       disconnectNative();
       runtimeHost.unmount();
       viewportController.dispose();
-      ReaderWindowCoordinator.destroyWindow();
+      ReaderWindowCoordinator.destroyWindow(1);
       if (prevAppStorage === undefined) delete globalThis['AppStorage'];
       else globalThis['AppStorage'] = prevAppStorage;
     },

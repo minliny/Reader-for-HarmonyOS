@@ -22,6 +22,57 @@ const LIFECYCLE_METHODS = new Set([
   'onWillApplyTheme',
 ]);
 
+const UI_ABILITY_LIFECYCLE_METHODS = new Set([
+  'onCreate',
+  'onNewWant',
+  'onContinue',
+  'onWindowStageCreate',
+  'onWindowStageRestore',
+  'onWindowStageDestroy',
+  'onConfigurationUpdate',
+  'onForeground',
+  'onBackground',
+  'onMemoryLevel',
+  'onDestroy',
+]);
+
+const UI_ABILITY_IMPORT_MODULES = new Set([
+  '@kit.AbilityKit',
+  '@ohos.app.ability.UIAbility',
+]);
+
+function collectUIAbilityIdentifiers(ts, sourceFile) {
+  const names = new Set();
+  for (const stmt of sourceFile.statements) {
+    if (!ts.isImportDeclaration(stmt) || !stmt.importClause || stmt.importClause.isTypeOnly) continue;
+    if (!ts.isStringLiteralLike(stmt.moduleSpecifier)) continue;
+    const spec = stmt.moduleSpecifier.text;
+    if (!UI_ABILITY_IMPORT_MODULES.has(spec)) continue;
+    const clause = stmt.importClause;
+    if (clause.name && spec === '@ohos.app.ability.UIAbility') {
+      names.add(clause.name.text);
+    }
+    if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+      for (const el of clause.namedBindings.elements) {
+        if (el.isTypeOnly) continue;
+        const importedName = el.propertyName ? el.propertyName.text : el.name.text;
+        if (importedName === 'UIAbility') {
+          names.add(el.name.text);
+        }
+      }
+    }
+  }
+  return names;
+}
+
+function extendsUIAbility(ts, node, abilityIdentifiers) {
+  if (!ts.isClassDeclaration(node) || !node.heritageClauses || abilityIdentifiers.size === 0) return false;
+  return node.heritageClauses.some(clause =>
+    clause.token === ts.SyntaxKind.ExtendsKeyword &&
+    clause.types.some(type => ts.isIdentifier(type.expression) && abilityIdentifiers.has(type.expression.text)),
+  );
+}
+
 const TRANSIENT_SIGNATURE_TOKENS = new Set([
   'navigation',
   'tabGeneration',
@@ -201,6 +252,7 @@ export function scanOrphanProductionExports(ctx, ambiguousMethods = []) {
 
   for (const { rel, sf } of prodFiles) {
     if (rel.endsWith('.d.ts') || basename(rel) === 'index.ts') continue;
+    const abilityIdentifiers = collectUIAbilityIdentifiers(ts, sf);
     for (const stmt of sf.statements) {
       if (!hasExportModifier(ts, stmt)) continue;
       if (ts.isFunctionDeclaration(stmt) && stmt.name) {
@@ -210,10 +262,12 @@ export function scanOrphanProductionExports(ctx, ambiguousMethods = []) {
         }
       } else if (isOwnerDeclaration(ts, stmt) && stmt.members) {
         const owner = stmt.name?.text ?? '<anonymous>';
+        const isAbility = extendsUIAbility(ts, stmt, abilityIdentifiers);
         for (const member of stmt.members) {
           if (!ts.isMethodDeclaration(member) || !member.name || !ts.isIdentifier(member.name)) continue;
           const name = member.name.text;
-          if (hasPrivateModifier(ts, member) || LIFECYCLE_METHODS.has(name)) continue;
+          if (hasPrivateModifier(ts, member) || LIFECYCLE_METHODS.has(name) ||
+            (isAbility && UI_ABILITY_LIFECYCLE_METHODS.has(name))) continue;
           if (prod.methods.get(name) === 1 && !prod.reads.has(name) && tests.reads.has(name)) {
             // Keep the existing uniqueness criterion for the normal gate.
             // Surface collisions separately instead of treating a local

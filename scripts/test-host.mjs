@@ -47,6 +47,7 @@ export const STATIC_HOST_TESTS = new Set([
   'tests/navigation-geometry/symbol-resource-guardrails.test.ts',
   'tests/navigation-geometry/ui-structural-guardrails.test.ts',
   'tests/navigation-geometry/w7-h4-tab-toast-gate.test.ts',
+  'tests/navigation-geometry/wave-a-1b-static-wiring.test.ts',
   'tests/search/search-behavior.test.ts',
   'tests/settings-sync-rss/harmony-capability-policy.test.ts',
   'tests/settings-sync-rss/local-recovery-policy.test.ts',

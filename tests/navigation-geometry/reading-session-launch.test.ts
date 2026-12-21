@@ -549,7 +549,7 @@ function createLaunchHostFixture(options: { reduceMotion?: boolean } = {}) {
     cleanup: () => {
       viewportController.dispose();
       host.dispose();
-      ReaderWindowCoordinator.destroyWindow();
+      ReaderWindowCoordinator.detach();
       if (prevAppStorage === undefined) delete globalThis['AppStorage'];
       else globalThis['AppStorage'] = prevAppStorage;
     },

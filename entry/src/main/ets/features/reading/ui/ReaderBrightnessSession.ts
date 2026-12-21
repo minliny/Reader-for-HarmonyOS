@@ -36,8 +36,9 @@ export class ReaderBrightnessSession {
   }
 
   private claim(): number {
-    if (this.brightnessOwner === 0) {
-      this.brightnessOwner = this.host.writer().claim();
+    const writer = this.host.writer();
+    if (this.brightnessOwner === 0 || !writer.isCurrent(this.brightnessOwner)) {
+      this.brightnessOwner = writer.claim();
     }
     return this.brightnessOwner;
   }
@@ -107,10 +108,16 @@ export class ReaderBrightnessSession {
   cancel(): void {
     const generation = ++this.brightnessRequestGeneration;
     const owner = this.brightnessOwner;
+    const writer = this.host.writer();
     if (owner === 0) return;
+    if (!writer.isCurrent(owner)) {
+      this.brightnessOwner = 0;
+      this.brightnessAutomaticIntent = undefined;
+      return;
+    }
     // Cancel removes only unsent pointer samples. The shared writer must first
     // account for an issued native call before the preview admits its final ACK.
-    void this.host.writer().cancelAndSettle(owner)
+    void writer.cancelAndSettle(owner)
       .then((result): void => {
         if (result.applied && this.host.isMounted() && generation === this.brightnessRequestGeneration) {
           this.brightnessAutomaticIntent = undefined;
