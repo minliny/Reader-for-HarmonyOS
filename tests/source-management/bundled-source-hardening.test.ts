@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { verifyBundledSourceArchive, legacyDuplicateBundledSourceEntry } from '../../scripts/hap-pipeline/signing-and-verify.mjs';
+import { verifyBundledSourceArchive, legacyDuplicateBundledSourceEntry } from '../../scripts/lib/bundled-source-archive.mjs';
 
 const RAW_ROOT = fileURLToPath(new URL('../../entry/src/main/resources/rawfile/', import.meta.url));
 const APP_ROOT = fileURLToPath(new URL('../../entry/src/main/ets/app/', import.meta.url));

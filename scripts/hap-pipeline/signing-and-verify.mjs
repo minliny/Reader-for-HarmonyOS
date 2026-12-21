@@ -15,46 +15,13 @@ import { withHapZip } from '../lib/hap-zip-reader.mjs';
 import { resolveHarmonyTool } from '../lib/harmony-toolchain.mjs';
 import { assertPrivateFilePermissions } from '../lib/private-file.cjs';
 import { STORAGE_BOOTSTRAP_RESOURCE } from '../lib/storage-delivery-contract.mjs';
+import { bundledSourceEntry, legacyDuplicateBundledSourceEntry, verifyBundledSourceArchive } from '../lib/bundled-source-archive.mjs';
 import { BUNDLE_NAME, DEFAULT_SIGNING_PROFILE, EXPECTED_NATIVE_ENTRIES, measureBuildStep, option,
   recordBuildElapsed, resolveHarmonyAbi, run } from './pipeline-runtime.mjs';
 import { APP_CONTENT_INPUTS, REPO_ROOT, fail, fileRecord, sha256Bytes } from './workspace-fingerprint.mjs';
 
-export const bundledSourceEntry = 'resources/rawfile/bundled-sources/index.json';
-export const legacyDuplicateBundledSourceEntry = 'resources/rawfile/reader-tested-book-source-collection.json';
+export { bundledSourceEntry, legacyDuplicateBundledSourceEntry, verifyBundledSourceArchive };
 const storageBootstrapEntry = `resources/rawfile/${STORAGE_BOOTSTRAP_RESOURCE}`;
-
-export function verifyBundledSourceArchive(zip, expectedBundledSources, hapPath = '<hap>') {
-  if (zip.names.includes(legacyDuplicateBundledSourceEntry)) {
-    fail(`${hapPath} must not bundle duplicate full collection ${legacyDuplicateBundledSourceEntry}`);
-  }
-  const indexBytes = zip.read(bundledSourceEntry);
-  const bundled = { path: bundledSourceEntry, bytes: indexBytes.length, sha256: sha256Bytes(indexBytes) };
-  if (bundled.bytes !== expectedBundledSources.bytes || bundled.sha256 !== expectedBundledSources.sha256) {
-    fail(`${hapPath} bundled source bytes differ from the current build input`);
-  }
-  let parsed;
-  try { parsed = JSON.parse(indexBytes.toString('utf8')); }
-  catch { fail(`${hapPath} bundled source index is invalid JSON`); }
-  if (!parsed || parsed.schemaVersion !== 1 || !Array.isArray(parsed.items) || parsed.items.length === 0) {
-    fail(`${hapPath} bundled source index schema is invalid`);
-  }
-  const seen = new Set();
-  for (const item of parsed.items) {
-    if (!item || typeof item.file !== 'string' || !/^bundled-sources\/[0-9a-f]{64}\.json$/.test(item.file) ||
-        typeof item.itemDigest !== 'string' || !/^[0-9a-f]{64}$/.test(item.itemDigest) || seen.has(item.file)) {
-      fail(`${hapPath} bundled source index contains an invalid item`);
-    }
-    seen.add(item.file);
-    const entry = `resources/rawfile/${item.file}`;
-    const matches = zip.names.filter(name => name === entry).length;
-    if (matches !== 1) fail(`${hapPath} bundled source entry missing or duplicated: ${entry}`);
-    const itemBytes = zip.read(entry);
-    if (sha256Bytes(itemBytes) !== item.itemDigest) {
-      fail(`${hapPath} bundled source entry digest mismatch: ${entry}`);
-    }
-  }
-  return { indexBytes: bundled.bytes, itemCount: seen.size };
-}
 
 // BMS appId uses i2d_PublicKey bytes, not SubjectPublicKeyInfo DER.
 // See security_appverify GetPublickeyBase64 and BMS SetProvisionId.
