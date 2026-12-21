@@ -92,7 +92,13 @@ interface PendingQueueEntryRecord {
   remainingIndexes: number[];
 }
 
-async function createRealShelfFixture(t: TestContext, sourceId: string, bookId: string, contentKind: 'text' | 'manga') {
+async function createRealShelfFixture(
+  t: TestContext,
+  sourceId: string,
+  bookId: string,
+  contentKind: 'text' | 'manga',
+  queuedIndexes: number[] = [0],
+) {
   const filesDir = await mkdtemp(join(tmpdir(), 'r5-offline-'));
   const dataDirectory = join(filesDir, 'core-data');
   await mkdir(dataDirectory, { recursive: true });
@@ -129,9 +135,19 @@ async function createRealShelfFixture(t: TestContext, sourceId: string, bookId: 
       }],
     };
     snapshot.bookshelf = [{ sourceId, bookId, title: 'R5 Book', author: 'Author', addedAt: 100 }];
-    snapshot.chapterDownloadQueue = [
-      { sourceId, bookId, chapterIndex: 0, title: 'Ch 0', url: ch0Url, priority: 0, status: 'pending', createdAt: 100, updatedAt: 100, attempts: 0, maxAttempts: 3 },
-    ];
+    snapshot.chapterDownloadQueue = queuedIndexes.map((chapterIndex) => ({
+      sourceId,
+      bookId,
+      chapterIndex,
+      title: `Ch ${chapterIndex}`,
+      url: downloadChapterUrl(bookId, chapterIndex),
+      priority: 0,
+      status: 'pending',
+      createdAt: 100,
+      updatedAt: 100,
+      attempts: 0,
+      maxAttempts: 3,
+    }));
     const payload = JSON.stringify(snapshot);
     const manifest = {
       ...(exported['manifest'] as JsonObject),
@@ -406,7 +422,7 @@ test('X-P1-10: ReadingOfflineHost.clearBook synchronously notifies SharedDownloa
 test('X-P1-10-F3: clearBook withdraws active manga/text download coroutines and preserves protectedVersions > 0', async (t) => {
   const sourceId = 'r5-f3-clear-src';
   const bookId = 'r5-f3-clear-book';
-  const { filesDir, cli, stored, catalogVersion, sourceVersion } = await createRealShelfFixture(t, sourceId, bookId, 'manga');
+  const { filesDir, cli, stored, catalogVersion, sourceVersion } = await createRealShelfFixture(t, sourceId, bookId, 'manga', [0, 1]);
   const ch0Url = downloadChapterUrl(bookId, 0);
   const ch1Url = downloadChapterUrl(bookId, 1);
 
@@ -431,7 +447,7 @@ test('X-P1-10-F3: clearBook withdraws active manga/text download coroutines and 
 
   const prefetchEntered = Promise.withResolvers<void>();
   const releasePrefetch = Promise.withResolvers<void>();
-  let capturedOwnsChapter: (() => boolean) | undefined;
+  let capturedShouldCancel: (() => boolean) | undefined;
   const runtime = createDownloadRuntimePortFixture({
     ...cli,
     getUIAbilityContext: () => ({ filesDir }),
@@ -441,8 +457,8 @@ test('X-P1-10-F3: clearBook withdraws active manga/text download coroutines and 
       request: (m: string, p: JsonObject = {}, o?: unknown) => runtime.request(m, p, o),
     }),
     async request(method: string, params: JsonObject = {}, options?: unknown) {
-      if (method === 'manga.chapter.prefetch') {
-        capturedOwnsChapter = (options as { canContinue?: () => boolean } | undefined)?.canContinue;
+      if (method === 'cache.book.prefetch') {
+        capturedShouldCancel = (options as { shouldCancel?: () => boolean } | undefined)?.shouldCancel;
         prefetchEntered.resolve();
         await releasePrefetch.promise;
       }
@@ -541,9 +557,8 @@ test('X-P1-10-F3: clearBook withdraws active manga/text download coroutines and 
   assert.equal(activeWork.cancelActiveRange, true, 'clearBook must set cancelActiveRange=true on active item');
   assert.equal(activeWork.withdraw?.has(0), true, 'clearBook must add in-flight chapter 0 to item.withdraw');
   assert.equal(activeWork.withdraw?.has(1), true, 'clearBook must add remaining chapter 1 to item.withdraw');
-  if (capturedOwnsChapter !== undefined) {
-    assert.equal(capturedOwnsChapter(), false, 'ownsChapter must immediately return false after clearBook');
-  }
+  assert.ok(capturedShouldCancel !== undefined, 'cache.book.prefetch must receive shouldCancel ownership guard');
+  assert.equal(capturedShouldCancel(), true, 'shouldCancel must immediately return true after clearBook');
   assert.equal(coordinator.job(sourceId, bookId), undefined);
 
   // Release the in-flight prefetch and confirm 0 chapters are written back to queue or state.
