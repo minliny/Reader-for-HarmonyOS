@@ -847,6 +847,10 @@ test('F2-U03/M11: detailIsTopRoute gates book-detail lease across pushed routes,
       false,
       'pushing downloads route must release book-detail status-bar lease immediately',
     );
+    assert.ok(
+      win.chromeWrites.length > 0 && win.chromeWrites.at(-1)?.statusBarContentColor !== '#FFECE8E0',
+      'pruning book-detail lease on downloads route must restore app dark status bar ink',
+    );
     assert.equal(coordinator.isDetailChromeAllowed!(), false);
     detailLease.release();
   } finally {

@@ -653,7 +653,7 @@ export class ReaderPageChromeAndContinuousController {
     }
   }
 
-  private advanceContinuousBoundary(direction: ReaderPageTurnDirection): ReaderPageTurnOutcome | undefined {
+  private advanceContinuousBoundary(direction: ReaderPageTurnDirection, manual: boolean = false): ReaderPageTurnOutcome | undefined {
     const chapter = this.ctx.renderState.published.currentChapter;
     const range = chapter?.documentRange;
     if (chapter !== undefined && range !== undefined &&
@@ -667,8 +667,13 @@ export class ReaderPageChromeAndContinuousController {
       const catalogPending = this.ctx.renderState.published.catalogPending;
       const catalogFailed = this.ctx.renderState.session?.entryCatalogLoadFailed === true;
       if (catalogPending || catalogFailed) {
-        if (catalogFailed) this.effects.requestCatalog?.();
-        return { kind: 'preparing' };
+        if (catalogFailed && manual) {
+          this.effects.requestCatalog?.();
+          return { kind: 'preparing' };
+        }
+        if (catalogPending) return { kind: 'preparing' };
+        // Non-manual edge with failed catalog must neither hammer requestCatalog() nor falsely end at book end.
+        return { kind: 'busy' };
       }
       return undefined;
     }
@@ -686,7 +691,7 @@ export class ReaderPageChromeAndContinuousController {
       ? ((!drag && this.projection.visibleStart > 0) || !this.isContinuousScrollerAtStart())
       : !this.isContinuousScrollerAtEnd()) return;
     this.clearContinuousStepSettleTimer();
-    this.advanceContinuousBoundary(direction);
+    this.advanceContinuousBoundary(direction, true);
   }
 
   onContinuousManualInteraction(): void {
@@ -705,13 +710,14 @@ export class ReaderPageChromeAndContinuousController {
     return true;
   }
 
-  stepContinuousPage(direction: ReaderPageTurnDirection, viewportFraction: number = 0.85): ReaderPageTurnOutcome {
+  stepContinuousPage(direction: ReaderPageTurnDirection, viewportFraction: number = 0.85,
+    manual: boolean = false): ReaderPageTurnOutcome {
     const scroller = this.continuousScroller;
     if (scroller === undefined) return { kind: 'busy' };
     this.clearContinuousStepSettleTimer();
     const atBoundary = direction === 'next' ? this.isContinuousScrollerAtEnd() : this.isContinuousScrollerAtStart();
     if (atBoundary) {
-      return this.advanceContinuousBoundary(direction) ??
+      return this.advanceContinuousBoundary(direction, manual) ??
         { kind: 'boundary', edge: direction === 'next' ? 'end' : 'start' };
     }
     const height = Math.max(1, this.ctx.shared.pageGeometry.sessionViewportHeight(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()));
@@ -740,7 +746,7 @@ export class ReaderPageChromeAndContinuousController {
       const afterOffset = this.readContinuousOffsetY(scroller, beforeOffset);
       if (Math.abs(afterOffset - beforeOffset) <= 0.5 && this.continuousProgressRevision === beforeRevision) {
         if (direction === 'next' ? this.isContinuousScrollerAtEnd() : this.isContinuousScrollerAtStart()) {
-          if (this.advanceContinuousBoundary(direction) === undefined && direction === 'next') {
+          if (this.advanceContinuousBoundary(direction, manual) === undefined && direction === 'next') {
             this.ctx.shared.autoPage.endAtBookEnd();
           }
         } else {

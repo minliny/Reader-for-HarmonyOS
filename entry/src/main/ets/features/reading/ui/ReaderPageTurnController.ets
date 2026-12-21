@@ -159,7 +159,7 @@ export interface ReaderPageTurnEffects {
   readonly invalidateSpeechFollow: (detachManual?: boolean) => void;
   readonly onPageTurnCommitted: () => void;
   readonly openControl: () => void;
-  readonly stepContinuous: (direction: ReaderPageTurnDirection) => ReaderPageTurnOutcome;
+  readonly stepContinuous: (direction: ReaderPageTurnDirection, origin?: ReaderPageTurnOrigin) => ReaderPageTurnOutcome;
   readonly discardAdjacentMeasurement: () => void;
   readonly publishDestination: (prepared: PreparedReaderPageTurn) => void;
   readonly prepareNeighbour: (target: ReaderPageTurnTarget, direction: ReaderPageTurnDirection,
@@ -1440,7 +1440,7 @@ export class ReaderPageTurnController {
       return { kind: 'busy' };
     }
     if (this.ctx.renderState.continuousActive()) {
-      return this.effects.stepContinuous(direction);
+      return this.effects.stepContinuous(direction, origin);
     }
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
       (this.ctx.renderState.published.paginationWork.busy &&
