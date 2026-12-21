@@ -359,7 +359,8 @@ test('X-P0-1: vertical continuous flow mounts multiple short pages via LazyForEa
   assert.ok(factsStart >= 0 && factsEnd > factsStart, 'ensureUpcomingContinuousFacts block must exist');
   const factsBody = surface.slice(factsStart, factsEnd);
   assert.match(factsBody, /this\.ensuringFactsController === controller/);
-  assert.match(factsBody, /if \(this\.ensuringFactsController === controller\) \{\s*this\.ensuringFactsController = undefined;\s*\}/);
+  assert.match(factsBody, /if \(this\.ensuringFactsController === controller\) \{\s*this\.ensuringFactsController = undefined;/);
+  assert.match(factsBody, /this\.pendingFactsRange/);
   assert.doesNotMatch(surface, /ensuringPageFacts/, 'boolean latch must not remain after controller-identity latch replacement');
 });
 

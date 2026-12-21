@@ -90,10 +90,10 @@ test('ReaderDirectoryNavigationGateway isolates cached view identities per runti
     assert.equal(opened.status, 'ready');
     if (opened.status === 'ready') rt2Views.push(opened.viewId);
   }
-  await assert.rejects(
-    () => gw2.page('book-1', rt2Views[0], 0),
-    /directory view was evicted/,
-  );
+  // With M4-6, paging an evicted view on the same runtime transparently reopens a fresh viewId
+  // while leaving runtime1's view untouched.
+  const reopenedRt2Page = await gw2.page('book-1', rt2Views[0], 0);
+  assert.notEqual(reopenedRt2Page.viewId, rt2Views[0]);
   const latestRt2Page = await gw2.page('book-1', rt2Views[4], 0);
   assert.equal(latestRt2Page.viewId, rt2Views[4]);
   const stillLiveRt1Page = await gw1.page('book-1', opened1.viewId, 0);

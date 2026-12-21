@@ -153,7 +153,7 @@ export class MangaSessionGateway {
   async releaseProtection(sessionEpoch: number, runtimeEpoch: number): Promise<void> {
     const result = await this.runtime.request('manga.session.release', { sessionEpoch, expectedRuntimeEpoch: runtimeEpoch });
     const data = requireObject(result.data, 'MANGA_SESSION_RELEASE_INVALID');
-    if (typeof data['released'] !== 'boolean') throw new Error('MANGA_SESSION_RELEASE_INVALID');
+    if (data['released'] !== true) throw new Error('MANGA_SESSION_RELEASE_INVALID');
   }
 
   async recordRead(chapter: MangaChapterResult, isCurrent: () => boolean): Promise<void> {
@@ -513,6 +513,7 @@ export class MangaChapterPreparationCoordinator {
   private readonly lane: AsyncSerialLane = new AsyncSerialLane();
   private readonly cacheJobs: Map<string, { entry: MangaProtectedChapter; promise: Promise<void>; cancelled: boolean }> =
     new Map<string, { entry: MangaProtectedChapter; promise: Promise<void>; cancelled: boolean }>();
+  private readonly drainingCacheJobs: Set<Promise<void>> = new Set<Promise<void>>();
   private history: MangaProtectedChapter[] = [];
   private sessionEpoch: number = 0;
   private runtimeEpoch: number | undefined;
@@ -542,6 +543,7 @@ export class MangaChapterPreparationCoordinator {
       this.sessionEpoch = 0;
       this.generation += 1;
       this.cacheJobs.clear();
+      this.drainingCacheJobs.clear();
     }, runtime);
   }
 
@@ -669,9 +671,36 @@ export class MangaChapterPreparationCoordinator {
     const key = JSON.stringify([scope.sourceId, scope.bookId, scope.chapterUrl, scope.contentVersion, scope.decodeRevision]);
     const existing = this.cacheJobs.get(key);
     if (existing !== undefined && !existing.cancelled && this.isInWindow(existing.entry)) return existing.promise;
-    const promise = this.materialize(entry.chapter, entry.total, 'cache', current, modeOf, onComplete);
-    this.cacheJobs.set(key, { entry, promise, cancelled: false });
-    const clear = (): void => { if (this.cacheJobs.get(key)?.promise === promise) this.cacheJobs.delete(key); };
+    if (existing !== undefined) {
+      existing.cancelled = true;
+      const draining = existing.promise.catch((): void => {});
+      this.drainingCacheJobs.add(draining);
+      const releaseDraining = (): void => { this.drainingCacheJobs.delete(draining); };
+      void draining.then(releaseDraining, releaseDraining);
+    }
+    const job: { entry: MangaProtectedChapter; promise: Promise<void>; cancelled: boolean } = {
+      entry,
+      promise: Promise.resolve(),
+      cancelled: false,
+    };
+    const jobCurrent = (): boolean => !job.cancelled && this.cacheJobs.get(key) === job && current();
+    // Publish job identity BEFORE calling start() so synchronous requireCurrent(jobCurrent) succeeds.
+    this.cacheJobs.set(key, job);
+    const start = (): Promise<void> => this.materialize(
+      entry.chapter,
+      entry.total,
+      'cache',
+      jobCurrent,
+      modeOf,
+      (): void => {
+        if (jobCurrent()) onComplete();
+      },
+    );
+    // Start the replacement job immediately while isolating the old cancelled job via
+    // job-level currentness so old.abort never clobbers cacheJobs or invokes onComplete.
+    const promise = start();
+    job.promise = promise;
+    const clear = (): void => { if (this.cacheJobs.get(key) === job) this.cacheJobs.delete(key); };
     void promise.then(clear, clear);
     return promise;
   }
@@ -814,14 +843,39 @@ export class MangaChapterPreparationCoordinator {
   }
 
   async close(): Promise<void> {
-    this.readingActive = false;
-    this.generation++; this.active = undefined; this.foregroundRetry = undefined;
+    // Advance generation synchronously so any in-flight activate() rollback sees
+    // it has been superseded by close() before this job enters the serial lane.
+    const closeGeneration = ++this.generation;
     await this.lane.enqueue(async (): Promise<void> => {
+      const prevReadingActive = this.readingActive;
+      const prevActive = this.active;
+      const prevForegroundRetry = this.foregroundRetry;
+      this.readingActive = false;
+      this.active = undefined;
+      this.foregroundRetry = undefined;
       const epoch = this.runtimeEpoch;
-      this.runtimeEpoch = undefined;
-      this.history = [];
-      await Promise.all(Array.from(this.cacheJobs.values()).map(job => job.promise.catch((): void => {})));
-      if (epoch !== undefined) await this.gateway.releaseProtection(this.sessionEpoch, epoch);
+      const jobs: Promise<void>[] = Array.from(this.cacheJobs.values()).map(job => job.promise.catch((): void => {}));
+      this.drainingCacheJobs.forEach((promise: Promise<void>): void => { jobs.push(promise); });
+      await Promise.all(jobs);
+      if (epoch !== undefined) {
+        try {
+          await this.gateway.releaseProtection(this.sessionEpoch, epoch);
+        } catch (error) {
+          // Release failed: keep runtimeEpoch and history, and restore active reading state
+          // unless a newer activation/close has superseded this close attempt.
+          if (this.generation === closeGeneration) {
+            this.readingActive = prevReadingActive;
+            this.active = prevActive;
+            this.foregroundRetry = prevForegroundRetry;
+          }
+          throw error;
+        }
+      }
+      // Only commit teardown of runtimeEpoch and history after releaseProtection succeeds.
+      if (this.generation === closeGeneration) {
+        this.runtimeEpoch = undefined;
+        this.history = [];
+      }
     });
   }
 }
@@ -1627,13 +1681,28 @@ export class MangaSessionController {
     } finally { if (--work.pending === 0) lanes.delete(key); }
   }
 
-  async close(intent: 'exit' | 'chapter' | 'candidate' = 'exit'): Promise<void> {
-    this.disposeActivationReset?.();
-    this.disposeActivationReset = undefined;
+  async close(intent: 'exit' | 'chapter' | 'candidate' = 'exit', forceTeardown: boolean = false): Promise<void> {
     const chapter = this.chapterData;
-    this.releaseView();
-    if (chapter !== undefined && intent !== 'candidate') this.preparation?.leaveCurrent(chapter);
-    if (intent === 'exit') await this.preparation?.close();
+    const teardown = (): void => {
+      this.disposeActivationReset?.();
+      this.disposeActivationReset = undefined;
+      this.releaseView();
+      if (chapter !== undefined && intent !== 'candidate') this.preparation?.leaveCurrent(chapter);
+    };
+    if (intent === 'exit') {
+      if (forceTeardown) {
+        try {
+          await this.preparation?.close();
+        } finally {
+          teardown();
+        }
+        return;
+      }
+      // Interactive exit confirms protection release before tearing down the view so
+      // a release failure leaves the current chapter, tiles, and position intact and retryable.
+      await this.preparation?.close();
+    }
+    teardown();
   }
 
   private releaseView(): void {

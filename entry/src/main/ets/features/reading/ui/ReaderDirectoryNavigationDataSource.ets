@@ -12,6 +12,9 @@ import { mangaDirectoryDownloadStatusText, mangaDirectoryDownloadStatusWidth } f
 import { MANGA_DIRECTORY_VISUAL } from '../../../ui/patterns/MangaDirectoryVisual';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { ReaderBaseDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import {
+  withReaderDirectoryViewId,
+} from '../application/ReaderDirectoryNavigation';
 import type {
   ReaderDirectoryNavigationNode,
   ReaderDirectoryNavigationPage,
@@ -57,6 +60,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
   private view: ReaderDirectoryNavigationReady | undefined = undefined;
   private pages: ReaderDirectoryPageWindow = new ReaderDirectoryPageWindow();
   private pending: Set<number> = new Set<number>();
+  private emptyAdmitRetries: Set<number> = new Set<number>();
   private failedOffsets: Set<number> = new Set<number>();
   /** Cache ownership and native publication are separate during motion. */
   private admittedPages: Set<number> = new Set<number>();
@@ -84,8 +88,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     const cached = this.pages.get(offset);
     if (cached === undefined) this.admittedPages.delete(offset);
     if (this.admittedPages.has(offset) && cached !== undefined || this.pending.has(offset) || this.failedOffsets.has(offset)) return;
-    this.pending.add(offset);
-    this.load(offset);
+    this.requestPageLoad(offset);
   }
 
   private notifyCoreChanged(index: number): void {
@@ -181,6 +184,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     this.view = undefined;
     this.pages.clear();
     this.pending.clear();
+    this.emptyAdmitRetries.clear();
     this.failedOffsets.clear();
     this.itemsById.clear();
     this.admittedPages.clear();
@@ -198,6 +202,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     this.view = view;
     this.pages.bind(view);
     this.pending.clear();
+    this.emptyAdmitRetries.clear();
     this.failedOffsets.clear();
     if (view.nodes.length > 0) this.pages.put(0, view.nodes);
     for (const prepared of view.preparedPages ?? []) {
@@ -229,14 +234,42 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     this.notifyReload();
   }
 
+  rebindViewId(previousViewId: string, nextViewId: string): boolean {
+    if (this.view === undefined || this.view.viewId !== previousViewId) return false;
+    if (previousViewId === nextViewId) return true;
+    const rebound: ReaderDirectoryNavigationReady = withReaderDirectoryViewId(this.view, nextViewId);
+    this.view = rebound;
+    this.pages.rebind(rebound);
+    return true;
+  }
+
+  private requestPageLoad(offset: number): void {
+    if (this.pending.has(offset) || this.failedOffsets.has(offset)) return;
+    this.pending.add(offset);
+    this.load(offset);
+  }
+
   admit(offset: number, page: ReaderDirectoryNavigationPage): void {
-    if (this.view === undefined || page.viewId !== this.view.viewId || page.visibleTotal !== this.view.visibleTotal) return;
-    this.pending.delete(offset);
+    if (this.view === undefined || page.viewId !== this.view.viewId || page.visibleTotal !== this.view.visibleTotal) {
+      this.pending.delete(offset);
+      return;
+    }
     if (page.nodes.length === 0) {
       const cached = this.pages.get(offset);
-      if (cached === undefined) { this.load(offset); return; }
+      if (cached === undefined) {
+        this.pending.delete(offset);
+        if (this.emptyAdmitRetries.has(offset)) {
+          this.failed(offset);
+          return;
+        }
+        this.emptyAdmitRetries.add(offset);
+        this.requestPageLoad(offset);
+        return;
+      }
       page = { viewId: page.viewId, visibleTotal: page.visibleTotal, nextOffset: page.nextOffset, nodes: cached };
     }
+    this.emptyAdmitRetries.delete(offset);
+    this.pending.delete(offset);
     const previousPage = this.admittedPages.has(offset) ? this.pages.get(offset) : undefined;
     for (const old of previousPage ?? []) this.itemsById.delete(old.nodeId);
     if (page.nodes.length > 0) this.pages.put(offset, page.nodes);
@@ -355,6 +388,10 @@ export interface MangaGridProjectionState {
   gridSpans: Map<number, number>;
   layoutByNode: Map<string, MangaDirectoryNodePlacement>;
   layoutPageRefs: Map<number, ReaderDirectoryNavigationNode[]>;
+  knownGroupStarts: Map<string, number>;
+  knownGroupViewId: string;
+  knownGroupGeneration: number;
+  knownGroupVisibleTotal: number;
   optionsRevision: number;
   optionsPrefix: number;
   optionsTail: number;
@@ -380,6 +417,10 @@ export function resetMangaGridProjectionState(state: MangaGridProjectionState): 
   state.layoutByNode.clear();
   state.gridSpans.clear();
   state.layoutPageRefs.clear();
+  state.knownGroupStarts.clear();
+  state.knownGroupViewId = '';
+  state.knownGroupGeneration = -1;
+  state.knownGroupVisibleTotal = -1;
   state.layoutSignature = '';
 }
 
@@ -390,6 +431,10 @@ export function createMangaGridProjectionState(): MangaGridProjectionState {
     gridSpans: new Map<number, number>(),
     layoutByNode: new Map<string, MangaDirectoryNodePlacement>(),
     layoutPageRefs: new Map<number, ReaderDirectoryNavigationNode[]>(),
+    knownGroupStarts: new Map<string, number>(),
+    knownGroupViewId: '',
+    knownGroupGeneration: -1,
+    knownGroupVisibleTotal: -1,
     optionsRevision: -1,
     optionsPrefix: -1,
     optionsTail: -1,
@@ -534,6 +579,12 @@ export function updateMangaGridProjection(
   const samePages = resident.length === state.layoutPageRefs.size &&
     resident.every((page: ReaderDirectoryLoadedPage): boolean => state.layoutPageRefs.get(page.offset) === page.nodes);
   if (signature === state.layoutSignature && samePages) return;
+  if (state.knownGroupGeneration !== generation || state.knownGroupVisibleTotal !== visibleTotal) {
+    state.knownGroupStarts.clear();
+    state.knownGroupGeneration = generation;
+    state.knownGroupVisibleTotal = visibleTotal;
+  }
+  state.knownGroupViewId = viewId;
   state.layoutSignature = signature;
   state.projectionRevision += 1;
   state.gridSpans.clear();
@@ -542,7 +593,7 @@ export function updateMangaGridProjection(
   for (const page of resident) state.layoutPageRefs.set(page.offset, page.nodes);
   for (const page of mangaLoadedRuns(resident)) {
     const placements = mangaDirectoryNodePlacements(page.nodes, narrow, page.offset, fontScale, contentWidth,
-      accessoryWidthOf, mangaSearchActive ? 'search' : '');
+      accessoryWidthOf, mangaSearchActive ? 'search' : '', state.knownGroupStarts);
     placements.forEach((placement: MangaDirectoryNodePlacement, ordinal: number): void => {
       const node = page.nodes[ordinal];
       if (node !== undefined) state.layoutByNode.set(node.nodeId, placement);
@@ -598,7 +649,7 @@ export function resolveDirectoryPositionPlan(
   view: ReaderDirectoryNavigationReady,
   anchor: ReaderDirectoryViewportAnchor | undefined,
 ): DirectoryPositionPlanSpec | undefined {
-  if (adoptingView && mangaDisplay && view.startAtCatalogTop) {
+  if (adoptingView && view.startAtCatalogTop) {
     return { viewId: view.viewId, index: 0, rowFraction: 0, alignKind: 'start', startAtCatalogTop: true };
   }
   if (view.locateCurrent && view.currentVisibleIndex !== undefined) {

@@ -41,6 +41,33 @@ export interface ReaderDirectoryNavigationReady {
   startAtCatalogTop?: boolean;
 }
 
+export function withReaderDirectoryViewId(
+  view: ReaderDirectoryNavigationReady,
+  viewId: string,
+): ReaderDirectoryNavigationReady {
+  return {
+    status: view.status,
+    identity: view.identity,
+    runtimeScope: view.runtimeScope,
+    scopeKey: view.scopeKey,
+    querySignature: view.querySignature,
+    viewId,
+    navigationRevision: view.navigationRevision,
+    visibleTotal: view.visibleTotal,
+    currentVisibleIndex: view.currentVisibleIndex,
+    currentAncestorNodeId: view.currentAncestorNodeId,
+    anchorVisibleIndex: view.anchorVisibleIndex,
+    nodes: view.nodes,
+    nextOffset: view.nextOffset,
+    preparedPages: view.preparedPages,
+    locateCurrent: view.locateCurrent,
+    currentDisplayInset: view.currentDisplayInset,
+    currentDisplaySmooth: view.currentDisplaySmooth,
+    currentDisplayCentered: view.currentDisplayCentered,
+    startAtCatalogTop: view.startAtCatalogTop,
+  };
+}
+
 export interface ReaderDirectoryNavigationUnavailable {
   status: 'unavailable';
   reason: string;
@@ -295,6 +322,14 @@ interface RuntimeDirectoryViews {
   identities: Map<string, ReaderDirectoryIdentity>;
 }
 
+interface SavedDirectoryOpenQuery {
+  query: ReaderDirectoryNavigationQuery;
+  expectedIdentity?: ReaderDirectoryIdentity;
+  expectedRevision: string;
+  expectedQuerySignature?: string;
+  expectedVisibleTotal: number;
+}
+
 export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigationPort {
   private readonly runtime: ReadingGatewayRuntime;
   constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
@@ -336,13 +371,92 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
       if (opened.navigationRevision !== identity.structureRevision) throw new Error('directory structure changed');
       opened.identity = identity;
       const views = owner.identities;
+      views.delete(opened.viewId);
       views.set(opened.viewId, identity);
-      if (views.size > 4) views.delete(views.keys().next().value as string);
+      while (views.size > 4) views.delete(views.keys().next().value as string);
+    }
+    if (opened.status === 'ready') {
+      this.rememberOpenQuery(opened.viewId, {
+        query: { ...query },
+        expectedIdentity: opened.identity,
+        expectedRevision: opened.navigationRevision,
+        expectedQuerySignature: opened.querySignature,
+        expectedVisibleTotal: opened.visibleTotal,
+      });
     }
     return opened;
   }
 
+  private readonly savedQueries: Map<string, SavedDirectoryOpenQuery> = new Map();
+  private readonly pendingReopens: Map<string, Promise<ReaderDirectoryNavigationOpen>> = new Map();
+
+  private rememberOpenQuery(viewId: string, entry: SavedDirectoryOpenQuery): void {
+    this.savedQueries.delete(viewId);
+    this.savedQueries.set(viewId, entry);
+    while (this.savedQueries.size > 16) {
+      this.savedQueries.delete(this.savedQueries.keys().next().value as string);
+    }
+  }
+
+  private async reopenForEvictedView(
+    bookId: string,
+    viewId: string,
+    saved: SavedDirectoryOpenQuery,
+    originalError: unknown,
+    isCurrent?: () => boolean,
+  ): Promise<ReaderDirectoryNavigationReady> {
+    const reopenKey = `${bookId}:${viewId}`;
+    let reopenPromise = this.pendingReopens.get(reopenKey);
+    if (reopenPromise === undefined) {
+      // Do not tie the shared reopen to a single caller's cancellation token so
+      // sibling concurrent page() requests are not aborted if one caller leaves.
+      reopenPromise = this.open(saved.query, undefined);
+      this.pendingReopens.set(reopenKey, reopenPromise);
+      const clear = (): void => {
+        if (this.pendingReopens.get(reopenKey) === reopenPromise) {
+          this.pendingReopens.delete(reopenKey);
+        }
+      };
+      void reopenPromise.then(clear, clear);
+    }
+    const reopened = await reopenPromise;
+    if (isCurrent !== undefined && !isCurrent()) throw new Error('directory request was superseded');
+    if (reopened.status !== 'ready') throw originalError;
+    if (reopened.navigationRevision !== saved.expectedRevision ||
+      reopened.querySignature !== saved.expectedQuerySignature ||
+      reopened.visibleTotal !== saved.expectedVisibleTotal) {
+      throw new Error('directory structure changed');
+    }
+    if ((saved.expectedIdentity === undefined) !== (reopened.identity === undefined)) {
+      throw new Error('directory structure changed');
+    }
+    if (saved.expectedIdentity !== undefined && reopened.identity !== undefined) {
+      if (reopened.identity.sourceId !== saved.expectedIdentity.sourceId ||
+        reopened.identity.bookId !== saved.expectedIdentity.bookId ||
+        reopened.identity.catalogRevision !== saved.expectedIdentity.catalogRevision ||
+        reopened.identity.structureRevision !== saved.expectedIdentity.structureRevision) {
+        throw new Error('directory structure changed');
+      }
+    }
+    return reopened;
+  }
+
   async page(bookId: string, viewId: string, offset: number, isCurrent?: () => boolean): Promise<ReaderDirectoryNavigationPage> {
+    try {
+      return await this.fetchPageOnce(bookId, viewId, offset, isCurrent);
+    } catch (error) {
+      if (!isReaderDirectoryViewStale(error)) throw error;
+      const saved = this.savedQueries.get(viewId);
+      if (saved === undefined || saved.query.bookId !== bookId) throw error;
+      if (isCurrent !== undefined && !isCurrent()) throw new Error('directory request was superseded');
+      // Core keeps a strict FIFO=4 window. Coalesce concurrent reopens for the same
+      // evicted viewId and revalidate identity, structure revision, query signature, and total.
+      const reopened = await this.reopenForEvictedView(bookId, viewId, saved, error, isCurrent);
+      return this.fetchPageOnce(bookId, reopened.viewId, offset, isCurrent);
+    }
+  }
+
+  private async fetchPageOnce(bookId: string, viewId: string, offset: number, isCurrent?: () => boolean): Promise<ReaderDirectoryNavigationPage> {
     const options: RequestOptions = isCurrent === undefined ? {} : { shouldCancel: (): boolean => !isCurrent() };
     const owner = directorySession.byRuntime.get(this.runtime);
     const identity = this.viewIdentity(bookId, viewId);
@@ -728,14 +842,21 @@ export async function openReaderDirectoryNavigation(gateway: ReaderDirectoryNavi
   }
   if (query.locateCurrent) {
     // Core supplies the nearest visible ancestor of a collapsed target.
-    // Expand only that ancestry; unrelated groups and books keep their folds.
-    const expandedIds = query.collapsedNodeIds === undefined ? readerDirectoryBookState(stateKey)?.ids :
-      new Set<string>(collapsedNodeIds);
+    // Stage ancestor expansion in a cloned set and publish only after the final
+    // target view is admitted, so a failed or cancelled reopen never mutates shared folds.
+    const sharedState = query.collapsedNodeIds === undefined ? readerDirectoryBookState(stateKey) : undefined;
+    const expandedIds = new Set<string>(activeCollapsedIds);
+    let expandedAny = false;
     for (let depth = 0; depth < 33 && opened.currentAncestorNodeId !== undefined; depth += 1) {
-      if (expandedIds === undefined || !expandedIds.delete(opened.currentAncestorNodeId)) break;
+      if (!expandedIds.delete(opened.currentAncestorNodeId)) break;
+      expandedAny = true;
       activeCollapsedIds = Array.from(expandedIds);
       opened = await gateway.open({ ...query, collapsedNodeIds: activeCollapsedIds }, isCurrent);
       if (opened.status !== 'ready' || !isCurrent()) return undefined;
+    }
+    if (expandedAny && sharedState !== undefined) {
+      sharedState.ids.clear();
+      for (const id of expandedIds) sharedState.ids.add(id);
     }
     opened.locateCurrent = true;
   }

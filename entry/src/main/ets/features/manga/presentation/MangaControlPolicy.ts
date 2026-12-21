@@ -146,6 +146,10 @@ export function resolveMangaBoundaryPullOffset(
   return -readerPaperPullOffset(Math.abs(distance));
 }
 
+export function isMangaHorizontalDominantSwipe(offsetX: number, offsetY: number): boolean {
+  return Number.isFinite(offsetX) && Number.isFinite(offsetY) && Math.abs(offsetX) > Math.abs(offsetY);
+}
+
 /**
  * Resolves whether releasing a PanGesture turns page/chapter (`-1`, `0`, or `1`).
  * Vertical pull-down at `pageIndex <= 0` (previous chapter) is strictly prohibited.
@@ -520,7 +524,22 @@ function compareMangaRetryTileCoords(a: MangaRetryTileCoord, b: MangaRetryTileCo
   return a.page !== b.page ? a.page - b.page : a.region - b.region;
 }
 
-/** Returns sorted failed tile coords that are currently active or inside the visible page range. */
+export function formatMangaTileFailureIdentity(generation: number, uri: string): string {
+  return `${generation}|${uri}`;
+}
+
+export function isMangaTileFailureCurrent(
+  identities: ReadonlyMap<string, string>,
+  key: string,
+  generation: number,
+  uri: string,
+): boolean {
+  const recorded = identities.get(key);
+  if (recorded === undefined) return true;
+  return recorded === formatMangaTileFailureIdentity(generation, uri);
+}
+
+/** Returns sorted failed tile coords that intersect active tiles (or the visible page range when no active tile list exists). */
 export function resolveVisibleMangaFailedTiles(input: {
   readonly continuous: boolean;
   readonly displayedOrdinal: number;
@@ -532,10 +551,15 @@ export function resolveVisibleMangaFailedTiles(input: {
   const inVisibleRange = (page: number): boolean => input.continuous
     ? page >= input.firstVisiblePage && page <= input.lastVisiblePage
     : page === input.displayedOrdinal;
+  const hasActiveTiles = input.activeTileKeys.length > 0;
   const visible: MangaRetryTileCoord[] = [];
   for (const key of input.failedTileKeys) {
     const failed = parseMangaTileCoord(key);
-    if (failed !== undefined && (input.activeTileKeys.includes(key) || inVisibleRange(failed.page))) {
+    if (failed === undefined) continue;
+    const isVisible = hasActiveTiles
+      ? input.activeTileKeys.includes(key)
+      : inVisibleRange(failed.page);
+    if (isVisible) {
       visible.push(failed);
     }
   }

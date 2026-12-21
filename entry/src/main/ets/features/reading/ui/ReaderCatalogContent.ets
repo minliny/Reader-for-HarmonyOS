@@ -119,6 +119,7 @@ export struct ReaderCatalogContent {
   @Prop chapterSelectionPending: boolean = false;
   @Prop pendingChapterIndex: number = -1;
   @Prop @Watch('onRowsChanged') currentChapterIndex: number = -1;
+  @Prop currentChapterOffsetScalar: number = 0;
   @Prop rowHeight: number = 44;
   @Prop @Watch('resize') availableWidth: number = 0;
   @Prop @Watch('onInteractionEnabledChanged') interactionEnabled: boolean = true;
@@ -516,6 +517,7 @@ export struct ReaderCatalogContent {
     if (this.bookId.length > 0) {
       ReaderDirectoryNavigationSurface({ sourceId: this.sourceId, bookId: this.bookId, openRevision: this.opening,
         query: this.query, ascending: this.ascending, currentChapterIndex: this.currentChapterIndex,
+        currentChapterOffsetScalar: this.currentChapterOffsetScalar,
         pendingChapterIndex: this.pendingChapterIndex,
         locateCurrentRevision: this.locateRevision, refreshRevision: this.navigationRevision,
         prepareLocalTxt: this.prepareLocalTxt, navigationPortFactory: this.navigationPortFactory,

@@ -72,6 +72,9 @@ import {
   resolveMangaBoundaryPullThreshold,
   resolveMangaBoundaryTurnDirection,
   resolveMangaContinuousActivePage,
+  formatMangaTileFailureIdentity,
+  isMangaHorizontalDominantSwipe,
+  isMangaTileFailureCurrent,
   resolveMangaRetryTargetTile,
   resolveVisibleMangaFailedTiles,
   shouldClearMangaExplicitContinuousPage,
@@ -172,6 +175,7 @@ struct MangaTileItem {
   @Link failedTileKeys: string[];
   readTileUri: (page: number, region: number, revision: number) => string = (): string => '';
   readTileError: (page: number, region: number, revision: number) => string = (): string => '';
+  isTileFailed: (page: number, region: number, revision: number) => boolean = (): boolean => false;
   requiresLogin: (code: string) => boolean = (): boolean => false;
   onTilePaint: (page: number, region: number, uri: string, epoch: number) => void = (): void => {};
   onTileImageError: (page: number, region: number, uri: string, epoch: number) => void = (): void => {};
@@ -201,7 +205,8 @@ struct MangaTileItem {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      if (this.readTileUri(this.page, this.region, this.revision).length > 0 && !this.failedTileKeys.includes(this.tileKey())) {
+      if (this.readTileUri(this.page, this.region, this.revision).length > 0 &&
+        !(this.failedTileKeys.includes(this.tileKey()) && this.isTileFailed(this.page, this.region, this.revision))) {
         ForEach([this.readTileUri(this.page, this.region, this.revision)], (uri: string): void => {
           Image(uri)
             .width(this.computedSize().width)
@@ -226,6 +231,14 @@ struct MangaTileItem {
       }
     }.width('100%').height(this.computedHeight()).clip(true);
   }
+}
+
+interface MangaPendingFactsRange {
+  controller: MangaSessionController;
+  startPage: number;
+  count: number;
+  generation: number;
+  epoch: number;
 }
 
 @Component
@@ -338,6 +351,7 @@ export struct MangaReadingSurface {
   private sawPinch: boolean = false;
   private lastGestureDragEndMs: number = 0;
   private readonly scroller: Scroller = new Scroller();
+  private readonly directoryScroller: Scroller = new Scroller();
   private controller: MangaSessionController | undefined;
   private generation: number = 0;
   private mounted: boolean = false;
@@ -359,6 +373,7 @@ export struct MangaReadingSurface {
   private anchorRestoreGeneration: number = 0;
   private boundaryDirection: number = 0;
   private boundaryDistance: number = 0;
+  private boundaryDistanceY: number = 0;
   private adjacent: MangaAdjacentPaint | undefined;
   private committedChapter: string = '';
   private readonly activeTiles: Set<string> = new Set<string>();
@@ -373,6 +388,8 @@ export struct MangaReadingSurface {
   private pendingContinuousSavePage: number | undefined = undefined;
   private knownGeometryCount: number = 0;
   private ensuringFactsController: MangaSessionController | undefined = undefined;
+  private pendingFactsRange: MangaPendingFactsRange | undefined = undefined;
+  private failedTileIdentities: Map<string, string> = new Map<string, string>();
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -424,7 +441,7 @@ export struct MangaReadingSurface {
     this.windowPolicyOwner = undefined;
     if (this.controller !== undefined) this.controller.onChange = undefined;
     const retain = this.retainPreparationOnDisappear();
-    void this.controller?.close(retain ? 'chapter' : 'exit').catch((): void => {});
+    void this.controller?.close(retain ? 'chapter' : 'exit', true).catch((): void => {});
     if (!retain) this.runtime?.mangaProbes?.network?.finish(this.sourceId, this.bookId);
   }
 
@@ -432,7 +449,9 @@ export struct MangaReadingSurface {
     return this.mounted && generation === this.generation && this.isReaderIdentityCurrent();
   }
 
-  private canAct(): boolean { return this.current() && this.foreground && !this.interactionBlocked && (this.inputCurrent?.() ?? true); }
+  private canAct(): boolean {
+    return this.current() && !this.exiting && this.foreground && !this.interactionBlocked && (this.inputCurrent?.() ?? true);
+  }
 
   private paper(): string { return readerAppColor('TOK_PAPER', this.scheme); }
   private ink(): string { return readerAppColor('TOK_MESSAGE_INK', this.scheme); }
@@ -539,9 +558,24 @@ export struct MangaReadingSurface {
       this.replacementTargetSheet || this.opening || this.error.length > 0 || this.windowChromeOverlayActive;
   }
 
+  private resetGesture(_reason: string): void {
+    this.pinching = false;
+    this.panActive = false;
+    this.sawPinch = false;
+    this.panMoved = false;
+    this.boundaryDirection = 0;
+    this.boundaryDistance = 0;
+    this.boundaryDistanceY = 0;
+    this.resetBoundaryPull(false);
+  }
+
   private syncWindow(): void {
-    if (!this.foreground || this.interactionBlocked) this.activePress = undefined;
+    if (!this.foreground || this.interactionBlocked || !this.windowChromeActive) {
+      this.activePress = undefined;
+      this.resetGesture('inactive');
+    }
     if (!this.current()) {
+      this.resetGesture('disposed');
       this.screenAwake.release();
       this.releaseCatalogChrome();
       this.releaseBrightness();
@@ -600,6 +634,7 @@ export struct MangaReadingSurface {
     this.sliderPreviewPage = -1;
     this.recoveryRequired = false;
     this.ensuringFactsController = undefined;
+    this.pendingFactsRange = undefined;
     this.resetBoundaryPull(false);
     const generation = ++this.generation;
     await this.controller?.close('chapter').catch((): void => {});
@@ -683,6 +718,7 @@ export struct MangaReadingSurface {
   private resetViewport(page: number, x: number = 0, y: number = 0): void {
     this.syncEffectiveFit();
     this.syncMangaSettingsFromGateway();
+    this.zoom = 1;
     this.panX = 0;
     this.sliderPreviewPage = -1;
     this.error = '';
@@ -701,6 +737,7 @@ export struct MangaReadingSurface {
     this.paintedRegions.clear();
     this.activeTiles.clear();
     this.failedTileKeys = [];
+    this.failedTileIdentities.clear();
     this.firstVisibleRowIndex = 0;
     this.lastVisibleRowIndex = 0;
     this.firstVisiblePage = page;
@@ -864,7 +901,7 @@ export struct MangaReadingSurface {
     );
   }
 
-  private scheduleAnchorRestore(anchor: MangaViewportOffset): void {
+  private scheduleAnchorRestore(anchor: MangaViewportOffset, attempt: number = 0): void {
     const restoreTarget: MangaViewportOffset = { page: anchor.page, x: anchor.x, y: anchor.y };
     this.pendingAnchorRestore = restoreTarget;
     const restoreGen = ++this.anchorRestoreGeneration;
@@ -882,13 +919,19 @@ export struct MangaReadingSurface {
       const displayHeight = geometry !== undefined ? this.displayHeight(geometry) : this.unknownRowHeight();
       const startY = this.usesContinuousFlow() ? this.pageStartOffsetVp(restoreTarget.page) : 0;
       const targetOffset = resolveMangaAnchorScrollOffset(startY, displayHeight, restoreTarget.y);
+      let scrollApplied = false;
       try {
         this.scroller.scrollTo({ xOffset: 0, yOffset: targetOffset, animation: false });
+        scrollApplied = true;
       } catch (_detached) {
-        // Ignore detached scroller during teardown.
+        // Keep pendingAnchorRestore intact so the next layout/frame retry can apply it.
       }
       const finish = (): void => {
         if (!this.current() || epoch !== this.viewportEpoch || restoreGen !== this.anchorRestoreGeneration) return;
+        if (!scrollApplied && attempt < 3) {
+          this.scheduleAnchorRestore(restoreTarget, attempt + 1);
+          return;
+        }
         this.anchorLayoutKey = targetLayoutKey;
         this.pendingAnchorRestore = undefined;
         if (this.usesContinuousFlow() && this.explicitContinuousPage === restoreTarget.page) {
@@ -1090,6 +1133,29 @@ export struct MangaReadingSurface {
     return activeTileKeys;
   }
 
+  private isTileFailureCurrentAt(page: number, region: number, revision: number): boolean {
+    const key = this.tileKeyOf(page, region);
+    if (!this.failedTileKeys.includes(key)) return false;
+    const currentUri = this.tileUri(page, region, revision);
+    return isMangaTileFailureCurrent(this.failedTileIdentities, key, this.generation, currentUri);
+  }
+
+  private activeFailedTileKeys(): string[] {
+    const active: string[] = [];
+    for (const key of this.failedTileKeys) {
+      const separator = key.indexOf(':');
+      if (separator <= 0) continue;
+      const page = Number(key.substring(0, separator));
+      const region = Number(key.substring(separator + 1));
+      if (!Number.isInteger(page) || !Number.isInteger(region)) continue;
+      const currentUri = this.tileUri(page, region, this.revision);
+      if (isMangaTileFailureCurrent(this.failedTileIdentities, key, this.generation, currentUri)) {
+        active.push(key);
+      }
+    }
+    return active;
+  }
+
   private retryTargetTile(): MangaTileKey {
     const activeTileKeys = this.activeTileKeyList();
     const visibleRowKeys: MangaTileKey[] = [];
@@ -1105,7 +1171,7 @@ export struct MangaReadingSurface {
       displayedOrdinal: this.ordinal(this.revision),
       firstVisiblePage: this.firstVisiblePage,
       lastVisiblePage: this.lastVisiblePage,
-      failedTileKeys: this.failedTileKeys,
+      failedTileKeys: this.activeFailedTileKeys(),
       activeTileKeys,
       preferredTile: this.preferredActiveTile(),
       visibleRowKeys,
@@ -1114,7 +1180,12 @@ export struct MangaReadingSurface {
   }
 
   private ensureUpcomingContinuousFacts(controller: MangaSessionController, startPage: number, count: number): void {
-    if (this.ensuringFactsController === controller) return;
+    const generation = this.generation;
+    const epoch = this.viewportEpoch;
+    if (this.ensuringFactsController === controller) {
+      this.pendingFactsRange = { controller, startPage, count, generation, epoch };
+      return;
+    }
     let missing = false;
     const end = Math.min(controller.totalPages, startPage + count);
     for (let page = startPage; page < end; page += 1) {
@@ -1125,8 +1196,6 @@ export struct MangaReadingSurface {
     }
     if (!missing) return;
     this.ensuringFactsController = controller;
-    const generation = this.generation;
-    const epoch = this.viewportEpoch;
     void controller.ensurePageFacts(startPage, count)
       .then((added: boolean): void => {
         if (added && this.current(generation) && epoch === this.viewportEpoch && this.restore === undefined &&
@@ -1140,6 +1209,17 @@ export struct MangaReadingSurface {
       .finally((): void => {
         if (this.ensuringFactsController === controller) {
           this.ensuringFactsController = undefined;
+          const pending = this.pendingFactsRange;
+          this.pendingFactsRange = undefined;
+          if (pending !== undefined &&
+            pending.controller === controller &&
+            pending.generation === this.generation &&
+            pending.epoch === this.viewportEpoch &&
+            this.current(pending.generation) &&
+            this.controller === controller &&
+            this.usesContinuousFlow()) {
+            this.ensureUpcomingContinuousFacts(controller, pending.startPage, pending.count);
+          }
         }
       });
   }
@@ -1319,6 +1399,28 @@ export struct MangaReadingSurface {
     if (controller === undefined || paint === undefined || controller.recoveryRequired ||
       controller.chapter?.manifest.manifestVersion !== paint.manifest || controller.displayedOrdinal !== paint.page ||
       controller.tile(paint.page, paint.region)?.image?.fileUri !== paint.uri) return !required;
+    if (this.usesContinuousFlow() && this.continuousRows.length > 0) {
+      const targetRow = this.continuousRows[this.rowIndexForAnchor(this.anchor.page, this.anchor.y)];
+      if (targetRow !== undefined) {
+        const targetKey = this.tileKeyOf(targetRow.page, targetRow.region);
+        const paintedTargetUri = this.paintedRegions.get(targetKey);
+        const currentTargetUri = controller.tile(targetRow.page, targetRow.region)?.image?.fileUri;
+        if (paintedTargetUri === undefined || currentTargetUri !== paintedTargetUri) {
+          return !required;
+        }
+      }
+    } else {
+      const geometry = controller.pageGeometry(this.anchor.page);
+      if (geometry !== undefined && geometry.tileHeight > 0 && geometry.height > geometry.tileHeight) {
+        const targetRegion = Math.floor(Math.min(geometry.height - 1, Math.floor(this.anchor.y * geometry.height)) / geometry.tileHeight);
+        const targetKey = this.tileKeyOf(this.anchor.page, targetRegion);
+        const paintedTargetUri = this.paintedRegions.get(targetKey);
+        const currentTargetUri = controller.tile(this.anchor.page, targetRegion)?.image?.fileUri;
+        if (paintedTargetUri === undefined || currentTargetUri !== paintedTargetUri) {
+          return !required;
+        }
+      }
+    }
     try { await controller.savePosition(paint.page, this.anchor.x, this.anchor.y); return this.current(); }
     catch (error) { if (this.current()) this.onSaveFailure(mangaUserError(mangaErrorCodeOf(error))); return false; }
   }
@@ -1582,28 +1684,40 @@ export struct MangaReadingSurface {
     if (intent === 'explicit') this.more = false;
     this.sliderPreviewPage = -1;
     this.dismissDirectorySearch();
-    if (wasBusy) {
-      // User-initiated exit must not stall behind a hung busy action (which already saved prior to starting).
-      const pending = this.adjacent;
-      if (pending !== undefined) {
+    if (this.adjacent !== undefined) {
+      if (wasBusy) {
+        const pending = this.adjacent;
         clearTimeout(pending.timer);
+        if (this.controller === pending.candidate) {
+          this.controller = pending.previous;
+        }
         this.adjacent = undefined;
         void this.closeAdjacentCandidate(pending);
         void this.settleAdjacentToken(pending);
+      } else {
+        await this.retireAdjacent(this.adjacent, true);
+        if (!this.current()) return;
       }
-      try {
-        void this.controller?.close().catch((): void => { /* Best-effort cancel on exit during busy work. */ });
-        if (this.current()) this.onBack();
-      } finally { this.exiting = false; }
-      return;
     }
-    if (this.adjacent !== undefined) await this.retireAdjacent(this.adjacent, true);
     this.busy = true;
     try {
-      if (await this.saveVisible(false)) {
-        await this.controller?.close();
-        if (this.current()) this.onBack();
-      } else if (intent === 'navigation') this.onExitCancelled();
+      // Non-write busy actions already saved before starting; idle exits save last visible position first.
+      const saved = wasBusy || await this.saveVisible(false);
+      if (!saved) {
+        if (this.current()) this.onExitCancelled();
+        return;
+      }
+      await this.controller?.close();
+      if (!this.current()) return;
+      this.onBack();
+    } catch (error) {
+      hilog.warn(
+        0x5244,
+        'Reader',
+        'Manga exit close failed: %{private}s',
+        error instanceof Error ? error.message : String(error),
+      );
+      if (this.current()) this.onExitCancelled();
     } finally {
       this.exiting = false;
       if (this.current()) this.busy = false;
@@ -1648,6 +1762,7 @@ export struct MangaReadingSurface {
     }
     this.more = false;
     this.directory = true;
+    this.resetGesture('directory');
     this.query = '';
     this.sliderPreviewPage = -1;
     this.syncWindow();
@@ -1655,7 +1770,11 @@ export struct MangaReadingSurface {
   private tileError(page: number, region: number, revision: number): string {
     const controllerError = this.controller?.tile(page, region)?.error ||
       this.controller?.visiblePages().find(row => row.ordinal === page)?.error || '';
-    return controllerError || (this.failedTileKeys.includes(this.tileKeyOf(page, region)) ? 'MANGA_TILE_FAILED' : '');
+    const key = this.tileKeyOf(page, region);
+    const currentUri = this.tileUri(page, region, revision);
+    const failureMatches = this.failedTileKeys.includes(key) &&
+      isMangaTileFailureCurrent(this.failedTileIdentities, key, this.generation, currentUri);
+    return controllerError || (failureMatches ? 'MANGA_TILE_FAILED' : '');
   }
   private requiresLogin(code: string): boolean {
     const upper = code.toUpperCase();
@@ -1708,18 +1827,22 @@ export struct MangaReadingSurface {
       const key = this.tileKeyOf(page, region);
       const isPageRetry = !this.hasViewportGeometry(this.revision);
       if (isPageRetry) await this.controller?.retry(page);
-      else await this.controller?.retryTile(page, region, this.failedTileKeys.includes(key));
+      else await this.controller?.retryTile(page, region, this.isTileFailureCurrentAt(page, region, this.revision));
       if (this.current()) {
-        this.failedTileKeys = isPageRetry
-          ? []
-          : this.failedTileKeys.filter((value: string): boolean => value !== key);
+        if (isPageRetry) {
+          this.failedTileKeys = [];
+          this.failedTileIdentities.clear();
+        } else {
+          this.failedTileKeys = this.failedTileKeys.filter((value: string): boolean => value !== key);
+          this.failedTileIdentities.delete(key);
+        }
         this.error = '';
         const hasVisibleFailedTile = resolveVisibleMangaFailedTiles({
           continuous: this.usesContinuousFlow(),
           displayedOrdinal: this.ordinal(this.revision),
           firstVisiblePage: this.firstVisiblePage,
           lastVisiblePage: this.lastVisiblePage,
-          failedTileKeys: this.failedTileKeys,
+          failedTileKeys: this.activeFailedTileKeys(),
           activeTileKeys: this.activeTileKeyList(),
         }).length > 0;
         if (isPageRetry || !hasVisibleFailedTile) {
@@ -1735,6 +1858,7 @@ export struct MangaReadingSurface {
     if (!this.canAct()) return;
     const generation = ++this.downloadGeneration;
     this.downloadChapter = chapter; this.downloads = true; this.downloadLoading = true; this.downloadError = '';
+    this.resetGesture('downloads');
     this.syncWindow();
     try {
       const actions = await this.onLoadDownloadActions(chapter);
@@ -1760,9 +1884,11 @@ export struct MangaReadingSurface {
       const key = this.tileKeyOf(page, region);
       this.paintedRegions.delete(key);
       if (this.painted?.page === page && this.painted?.region === region) this.painted = undefined;
+      this.failedTileIdentities.set(key, formatMangaTileFailureIdentity(this.generation, uri));
       if (!this.failedTileKeys.includes(key)) {
         this.failedTileKeys = this.failedTileKeys.concat([key]);
       }
+      this.revision++;
     }
   }
 
@@ -1799,6 +1925,7 @@ export struct MangaReadingSurface {
     this.panActive = true;
     this.sawPinch = this.pinching;
     this.boundaryDistance = 0;
+    this.boundaryDistanceY = 0;
     this.resetBoundaryPull(false);
     if (this.sawPinch) {
       this.panMoved = true;
@@ -1847,6 +1974,7 @@ export struct MangaReadingSurface {
       return;
     }
     this.boundaryDistance = this.horizontal ? event.offsetX : event.offsetY;
+    this.boundaryDistanceY = event.offsetY;
     const effectivePage = resolveMangaBoundaryPageIndex({
       continuous: this.usesContinuousFlow(),
       ordinal: this.ordinal(this.revision),
@@ -1876,12 +2004,15 @@ export struct MangaReadingSurface {
 
   private handlePagePanEnd(noGeometry: boolean): void {
     const distance = this.boundaryDistance;
+    const distanceY = this.boundaryDistanceY;
     const bDir = this.boundaryDirection;
     const abortedByPinch = this.pinching || this.sawPinch;
     this.panActive = false;
     if (!this.pinching) this.sawPinch = false;
     if (this.panMoved || abortedByPinch) this.lastGestureDragEndMs = Date.now();
     this.panMoved = false;
+    this.boundaryDistance = 0;
+    this.boundaryDistanceY = 0;
     if (this.zoom <= 1) this.resetZoom();
     else this.clampPan(this.panX);
     if (abortedByPinch || this.zoom > 1 || !this.canAct()) {
@@ -1896,15 +2027,17 @@ export struct MangaReadingSurface {
       isPullDown: !this.horizontal && (bDir < 0 || distance > 0),
     });
     const totalPages = this.count(this.revision);
-    let turnDir = resolveMangaBoundaryTurnDirection({
-      horizontal: this.horizontal,
-      boundaryDirection: bDir,
-      distance,
-      pageIndex,
-      totalPages,
-      zoom: this.zoom,
-      viewportHeight: this.viewportHeight,
-    });
+    let turnDir = this.horizontal && !isMangaHorizontalDominantSwipe(distance, distanceY)
+      ? 0
+      : resolveMangaBoundaryTurnDirection({
+        horizontal: this.horizontal,
+        boundaryDirection: bDir,
+        distance,
+        pageIndex,
+        totalPages,
+        zoom: this.zoom,
+        viewportHeight: this.viewportHeight,
+      });
     // A failed/no-geometry page has no scrollable extent: allow swiping forward
     // past the bad page or backward on page > 0 without allowing pull-down previous chapter.
     const verticalThreshold = resolveMangaBoundaryPullThreshold(this.viewportHeight);
@@ -1937,6 +2070,9 @@ export struct MangaReadingSurface {
     if (!this.pinching) this.sawPinch = false;
     if (this.panMoved || abortedByPinch) this.lastGestureDragEndMs = Date.now();
     this.panMoved = false;
+    this.boundaryDirection = 0;
+    this.boundaryDistance = 0;
+    this.boundaryDistanceY = 0;
     this.resetBoundaryPull(true);
     if (this.zoom <= 1) this.resetZoom();
     else this.clampPan(this.panX);
@@ -1964,6 +2100,7 @@ export struct MangaReadingSurface {
               failedTileKeys: $failedTileKeys,
               readTileUri: (page: number, tileRegion: number, revision: number): string => this.tileUri(page, tileRegion, revision),
               readTileError: (page: number, tileRegion: number, revision: number): string => this.tileError(page, tileRegion, revision),
+              isTileFailed: (page: number, tileRegion: number, revision: number): boolean => this.isTileFailureCurrentAt(page, tileRegion, revision),
               requiresLogin: (code: string): boolean => this.requiresLogin(code),
               onTilePaint: (page: number, tileRegion: number, uri: string, tileEpoch: number): void => this.onPaint(page, tileRegion, uri, tileEpoch),
               onTileImageError: (page: number, tileRegion: number, uri: string, tileEpoch: number): void => this.handleTileError(page, tileRegion, uri, tileEpoch),
@@ -1991,6 +2128,7 @@ export struct MangaReadingSurface {
               failedTileKeys: $failedTileKeys,
               readTileUri: (page: number, tileRegion: number, revision: number): string => this.tileUri(page, tileRegion, revision),
               readTileError: (page: number, tileRegion: number, revision: number): string => this.tileError(page, tileRegion, revision),
+              isTileFailed: (page: number, tileRegion: number, revision: number): boolean => this.isTileFailureCurrentAt(page, tileRegion, revision),
               requiresLogin: (code: string): boolean => this.requiresLogin(code),
               onTilePaint: (page: number, tileRegion: number, uri: string, tileEpoch: number): void => this.onPaint(page, tileRegion, uri, tileEpoch),
               onTileImageError: (page: number, tileRegion: number, uri: string, tileEpoch: number): void => this.handleTileError(page, tileRegion, uri, tileEpoch),
@@ -2004,6 +2142,7 @@ export struct MangaReadingSurface {
       .translate({ y: this.boundaryPullOffsetVp })
       .onScrollIndex((first: number, last: number): void => {
         if (epoch !== this.viewportEpoch) return;
+        if (this.pinching || (this.pendingAnchorRestore !== undefined && this.restore === undefined)) return;
         if (this.usesContinuousFlow()) this.observeContinuousRange(first, last);
         else this.observeRegion(first, last);
       })
@@ -2832,9 +2971,9 @@ export struct MangaReadingSurface {
             this.dockFooterButton({ symbol: 'directory', label: '目录',
               action: (): void => { void this.act((): void => this.toggleDirectory()); } });
             this.dockFooterButton({ symbol: 'switchHorizontal', label: '阅读方式',
-              action: (): void => { this.more = false; this.modeSheet = true; this.syncWindow(); } });
+              action: (): void => { this.more = false; this.modeSheet = true; this.resetGesture('modeSheet'); this.syncWindow(); } });
             this.dockFooterButton({ symbol: 'settings', label: '设置',
-              action: (): void => { this.more = false; this.settingsSheet = true; this.syncWindow(); } });
+              action: (): void => { this.more = false; this.settingsSheet = true; this.resetGesture('settingsSheet'); this.syncWindow(); } });
           }.width('100%').alignItems(VerticalAlign.Center);
         }.width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 });
       }
@@ -3201,7 +3340,7 @@ export struct MangaReadingSurface {
         if (!this.canAct() || generation !== this.downloadGeneration) return;
         const chapter = this.downloadChapter;
         this.downloads = false; this.downloadGeneration++; this.syncWindow();
-        void this.act((): Promise<void> => this.onDownloadAction(action, chapter), false);
+        void this.act((): Promise<void> => this.onDownloadAction(action, chapter));
       },
       onReconcileOffline: (generation: number, presentation: string, popup: number): void => {
         if (this.canAct() && popup === this.downloadGeneration) this.onReconcileOffline(generation, presentation);
@@ -3210,6 +3349,14 @@ export struct MangaReadingSurface {
         if (this.canAct() && popup === this.downloadGeneration) this.onContinueOffline(generation, presentation);
       },
     });
+  }
+
+  @Builder private catalogFallback() {
+    Column({ space: 8 }) {
+      Text(this.query.trim().length > 0 ? '未找到匹配话目' : '暂无目录')
+        .fontSize(13)
+        .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+    }.width('100%').padding({ top: 24, bottom: 24 }).alignItems(HorizontalAlign.Center);
   }
 
   @Builder private catalogBody() {
@@ -3281,15 +3428,21 @@ export struct MangaReadingSurface {
         mangaDisplay: true,
         compactSheet: true,
         mangaQuickDisplay: true,
+        scroller: this.directoryScroller,
+        directoryEntriesRevision: this.revision,
         inputCurrent: (): boolean => this.canAct() && this.directory,
+        chapterInputCurrent: (_chapter: LocalReadingTocEntry): boolean => this.canAct() && this.directory,
         chapterEntries: this.directoryProjection,
         query: this.query,
         ascending: this.ascending,
         currentChapterIndex: this.revision >= 0 ? (this.controller?.chapter?.chapterIndex ?? this.directoryCurrentChapterIndex) : this.directoryCurrentChapterIndex,
+        currentChapterOffsetScalar: this.revision >= 0 ? Math.max(0, Math.floor(this.anchor.y * 1000)) : 0,
         locateCurrentRevision: this.locate,
         openRevision: this.revision >= 0 ? this.committedChapter : this.committedChapter,
         chapterDownloadEnabled: this.downloadEnabled,
         chapterDownloadActionsEnabled: this.downloadEnabled,
+        onClearSearch: (): void => { if (this.canAct()) this.query = ''; },
+        fallbackBuilder: (): void => { this.catalogFallback(); },
         onDownloadChapter: (index: number): void => { void this.loadDownloads(index); },
         onSelectTarget: (index: number, _offset: number, _scope?: RemoteReadingPositionScope, proof?: ReaderDirectoryTargetProof): void => {
           void this.act((): void => { this.toggleDirectory(); this.onSelectDirectoryTarget(index, proof); });
@@ -3468,6 +3621,7 @@ export struct MangaReadingSurface {
             .onClick((): void => {
               if (!this.canAct()) return;
               this.replacementTargetSheet = true;
+              this.resetGesture('replacementTargetSheet');
               this.syncWindow();
             });
           Button('取消', { type: ButtonType.Normal, stateEffect: false })
@@ -3777,6 +3931,7 @@ export struct MangaReadingSurface {
         const restoreTarget: MangaViewportOffset = { page: this.anchor.page, x: this.anchor.x, y: this.anchor.y };
         if (resized) {
           this.pendingAnchorRestore = restoreTarget;
+          this.resetGesture('resize');
         }
         this.viewportWidth = nextWidth;
         this.viewportHeight = nextHeight;
