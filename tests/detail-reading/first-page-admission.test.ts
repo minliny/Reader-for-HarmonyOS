@@ -255,7 +255,7 @@ function ordinaryPage() {
     gateway: {
       runProgressCommitSerial: () => assert.fail('first-page producer uses the Gateway write owner'),
       persistPresentedProgress: (...args) => {
-        assert.deepEqual(args, ['book', 'title', anchor, layout]);
+        assert.deepEqual(args, ['book', 'title', anchor, layout, intent.isCurrent]);
         calls.push('dispatch');
         return write.promise;
       },

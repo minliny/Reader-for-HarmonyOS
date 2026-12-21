@@ -1723,15 +1723,22 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   }
 
   handoffPresentedProgress(bookId: string, chapterTitle: string | undefined,
-    anchor: LocalReadingAnchor, layout: LocalReadingLayout, baseline?: LocalReadingProgressState): void {
+    anchor: LocalReadingAnchor, layout: LocalReadingLayout,
+    baseline?: LocalReadingProgressState,
+    onFailure?: (error: Error) => void): void {
     this.assertBook(bookId);
     if (this.hasPendingSourceSwitch() || this.pendingSourceSwitchResolver !== undefined) {
       this.handoffPendingProgress();
       return;
     }
     void this.progressOwner.persistPresented(chapterTitle, anchor, layout, undefined, undefined, baseline)
-      .catch((): void => {
-        // The in-memory lane owns unresolved progress across page retirement.
+      .catch((error: unknown): void => {
+        const err = error instanceof Error ? error : new Error(String(error));
+        if (onFailure !== undefined) {
+          onFailure(err);
+        } else {
+          console.warn(`progress handoff failed: ${diagnosticCodeOf(errorMessageOf(err))}`);
+        }
       });
     this.handoffPendingProgress();
   }

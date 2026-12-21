@@ -893,6 +893,7 @@ export struct ReadingExperience {
     onBookmarkDirectoryChanged: (): void => this.pageTurn.onBookmarkDirectoryChanged(),
     deferRequestedChapter: (): void => this.pageTurn.deferRequestedChapter(),
     deferChapterSelection: (selection): void => this.pageTurn.deferChapterSelection(selection),
+    deferReplaceReload: (): void => this.pageTurn.deferReplaceReload(),
     cancelTurnPreparationRetry: (): void => {
       this.pageTurn.cancelRapid();
       this.pageTurn.cancelPreparationRetry();

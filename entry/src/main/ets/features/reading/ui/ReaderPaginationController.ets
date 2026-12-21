@@ -275,6 +275,7 @@ export class ReaderPaginationController {
     page: PhysicalReadingPage,
     selectionToken: number,
   ): void {
+    this.evictStaleChapterVersion(context.chapter.sourceId, context.chapter.bookId, context.chapter.chapterIndex, context.contentVersion);
     this.published.materializedSelectionToken = selectionToken;
     this.published.currentChapter = context.chapter;
     this.published.currentLayoutMap = context.layoutMap;
@@ -292,6 +293,14 @@ export class ReaderPaginationController {
     this.publishPageRenderState(page, context.chapter, selectionToken);
   }
 
+  private evictStaleChapterVersion(sourceId: string, bookId: string, chapterIndex: number, nextContentVersion: string): void {
+    if (this.published.renderedChapterIndex === chapterIndex &&
+      this.published.currentContentVersion.length > 0 &&
+      this.published.currentContentVersion !== nextContentVersion) {
+      this.invalidateChapterIndex(sourceId, bookId, chapterIndex);
+    }
+  }
+
   // ---- Page publishing ----
 
   publishPageRenderState(
@@ -304,9 +313,22 @@ export class ReaderPaginationController {
       (this.published.renderedChapterIndex !== chapter.chapterIndex || this.published.renderedPageStartScalar !== page.startScalar)) {
       this.ctx.renderState.pageTurn.promotePageTurnSlot();
     }
+    this.evictStaleChapterVersion(chapter.sourceId, chapter.bookId, chapter.chapterIndex, chapter.contentVersion);
     this.published.currentPage = page;
     this.published.currentChapter = chapter;
     this.published.publishedSelectionToken = selectionToken;
+    if (!this.ctx.renderState.continuousActive()) {
+      this.published.continuousProjection.clear();
+    }
+    this.recordIndexedLayoutSignature();
+    const chapterIndex = chapter.chapterIndex;
+    const retainedIndexes: number[] = [];
+    if (chapterIndex > 0) retainedIndexes.push(chapterIndex - 1);
+    retainedIndexes.push(chapterIndex);
+    retainedIndexes.push(chapterIndex + 1);
+    if (chapter.sourceId.length > 0 && chapter.bookId.length > 0) {
+      this.physicalPagination.index.retainChapterWindow(chapter.sourceId, chapter.bookId, retainedIndexes);
+    }
     this.syncPublishedState();
     this.published.renderedBookId = this.ctx.route.bookId();
     this.published.renderedChapterIndex = chapter.chapterIndex;
@@ -572,6 +594,8 @@ export class ReaderPaginationController {
       const chapterKey = this.chapterKey(chapter.chapterIndex, chapter.contentVersion);
       const hasMatchingDraft = this.physicalPagination.draft !== undefined &&
         this.physicalPagination.draft.matches(chapterKey);
+      const hasMatchingPrepareDraft = this.prepareOnlyDraft !== undefined &&
+        this.prepareOnlyDraft.matches(chapterKey);
       if (!pending.prepareOnly && (tailTarget <= CANONICAL_RECOVERY_WINDOW_LIMIT || hasMatchingDraft)) {
         this.work.previousChapterMeasurement = undefined;
         const reverseCommit: PendingReverseCommit = { chapterChanged: true };
@@ -579,7 +603,7 @@ export class ReaderPaginationController {
           reverseCommit);
         return;
       }
-      if (pending.prepareOnly) {
+      if (pending.prepareOnly && (tailTarget <= CANONICAL_RECOVERY_WINDOW_LIMIT || hasMatchingPrepareDraft)) {
         const origin = pending.origin ?? this.published.materializedContext() as ReaderMaterializedChapterContext;
         const preparation = new ReaderPageTurnPreparation(
           'previous',
@@ -1184,19 +1208,25 @@ export class ReaderPaginationController {
       key,
       requestedAnchor: this.activeRequestScalar,
       chapterStartRequest: this.chapterStartRequest(),
-      draft: (!isPendingAdjacent || sameAsPublishedChapter || canonicalAdjacentWalk) ? this.physicalPagination.draft : undefined,
+      draft: canonicalAdjacentWalk ? this.prepareOnlyDraft :
+        (!isPendingAdjacent || sameAsPublishedChapter) ? this.physicalPagination.draft : undefined,
       previousChapterMeasurement: false,
       lastVisibleScalar: lastVisibleReadingScalar(chapter.content, map),
       contentScalarLength: map.scalarCount(),
       partialDocument: !map.isComplete(),
     });
     if (isPendingAdjacent) {
-      if (sameAsPublishedChapter || canonicalAdjacentWalk) {
+      if (canonicalAdjacentWalk) {
+        this.prepareOnlyDraft = this.physicalPagination.index.has(key) ? undefined : admission.draft;
+      } else if (sameAsPublishedChapter) {
         this.physicalPagination.draft = this.physicalPagination.index.has(key) ? undefined : admission.draft;
         this.syncPublishedState();
       }
       if (canonicalAdjacentWalk && this.continueCanonicalWalk(page, chapter, map, generation, selectionToken, lifecycleToken)) {
         return;
+      }
+      if (canonicalAdjacentWalk) {
+        this.prepareOnlyDraft = undefined;
       }
       this.work.pendingAdjacentJob = undefined;
       this.work.activeChapter = undefined;
@@ -1285,7 +1315,8 @@ export class ReaderPaginationController {
       this.activeCanonicalAnchor = -1;
       return known.startScalar;
     }
-    if (!adjacentEndWalk && target > CANONICAL_RECOVERY_WINDOW_LIMIT && this.physicalPagination.draft === undefined) {
+    if (target > CANONICAL_RECOVERY_WINDOW_LIMIT &&
+      (adjacentEndWalk ? this.prepareOnlyDraft === undefined : this.physicalPagination.draft === undefined)) {
       return target;
     }
     const chapterStart = this.chapterStartRequest();
@@ -1297,6 +1328,8 @@ export class ReaderPaginationController {
       (): number => chapterStart,
       target,
       (end: number): number => this.nextMeasurableScalar(end),
+      adjacentEndWalk ? this.prepareOnlyDraft : this.physicalPagination.draft,
+      adjacentEndWalk,
     );
     this.activeCanonicalAnchor = plan.unresolvedAnchor;
     return plan.offset;
@@ -1582,6 +1615,7 @@ export class ReaderPaginationController {
       this.ctx.shared.chapterWindow?.setCurrent?.(chapter);
       this.work.activeChapter = undefined;
       this.activePlaybackCurrent = undefined;
+      this.evictStaleChapterVersion(chapter.sourceId, chapter.bookId, chapter.chapterIndex, chapter.contentVersion);
       this.published.currentChapter = chapter;
       this.published.currentLayoutMap = map;
       this.published.currentContentVersion = chapter.contentVersion;
@@ -1961,22 +1995,69 @@ export class ReaderPaginationController {
     this.previousChapterLayoutPreparation = undefined;
     this.retireActiveMeasurementState();
     this.work.activeChapter = undefined;
-    if (wasCanonicalEndWalk) this.invalidatePaginationDraft();
+    if (wasCanonicalEndWalk) this.prepareOnlyDraft = undefined;
+  }
+
+  private prepareOnlyDraft: ReadingPaginationPrefix | undefined = undefined;
+  private lastIndexedLayoutSignature: string = '';
+
+  private currentLayoutSignatureIfValid(): string {
+    const metrics = ReaderWindowCoordinator.metrics();
+    if (metrics?.windowRect === undefined || metrics.windowRect.width <= 0 || metrics.windowRect.height <= 0) return '';
+    return this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(
+      this.ctx.renderState.chrome,
+      this.ctx.route,
+      metrics,
+    );
+  }
+
+  private recordIndexedLayoutSignature(): void {
+    const signature = this.currentLayoutSignatureIfValid();
+    if (signature.length > 0) {
+      this.lastIndexedLayoutSignature = signature;
+    }
   }
 
   private invalidatePaginationDraft(): void {
     this.physicalPagination.draft = undefined;
+    this.prepareOnlyDraft = undefined;
     this.syncPublishedState();
+  }
+
+  invalidateChapterIndex(sourceId: string, bookId: string, chapterIndex: number): void {
+    if (sourceId.length > 0 && bookId.length > 0) {
+      this.physicalPagination.index.invalidateChapter(sourceId, bookId, chapterIndex);
+    }
   }
 
   invalidateMeasurements(): void {
     this.cancelMeasurementRequests();
     this.activePreparationGeneration += 1;
+    const sourceId = this.ctx.route.sourceId();
+    const bookId = this.ctx.route.bookId();
+    const currentSignature = this.currentLayoutSignatureIfValid();
+    if (this.lastIndexedLayoutSignature.length > 0 && currentSignature.length > 0 &&
+      currentSignature !== this.lastIndexedLayoutSignature) {
+      if (sourceId.length > 0 && bookId.length > 0) {
+        this.physicalPagination.index.invalidateLayout(sourceId, bookId, this.lastIndexedLayoutSignature);
+      }
+      this.lastIndexedLayoutSignature = currentSignature;
+    } else if (this.lastIndexedLayoutSignature.length === 0 && currentSignature.length > 0) {
+      this.lastIndexedLayoutSignature = currentSignature;
+    }
     this.invalidatePaginationDraft();
   }
 
   reset(): void {
-    this.invalidateMeasurements();
+    this.cancelMeasurementRequests();
+    this.activePreparationGeneration += 1;
+    this.invalidatePaginationDraft();
+    const sourceId = this.ctx.route.sourceId();
+    const bookId = this.ctx.route.bookId();
+    if (sourceId.length > 0 && bookId.length > 0) {
+      this.physicalPagination.index.invalidateBook(sourceId, bookId);
+    }
+    this.lastIndexedLayoutSignature = '';
     this.published.currentChapter = undefined;
     this.published.currentLayoutMap = undefined;
     this.published.currentContentVersion = '';

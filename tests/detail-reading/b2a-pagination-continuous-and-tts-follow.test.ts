@@ -436,7 +436,7 @@ test('X-P1-3: continuous reload keeps continuousVisibleScalar, previousChapter r
   assert.deepEqual(deferred, [
     { chapterIndex: 1, chapterOffset: 1234, requireChapterStart: false, requestedProgress: undefined },
     { chapterIndex: 1, chapterOffset: 1234, requireChapterStart: false, requestedProgress: undefined },
-    { chapterIndex: 0, chapterOffset: 0, requireChapterStart: false, requestedProgress: 1 },
+    { chapterIndex: 0, chapterOffset: undefined, requireChapterStart: false, requestedProgress: 1 },
   ]);
 
   // Continuous chapter-end tap/volume/auto-page must NOT spin on scrollBy when already at EOF.

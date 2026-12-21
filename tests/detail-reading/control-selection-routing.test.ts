@@ -294,7 +294,7 @@ test('catalog step and seek targets resolve with closeControlOnCommit disabled',
     chapterIndex: 7, chapterOffset: 42, requireChapterStart: false, requestedProgress: undefined, closeControlOnCommit: false,
   });
   assert.deepEqual(resolveReaderControlCatalogSelection({ kind: 'approximate', position: 1, chapterProgress: 0.35 }, toc), {
-    chapterIndex: 7, chapterOffset: 0, requireChapterStart: false, requestedProgress: 0.35, closeControlOnCommit: false,
+    chapterIndex: 7, chapterOffset: undefined, requireChapterStart: false, requestedProgress: 0.35, closeControlOnCommit: false,
   });
   assert.equal(resolveReaderControlCatalogSelection({ kind: 'approximate', position: 5, chapterProgress: 0.5 }, toc), undefined);
 });

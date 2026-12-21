@@ -295,9 +295,11 @@ export class ReaderPhysicalPaginationOwner<TFragment> {
   canonicalMeasuredPageRequest(
     key: ReadingPaginationKey, chapterStart: () => number, target: number,
     nextCoveredScalar: (endScalar: number) => number = (endScalar: number): number => endScalar,
+    draft?: ReadingPaginationPrefix,
+    useProvidedDraft: boolean = false,
   ): ReaderCanonicalPageRequest {
     const known = this.index.findContainingPage(key, target);
-    const prefix = this.draft;
+    const prefix = useProvidedDraft ? draft : this.draft;
     const headPrefix = prefix !== undefined && prefix.matches(key) &&
       prefix.isCanonicalPrefixForChapterStart(chapterStart()) ? prefix : undefined;
     // Keep gaps between page requests and visible glyphs on the preceding

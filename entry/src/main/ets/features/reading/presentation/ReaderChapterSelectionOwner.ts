@@ -16,7 +16,7 @@ import type { ReaderControlDeferredCatalogSelection } from './ReaderControlSelec
 /** Request retained either by a page settlement or by the selection's retry. */
 export class ReaderDeferredChapterSelection {
   chapterIndex: number;
-  chapterOffset: number;
+  chapterOffset: number | undefined;
   requireChapterStart: boolean;
   stopTts: boolean;
   requestedProgress: number | undefined;
@@ -29,7 +29,7 @@ export class ReaderDeferredChapterSelection {
 
   constructor(
     chapterIndex: number,
-    chapterOffset: number,
+    chapterOffset: number | undefined,
     requireChapterStart: boolean,
     stopTts: boolean,
     requestedProgress: number | undefined,
@@ -156,7 +156,7 @@ export class ReaderChapterSelectionOwner<Display, Origin extends Display, Candid
     if (context === undefined && request.requestedProgress === undefined && existing?.bodyVersion !== undefined &&
       existing.processingVersion !== undefined) context = { bodyVersion: existing.bodyVersion,
         processingVersion: existing.processingVersion,
-        anchors: [{ id: 'requested', offset: request.requireChapterStart ? 0 : request.chapterOffset }] };
+        anchors: [{ id: 'requested', offset: request.requireChapterStart ? 0 : (request.chapterOffset ?? 0) }] };
     const controlRevision = this.selectionControlRevision(request);
     const admitted = this.withPosition(request, controlRevision, context);
     if (this.dispatch.queueOnSettlement(admitted)) return;

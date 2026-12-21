@@ -523,7 +523,7 @@ export class ReaderControlDirectoryOperationsHost {
       true, resolved.requestedProgress, -2, resolved.closeControlOnCommit);
   }
 
-  selectAnchor(chapterIndex: number, chapterOffset: number, requireChapterStart: boolean, stopTts: boolean = true,
+  selectAnchor(chapterIndex: number, chapterOffset: number | undefined, requireChapterStart: boolean, stopTts: boolean = true,
     requestedProgress?: number, controlOwnerRevision: number = -2, closeControlOnCommit: boolean = true,
     refreshContent: boolean = false, positionContext?: RemoteReadingPositionContext, ttsOwner?: ReaderTtsFollowLease): void {
     this.selection.select(new ReaderDeferredChapterSelection(chapterIndex, chapterOffset, requireChapterStart, stopTts,

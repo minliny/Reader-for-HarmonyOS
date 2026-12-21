@@ -91,9 +91,11 @@ test('ReaderPaginationController passes stripped directoryJumpProof to first-pag
       published: {
         mounted: true, lifecycleGeneration: 3, continuousRenderContent: false,
         suppressInitialUnverifiedPersist: false,
-        physicalPagination: { draft: undefined },
+        physicalPagination: { draft: undefined, index: { retainChapterWindow: () => 0 } },
         paginationWork: {},
+        currentContentVersion: '',
         currentParagraphRanges: [],
+        continuousProjection: { clear: () => {} },
         chapterStartsAt: (scalar: number) => scalar === 0,
       },
       noAnimationPageTurn: () => false,

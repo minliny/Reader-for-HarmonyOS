@@ -115,8 +115,12 @@ export class ReaderProgressProducerHost {
     if (intent === undefined || !intent.isOwner()) return;
     const anchor = intent.anchor;
     if (this.pendingReceipt !== undefined) {
-      await this.reconcileContinuous(intent, (): boolean => current() && intent.isCurrent());
-      if (!current() || !intent.isCurrent()) return;
+      if (this.pendingReceipt.sourceId !== intent.sourceId || this.pendingReceipt.bookId !== intent.bookId) {
+        this.pendingReceipt = undefined;
+      } else {
+        await this.reconcileContinuous(intent, (): boolean => current() && intent.isCurrent());
+        if (!current() || !intent.isCurrent()) return;
+      }
     }
     const committed = intent.committed();
     if (committed?.sourceId === intent.sourceId && committed.bookId === intent.bookId &&
@@ -172,7 +176,20 @@ export class ReaderProgressProducerHost {
     if (match.kind === 'unavailable' || match.stored === undefined) {
       throw new Error('READING_CONTINUOUS_PROGRESS_UNKNOWN');
     }
-    if (match.kind === 'foreign') throw new Error('READING_CONTINUOUS_PROGRESS_FOREIGN');
+    if (match.kind === 'foreign') {
+      const committed = intent.committed();
+      const matchesOwnCommit = committed !== undefined &&
+        (committed.sourceId === undefined || committed.sourceId === intent.sourceId) &&
+        committed.bookId === intent.bookId &&
+        match.stored.bookId === intent.bookId &&
+        match.stored.chapterIndex === committed.chapterIndex &&
+        match.stored.chapterOffset === committed.chapterOffset &&
+        match.stored.updatedAt === committed.updatedAt &&
+        match.stored.locationRevision === committed.locationRevision;
+      if (!matchesOwnCommit) throw new Error('READING_CONTINUOUS_PROGRESS_FOREIGN');
+      this.pendingReceipt = undefined;
+      return false;
+    }
     this.pendingReceipt = undefined;
     if (match.kind === 'target') intent.publish(match.stored);
     return match.kind === 'target';
@@ -200,7 +217,13 @@ export class ReaderProgressProducerHost {
   }
 
   async persistPresented(intent: ReaderProgressProducerIntent, mismatchCode: string): Promise<LocalReadingProgress> {
-    const stored = await intent.gateway.persistPresentedProgress(intent.bookId, intent.title, intent.anchor, intent.layout);
+    const stored = await intent.gateway.persistPresentedProgress(
+      intent.bookId,
+      intent.title,
+      intent.anchor,
+      intent.layout,
+      intent.isCurrent,
+    );
     this.requireExactReceipt(stored, intent, mismatchCode);
     if (intent.isCurrent()) intent.publish(stored);
     return stored;

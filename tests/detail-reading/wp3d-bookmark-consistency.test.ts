@@ -601,7 +601,7 @@ test('bodyVersion and processingVersion change defers refreshBookmarks until mar
         reduceMotion: () => false,
       },
       shared: {
-        chapterWindow: { get: () => undefined, setCurrent: () => undefined, admitNeighbour: () => undefined, configure: () => undefined },
+        chapterWindow: { get: () => undefined, setCurrent: () => undefined, clear: () => undefined, admitNeighbour: () => undefined, configure: () => undefined },
         autoPage: { pause: () => undefined, stop: () => undefined, catalogLoadFailed: () => undefined },
         directoryOps: {
           refreshBookmarks: (ch: { sourceId: string; bookId: string; chapterIndex: number; bodyVersion?: string; processingVersion?: string }, _lifecycle: number, selection: number) => {

@@ -876,6 +876,7 @@ export class ReaderPageTurnController {
       renderWorkBlocked: (): boolean => this.ctx.renderState.overlay.launchRenderWorkBlocked(),
       laneBlocked: (): boolean =>
         !this.ctx.renderState.published.mounted || this.ctx.renderState.published.exiting ||
+        this.pointerDown ||
         this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
         !this.ctx.route.appForeground() ||
         !this.ctx.renderState.published.ready ||
@@ -982,6 +983,8 @@ export class ReaderPageTurnController {
     this.coordinator.admitPrepared(prepared);
     this.advanceRenderRevision();
     this.drain();
+    this.resumeDeferred();
+    if (this.ctx.renderState.published.exiting) return;
     this.resumePendingPlayback();
     this.scheduleBookTurnTextures();
     // Defer the next-direction preparation out of the active measurement capture
@@ -1027,6 +1030,8 @@ export class ReaderPageTurnController {
     this.preparationQueue.remove(direction);
     this.advanceRenderRevision();
     this.coordinator.failPreparation(direction, this.rapidHost());
+    this.resumeDeferred();
+    if (this.ctx.renderState.published.exiting) return;
     this.resumePendingPlayback();
     this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
       if (this.ctx.renderState.published.mounted &&
@@ -1083,6 +1088,8 @@ export class ReaderPageTurnController {
       this.pointerCompletionTimer = -1;
       this.coordinator.expireNativePointerTurn();
       this.drain();
+      this.resumeDeferred();
+      if (this.ctx.renderState.published.exiting) return;
       this.drainPreparation();
       this.resumePendingPlayback();
     }, 16);
@@ -1171,6 +1178,9 @@ export class ReaderPageTurnController {
       if (liveOffset !== undefined) offset = liveOffset;
     }
     const preserveOpacity = motion !== undefined ? this.ctx.renderState.pageTurn.bookTurnSurfaceOpacity : 0;
+    if (!this.settlement.commitSucceeded) {
+      this.retryUncommittedAutomaticPage();
+    }
     this.resetTurnSettlement('rollback', motion === undefined ? offset : 0);
     this.coordinator.completeRapid(direction);
     this.dragOriginOffsetX = 0;
@@ -1310,9 +1320,16 @@ export class ReaderPageTurnController {
       if (!this.bridge.session.endGesture(bookTurnInput(motion), commit)) {
         this.ctx.renderState.pageTurn.bookTurnRuntimeFailed = true;
         this.finishRollback(motion.generation);
+        // Consume the paired onTurn emitted right after gestureChanged so a rolled-back
+        // native drag does not immediately trigger a second page turn.
+        if (state.settleTarget === 'commit' && state.direction !== undefined) {
+          this.coordinator.acknowledgeNativePointerTurn(state.direction);
+        }
         return;
       }
-      if (commit && candidate !== undefined) this.coordinator.acknowledgeNativePointerTurn(candidate.direction);
+      if (state.settleTarget === 'commit' && state.direction !== undefined) {
+        this.coordinator.acknowledgeNativePointerTurn(state.direction);
+      }
       this.bridge.armDeadline(motion.generation);
       return;
     }
