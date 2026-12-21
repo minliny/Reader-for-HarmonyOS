@@ -1323,11 +1323,11 @@ export struct MangaReadingSurface {
     catch (error) { if (this.current()) this.onSaveFailure(mangaUserError(mangaErrorCodeOf(error))); return false; }
   }
 
-  private async act(action: () => void | Promise<void>, save: boolean = true): Promise<void> {
+  private async act(action: () => void | Promise<void>): Promise<void> {
     if (!this.canAct() || this.busy || this.adjacent !== undefined) return;
     this.rearmScreenAwake();
     this.busy = true;
-    try { if ((!save || await this.saveVisible(false)) && this.canAct()) await action(); }
+    try { if (await this.saveVisible(false) && this.canAct()) await action(); }
     catch (error) {
       if (this.current() && !isLoginCancelledError(error) &&
         !(error instanceof Error && error.message === 'MANGA_SESSION_CANCELLED')) {
@@ -1582,28 +1582,29 @@ export struct MangaReadingSurface {
     if (intent === 'explicit') this.more = false;
     this.sliderPreviewPage = -1;
     this.dismissDirectorySearch();
-    if (wasBusy) {
-      // User-initiated exit must not stall behind a hung busy action (which already saved prior to starting).
-      const pending = this.adjacent;
-      if (pending !== undefined) {
+    if (this.adjacent !== undefined) {
+      if (wasBusy) {
+        const pending = this.adjacent;
         clearTimeout(pending.timer);
         this.adjacent = undefined;
         void this.closeAdjacentCandidate(pending);
         void this.settleAdjacentToken(pending);
+      } else {
+        await this.retireAdjacent(this.adjacent, true);
       }
-      try {
-        void this.controller?.close().catch((): void => { /* Best-effort cancel on exit during busy work. */ });
-        if (this.current()) this.onBack();
-      } finally { this.exiting = false; }
-      return;
     }
-    if (this.adjacent !== undefined) await this.retireAdjacent(this.adjacent, true);
     this.busy = true;
     try {
-      if (await this.saveVisible(false)) {
-        await this.controller?.close();
-        if (this.current()) this.onBack();
-      } else if (intent === 'navigation') this.onExitCancelled();
+      // Non-write busy actions already saved before starting; idle exits save last visible position first.
+      const saved = wasBusy || await this.saveVisible(false);
+      if (!saved) {
+        if (this.current()) this.onExitCancelled();
+        return;
+      }
+      await this.controller?.close();
+      if (this.current()) this.onBack();
+    } catch (_error) {
+      if (this.current()) this.onExitCancelled();
     } finally {
       this.exiting = false;
       if (this.current()) this.busy = false;
@@ -3201,7 +3202,7 @@ export struct MangaReadingSurface {
         if (!this.canAct() || generation !== this.downloadGeneration) return;
         const chapter = this.downloadChapter;
         this.downloads = false; this.downloadGeneration++; this.syncWindow();
-        void this.act((): Promise<void> => this.onDownloadAction(action, chapter), false);
+        void this.act((): Promise<void> => this.onDownloadAction(action, chapter));
       },
       onReconcileOffline: (generation: number, presentation: string, popup: number): void => {
         if (this.canAct() && popup === this.downloadGeneration) this.onReconcileOffline(generation, presentation);

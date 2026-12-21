@@ -153,7 +153,7 @@ export class MangaSessionGateway {
   async releaseProtection(sessionEpoch: number, runtimeEpoch: number): Promise<void> {
     const result = await this.runtime.request('manga.session.release', { sessionEpoch, expectedRuntimeEpoch: runtimeEpoch });
     const data = requireObject(result.data, 'MANGA_SESSION_RELEASE_INVALID');
-    if (typeof data['released'] !== 'boolean') throw new Error('MANGA_SESSION_RELEASE_INVALID');
+    if (data['released'] !== true) throw new Error('MANGA_SESSION_RELEASE_INVALID');
   }
 
   async recordRead(chapter: MangaChapterResult, isCurrent: () => boolean): Promise<void> {
@@ -814,14 +814,35 @@ export class MangaChapterPreparationCoordinator {
   }
 
   async close(): Promise<void> {
+    const prevReadingActive = this.readingActive;
+    const prevActive = this.active;
+    const prevForegroundRetry = this.foregroundRetry;
+    const closeGeneration = ++this.generation;
     this.readingActive = false;
-    this.generation++; this.active = undefined; this.foregroundRetry = undefined;
+    this.active = undefined;
+    this.foregroundRetry = undefined;
     await this.lane.enqueue(async (): Promise<void> => {
       const epoch = this.runtimeEpoch;
-      this.runtimeEpoch = undefined;
-      this.history = [];
       await Promise.all(Array.from(this.cacheJobs.values()).map(job => job.promise.catch((): void => {})));
-      if (epoch !== undefined) await this.gateway.releaseProtection(this.sessionEpoch, epoch);
+      if (epoch !== undefined) {
+        try {
+          await this.gateway.releaseProtection(this.sessionEpoch, epoch);
+        } catch (error) {
+          // Release failed: keep runtimeEpoch and history, and restore active reading state
+          // unless a newer activation/close has superseded this close attempt.
+          if (this.generation === closeGeneration) {
+            this.readingActive = prevReadingActive;
+            this.active = prevActive;
+            this.foregroundRetry = prevForegroundRetry;
+          }
+          throw error;
+        }
+      }
+      // Only commit teardown of runtimeEpoch and history after releaseProtection succeeds.
+      if (this.generation === closeGeneration) {
+        this.runtimeEpoch = undefined;
+        this.history = [];
+      }
     });
   }
 }
@@ -1628,12 +1649,16 @@ export class MangaSessionController {
   }
 
   async close(intent: 'exit' | 'chapter' | 'candidate' = 'exit'): Promise<void> {
+    const chapter = this.chapterData;
+    if (intent === 'exit') {
+      // Confirm protection release before tearing down the view so a release failure
+      // leaves the current chapter, tiles, and position intact and retryable.
+      await this.preparation?.close();
+    }
     this.disposeActivationReset?.();
     this.disposeActivationReset = undefined;
-    const chapter = this.chapterData;
     this.releaseView();
     if (chapter !== undefined && intent !== 'candidate') this.preparation?.leaveCurrent(chapter);
-    if (intent === 'exit') await this.preparation?.close();
   }
 
   private releaseView(): void {
