@@ -5,7 +5,7 @@ import { readerMotionNowMs } from '../../ui/foundation/ReaderMotionClock';
 import { readerTransitionsEnabled } from '../../ui/foundation/ReaderTransitionSignals';
 import { evaluateTransitionInvariants, READER_LAUNCH_LEADING, READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADING_LABEL,
   READER_LAUNCH_PROXY, READER_LAUNCH_SHARP, READER_LAUNCH_SHARP_SCALE, READER_LAUNCH_SOURCE_CLIP,
-  resolveTransitionSampleWindowMs }
+  readerLaunchPlaybackGlyphId, resolveTransitionSampleWindowMs }
   from '../../ui/layout/TransitionInvariantEvaluator';
 import type { ReaderLaunchMotionGeometry, ReaderLaunchSourceClip, ReaderTransitionEvaluation, ReaderTransitionFrame, ReaderTransitionKind, ReaderTransitionNode,
   ReaderTransitionObservation } from '../../ui/layout/TransitionInvariantEvaluator';
@@ -168,10 +168,8 @@ export class ReaderTransitionRecorder {
         if (owner === null || owner.isDisposed() || !owner.isAttached()) continue;
         const node = this.readNode(context, id, owner, request.layoutBounds === true);
         if (request.kind === 'launch' && node.visible) {
-          this.clipLaunchContent(sample, node, owner);
-          if (id === READER_LAUNCH_SHARP && node.visible && request.launchGeometry !== undefined) {
-            node.bodyVisible = this.findBodyAnchor(context, owner, node) !== undefined;
-          }
+          if (id === readerLaunchPlaybackGlyphId(request.action)) this.clipLaunchPlaybackGlyph(sample, node, owner);
+          else this.clipLaunchContent(sample, node, owner);
         }
         if (request.kind === 'chapter' && index < (request.chapterBodyCount ?? 0) && node.visible) {
           // Paged text is measured inside the title/body column. Use that
@@ -205,6 +203,7 @@ export class ReaderTransitionRecorder {
     const clipId = leadingInk ? READER_LAUNCH_LEADING : READER_LAUNCH_PROXY;
     const clip = sample.nodes.find((candidate: ReaderTransitionNode): boolean => candidate.id === clipId);
     if (clip === undefined) throw new Error('launch-content-clip-unavailable');
+    if (!clip.visible) { actor.visible = false; return; }
     let left = clip.x;
     let top = clip.y;
     let right = clip.x + clip.width;
@@ -226,6 +225,29 @@ export class ReaderTransitionRecorder {
       right -= insets.right;
       bottom -= insets.bottom;
     }
+    this.clipLaunchNode(actor, left, top, right, bottom);
+  }
+
+  private clipLaunchPlaybackGlyph(sample: ReaderTransitionFrame, glyph: ReaderTransitionNode, owner: FrameNode): void {
+    const sharp = sample.nodes.find((candidate: ReaderTransitionNode): boolean => candidate.id === READER_LAUNCH_SHARP);
+    glyph.visible = false;
+    const kind = owner.getNodeType();
+    if ((kind !== 'SymbolGlyph' && kind !== 'Image') || sharp?.visible !== true) return;
+    let ancestor = owner.getParent();
+    let depth = 0;
+    while (ancestor !== null && depth < 64 && ancestor.getUniqueId() !== sharp.nativeId) {
+      ancestor = ancestor.getParent();
+      depth += 1;
+    }
+    if (ancestor === null || depth === 64) return;
+    const scale = ancestor.getCustomProperty(READER_LAUNCH_SHARP_SCALE);
+    if (typeof scale !== 'number' || !Number.isFinite(scale) || scale <= 0) throw new Error('launch-glyph-scale-unavailable');
+    glyph.width *= scale;
+    glyph.height *= scale;
+    this.clipLaunchNode(glyph, sharp.x, sharp.y, sharp.x + sharp.width, sharp.y + sharp.height);
+  }
+
+  private clipLaunchNode(actor: ReaderTransitionNode, left: number, top: number, right: number, bottom: number): void {
     const viewport = readerWindowMetrics().windowRect;
     right = Math.min(right, actor.x + actor.width, viewport.width);
     bottom = Math.min(bottom, actor.y + actor.height, viewport.height);
@@ -233,7 +255,7 @@ export class ReaderTransitionRecorder {
     actor.y = Math.max(actor.y, top, 0);
     actor.width = Math.max(0, right - actor.x);
     actor.height = Math.max(0, bottom - actor.y);
-    actor.visible = clip.visible && actor.width > 0 && actor.height > 0;
+    actor.visible = actor.opacity > 0 && actor.width > 0 && actor.height > 0;
   }
 
   private readNode(context: UIContext, id: string, owner: FrameNode, layoutBounds: boolean = false): ReaderTransitionNode {

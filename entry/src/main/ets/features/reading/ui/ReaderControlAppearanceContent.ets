@@ -42,6 +42,7 @@ import {
   type ReaderAppearanceFontGridLayout,
 } from './ReaderControlLayout';
 import type { ReaderControlFontOrderPresentation } from '../presentation/ReaderControlState';
+import { ReaderControlQuickModuleFrame } from './ReaderControlQuickModuleFrame';
 
 export function readerControlPageTurnOptionLabel(style: ReaderPageTurnStyle): string {
   if (style === 'slide') return '平移';
@@ -929,30 +930,25 @@ export struct ReaderControlAppearanceContent {
     }.width('100%').padding({ top: 0, bottom: 12 }).clip(false)
   }
 
+  @Builder
+  private panelBody() {
+    if (this.moreSheetMode) {
+      this.MoreContent();
+    } else {
+      this.QuickContent();
+    }
+  }
+
   build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Scroll() {
-        if (this.moreSheetMode) {
-          this.MoreContent()
-        } else {
-          this.QuickContent()
-        }
-      }.id(this.moreSheetMode ? 'reader-control-module-appearance-details' : 'reader-control-module-appearance')
-        .width('100%')
-        .height('100%')
-        .align(Alignment.TopStart)
-        .enableScrollInteraction(this.draggingFont === undefined)
-        .scrollBar(BarState.Auto)
-        .edgeEffect(this.moreSheetMode ? EdgeEffect.Spring : EdgeEffect.None)
-        .borderRadius(this.moreSheetMode ? 0 : Math.max(0, 14 - TOK_BORDER_W))
-        .clip(!this.moreSheetMode)
-        .onScrollStart((): void => this.rowPress.cancel())
-    }.width('100%')
-      .height(this.moreSheetMode ? '100%' : this.availableHeight)
-      .padding(this.moreSheetMode ? 0 : TOK_BORDER_W)
-      .backgroundColor(this.moreSheetMode ? Color.Transparent : readerAppColor('TOK_READ_STRIP', this.appScheme))
-      .border({ width: this.moreSheetMode ? 0 : TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
-      .borderRadius(this.moreSheetMode ? 0 : 14)
-      .clip(!this.moreSheetMode)
+    ReaderControlQuickModuleFrame({
+      moduleId: this.moreSheetMode ? 'reader-control-module-appearance-details' : 'reader-control-module-appearance',
+      groupId: this.moreSheetMode ? '' : 'reader-control-appearance-content-group',
+      moreSheetMode: this.moreSheetMode,
+      availableHeight: this.availableHeight,
+      scheme: this.appScheme,
+      scrollEnabled: this.draggingFont === undefined,
+      onScrollStartEvent: (): void => this.rowPress.cancel(),
+      content: (): void => { this.panelBody(); },
+    });
   }
 }

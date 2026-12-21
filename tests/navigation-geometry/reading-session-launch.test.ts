@@ -254,7 +254,7 @@ for (const kind of ['quickTts', 'quickAutoPage'] as const) {
     }
   });
 
-  test(`${kind} source content fades independently before the shell and capsule content enter`, () => {
+  test(`${kind} blends the measured controls into a painted dot before revealing capsule content`, () => {
     const geometry = buildReaderSessionLaunchGeometry({
       source: { kind, actorId: kind, left: 16, top: 284, width: 268, height: 138, revision: 3,
         visibleLeft: 0, visibleTop: 0, visibleRight: 268, visibleBottom: 138, cornerRadius: 12 },
@@ -264,29 +264,34 @@ for (const kind of ['quickTts', 'quickAutoPage'] as const) {
     assert.ok(geometry);
     let previous = sampleReaderSessionLaunch(0, geometry, curves);
     assert.equal(previous.sharpOpacity, 1);
-    assert.ok(sampleReaderSessionLaunch(128, geometry, curves).sharpOpacity < 1);
-    assert.equal(sampleReaderSessionLaunch(159, geometry, curves).sourceSurfaceOpacity, 1);
+    assert.equal(previous.canonicalSurfaceOpacity, 0);
+    const moving = sampleReaderSessionLaunch(190, geometry, curves);
+    assert.ok(moving.sharpOpacity > 0 && moving.sharpOpacity < 1);
+    assert.ok(moving.canonicalSurfaceOpacity > 0 && moving.canonicalSurfaceOpacity < 1);
+    assert.deepEqual([moving.canonicalSurfaceWidth, moving.canonicalSurfaceHeight], [24, 24]);
+    assert.ok(moving.proxyWidth > moving.canonicalSurfaceWidth);
+    const landed = sampleReaderSessionLaunch(220, geometry, curves);
+    assert.deepEqual([landed.canonicalSurfaceWidth, landed.canonicalSurfaceHeight, landed.canonicalSurfaceOpacity], [24, 24, 1]);
     for (let ms = 1; ms <= 380; ms++) {
       const sample = sampleReaderSessionLaunch(ms, geometry, curves);
       assert.ok(sample.sharpOpacity <= previous.sharpOpacity);
-      assert.ok(sample.sourceSurfaceOpacity <= previous.sourceSurfaceOpacity);
       assert.ok(sample.canonicalSurfaceOpacity >= previous.canonicalSurfaceOpacity);
       assert.ok(sample.leadingOpacity >= previous.leadingOpacity);
       assert.ok(sample.pauseOpacity >= previous.pauseOpacity);
+      assert.ok(Math.max(sample.sharpOpacity, sample.canonicalSurfaceOpacity) >= 0.5);
       if (sample.sharpOpacity > 0) {
-        assert.equal(sample.canonicalSurfaceOpacity, 0);
         assert.equal(sample.leadingOpacity, 0);
         assert.equal(sample.pauseOpacity, 0);
       }
-      if (sample.sourceSurfaceOpacity > 0) {
-        assert.equal(sample.leadingOpacity, 0);
-        assert.equal(sample.pauseOpacity, 0);
+      if (ms >= 220) {
+        assert.ok(Math.abs(sample.proxyLeft + sample.canonicalSurfaceWidth - (geometry.dotLeft + 24)) < 1e-6);
       }
       previous = sample;
     }
     const reduced = sampleReaderSessionLaunch(0, geometry, curves, true);
     assert.equal(reduced.sharpOpacity, 0);
     assert.equal(reduced.canonicalSurfaceOpacity, 1);
+    assert.deepEqual([reduced.canonicalSurfaceWidth, reduced.canonicalSurfaceHeight], [reduced.capsuleWidth, reduced.capsuleHeight]);
     assert.equal(reduced.pauseOpacity, 1);
   });
 }

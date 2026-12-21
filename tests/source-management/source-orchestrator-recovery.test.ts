@@ -1110,29 +1110,29 @@ test('H3: editGroup validates catalog and group names and normalizes SourceGroup
   try {
     await flushAsyncReads();
     // Before catalog is loaded, editGroup rejects without dispatching.
-    assert.equal(await host.editGroup('edit-group', { action: 'create', nameDraft: 'New' }), false);
+    assert.equal((await host.editGroupWithOutcome('edit-group', { action: 'create', nameDraft: 'New' })).ok, false);
     assert.match(host.current().statusMessage, /请先读取分组目录/);
     assert.deepEqual(mutated, []);
 
     allowCatalog = true;
     await host.refreshCatalog('edit-group');
-    assert.equal(await host.editGroup('edit-group', { action: 'create', nameDraft: '   ' }), false);
+    assert.equal((await host.editGroupWithOutcome('edit-group', { action: 'create', nameDraft: '   ' })).ok, false);
     assert.match(host.current().statusMessage, /请输入分组名称/);
-    assert.equal(await host.editGroup('edit-group', { action: 'create', nameDraft: '全部分组' }), false);
+    assert.equal((await host.editGroupWithOutcome('edit-group', { action: 'create', nameDraft: '全部分组' })).ok, false);
     assert.match(host.current().statusMessage, /系统保留名称/);
-    assert.equal(await host.editGroup('edit-group', { action: 'rename', groupId: 'g1', nameDraft: 'Second' }), false);
+    assert.equal((await host.editGroupWithOutcome('edit-group', { action: 'rename', groupId: 'g1', nameDraft: 'Second' })).ok, false);
     assert.match(host.current().statusMessage, /已存在同名分组/);
     assert.deepEqual(mutated, []);
 
     // Renaming a group to its own trimmed name is allowed and omits assign fields.
-    assert.equal(await host.editGroup('edit-group', { action: 'rename', groupId: 'g1', nameDraft: ' Existing ' }), true);
+    assert.equal((await host.editGroupWithOutcome('edit-group', { action: 'rename', groupId: 'g1', nameDraft: ' Existing ' })).ok, true);
     assert.deepEqual(mutated[0], {
       action: 'rename', expectedRevision: 5, groupId: 'g1', name: 'Existing',
       targetGroupId: undefined, sourceIds: undefined,
     });
 
     // Assigning deduplicates sourceIds and maps groupId to targetGroupId.
-    assert.equal(await host.editGroup('edit-group', { action: 'assign', groupId: 'g2', sourceIds: ['s1', 's1', 's2'] }), true);
+    assert.equal((await host.editGroupWithOutcome('edit-group', { action: 'assign', groupId: 'g2', sourceIds: ['s1', 's1', 's2'] })).ok, true);
     assert.deepEqual(mutated[1], {
       action: 'assign', expectedRevision: 5, groupId: undefined, name: undefined,
       targetGroupId: 'g2', sourceIds: ['s1', 's2'],
@@ -1321,7 +1321,7 @@ test('editGroup refreshes sources and catalog in a single combined snapshot with
     const catalogBefore = loadCatalogCalls;
     const emittedBefore = emitted.length;
 
-    const ok = await host.editGroup('single-emit', { action: 'rename', groupId: 'g1', nameDraft: 'Renamed' });
+    const ok = (await host.editGroupWithOutcome('single-emit', { action: 'rename', groupId: 'g1', nameDraft: 'Renamed' })).ok;
     assert.equal(ok, true);
     assert.equal(loadSourcesCalls - sourcesBefore, 1);
     assert.equal(loadCatalogCalls - catalogBefore, 1);
@@ -2931,7 +2931,7 @@ test('Audit A 1.2: deleteSources removes confirmed deletions before refreshAfter
     await host.deleteSources('audit-12-delete', req);
     assert.equal(deleteWrites, 1);
 
-    const assignedDeleted = await host.editGroup('audit-12-delete', { action: 'assign', groupId: 'g1', sourceIds: ['src-1'] });
+    const assignedDeleted = (await host.editGroupWithOutcome('audit-12-delete', { action: 'assign', groupId: 'g1', sourceIds: ['src-1'] })).ok;
     assert.equal(assignedDeleted, false);
     assert.equal(groupWrites, 0);
 
@@ -3016,7 +3016,7 @@ test('Audit A 1.3: editGroup patches confirmed create/rename/assign/delete immed
     failCatalog = true;
     postReadEntered = Promise.withResolvers<void>();
     postReadHold = Promise.withResolvers<void>();
-    const pendingCreate = host.editGroup('audit-13-group', { action: 'create', nameDraft: 'Fantasy' });
+    const pendingCreate = host.editGroupWithOutcome('audit-13-group', { action: 'create', nameDraft: 'Fantasy' }).then(r => r.ok);
     await postReadEntered.promise;
     assert.equal(host.current().catalog?.revision, 11);
     assert.deepEqual(host.current().catalog?.groups, [{ groupId: 'g-new', name: 'Fantasy' }]);
@@ -3033,7 +3033,7 @@ test('Audit A 1.3: editGroup patches confirmed create/rename/assign/delete immed
     // 2. Assign source to Fantasy while only catalog readback fails -> membership & source.group patched, retry surfaces!
     failList = false;
     failCatalog = true;
-    assert.equal(await host.editGroup('audit-13-group', { action: 'assign', groupId: 'g-new', sourceIds: ['src-1'] }), true);
+    assert.equal((await host.editGroupWithOutcome('audit-13-group', { action: 'assign', groupId: 'g-new', sourceIds: ['src-1'] })).ok, true);
     assert.equal(host.current().catalog?.revision, 12);
     assert.deepEqual(host.current().catalog?.memberships, [{ sourceId: 'src-1', groupId: 'g-new', locallyAssigned: true }]);
     assert.equal(host.current().sources[0]?.group, 'Fantasy');
@@ -3043,7 +3043,7 @@ test('Audit A 1.3: editGroup patches confirmed create/rename/assign/delete immed
     // 3. Rename Fantasy -> SciFi while sources readback fails -> group name and source.group updated!
     failList = true;
     failCatalog = false;
-    assert.equal(await host.editGroup('audit-13-group', { action: 'rename', groupId: 'g-new', nameDraft: 'SciFi' }), true);
+    assert.equal((await host.editGroupWithOutcome('audit-13-group', { action: 'rename', groupId: 'g-new', nameDraft: 'SciFi' })).ok, true);
     assert.equal(host.current().catalog?.revision, 13);
     assert.deepEqual(host.current().catalog?.groups, [{ groupId: 'g-new', name: 'SciFi' }]);
     assert.equal(host.current().sources[0]?.group, 'SciFi');
@@ -3062,7 +3062,7 @@ test('Audit A 1.3: editGroup patches confirmed create/rename/assign/delete immed
     // 5. Delete group while readback fails -> record an explicit local ungroup immediately.
     failList = true;
     failCatalog = true;
-    assert.equal(await host.editGroup('audit-13-group', { action: 'delete', groupId: 'g-new' }), true);
+    assert.equal((await host.editGroupWithOutcome('audit-13-group', { action: 'delete', groupId: 'g-new' })).ok, true);
     assert.equal(host.current().catalog?.revision, 14);
     assert.deepEqual(host.current().catalog?.groups, []);
     assert.deepEqual(host.current().catalog?.memberships, [{ sourceId: 'src-1', groupId: '', locallyAssigned: true }]);
@@ -3456,9 +3456,9 @@ test('Charter §3 6-point batch eligibility rejects drifted scope/version across
     assert.equal(validUndo.updatedVersions?.['src-a'], 'd'.repeat(64));
 
     // 3. editGroup: stale expectedRevision or missing target groupId or drifted expectedSourceVersions -> 0 writes!
-    assert.equal(await host.editGroup('charter-6pt', { action: 'rename', groupId: 'g-missing', nameDraft: 'X' }), false);
-    assert.equal(await host.editGroup('charter-6pt', { action: 'assign', groupId: 'g1', sourceIds: ['src-b'], expectedRevision: initialCatRev - 1 }), false);
-    assert.equal(await host.editGroup('charter-6pt', { action: 'assign', groupId: 'g1', sourceIds: ['src-a'], expectedSourceVersions: { 'src-a': 'stale' } }), false);
+    assert.equal((await host.editGroupWithOutcome('charter-6pt', { action: 'rename', groupId: 'g-missing', nameDraft: 'X' })).ok, false);
+    assert.equal((await host.editGroupWithOutcome('charter-6pt', { action: 'assign', groupId: 'g1', sourceIds: ['src-b'], expectedRevision: initialCatRev - 1 })).ok, false);
+    assert.equal((await host.editGroupWithOutcome('charter-6pt', { action: 'assign', groupId: 'g1', sourceIds: ['src-a'], expectedSourceVersions: { 'src-a': 'stale' } })).ok, false);
     assert.equal(groupCalls, 0);
 
     // 4. import overwrite: commitImport with drifted expectedSourceVersions or stale expectedListRevision -> 0 writes!
@@ -3656,11 +3656,11 @@ test('Batch D/E H2: write rejection, duplicate click, cancel, reopen, A-after-B 
     await staleCatalogStarted.promise;
 
     failCatalogRead = true;
-    const createdGroup = await host.editGroup('h2-p1', {
+    const createdGroup = (await host.editGroupWithOutcome('h2-p1', {
       action: 'create',
       nameDraft: 'NewH2Group',
       expectedRevision: host.current().catalog!.revision,
-    });
+    })).ok;
     assert.equal(createdGroup, true);
     assert.equal(groupWrites, 1);
     assert.equal(host.current().catalog?.revision, 31);
@@ -3970,7 +3970,7 @@ test('Spec Fit Review: pendingBaseline drift guards, applySubscription validatio
 
     // Finding 3: editGroup catalog readback fails -> subsequent saveEditor (groups=false) MUST NOT silently clear listReadFailed while catalog is still failing!
     failCatalog = true;
-    assert.equal(await host.editGroup('spec-fit-1', { action: 'create', nameDraft: 'CatalogRetryGroup' }), true);
+    assert.equal((await host.editGroupWithOutcome('spec-fit-1', { action: 'create', nameDraft: 'CatalogRetryGroup' })).ok, true);
     assert.equal(host.current().listReadFailed, true);
     assert.equal(await host.saveEditor('spec-fit-1', s1.sourceId, JSON.stringify({
       bookSourceUrl: s1.sourceId, bookSourceName: 'SF1 Edited Again', bookSourceType: 0,
@@ -3982,8 +3982,8 @@ test('Spec Fit Review: pendingBaseline drift guards, applySubscription validatio
 
     // Finding 5: editGroup assign rejects empty strings in sourceIds and missing groupId with 0 writes.
     const gwBefore = groupWrites;
-    assert.equal(await host.editGroup('spec-fit-1', { action: 'assign', groupId: undefined, sourceIds: [s1.sourceId] }), false);
-    assert.equal(await host.editGroup('spec-fit-1', { action: 'assign', groupId: 'g1', sourceIds: [s1.sourceId, '  '] }), false);
+    assert.equal((await host.editGroupWithOutcome('spec-fit-1', { action: 'assign', groupId: undefined, sourceIds: [s1.sourceId] })).ok, false);
+    assert.equal((await host.editGroupWithOutcome('spec-fit-1', { action: 'assign', groupId: 'g1', sourceIds: [s1.sourceId, '  '] })).ok, false);
     assert.equal(groupWrites, gwBefore);
 
     // Finding 4: partial deleteSources bumps revision and marks pendingBaselineSourceIds.

@@ -1,5 +1,4 @@
 import { PathShape } from '@ohos.arkui.shape';
-import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { READER_SESSION_CAPSULE_TOGGLE_ID, ReaderSessionCapsuleFrame, ReaderSessionCapsuleLeading,
@@ -18,7 +17,7 @@ import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { READER_LAUNCH_LEADING, READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADING_LABEL, READER_LAUNCH_PAUSE,
-  READER_LAUNCH_PROXY, READER_LAUNCH_SHARP, READER_LAUNCH_SHARP_SCALE, READER_LAUNCH_SOURCE,
+  READER_LAUNCH_PROXY, READER_LAUNCH_SHARP, READER_LAUNCH_SHARP_SCALE, READER_LAUNCH_SURFACE,
   READER_LAUNCH_SOURCE_CLIP, type ReaderLaunchSourceClip } from '../../../ui/layout/TransitionInvariantEvaluator';
 
 interface ReaderSessionLaunchAutomaticSource {
@@ -103,16 +102,6 @@ export struct ReaderSessionLaunchStage {
   @Prop material: ReaderCustomSurfacePaint | undefined = undefined;
   @Prop surfaceColor: string = '';
   @Prop surfaceBorderColor: string = '';
-  @Prop sourceSurfaceColor: string = '';
-  @Prop sourceSurfaceTopInset: number = 0;
-  @Prop sourceHighlightColor: string = '#00000000';
-  @Prop sourceGradientStart: string = '';
-  @Prop sourceGradientEnd: string = '';
-  @Prop sourceBorderColor: string = '';
-  @Prop sourceBorderWidth: number = 1;
-  @Prop sourceShadowColor: string = '';
-  @Prop sourceShadowRadius: number = 0;
-  @Prop sourceShadowOffsetY: number = 5;
   @Prop textColor: string = '';
   @Prop primaryColor: string = '';
   @Prop onPrimaryColor: string = '';
@@ -145,7 +134,7 @@ export struct ReaderSessionLaunchStage {
     const pressed = this.interactionEnabled && this.sample.pauseOpacity > 0 && this.pressPointer >= 0;
     const material = this.sample.canonicalSurfaceOpacity > 0 ? this.material : undefined;
     const density = this.paintDensity();
-    const radius = this.capsuleRadius();
+    const radius = this.sample.canonicalSurfaceHeight / 2;
     const key = `${this.themeScheme}:${this.surfaceColor}:${this.surfaceBorderColor}:${this.shadowColor}:${density}:${radius}:${pressed ? 1 : 0}:${material === undefined ? 'none' : `${material.frosted ? 1 : 0}:${material.performanceMode ? 1 : 0}`}`;
     if (this.cachedCapsuleFrameModifier !== undefined && this.cachedCapsuleFrameKey === key) {
       return this.cachedCapsuleFrameModifier;
@@ -241,19 +230,22 @@ export struct ReaderSessionLaunchStage {
       // MorphSurface · canonical capsule shell.
       Stack() {
         Row() {}
-          .id('reader-session-launch-surface')
           .width('100%').height('100%')
           .attributeModifier(this.capsuleFrameModifier());
       }
-      .width('100%').height('100%')
-      .borderRadius(this.capsuleRadius())
+      .id(READER_LAUNCH_SURFACE)
+      .width(this.sample.canonicalSurfaceWidth).height(this.sample.canonicalSurfaceHeight)
+      .position({
+        x: (this.sample.proxyWidth - this.sample.canonicalSurfaceWidth) / 2,
+        y: (this.sample.proxyHeight - this.sample.canonicalSurfaceHeight) / 2,
+      })
+      .borderRadius(this.sample.canonicalSurfaceHeight / 2)
       .shadow(this.material?.frosted === true ?
         readerFrostedSurfaceElevation('popover', this.themeScheme) : READER_NO_SHADOW)
       .clip(false)
       .opacity(this.sample.canonicalSurfaceOpacity).hitTestBehavior(HitTestMode.None);
 
-      // The live card and this source region use the same ownership decision.
-      // The shell and its content have independent tracks during the flight.
+      // Only the measured control content carries over from the live dock.
       if (this.ownsSourceRegion && this.sample.sourceNeeded) {
         this.sourceRegion();
       }
@@ -319,20 +311,6 @@ export struct ReaderSessionLaunchStage {
   @Builder
   private sourceRegion() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        Row().width('100%').height(Math.max(0, this.sample.proxyHeight - this.sourceSurfaceTopInset * (1 - this.sample.flight)))
-          .position({ x: 0, y: this.sourceSurfaceTopInset * (1 - this.sample.flight) })
-          .linearGradient({ angle: 155, colors: [[this.sourceGradientStart.length > 0 ? this.sourceGradientStart : this.effectiveSourceSurfaceColor(), 0],
-            [this.sourceGradientEnd.length > 0 ? this.sourceGradientEnd : this.effectiveSourceSurfaceColor(), 1]] })
-          .border({ width: this.sourceBorderWidth, color: this.effectiveSourceBorderColor() }).borderRadius(this.sample.sourceRadius)
-          .shadow(this.sourceShadowRadius > 0 ? { radius: this.sourceShadowRadius * this.paintDensity(), offsetX: 0,
-            offsetY: this.sourceShadowOffsetY * this.paintDensity(), color: this.sourceShadowColor.length > 0 ?
-              this.sourceShadowColor : readerAppColor('app.shadow.menu', this.themeScheme) } : READER_NO_SHADOW)
-          .hitTestBehavior(HitTestMode.None);
-        Row().width('100%').height(1).backgroundColor(this.sourceHighlightColor)
-          .position({ x: 0, y: this.sourceSurfaceTopInset * (1 - this.sample.flight) }).hitTestBehavior(HitTestMode.None);
-      }.id(READER_LAUNCH_SOURCE).width('100%').height('100%')
-        .opacity(this.sample.sourceSurfaceOpacity).hitTestBehavior(HitTestMode.None);
       if (this.sample.sharpOpacity > 0 && this.sharpSource.source?.generation === this.generation) {
         Stack({ alignContent: Alignment.TopStart }) {
           ReaderSessionLaunchSharpSource({
@@ -378,13 +356,4 @@ export struct ReaderSessionLaunchStage {
   private paintDensity(): number {
     return this.metricsRevision < 0 ? 1 : readerWindowMetrics().densityPixels;
   }
-
-  private effectiveSourceSurfaceColor(): string {
-    return this.sourceSurfaceColor.length > 0 ? this.sourceSurfaceColor : readerAppColor('TOK_SURFACE_PANEL', this.themeScheme);
-  }
-
-  private effectiveSourceBorderColor(): string {
-    return this.sourceBorderColor.length > 0 ? this.sourceBorderColor : readerAppColor('TOK_LINE_STRONG', this.themeScheme);
-  }
-
 }

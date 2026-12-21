@@ -159,7 +159,7 @@ export interface ReaderPageTurnEffects {
   readonly invalidateSpeechFollow: (detachManual?: boolean) => void;
   readonly onPageTurnCommitted: () => void;
   readonly openControl: () => void;
-  readonly stepContinuous: (direction: ReaderPageTurnDirection, origin?: ReaderPageTurnOrigin) => ReaderPageTurnOutcome;
+  readonly stepContinuous: (direction: ReaderPageTurnDirection, origin?: ReaderPageTurnOrigin, automaticGeneration?: number) => ReaderPageTurnOutcome;
   readonly discardAdjacentMeasurement: () => void;
   readonly publishDestination: (prepared: PreparedReaderPageTurn) => void;
   readonly prepareNeighbour: (target: ReaderPageTurnTarget, direction: ReaderPageTurnDirection,
@@ -1440,7 +1440,11 @@ export class ReaderPageTurnController {
       return { kind: 'busy' };
     }
     if (this.ctx.renderState.continuousActive()) {
-      return this.effects.stepContinuous(direction, origin);
+      const automatic = origin === 'autoTimer' && direction === 'next';
+      const outcome = this.effects.stepContinuous(direction, origin, automatic ? autoGeneration : undefined);
+      return automatic && outcome.kind === 'boundary'
+        ? this.turnNextChapter(this.ctx.renderState.published.requireCurrentChapter(), origin, autoGeneration)
+        : outcome;
     }
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
       (this.ctx.renderState.published.paginationWork.busy &&
@@ -1511,10 +1515,30 @@ export class ReaderPageTurnController {
       this.effects.measurePageAt(chapter, page.endScalar, playbackCurrent);
       return { kind: 'preparing' };
     }
+    return this.turnNextChapter(chapter, origin, autoGeneration);
+  }
+
+  turnAutomaticContinuousBoundary(autoGeneration: number): ReaderPageTurnOutcome {
+    if (!this.autoPageGenerationCurrent(autoGeneration) || !this.ctx.renderState.continuousActive() ||
+      !this.ctx.renderState.published.mounted || !this.ctx.renderState.published.ready) {
+      return { kind: 'blocked', reason: 'lifecycle' };
+    }
+    const chapter = this.ctx.renderState.published.currentChapter;
+    if (chapter === undefined) return { kind: 'busy' };
+    return this.turnNextChapter(chapter, 'autoTimer', autoGeneration);
+  }
+
+  private turnNextChapter(chapter: ReadingSessionChapter, origin: ReaderPageTurnOrigin,
+    autoGeneration: number): ReaderPageTurnOutcome {
     const nextChapter = this.ctx.shared.chapterWindow.adjacentChapterIndex(chapter.chapterIndex, 1);
     if (nextChapter === undefined) {
-      if (this.ctx.renderState.published.catalogPending || this.ctx.renderState.session.entryCatalogLoadFailed) {
-        if (this.ctx.renderState.published.catalogPending || origin === 'manual') this.requestCatalog();
+      if (this.ctx.renderState.published.catalogPending) {
+        this.requestCatalog();
+        return { kind: 'preparing' };
+      }
+      if (this.ctx.renderState.session.entryCatalogLoadFailed) {
+        if (origin === 'autoTimer') return { kind: 'blocked', reason: 'catalogUnavailable' };
+        if (origin === 'manual') this.requestCatalog();
         return { kind: 'preparing' };
       }
       return { kind: 'boundary', edge: 'end' };

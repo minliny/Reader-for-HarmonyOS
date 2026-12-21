@@ -816,7 +816,7 @@ test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activat
     }));
     const ownerJourney = makePort();
     assert.equal(await ownerJourney.hasPendingPersistedRecovery(), true);
-    assert.equal(await ownerJourney.hasPendingCookieCleanup(), false);
+    assert.equal((await ownerJourney.pendingCookieCleanupOperationId()) !== undefined, false);
 
     // Seed cookie cleanup proof scoped to lib-1, assert visible under lib-1, then switch to lib-2 and verify both quarantine.
     await writeFile(join(dir, 'reader-source-cookie-cleanup-v1.json'), JSON.stringify({
@@ -828,13 +828,13 @@ test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activat
       writerInstanceId: 'writer-1',
     }));
     const ownerLib1WithCookie = makePort();
-    assert.equal(await ownerLib1WithCookie.hasPendingCookieCleanup(), true);
+    assert.equal((await ownerLib1WithCookie.pendingCookieCleanupOperationId()) !== undefined, true);
 
     // H-4122-2: switching library quarantines stale journey AND cookie cleanup files instead of wedging lib-2.
     currentLibrary = { libraryId: 'lib-2', writerInstanceId: 'writer-2' };
     const ownerLib2 = makePort();
     assert.equal(await ownerLib2.hasPendingPersistedRecovery(), false);
-    assert.equal(await ownerLib2.hasPendingCookieCleanup(), false);
+    assert.equal((await ownerLib2.pendingCookieCleanupOperationId()) !== undefined, false);
 
     // H-4163-14: when persistedCookieOnly is true and Core sequence >= original.sequence with null receipt,
     // recoverOriginal must NOT delete reader-source-cookie-cleanup-v1.json.
@@ -850,7 +850,7 @@ test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activat
       writerInstanceId: 'writer-1',
     }));
     const ownerCookie = makePort();
-    assert.equal(await ownerCookie.hasPendingCookieCleanup(), true);
+    assert.equal((await ownerCookie.pendingCookieCleanupOperationId()) !== undefined, true);
     const snap = await ownerCookie.recoverOriginal(() => true, () => {}, false, 'source-management');
     assert.equal(snap.blocked, true);
     assert.equal(snap.writeStage, 'cleanup');
@@ -952,7 +952,7 @@ test('real Core proves the legacy cursor before the next rule transaction and af
       method: 'source.delete', sourceIds: ['src-legacy'],
     });
     await writeFile(cookiePath, unscopedAnchor);
-    assert.equal(await makeOwner().hasPendingCookieCleanup(), true);
+    assert.equal((await makeOwner().pendingCookieCleanupOperationId()) !== undefined, true);
     assert.equal(readFileSync(cookiePath, 'utf8'), unscopedAnchor);
     await rm(cookiePath, { force: true });
 

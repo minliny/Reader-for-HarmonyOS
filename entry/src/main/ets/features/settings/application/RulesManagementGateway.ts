@@ -194,10 +194,6 @@ export class RulesMutationOwner {
     return this.pending !== undefined;
   }
 
-  async hasPendingCookieCleanup(): Promise<boolean> {
-    return (await this.pendingCookieCleanupOperationId()) !== undefined;
-  }
-
   async pendingCookieCleanupOperationId(sourceId?: string): Promise<string | undefined> {
     await this.hasPendingPersistedRecovery();
     if (this.pending !== undefined && this.needsCleanup(this.pending.delta, sourceId)) {

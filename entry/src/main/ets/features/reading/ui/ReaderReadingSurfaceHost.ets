@@ -5,9 +5,8 @@ import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapability
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
-import { findReaderTheme, readerAppColor, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
+import { findReaderTheme, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_READING_PAPER } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
-import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 import {
   readerInteractiveSafeBottom,
@@ -464,6 +463,7 @@ export struct ReaderMountedReadingScene {
       onScrollStopped: (): void => this.actors!.pageChrome.onContinuousScrollStopped(),
       onReachStart: (): void => this.actors!.pageChrome.onContinuousReachStart(),
       onReachEnd: (): void => this.actors!.pageChrome.onContinuousReachEnd(),
+      onViewportLayout: (revision: number): void => this.actors!.pageChrome.onContinuousViewportLayout(revision),
       onBoundaryDrag: (direction: 'previous' | 'next'): void => this.actors!.pageChrome.onContinuousBoundaryDrag(direction),
       onTurn: (direction: ReaderPageTurnDirection): ReaderPageTurnOutcome => this.actors!.turn.request(direction),
       onOpenControl: (): void => this.actors!.playback.openControl(),
@@ -727,9 +727,6 @@ export struct ReaderMountedReadingScene {
           ownsSourceRegion: this.overlayState.sessionLaunch.ownership === 'stage' ||
             this.overlayState.sessionLaunch.ownership === 'handoffPending',
           material: this.view!.sessionLaunchMaterial(),
-          sourceSurfaceColor: readerAppColor('TOK_READ_STRIP', this.view!.scheme()),
-          sourceBorderColor: readerAppColor('TOK_READ_STRIP_LINE', this.view!.scheme()),
-          sourceBorderWidth: TOK_BORDER_W,
           themeScheme: this.view!.scheme(),
           sharpSource: {
             generation: this.overlayState.sessionLaunch?.generation ?? 0,

@@ -705,12 +705,12 @@ test('F2-ContinuousEdge: continuous auto-page must not call endAtBookEnd while c
     if (mode === 'entryCatalogLoadFailed') {
       assert.equal(catalogRequests, 0, 'non-manual auto-page edge must NOT hammer requestCatalog() while entryCatalogLoadFailed');
       // Repeated auto-page ticks must stay at 0 requestCatalog() calls and never stop via endAtBookEnd().
-      const repeatedAuto = chromeCtrl.stepContinuousPage('next', 0.85, false);
+      const repeatedAuto = chromeCtrl.stepContinuousPage('next', 0.85, undefined, false);
       assert.equal(repeatedAuto.kind, 'busy', 'auto-page edge with failed catalog must return busy instead of preparing/hammering');
       assert.equal(catalogRequests, 0, 'repeated non-manual edge attempts must not trigger requestCatalog()');
       assert.equal(autoPage.snapshot().status, 'running');
       // Manual retry at the boundary must trigger requestCatalog() once and return preparing.
-      const manualRetry = chromeCtrl.stepContinuousPage('next', 0.85, true);
+      const manualRetry = chromeCtrl.stepContinuousPage('next', 0.85, undefined, true);
       assert.equal(manualRetry.kind, 'preparing', 'manual retry at failed catalog edge must enter preparing');
       assert.equal(catalogRequests, 1, 'manual edge retry must trigger requestCatalog() exactly once');
     } else {

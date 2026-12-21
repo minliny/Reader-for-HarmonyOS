@@ -1069,7 +1069,7 @@ test('Round 2 Guardrails B & C: PanelSurface keys AttributeModifier cache by dir
 
   // Guardrail B: direct vs base shells never share one AttributeModifier instance, and ReaderFrostedSurfaceModifier guards undefined border before borderRadius
   const host = read('features/reading/ui/ReaderControlPanelHost.ets');
-  const paintFn = host.slice(host.indexOf('private panelSurfacePaint('), host.indexOf('private scrimModifier('));
+  const paintFn = host.slice(host.indexOf('private panelSurfacePaint('), host.indexOf('private surfaceActive('));
   assert.match(paintFn, /direct:\s*boolean/);
   assert.match(paintFn, /\$\{direct\s*\?\s*1\s*:\s*0\}/, 'shellPaintCache key must isolate direct vs base dock AttributeModifiers');
   assert.match(paintFn, /style:\s*OutlineStyle\.SOLID/, 'PanelSurface outer outline must specify OutlineStyle.SOLID');

@@ -1340,12 +1340,6 @@ export class ReaderChapterSessionController {
     this.continuousEntryScalar = scalar;
   }
 
-  expandEntryWindow(chapter: ReadingSessionChapter): void {
-    void this.completeEntryWindow(chapter).catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Reading window expansion warning: %{private}s', errorMessageOf(error));
-    });
-  }
-
   completeEntryWindow(chapter: ReadingSessionChapter): Promise<void> {
     return this.hydration.expandWindow(chapter);
   }

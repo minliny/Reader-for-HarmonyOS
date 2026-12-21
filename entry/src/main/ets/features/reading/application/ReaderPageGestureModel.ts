@@ -8,7 +8,7 @@ export type ReaderPageTurnOutcome =
   | { kind: 'busy' }
   | { kind: 'preparing' }
   | { kind: 'boundary'; edge: 'start' | 'end' }
-  | { kind: 'blocked'; reason: 'overlay' | 'control' | 'lifecycle' };
+  | { kind: 'blocked'; reason: 'overlay' | 'control' | 'lifecycle' | 'catalogUnavailable' };
 
 export type ReaderPageGesturePhase = 'idle' | 'tracking' | 'dragging' | 'settling';
 export type ReaderPageGestureAxis = 'undecided' | 'horizontal' | 'vertical';

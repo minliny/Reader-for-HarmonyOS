@@ -193,7 +193,7 @@ test('buildSourceGroupMutationRequest attaches catalog revision, list revision, 
     // A retired owner alone cannot execute the captured group mutation.
     const retiredOwner = new ReaderRuntimeOwner();
     (globalThis as Record<string, unknown>).__u04BatchOwnerCurrent = retiredOwner;
-    assert.equal(await orchestrator.editGroup('u04-batch', capturedReq), false);
+    assert.equal((await orchestrator.editGroupWithOutcome('u04-batch', capturedReq)).ok, false);
     assert.equal(mutateGroupCalls, 0, 'retired owner must execute 0 gateway writes');
     (globalThis as Record<string, unknown>).__u04BatchOwnerCurrent = owner;
 
@@ -204,7 +204,7 @@ test('buildSourceGroupMutationRequest attaches catalog revision, list revision, 
     ];
     await orchestrator.reload('u04-batch');
 
-    const ok = await orchestrator.editGroup('u04-batch', capturedReq);
+    const ok = (await orchestrator.editGroupWithOutcome('u04-batch', capturedReq)).ok;
     assert.equal(ok, false);
     assert.equal(mutateGroupCalls, 0, 'drifted batch group assign must execute 0 gateway writes');
     orchestrator.detach('u04-batch');

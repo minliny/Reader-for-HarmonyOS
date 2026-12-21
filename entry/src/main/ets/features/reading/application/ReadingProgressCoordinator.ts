@@ -497,9 +497,17 @@ export class ReadingExitProgressCoordinator {
           host.layout(), host.identity, host.gateway, sample.ownsSample, current, host.publish);
         return capturedIntent;
       },
-      newerSample: (intent: ReaderProgressProducerIntent): boolean => capturedIntent === intent &&
-        capturedSample !== undefined && host.latestSample() === capturedSample.chapter &&
-        host.revision() !== capturedSample.revision,
+      newerSample: (intent: ReaderProgressProducerIntent): boolean => {
+        if (capturedIntent !== intent || capturedSample === undefined) return false;
+        const latest = host.latestSample();
+        const prev = capturedSample.chapter;
+        const sameChapter = latest !== undefined &&
+          latest.sourceId === prev.sourceId &&
+          latest.bookId === prev.bookId &&
+          latest.chapterIndex === prev.chapterIndex &&
+          latest.contentVersion === prev.contentVersion;
+        return sameChapter && host.revision() !== capturedSample.revision;
+      },
       completed: host.completed,
       settled: host.settled,
       failed: host.failed,

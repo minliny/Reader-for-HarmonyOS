@@ -8,7 +8,7 @@
  */
 export type ReaderAutoPageStatus = 'stopped' | 'running' | 'paused';
 
-export type ReaderAutoPagePauseReason = 'manual' | 'background' | 'touch';
+export type ReaderAutoPagePauseReason = 'manual' | 'background' | 'touch' | 'chapterUnavailable';
 
 export type ReaderAutoPageStopReason = 'manual' | 'bookEnd' | 'lifecycle' | 'catalogUnavailable';
 

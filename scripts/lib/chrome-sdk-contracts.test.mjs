@@ -1788,6 +1788,176 @@ test('manga buttons use the shared clock and keep source and selected more surfa
   assert.equal(feedback.arguments[6].kind, ts.SyntaxKind.FalseKeyword);
 });
 
+function assertMangaSettingsViewBinding(tree) {
+  const surface = ownerDeclaration(tree, 'MangaReadingSurface');
+  const member = (name, kind) => one(surface.members.filter(node => kind(node) && node.name?.getText() === name), name);
+  const mount = member('aboutToAppear', ts.isMethodDeclaration).body;
+  const hydrate = one(descendants(mount, node => ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'syncWhenReady'), 'mount settings readback');
+  const receiver = hydrate.expression.expression;
+  assert.ok(ts.isPropertyAccessExpression(receiver) && receiver.expression.kind === ts.SyntaxKind.ThisKeyword);
+  const coordinator = member(receiver.name.text, ts.isPropertyDeclaration).initializer;
+  assert.ok(ts.isNewExpression(coordinator) && coordinator.expression.getText() === 'MangaReadingPreferencesCoordinator');
+
+  assert.equal(hydrate.arguments.length, 4, 'the settings coordinator receives the gateway, owner, fit and painter');
+  const [gateway, owner, hint, present] = hydrate.arguments;
+  const gatewayBinding = one(descendants(mount, node => ts.isVariableDeclaration(node) && node.name.getText() === gateway.getText()),
+    'mount settings gateway');
+  assert.equal(gatewayBinding.initializer?.getText(), 'this.settingsGateway');
+  assert.ok(ts.isCallExpression(owner) && ts.isPropertyAccessExpression(owner.expression) &&
+    owner.expression.expression.kind === ts.SyntaxKind.ThisKeyword, 'mount must pass the surface owner directly');
+  assert.deepEqual(owner.arguments.map(node => node.getText()), [gateway.getText()]);
+
+  // Only gateway presence may gate the call at mount. The asynchronous owner
+  // cannot inherit a second gate from a catch, promise callback or chapter branch.
+  for (let parent = hydrate.parent; parent !== mount; parent = parent.parent) {
+    assert.ok(!ts.isArrowFunction(parent) && !ts.isFunctionExpression(parent), 'mount settings readback is direct');
+    if (ts.isIfStatement(parent)) {
+      const gate = parent.expression;
+      assert.ok(ts.isBinaryExpression(gate) && gate.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken &&
+        gate.left.getText() === gateway.getText() && gate.right.getText() === 'undefined', 'mount gate only checks gateway presence');
+    }
+  }
+
+  const ownerFactory = member(owner.expression.name.text, ts.isMethodDeclaration);
+  assert.equal(ownerFactory.parameters.length, 1);
+  const gatewayParameter = ownerFactory.parameters[0].name.getText();
+  const callback = one(ownerFactory.body.statements.filter(ts.isReturnStatement), 'settings owner').expression;
+  assert.ok(ts.isArrowFunction(callback) && !ts.isBlock(callback.body));
+  const captures = new Map(descendants(ownerFactory.body, ts.isVariableDeclaration)
+    .map(binding => [binding.name.getText(), binding.initializer?.getText()]));
+  const terms = node => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ?
+    [...terms(node.left), ...terms(node.right)] : [node];
+  const facts = terms(callback.body).map(node => {
+    if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken) return node.getText();
+    const sides = [node.left.getText(), node.right.getText()];
+    const field = sides.find(side => ['this.settingsGateway', 'this.sourceId', 'this.bookId'].includes(side));
+    if (field === undefined) return node.getText();
+    const identity = sides.find(side => side !== field);
+    const matches = field === 'this.settingsGateway' ? identity === gatewayParameter : captures.get(identity) === field;
+    return matches ? field : node.getText();
+  });
+  assert.deepEqual(facts.sort(), ['this.bookId', 'this.isReaderIdentityCurrent()', 'this.mounted', 'this.settingsGateway', 'this.sourceId'],
+    'settings owner binds the live gateway, source and book, independent of chapter generation');
+
+  const callbackExpression = (node, acceptsStatement = ts.isReturnStatement) => {
+    if (!ts.isArrowFunction(node)) return undefined;
+    if (!ts.isBlock(node.body)) return node.body;
+    const [statement] = node.body.statements;
+    return node.body.statements.length === 1 && acceptsStatement(statement) ? statement.expression : undefined;
+  };
+  const fit = callbackExpression(hint);
+  assert.ok(fit && ts.isPropertyAccessExpression(fit) && fit.name.text === 'fit' && fit.questionDotToken &&
+    ts.isCallExpression(fit.expression) && fit.expression.arguments.length === 0, 'read the fit hint from the current manga controller');
+  const displayHints = fit.expression.expression;
+  assert.ok(ts.isPropertyAccessExpression(displayHints) && displayHints.name.text === 'displayHints' &&
+    displayHints.questionDotToken && ts.isPropertyAccessExpression(displayHints.expression) &&
+    displayHints.expression.expression.kind === ts.SyntaxKind.ThisKeyword && displayHints.expression.name.text === 'controller',
+  'read the fit hint from the current manga controller');
+
+  const publishView = callbackExpression(present, statement =>
+    ts.isReturnStatement(statement) || ts.isExpressionStatement(statement));
+  assert.ok(ts.isArrowFunction(present) && present.parameters.length === 1 && publishView &&
+    ts.isCallExpression(publishView) && ts.isPropertyAccessExpression(publishView.expression) &&
+    publishView.expression.expression.kind === ts.SyntaxKind.ThisKeyword && publishView.arguments.length === 1 &&
+    ts.isIdentifier(publishView.arguments[0]) && publishView.arguments[0].text === present.parameters[0].name.getText(),
+  'forward the admitted settings view to the manga painter');
+  const painter = member(publishView.expression.name.text, ts.isMethodDeclaration);
+  const painterInput = one(painter.parameters, 'manga painter input').name.getText();
+  const fitWrites = descendants(painter.body, node => ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken && node.left.getText() === 'this.fitMode' &&
+    ts.isPropertyAccessExpression(node.right) && node.right.expression.getText() === painterInput && node.right.name.text === 'fitMode');
+  const writesChangedFit = write => {
+    const statement = write.parent;
+    if (!ts.isExpressionStatement(statement)) return false;
+    if (statement.parent === painter.body) return true;
+    const branch = ts.isBlock(statement.parent) ? statement.parent : statement;
+    const guard = branch.parent;
+    if (!ts.isIfStatement(guard) || guard.parent !== painter.body || !ts.isBinaryExpression(guard.expression)) return false;
+    const { left, operatorToken, right } = guard.expression;
+    const operands = [left.getText(), right.getText()];
+    if (!operands.includes(write.left.getText()) || !operands.includes(write.right.getText())) return false;
+    return (guard.thenStatement === branch && operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) ||
+      (guard.elseStatement === branch && operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken);
+  };
+  const fitWrite = fitWrites.find(writesChangedFit);
+  assert.ok(fitWrite, 'the manga painter applies the admitted fit mode when it changes');
+
+  return { mount, owner, ownerFactory, callback, hint, present, publishView, painter, fitWrite };
+}
+
+test('manga mount sends late settings to the current view independently of chapter generation', () => {
+  const file = 'entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets';
+  const tree = parse(file);
+  const { mount, owner, ownerFactory, callback } = assertMangaSettingsViewBinding(tree);
+  const source = tree.getFullText();
+  const mountStart = mount.getStart() + 1;
+  const oldMountBinding = source.slice(0, mountStart) + 'const appearGeneration = this.generation;\n' +
+    source.slice(mountStart, owner.getStart()) + '(): boolean => this.current(appearGeneration) && ' +
+    owner.getText() + '()' + source.slice(owner.end);
+  assert.throws(() => assertMangaSettingsViewBinding(parse(file, oldMountBinding)),
+    /must pass the surface owner directly/);
+
+  const returnStart = callback.body.getStart();
+  const oldOwnerGate = source.slice(0, returnStart) + 'this.current(appearGeneration) && ' + source.slice(returnStart);
+  const factoryStart = ownerFactory.body.getStart() + 1;
+  const restoredOldGate = oldOwnerGate.slice(0, factoryStart) + 'const appearGeneration = this.generation;\n' + oldOwnerGate.slice(factoryStart);
+  assert.throws(() => assertMangaSettingsViewBinding(parse(file, restoredOldGate)),
+    /independent of chapter generation/);
+
+  const renamed = source.replaceAll(ownerFactory.name.getText(), 'activeSettingsView');
+  assert.doesNotThrow(() => assertMangaSettingsViewBinding(parse(file, renamed)));
+});
+
+test('manga mount supplies live fit hints and forwards the admitted view to the painter', () => {
+  const file = 'entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets';
+  const tree = parse(file);
+  const { hint, present, publishView, painter } = assertMangaSettingsViewBinding(tree);
+  const source = tree.getFullText();
+  const replaceNode = (node, text) => source.slice(0, node.getStart()) + text + source.slice(node.end);
+  assert.throws(() => assertMangaSettingsViewBinding(parse(file, replaceNode(present, '(): void => {}'))),
+    /forward the admitted settings view/);
+  assert.throws(() => assertMangaSettingsViewBinding(parse(file, replaceNode(hint, '(): undefined => undefined'))),
+    /current manga controller/);
+  assert.throws(() => assertMangaSettingsViewBinding(parse(file, replaceNode(hint,
+    '(): undefined => { this.controller?.displayHints()?.fit; }'))),
+    /current manga controller/);
+  assert.doesNotThrow(() => assertMangaSettingsViewBinding(parse(file, replaceNode(hint,
+    "(): 'width' | 'contain' | undefined => { return this.controller?.displayHints()?.fit; }"))));
+  assert.doesNotThrow(() => assertMangaSettingsViewBinding(parse(file, replaceNode(present,
+    '(preferences: MangaReadingPreferencesView): void => { this.' + painter.name.getText() + '(preferences); }'))));
+  assert.throws(() => assertMangaSettingsViewBinding(parse(file, replaceNode(present,
+    '(view: MangaReadingPreferencesView): void => this.applyMangaPreferencesView(this.prefsCoordinator.currentView())'))),
+    /forward the admitted settings view/);
+
+  const parameter = present.parameters[0].name;
+  const forwarded = publishView.arguments[0];
+  const renamedParameter = source.slice(0, parameter.getStart()) + 'preferences' +
+    source.slice(parameter.end, forwarded.getStart()) + 'preferences' + source.slice(forwarded.end);
+  const renamedPainter = renamedParameter.replaceAll(painter.name.getText(), 'renderMangaPreferences');
+  assert.doesNotThrow(() => assertMangaSettingsViewBinding(parse(file, renamedPainter)));
+});
+
+test('manga settings painter applies a changed fit mode', () => {
+  const file = 'entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets';
+  const tree = parse(file);
+  const { fitWrite } = assertMangaSettingsViewBinding(tree);
+  const source = tree.getFullText();
+  const statement = fitWrite.parent;
+  const branch = ts.isBlock(statement.parent) ? statement.parent : statement;
+  const replace = ts.isIfStatement(branch.parent) ? branch.parent : statement;
+  const variant = text => parse(file, source.slice(0, replace.getStart()) + text + source.slice(replace.end));
+  const assignment = statement.getText();
+  const currentFit = fitWrite.left.getText();
+  const admittedFit = fitWrite.right.getText();
+  assert.throws(() => assertMangaSettingsViewBinding(variant(
+    'if (' + currentFit + ' === ' + admittedFit + ') { ' + assignment + ' }')),
+    /painter applies the admitted fit mode when it changes/);
+  assert.doesNotThrow(() => assertMangaSettingsViewBinding(variant(assignment)));
+  assert.doesNotThrow(() => assertMangaSettingsViewBinding(variant(
+    'if (' + admittedFit + ' !== ' + currentFit + ') { ' + assignment + ' }')));
+});
+
 test('manga fit changes and back-to-reset-zoom refresh the existing visible tile window', () => {
   const file = 'features/manga/ui/MangaReadingSurface.ets';
   const call = (scope, name) => one(descendants(scope, node => ts.isCallExpression(node) &&

@@ -5,7 +5,6 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import {
   TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL,
@@ -60,8 +59,7 @@ export struct ReaderControlModuleNavigation {
     .width('100%')
     .height(this.navHeight)
     .padding({ left: 6, right: 6 })
-    .alignItems(VerticalAlign.Center)
-    .attributeModifier(new ReaderPanelFrame('reader-card', this.appScheme, false, undefined, undefined, this.frosted));
+    .alignItems(VerticalAlign.Center);
   }
 
   @Builder

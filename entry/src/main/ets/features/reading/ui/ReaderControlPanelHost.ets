@@ -1,5 +1,5 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
-import { canUseReaderNativeHostSurface, resolveReaderCustomSurfacePaint, type ReaderCustomSurfacePaint, type ReaderNavigationPreferences,
+import { resolveReaderCustomSurfacePaint, type ReaderCustomSurfacePaint, type ReaderNavigationPreferences,
   type ReaderSurfaceMaterialRole } from '../../../common/HarmonyCapabilityPolicy';
 import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -18,7 +18,7 @@ import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
-import { defaultNavigationPreferences, ReaderFrostedSurfaceModifier, ReaderModalScrimModifier, readerCustomSurfacePaint }
+import { defaultNavigationPreferences, ReaderFrostedSurfaceModifier, readerCustomSurfacePaint }
   from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedPanelMaterial, readerSurfaceDensityBucket, readerSurfaceLayerSpec, readerSurfaceShadowOptions, resolveSheetSpec }
   from '../../../ui/surfaces/ReaderSurfaceSpecs';
@@ -89,7 +89,7 @@ import {
   type ReaderControlTopBarView,
 } from './ReaderControlTopBar';
 import {
-  ReaderControlPanelMotionPaint, ReaderControlPanelRuntimeHost, ReaderControlPanelScrim,
+  ReaderControlPanelMotionPaint, ReaderControlPanelRuntimeHost,
   type ReaderControlPanelRuntimeEnvironment,
 } from './ReaderControlPanelSurface';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
@@ -144,8 +144,6 @@ export struct ReaderControlPanel {
   onIntent: ReaderControlIntentHandler = defaultReaderControlIntent;
   private deliveredFrame: ReaderControlPanelFrame | undefined = undefined;
   private readonly factDelivery = new ReaderControlFactDelivery();
-  private cachedScrimKey: string = '';
-  private cachedScrimModifier: ReaderModalScrimModifier | undefined = undefined;
   private readonly shellPaintCache = new Map<string, ReaderControlShellPaint>();
   private cachedMoreSheetPresentation: ReaderMoreSheetPresentation | undefined = undefined;
   private lastDismissRevision: number = 0;
@@ -368,18 +366,17 @@ export struct ReaderControlPanel {
 
   private openMoreSheet(module: 'autoPage' | 'tts' | 'appearance' | 'settings'): void {
     const mode = openReaderControlMoreSheet(this.controlSession, module);
-    const resolved: ReaderControlMoreSheetMode = mode !== '' ? mode : module;
     // Retain the current presentation, including its input reservation, through onClosed.
-    if (this.moreSheetMode !== '') return;
+    if (mode === '' || this.moreSheetMode !== '') return;
     this.clearQuickOrModulePress();
     this.moreSheetGeneration++;
     this.moreSheetVisible = true;
     this.moreEditorOpen = false;
     this.moreSheetNetWidth = 0;
     this.moreSheetNetHeight = 0;
-    this.moreSheetMode = resolved;
+    this.moreSheetMode = mode;
     this.onIntent({ kind: 'temporaryLayerChange', active: true, layer: 'modal' });
-    if (resolved === 'tts') this.onIntent({ kind: 'ttsConfigurationOpen' });
+    if (mode === 'tts') this.onIntent({ kind: 'ttsConfigurationOpen' });
   }
 
   private closeMoreSheet(generation: number = this.moreSheetGeneration): void {
@@ -416,8 +413,10 @@ export struct ReaderControlPanel {
   }
 
   private usesNativeDirectSheet(): boolean {
-    return !this.currentFacts().geometry.layout.isExpanded() &&
-      canUseReaderNativeHostSurface(this.navigationPreferences, this.appScheme, this.systemScheme);
+    // Route directory, search, and replace through the single shared ReaderBottomSheet,
+    // which clamps sheet width on wide windows and falls back to bindContentCover when
+    // app/system schemes mismatch or native material is unavailable.
+    return true;
   }
 
   private nativeDirectSheetRequested(): boolean {
@@ -430,11 +429,9 @@ export struct ReaderControlPanel {
   }
 
   private syncNativeDirectSheetMount(): void {
-    if (!this.usesNativeDirectSheet()) {
-      this.nativeDirectSheetMounted = false;
+    if (!this.nativeDirectSheetRequested()) {
       this.nativeDirectSheetBodyWidth = 0;
       this.nativeDirectSheetBodyHeight = 0;
-      return;
     }
     if (this.nativeDirectSheetRequested() && !this.nativeDirectSheetMounted) {
       this.nativeDirectSheetMounted = true;
@@ -485,7 +482,7 @@ export struct ReaderControlPanel {
       specId: 'reader-control-details',
       nativeId: 'reader-control-native-direct-sheet',
       scheme: this.appScheme,
-      surfaceWidth: this.geometry.directSheetLayoutFrame().shell.width,
+      surfaceWidth: this.moreSheetBudget().surfaceWidth,
       maxSurfaceHeight: this.geometry.directSheetHeight(), fillSurfaceHeight: true, scrollable: false,
       drainPendingClose: true,
       hasHeader: true, hostTransientToast: true,
@@ -627,22 +624,6 @@ export struct ReaderControlPanel {
       this.shellPaintCache.set(key, paint);
     }
     return paint;
-  }
-
-  private scrimModifier(): ReaderModalScrimModifier {
-    const key = `${this.appScheme}:${this.navigationPreferences.override}:${this.navigationPreferences.renderMode}`;
-    if (this.cachedScrimModifier === undefined || this.cachedScrimKey !== key) {
-      this.cachedScrimKey = key;
-      this.cachedScrimModifier = new ReaderModalScrimModifier(
-        this.navigationPreferences,
-        this.appScheme,
-        readerAppColor('app.scrim.warmModal', this.appScheme),
-        false,
-        true,
-        true,
-      );
-    }
-    return this.cachedScrimModifier;
   }
 
   private surfaceActive(direct: boolean): boolean {
@@ -1010,14 +991,6 @@ export struct ReaderControlPanel {
       if (this.motionPaint.controlActorsRetained || this.motionPaint.controlPresented || this.currentFacts().launch.sample !== undefined) {
         ReaderControlTopBar({ owner: this.topBarOwner })
         this.Dock({ frame: this.geometry.baseLayoutFrame(), direct: false })
-        if (!this.usesNativeDirectSheet() && this.geometry.directSheetVisible()) {
-          ReaderControlPanelScrim({
-            direct: true, opacity: this.motionPaint.directSheetScrimOpacity,
-            modifier: this.scrimModifier(),
-            dismiss: (): void => this.motion.collapseControl(),
-          })
-          this.Dock({ frame: this.geometry.directSheetLayoutFrame(), direct: true })
-        }
       }
       if (this.moreSheetMode !== '') {
         ForEach([this.moreSheetPresentation()], (sheet: ReaderMoreSheetPresentation): void => {

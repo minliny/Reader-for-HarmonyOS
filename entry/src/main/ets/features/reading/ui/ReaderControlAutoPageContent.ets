@@ -303,7 +303,6 @@ export struct ReaderControlAutoPageContent {
       sourceOnly: this.sourceOnly,
       sourceDetached: this.sourceDetached,
       sourceTransferGeneration: this.sourceTransferGeneration,
-      availableWidth: this.availableWidth,
       availableHeight: this.availableHeight,
       fontScale: this.fontScale,
       form: this.form,

@@ -8,11 +8,14 @@ import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccess
 import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import {
+  READER_ISLAND_PLAYBACK_EDGE_DIAMETER,
   READER_ISLAND_PLAYBACK_HORIZONTAL_INSET,
   READER_ISLAND_PLAYBACK_RIGHT_INSET,
   READER_ISLAND_PLAYBACK_TARGET,
   readerPlaybackStripShowsBadge,
 } from './ReaderControlLayout';
+import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
+import { readerLaunchPlaybackGlyphId } from '../../../ui/layout/TransitionInvariantEvaluator';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   READER_FONT_NOTO_SANS_SC_UI_BOLD,
@@ -24,11 +27,9 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { readerAnimatePress, ReaderDelayedRowPress, readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
-import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { readerFrostedInnerSurfaceColor, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 export const READER_ISLAND_C1_STRIP_HEIGHT = 76;
 export const READER_ISLAND_REFINED_ROW_HEIGHT = 50;
-export const READER_ISLAND_REFINED_ROW_GAP = 8;
 
 type IslandPlaybackAction = 'previous' | 'toggle' | 'stop' | 'next';
 
@@ -37,6 +38,7 @@ struct ReaderIslandPlaybackControlButton {
   @Prop scheme: string = 'day';
   @Prop kind: IslandPlaybackAction = 'toggle';
   @Prop controlId: string = '';
+  @Prop glyphId: string = '';
   @Prop label: string = '';
   @Prop available: boolean = true;
   @Prop playing: boolean = false;
@@ -54,7 +56,9 @@ struct ReaderIslandPlaybackControlButton {
     return readerUiSymbol('play');
   }
 
-  private controlSize(): number { return this.kind === 'toggle' ? 42 : this.kind === 'stop' ? 28 : 26; }
+  private controlSize(): number {
+    return this.kind === 'toggle' ? 42 : this.kind === 'stop' ? 28 : READER_ISLAND_PLAYBACK_EDGE_DIAMETER;
+  }
 
   private playColor(token: 'TOK_READ_PLAY_START' | 'TOK_READ_PLAY_END'): ResourceColor {
     const color = readerAppColor(token, this.scheme);
@@ -78,6 +82,7 @@ struct ReaderIslandPlaybackControlButton {
           ReaderSymbolIcon({
             symbol: this.icon(),
             iconSize: this.kind === 'toggle' ? 17.5 : 14.5,
+            nativeId: this.glyphId,
             iconColor: readerAppColor(this.kind === 'toggle' ? 'TOK_ON_PRIMARY' : 'TOK_READ_INK', this.scheme),
           });
         }
@@ -105,16 +110,17 @@ struct ReaderIslandPlaybackControlButton {
 }
 
 /**
- * 76vp warm ceramic C1 playback strip shared by AutoPage and TTS quick island views.
- * Preserves exact 76vp height for 380ms capsule launch source measurement.
+ * Playback controls shared by AutoPage and TTS. The outer ReaderControlQuickModuleFrame
+ * paints the unified border and surface fill. Preserves exact 76vp height for 380ms
+ * capsule launch source measurement.
  */
 @Component
 export struct ReaderIslandC1PlaybackStrip {
   @StorageProp('readerSystemFontScale') private fontScale: number = 1;
   @State private stripWidth: number = 0;
   @Prop scheme: string = 'day';
-  @Prop frosted: boolean = false;
   @Prop mode: 'autoPage' | 'tts' = 'autoPage';
+  @Prop launchReplica: boolean = false;
   @Prop chapterTitle: string = '';
   @Prop statusLabel: string = '';
   @Prop playing: boolean = false;
@@ -269,6 +275,7 @@ export struct ReaderIslandC1PlaybackStrip {
           });
           ReaderIslandPlaybackControlButton({
             scheme: this.scheme, kind: 'toggle', controlId: this.toggleId,
+            glyphId: this.launchReplica && readerTransitionsEnabled() ? readerLaunchPlaybackGlyphId(this.mode) : '',
             label: this.toggleAccessibleLabel || (this.playing ? '暂停' : '播放'),
             available: this.toggleAvailable, playing: this.playing, idle: this.idle,
             actionEnabled: this.actionEnabled, reduceMotion: this.reduceMotion,
@@ -323,13 +330,7 @@ export struct ReaderIslandC1PlaybackStrip {
     .onAreaChange((_old: Area, area: Area): void => {
       const width = readerPageAreaLength(area.width);
       this.stripWidth = Number.isFinite(width) ? width : 0;
-    })
-    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
-    .borderRadius(16)
-    .clip(true)
-    .backgroundColor(this.frosted ?
-      readerFrostedInnerSurfaceColor('emphasis', this.scheme) :
-      readerAppColor('TOK_READ_STRIP', this.scheme));
+    });
   }
 }
 
@@ -341,7 +342,6 @@ export struct ReaderIslandTealSliderRow {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @State private rowWidth: number = 0;
   @Prop scheme: string = 'day';
-  @Prop frosted: boolean = false;
   @Prop label: string = '';
   @Prop readout: string = '';
   @Prop readoutWidth: number = 42;
@@ -462,15 +462,10 @@ export struct ReaderIslandTealSliderRow {
     .constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT })
     .justifyContent(FlexAlign.Center)
     .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
-    .borderRadius(14)
     .onAreaChange((_old: Area, area: Area): void => {
       const width = readerPageAreaLength(area.width);
       this.rowWidth = Number.isFinite(width) ? width : 0;
-    })
-    .backgroundColor(this.frosted ?
-      readerFrostedInnerSurfaceColor('emphasis', this.scheme) :
-      readerAppColor('TOK_READ_STRIP', this.scheme));
+    });
   }
 }
 
@@ -481,7 +476,6 @@ export struct ReaderIslandTealSliderRow {
 export struct ReaderIslandTimerMoreRow {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop scheme: string = 'day';
-  @Prop frosted: boolean = false;
   @Prop timerText: string = '关闭';
   @Prop moreText: string = '更多配置';
   @Prop enabledInput: boolean = true;
@@ -591,10 +585,6 @@ export struct ReaderIslandTimerMoreRow {
       this.action(true);
       this.action(false);
     }.width('100%').constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT })
-      .padding({ left: 12, right: 12, top: 2, bottom: 2 })
-      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
-      .borderRadius(14)
-      .backgroundColor(this.frosted ? readerFrostedInnerSurfaceColor('emphasis', this.scheme) :
-        readerAppColor('TOK_READ_STRIP', this.scheme));
+      .padding({ left: 12, right: 12, top: 2, bottom: 2 });
   }
 }

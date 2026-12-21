@@ -26,6 +26,22 @@ export const READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP = 15;
 export const READER_CONTROL_MOTION_NAVIGATION_HEIGHT = 78;
 export const READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN = 13;
 
+/**
+ * Single authoritative height calculation for the fixed-island content slot.
+ * Shared by ReaderLayoutGeometry and ReaderControlLayout so no post-hoc overwrite diverges.
+ */
+export function readerControlIslandContentSlotHeight(quickPanelHeight: number, navigationHeightVp: number): number {
+  return Math.max(
+    0,
+    quickPanelHeight - (
+      READER_CONTROL_MOTION_ISLAND_TOP +
+      READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP +
+      navigationHeightVp +
+      READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN
+    ),
+  );
+}
+
 export { READER_EXPANDED_MIN_WIDTH, type ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
 export { createReaderWindowMetricsLayoutKey } from '../application/ReadingMeasurementPipeline.ts';
 
@@ -760,15 +776,7 @@ export function resolveReaderControlLayout(
       ? READER_CONTROL_MOTION_NAVIGATION_HEIGHT
       : Math.max(READER_CONTROL_MOTION_NAVIGATION_HEIGHT, Math.ceil(42 + 3 + 14 * scale + 6));
     const headerHeightVp = Math.max(30, Math.ceil(22 * scale + 8));
-    const quickContentHeightVp = Math.max(
-      0,
-      quickPanelHeight - (
-        READER_CONTROL_MOTION_ISLAND_TOP +
-        READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP +
-        navigationHeightVp +
-        READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN
-      ),
-    );
+    const quickContentHeightVp = readerControlIslandContentSlotHeight(quickPanelHeight, navigationHeightVp);
     const fullContentHeightVp = Math.max(0, availablePanelHeight - (19 + headerHeightVp + 8 + 13));
     const brightnessAutoSize = Math.max(20, Math.ceil(14 * scale + 6));
     snapshot.minimumKey = `${width}x${height}:${widthClass}:${scale}`;

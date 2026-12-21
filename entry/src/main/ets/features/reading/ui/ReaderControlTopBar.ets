@@ -380,9 +380,10 @@ export function ReaderControlTopBar($$: ReaderControlTopBarSlot) {
       y: $$.owner.layout().topBarTop })
     .translate({ y: $$.owner.topBarTranslateY() })
     .opacity($$.owner.layout().topBarVisible ? $$.owner.topBarOpacity() : 0)
-    .hitTestBehavior(!$$.owner.directSheetVisible() && $$.owner.layout().topBarVisible && $$.owner.topBarPresented() && $$.owner.topBarInputEnabled() ?
-      HitTestMode.Transparent : HitTestMode.None)
-    .accessibilityLevel($$.owner.layout().topBarVisible && $$.owner.topBarPresented() &&
+    .hitTestBehavior($$.owner.directSheetVisible() ? HitTestMode.BLOCK_DESCENDANTS :
+      ($$.owner.layout().topBarVisible && $$.owner.topBarPresented() && $$.owner.topBarInputEnabled() ?
+        HitTestMode.Transparent : HitTestMode.None))
+    .accessibilityLevel(!$$.owner.directSheetVisible() && $$.owner.layout().topBarVisible && $$.owner.topBarPresented() &&
       ($$.owner.geometry().temporary.layer === '' || $$.owner.menuVisible()) ? 'auto' : 'no-hide-descendants')
     .onDisAppear((): void => $$.owner.clearPress())
     .onAreaChange((_previous: Area, current: Area): void => $$.owner.measureTopBar(current));

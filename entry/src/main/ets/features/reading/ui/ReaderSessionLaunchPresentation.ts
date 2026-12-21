@@ -11,7 +11,6 @@ const READER_SESSION_LAUNCH_EXPAND_MS =
   READER_SESSION_LAUNCH_DURATION_MS - READER_SESSION_LAUNCH_EXPAND_START_MS;
 const READER_SESSION_LAUNCH_SOURCE_RELEASE_MS = READER_SESSION_LAUNCH_FLIGHT_MS;
 export const READER_SESSION_LAUNCH_CONTROL_RELEASE_MS = READER_SESSION_LAUNCH_FLIGHT_MS;
-const READER_SESSION_LAUNCH_SOURCE_CONTENT_FADE_START_MS = 96;
 const READER_SESSION_LAUNCH_CAPSULE_CONTENT_REVEAL_MS = 56;
 const READER_SESSION_LAUNCH_PAUSE_GAP_VP = 4;
 
@@ -187,7 +186,8 @@ export interface ReaderSessionLaunchSample {
   readonly sourceClipRightInset: number;
   readonly sourceClipBottomInset: number;
   readonly sourceContentBaseOffset: number;
-  readonly sourceSurfaceOpacity: number;
+  readonly canonicalSurfaceWidth: number;
+  readonly canonicalSurfaceHeight: number;
   readonly canonicalSurfaceOpacity: number;
   readonly sharpOpacity: number;
   readonly sourceContentScale: number;
@@ -217,14 +217,21 @@ export function sampleReaderSessionLaunch(
   const expansion = motionSegment(time, READER_SESSION_LAUNCH_EXPAND_START_MS, READER_SESSION_LAUNCH_EXPAND_MS, curves.expand);
   const handoff = motionSegment(time, READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS,
     READER_SESSION_LAUNCH_FLIGHT_MS - READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS, curves.easeOut);
-  const sourceContentFade = motionSegment(time, READER_SESSION_LAUNCH_SOURCE_CONTENT_FADE_START_MS,
-    READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS - READER_SESSION_LAUNCH_SOURCE_CONTENT_FADE_START_MS, curves.easeOut);
   const capsuleContentReveal = motionSegment(time, READER_SESSION_LAUNCH_SOURCE_RELEASE_MS,
     READER_SESSION_LAUNCH_CAPSULE_CONTENT_REVEAL_MS, curves.easeOut);
   const outgoing = motionSegment(time, 0, READER_SESSION_LAUNCH_CONTROL_RELEASE_MS, curves.controlsExit);
   const expandedWidth = geometry.capsuleWidth - READER_SESSION_CAPSULE_HEIGHT;
   const expandedHeight = geometry.capsuleHeight - READER_SESSION_CAPSULE_HEIGHT;
   const proxyLeft = geometry.sourceLeft + (geometry.dotLeft - geometry.sourceLeft) * flight - expandedWidth * expansion;
+  const proxyWidth = geometry.sourceWidth +
+    (READER_SESSION_CAPSULE_HEIGHT - geometry.sourceWidth) * flight + expandedWidth * expansion;
+  const proxyHeight = geometry.sourceHeight +
+    (READER_SESSION_CAPSULE_HEIGHT - geometry.sourceHeight) * flight + expandedHeight * expansion;
+  const flying = time < READER_SESSION_LAUNCH_FLIGHT_MS;
+  // The dock paints the live controls. Introduce only the capsule's round
+  // surface during the crossfade, then expand it with the landed proxy.
+  const canonicalSurfaceWidth = flying ? Math.min(READER_SESSION_CAPSULE_HEIGHT, proxyWidth) : proxyWidth;
+  const canonicalSurfaceHeight = flying ? Math.min(READER_SESSION_CAPSULE_HEIGHT, proxyHeight) : proxyHeight;
   const authoredFooter = geometry.footerStart + (geometry.footerDot - geometry.footerStart) * flight +
     (geometry.footerEnd - geometry.footerDot) * expansion;
   // Keep the footer to the left of the shell once they share the same lane.
@@ -232,7 +239,7 @@ export function sampleReaderSessionLaunch(
     Math.min(authoredFooter, proxyLeft - geometry.targetLeft) : authoredFooter;
   const finished = time >= READER_SESSION_LAUNCH_DURATION_MS;
   return {
-    timeMs: time, phase: finished ? 'settled' : time < READER_SESSION_LAUNCH_FLIGHT_MS ? 'flight' : 'expand',
+    timeMs: time, phase: finished ? 'settled' : flying ? 'flight' : 'expand',
     type: geometry.type, finished, settled: finished,
     sourceNeeded: time < READER_SESSION_LAUNCH_SOURCE_RELEASE_MS,
     controlsPresented: time < READER_SESSION_LAUNCH_CONTROL_RELEASE_MS,
@@ -240,9 +247,7 @@ export function sampleReaderSessionLaunch(
     proxyLeft,
     proxyTop: geometry.sourceTop + (geometry.targetTop + expandedHeight / 2 - geometry.sourceTop) * flight -
       expandedHeight / 2 * expansion,
-    proxyWidth: geometry.sourceWidth +
-      (READER_SESSION_CAPSULE_HEIGHT - geometry.sourceWidth) * flight + expandedWidth * expansion,
-    proxyHeight: geometry.sourceHeight + (READER_SESSION_CAPSULE_HEIGHT - geometry.sourceHeight) * flight + expandedHeight * expansion,
+    proxyWidth, proxyHeight,
     sourceWidth: geometry.sourceWidth, sourceHeight: geometry.sourceHeight, sourceRadius: geometry.sourceRadius,
     // Actual Scroll viewport clipping is retained on the first frame and
     // releases continuously as the existing flight leaves the source region.
@@ -251,8 +256,8 @@ export function sampleReaderSessionLaunch(
     sourceClipRightInset: geometry.sourceClipRightInset * (1 - flight),
     sourceClipBottomInset: geometry.sourceClipBottomInset * (1 - flight),
     sourceContentBaseOffset: geometry.contentBaseOffset,
-    sourceSurfaceOpacity: 1 - handoff, canonicalSurfaceOpacity: handoff,
-    sharpOpacity: 1 - sourceContentFade,
+    canonicalSurfaceWidth, canonicalSurfaceHeight, canonicalSurfaceOpacity: handoff,
+    sharpOpacity: 1 - handoff,
     sourceContentScale: 1 + (geometry.contentFinalScale - 1) * flight,
     sourceContentTranslateX: geometry.contentFinalTranslateX * flight,
     sourceContentTranslateY: geometry.contentFinalTranslateY * flight,

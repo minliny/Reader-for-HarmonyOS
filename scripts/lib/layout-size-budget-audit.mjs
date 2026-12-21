@@ -125,6 +125,19 @@ function fixedShelfControlHeight(node) {
   return vp.height;
 }
 
+function scrolledChapterCardHeight(node) {
+  const { vp, layoutVp } = node;
+  const scroll = node.ancestors.findLast(ancestor => ancestor.type === 'Scroll');
+  const viewport = scroll?.vp;
+  // Read the laid-out height only when the QuickHome Scroll viewport accounts for the visible clip.
+  if (viewport && scroll.id === 'reader-control-module-home' && layoutVp &&
+      vp.height > 0 && vp.height < layoutVp.height &&
+      vp.y1 === Math.max(layoutVp.y1, viewport.y1) && vp.y2 === Math.min(layoutVp.y2, viewport.y2)) {
+    return layoutVp.height;
+  }
+  return vp.height;
+}
+
 function sourceFilterScrollWitness(nodes, viewport, batchFooterPassed) {
   const list = nodes.find(node => node.type === 'List' && node.id === 'reader-source-content');
   if (!validBounds(list?.vp)) return undefined;
@@ -1266,7 +1279,11 @@ export function auditDumpLayout(tree, options = {}) {
         actualSamples.push('missing cover frame');
         continue;
       }
-      const height = FIXED_SHELF_CONTROLS.has(target.id) ? fixedShelfControlHeight(target) : v.height;
+      const height = FIXED_SHELF_CONTROLS.has(target.id)
+        ? fixedShelfControlHeight(target)
+        : (rule.id === 'readerControl.chapterProgressCard'
+            ? scrolledChapterCardHeight(target)
+            : v.height);
       const insetLeft = round1(v.x1);
       const insetRight = round1(windowWidthVp - v.x2);
       const ratio = v.height > 0 ? Math.round((v.width / v.height) * 1000) / 1000 : 0;

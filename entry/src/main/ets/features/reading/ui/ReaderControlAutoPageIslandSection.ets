@@ -1,12 +1,12 @@
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
-  isReaderNativeChromeStyle,
-  isReaderRealtimeBlurEnabled,
-  type ReaderNavigationPreferences,
-} from '../../../common/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+  READER_ISLAND_ROW_DIVIDER_HEIGHT,
+  ReaderControlQuickModuleFrame,
+  readerIslandSecondaryRowHeight,
+} from './ReaderControlQuickModuleFrame';
 import {
   READER_ISLAND_C1_STRIP_HEIGHT,
-  READER_ISLAND_REFINED_ROW_GAP,
+  READER_ISLAND_REFINED_ROW_HEIGHT,
   ReaderIslandC1PlaybackStrip,
   ReaderIslandTealSliderRow,
   ReaderIslandTimerMoreRow,
@@ -36,14 +36,11 @@ function readerControlAutoPageTimerShortLabel(minutes: number, seconds: number, 
 export struct ReaderControlAutoPageIslandSection {
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
   @StorageProp('readerReduceMotion') private reducedMotion: boolean = false;
-  @StorageProp('readerNavigationAppearancePreferences')
-  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
 
   @Prop playbackOnly: boolean = false;
   @Prop sourceOnly: 'none' | 'quick' | 'full' = 'none';
   @Prop sourceDetached: boolean = false;
   @Prop sourceTransferGeneration: number = 0;
-  @Prop availableWidth: number = 286;
   @Prop availableHeight: number = 190;
   @Prop fontScale: number = 1;
   @Prop form: ReaderControlForm = 'quick';
@@ -87,9 +84,9 @@ export struct ReaderControlAutoPageIslandSection {
     (_minutes: number, _seconds: number): void => {};
   onOpenMore: () => void = (): void => {};
 
-  private isFrostedInner(): boolean {
-    return isReaderNativeChromeStyle(this.navigationPreferences) &&
-      isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  private secondaryRowHeight(): number {
+    return readerIslandSecondaryRowHeight(this.availableHeight, READER_ISLAND_C1_STRIP_HEIGHT,
+      READER_ISLAND_REFINED_ROW_HEIGHT, false);
   }
 
   private cycleIslandTimerPreset(): void {
@@ -112,61 +109,68 @@ export struct ReaderControlAutoPageIslandSection {
 
   @Builder
   private islandRows() {
-    Column({ space: READER_ISLAND_REFINED_ROW_GAP }) {
+    Column() {
       if (!this.sourceDetached) {
         this.islandPlayback();
       } else {
         Blank().height(READER_ISLAND_C1_STRIP_HEIGHT);
       }
-      ReaderIslandTealSliderRow({
-        scheme: this.appScheme,
-        frosted: this.isFrostedInner(),
-        label: '间隔',
-        readout: `${this.effectiveSpeed} 秒`,
-        readoutWidth: 44,
-        value: this.effectiveSpeed,
-        min: READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
-        max: READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
-        step: 1,
-        enabledInput: this.sharedInputReady,
-        sliderId: this.speedSliderId,
-        readoutId: this.speedReadoutId,
-        accessibleLabel: '自动翻页间隔',
-        onSliderChange: (value: number, mode: SliderChangeMode): void => this.onSpeedSliderChange(value, mode),
-      });
-      ReaderIslandTimerMoreRow({
-        scrollable: true,
-        scrollStartRevision: this.scrollStartRevision,
-        scheme: this.appScheme,
-        frosted: this.isFrostedInner(),
-        timerText: readerControlAutoPageTimerShortLabel(
-          normalizeReaderAutoPageTimerValue(this.timerMinutes, true),
-          normalizeReaderAutoPageTimerValue(this.timerSeconds, false),
-          this.timerSummaryText,
-        ),
-        moreText: '更多配置',
-        enabledInput: this.inputReady,
-        timerEnabledInput: this.timerEditReady,
-        timerDomainEnabled: this.status === 'stopped',
-        reduceMotion: this.reducedMotion,
-        timerButtonId: 'reader-control-auto-page-timer-cycle',
-        moreButtonId: 'reader-control-auto-page-more',
-        onCycleTimer: (): void => this.cycleIslandTimerPreset(),
-        onOpenMore: (): void => { if (this.inputReady) this.onOpenMore(); },
-      });
+      Divider().strokeWidth(READER_ISLAND_ROW_DIVIDER_HEIGHT).color(readerAppColor('TOK_LINE', this.appScheme)).margin({ left: 12, right: 12 });
+      Stack({ alignContent: Alignment.Center }) {
+        ReaderIslandTealSliderRow({
+          scheme: this.appScheme,
+          label: '间隔',
+          readout: `${this.effectiveSpeed} 秒`,
+          readoutWidth: 44,
+          value: this.effectiveSpeed,
+          min: READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
+          max: READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
+          step: 1,
+          enabledInput: this.sharedInputReady,
+          sliderId: this.speedSliderId,
+          readoutId: this.speedReadoutId,
+          accessibleLabel: '自动翻页间隔',
+          onSliderChange: (value: number, mode: SliderChangeMode): void => this.onSpeedSliderChange(value, mode),
+        });
+      }.width('100%').constraintSize({ minHeight: this.secondaryRowHeight() });
+      Divider().strokeWidth(READER_ISLAND_ROW_DIVIDER_HEIGHT).color(readerAppColor('TOK_LINE', this.appScheme)).margin({ left: 12, right: 12 });
+      Stack({ alignContent: Alignment.Center }) {
+        ReaderIslandTimerMoreRow({
+          scrollable: true,
+          scrollStartRevision: this.scrollStartRevision,
+          scheme: this.appScheme,
+          timerText: readerControlAutoPageTimerShortLabel(
+            normalizeReaderAutoPageTimerValue(this.timerMinutes, true),
+            normalizeReaderAutoPageTimerValue(this.timerSeconds, false),
+            this.timerSummaryText,
+          ),
+          moreText: '更多配置',
+          enabledInput: this.inputReady,
+          timerEnabledInput: this.timerEditReady,
+          timerDomainEnabled: this.status === 'stopped',
+          reduceMotion: this.reducedMotion,
+          timerButtonId: 'reader-control-auto-page-timer-cycle',
+          moreButtonId: 'reader-control-auto-page-more',
+          onCycleTimer: (): void => this.cycleIslandTimerPreset(),
+          onOpenMore: (): void => { if (this.inputReady) this.onOpenMore(); },
+        });
+      }.width('100%').constraintSize({ minHeight: this.secondaryRowHeight() });
     }.width('100%');
   }
 
   @Builder
   private islandContent() {
-    Column() {
-      Scroll(this.scroller) {
-        this.islandRows();
-      }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
-        .onScrollStart((): void => { this.scrollStartRevision++; })
-        .onDidScroll((): void => this.onReportMorphActor());
-    }.id('reader-control-module-autoPage').width(this.availableWidth).height(this.availableHeight)
-      .hitTestBehavior(this.inputReady ? HitTestMode.Default : HitTestMode.None).clip(true);
+    ReaderControlQuickModuleFrame({
+      moduleId: 'reader-control-module-autoPage',
+      groupId: 'reader-control-auto-page-content-group',
+      availableHeight: this.availableHeight,
+      scheme: this.appScheme,
+      frameHitTest: this.inputReady ? HitTestMode.Default : HitTestMode.None,
+      scroller: this.scroller,
+      onScrollStartEvent: (): void => { this.scrollStartRevision++; },
+      onDidScrollEvent: (): void => this.onReportMorphActor(),
+      content: (): void => { this.islandRows(); },
+    });
   }
 
   private retireMountedActorIfDetached(): void {
@@ -185,7 +189,7 @@ export struct ReaderControlAutoPageIslandSection {
   @Builder
   private islandPlayback() {
     Stack() { this.islandPlaybackContents(); }
-      .id(this.actorIdValue).width(this.availableWidth).height(READER_ISLAND_C1_STRIP_HEIGHT)
+      .id(this.actorIdValue).width('100%').height(READER_ISLAND_C1_STRIP_HEIGHT)
       .onAppear((): void => { this.mountedActorId = this.actorIdValue; })
       .onDisAppear((): void => {
         this.onReportActorVisible(false, 0);
@@ -205,8 +209,8 @@ export struct ReaderControlAutoPageIslandSection {
       scrollable: true,
       scrollStartRevision: this.scrollStartRevision,
       scheme: this.appScheme,
-      frosted: this.isFrostedInner(),
       mode: 'autoPage',
+      launchReplica: this.sourceOnly !== 'none',
       chapterTitle: this.chapterTitle.length > 0 ? this.chapterTitle : '自动翻页',
       statusLabel: readerControlAutoPageStripStatus(this.status, this.effectiveSpeed),
       playing: this.status === 'running',

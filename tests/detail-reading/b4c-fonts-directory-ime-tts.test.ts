@@ -79,6 +79,7 @@ registerStrictHarmonyHooks({
       export function resolveReaderBottomSheetMaterialAndScrim() { return { effectiveMaterial: { native: false, frosted: false }, useNativeScrim: false }; }
     `,
     '/ReaderPressFeedback': 'export class ReaderPressFeedback {}',
+    '/ReaderControlQuickModuleFrame': 'export const READER_ISLAND_ROW_DIVIDER_HEIGHT = 0.5; export function ReaderControlQuickModuleFrame() {} export function readerIslandSecondaryRowHeight(_a, _b, min) { return min; }',
     '/ReaderPressMotion': `
       export function readerPressOpacity() { return 1; }
       export function readerPressScale() { return { x: 1, y: 1 }; }
@@ -105,7 +106,7 @@ registerStrictHarmonyHooks({
     '/ReaderActionIconResources': 'export function readerUiSymbol(n) { return n; } export function readerMoreSymbol() { return "more"; }',
     '/ReaderSymbolIcon': 'export function ReaderSymbolIcon() {}',
     '/ReaderTokens': 'export const TOK_BORDER_W = 1;',
-    '/ReaderIslandRefinedControls': 'export const READER_ISLAND_C1_STRIP_HEIGHT = 48; export const READER_ISLAND_REFINED_ROW_GAP = 8; export function ReaderIslandC1PlaybackStrip() {} export function ReaderIslandTealSliderRow() {} export function ReaderIslandTimerMoreRow() {}',
+    '/ReaderIslandRefinedControls': 'export const READER_ISLAND_C1_STRIP_HEIGHT = 48; export const READER_ISLAND_REFINED_ROW_HEIGHT = 50; export function ReaderIslandC1PlaybackStrip() {} export function ReaderIslandTealSliderRow() {} export function ReaderIslandTimerMoreRow() {}',
     '/ReaderSessionMorphState': 'export function readerSessionMorphActorId() { return "actor"; }',
     '/ReaderPostLayoutFrame': 'export class ReaderPostLayoutFrame {}',
     '/ReaderTtsCardLayout': 'export function resolveReaderTtsConfigCardLayout() { return {}; }',

@@ -298,7 +298,7 @@ function createPanelFacts(temporary: { dismissRevision: number; retireRevision: 
   } as never);
 }
 
-function createMoreSheetHost(page: 'quickTts' | 'quickAutoPage') {
+function createMoreSheetHost(page: 'home' | 'moduleTts' | 'quickAutoPage') {
   const opened = openReaderControlSession(createReaderControlSessionState(), 0);
   const session = setReaderControlHostPage(opened, page, ZERO_TIMING);
   const host = new ReaderControlPanel();
@@ -326,8 +326,25 @@ function intentKinds(intents: Array<Record<string, unknown>>): string[] {
   return intents.map(intent => String(intent.kind));
 }
 
+test('ReaderControlPanelHost opens more configuration only for the active control module', () => {
+  const fromHome = createMoreSheetHost('home');
+  fromHome.host.openMoreSheet('tts');
+  assert.equal(fromHome.host.moreSheetVisible, false);
+  assert.deepEqual(fromHome.intents, []);
+
+  const fromAuto = createMoreSheetHost('quickAutoPage');
+  fromAuto.host.openMoreSheet('tts');
+  assert.equal(fromAuto.host.moreSheetVisible, false);
+  assert.deepEqual(fromAuto.intents, []);
+
+  const fromTts = createMoreSheetHost('moduleTts');
+  fromTts.host.openMoreSheet('tts');
+  assert.equal(fromTts.host.moreSheetVisible, true);
+  assert.deepEqual(intentKinds(fromTts.intents), ['temporaryLayerChange', 'ttsConfigurationOpen']);
+});
+
 test('ReaderControlPanelHost drives TTS MoreSheet open, nested editor ownership, close, late callbacks and reopen through the real policy', () => {
-  const h = createMoreSheetHost('quickTts');
+  const h = createMoreSheetHost('moduleTts');
   const preOpenScene = h.host.createModuleScene(false, 0);
   preOpenScene.input.temporaryLayer('tts')(true);
   assert.equal(h.host.moreEditorOpen, false);
@@ -459,7 +476,7 @@ test('ReaderControlPanelHost closes a non-TTS MoreSheet without stopping TTS aud
   assert.equal(autoPage.host.moreEditorDismissRevision, 1);
   assert.equal(autoPage.intents.some(intent => intent.kind === 'ttsAuditionStop'), false);
 
-  const tts = createMoreSheetHost('quickTts');
+  const tts = createMoreSheetHost('moduleTts');
   tts.host.openMoreSheet('tts');
   const ttsScene = tts.host.moreSheetPresentation().scene;
   ttsScene.input.temporaryLayer('tts')(true);
@@ -476,7 +493,7 @@ test('ReaderControlPanelHost closes a non-TTS MoreSheet without stopping TTS aud
 });
 
 test('ReaderControlPanelHost routes temporary dismiss and retire revisions to editor vs sheet and stops TTS only while an editor is open', () => {
-  const h = createMoreSheetHost('quickTts');
+  const h = createMoreSheetHost('moduleTts');
   h.host.openMoreSheet('tts');
   const scene = h.host.moreSheetPresentation().scene;
   scene.input.temporaryLayer('tts')(true);
@@ -659,7 +676,7 @@ test('ReaderControlAutoPageContent mount effect and pulse policy follow MoreShee
 });
 
 test('late teardown from old scene cannot revoke a new TTS editor', () => {
-  const h = createMoreSheetHost('quickTts');
+  const h = createMoreSheetHost('moduleTts');
   h.host.openMoreSheet('tts');
   const first = h.host.moreSheetPresentation().scene;
   const firstLayer = first.input.temporaryLayer('tts');

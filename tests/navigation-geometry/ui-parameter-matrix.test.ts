@@ -346,7 +346,8 @@ test('the reading session launch releases its controls and source before settlin
   assert.equal(start.expansion, 0);
   assert.equal(start.leadingOpacity, 0);
   assert.deepEqual([start.proxyLeft, start.proxyTop, start.proxyWidth, start.proxyHeight], [20, 300, 286, 196]);
-  assert.equal(start.sourceSurfaceOpacity, 1);
+  assert.equal(start.sharpOpacity, 1);
+  assert.equal(start.canonicalSurfaceOpacity, 0);
   expectFiniteFrame(start, 'launch.start');
 
   const midFlight = sample(160);

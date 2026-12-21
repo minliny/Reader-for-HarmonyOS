@@ -5,11 +5,6 @@ import inputMethod from '@ohos.inputMethod';
 import hilog from '@ohos.hilog';
 import { LengthMetrics } from '@kit.ArkUI';
 import { readerOnlineTtsProfile, type ReaderTtsAudioFormat } from '@reader/foundation-contracts';
-import {
-  isReaderNativeChromeStyle,
-  isReaderRealtimeBlurEnabled,
-  type ReaderNavigationPreferences,
-} from '../../../common/HarmonyCapabilityPolicy';
 import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
 import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
@@ -32,7 +27,6 @@ import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } 
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
 import {
   READER_TTS_RATE_MAX,
@@ -70,11 +64,16 @@ import {
 } from '../presentation/ReaderControlState';
 import {
   READER_ISLAND_C1_STRIP_HEIGHT,
-  READER_ISLAND_REFINED_ROW_GAP,
+  READER_ISLAND_REFINED_ROW_HEIGHT,
   ReaderIslandC1PlaybackStrip,
   ReaderIslandTealSliderRow,
   ReaderIslandTimerMoreRow,
 } from './ReaderIslandRefinedControls';
+import {
+  READER_ISLAND_ROW_DIVIDER_HEIGHT,
+  ReaderControlQuickModuleFrame,
+  readerIslandSecondaryRowHeight,
+} from './ReaderControlQuickModuleFrame';
 import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import {
@@ -429,8 +428,6 @@ struct ReaderTtsVoiceRow {
 export struct ReaderControlTtsContent {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerWindowMetricsRevision') @Watch('updateActor') private metricsRevision: number = 0;
-  @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
-    defaultNavigationPreferences();
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
   @Prop fixedIsland: boolean = false;
   @Prop sourceOnly: 'none' | 'quick' | 'full' = 'none';
@@ -809,8 +806,10 @@ export struct ReaderControlTtsContent {
     this.timerPreset(currentIndex >= 0 ? presets[(currentIndex + 1) % presets.length] : 15);
   }
 
-  private isFrosted(): boolean {
-    return isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  private secondaryRowHeight(): number {
+    const hasError = this.speech.state.errorMessage !== undefined && this.speech.state.errorMessage.length > 0;
+    return readerIslandSecondaryRowHeight(this.contentHeight ?? 0, READER_ISLAND_C1_STRIP_HEIGHT,
+      READER_ISLAND_REFINED_ROW_HEIGHT, hasError);
   }
 
   private stepTimer(minutes: boolean, direction: number): void {
@@ -847,10 +846,10 @@ export struct ReaderControlTtsContent {
     ReaderIslandC1PlaybackStrip({
       scheme: this.appScheme,
       mode: 'tts',
+      launchReplica: this.sourceOnly !== 'none',
       scrollable: true,
       scrollStartRevision: this.scrollStartRevision,
       chapterTitle: this.chapterTitle,
-      frosted: this.isFrosted(),
       statusLabel: readerControlTtsStatusLabel(this.visualState()),
       playing: this.visualState().status === 'playing',
       idle: !this.active(this.visualState()),
@@ -1896,6 +1895,68 @@ export struct ReaderControlTtsContent {
     }
   }
 
+  private ttsTimerDisplay(): string {
+    return readerControlTtsTimerDisplay(
+      this.speech.timerMode,
+      this.speech.timerMinutes,
+      this.speech.timerSeconds,
+      this.speech.state.timerDeadlineMs,
+      this.speech.state.status,
+      this.timerNowMs,
+      this.speech.state.timerPaused,
+      this.speech.state.timerRemainingMs,
+    );
+  }
+
+  @Builder
+  private quickIslandRows() {
+    Column() {
+      this.morphActorPlayback();
+      if (this.speech.state.errorMessage !== undefined && this.speech.state.errorMessage.length > 0) {
+        Text(this.speech.state.errorMessage).fontSize(12).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_DANGER', this.appScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 });
+      }
+      Divider().strokeWidth(READER_ISLAND_ROW_DIVIDER_HEIGHT).color(readerAppColor('TOK_LINE', this.appScheme)).margin({ left: 12, right: 12 });
+      Stack({ alignContent: Alignment.Center }) {
+        ReaderIslandTealSliderRow({
+          scheme: this.appScheme,
+          label: '语速',
+          readout: (this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview).toFixed(2) + '×',
+          readoutWidth: 46,
+          value: this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview,
+          min: READER_TTS_RATE_MIN,
+          max: READER_TTS_RATE_MAX,
+          step: READER_TTS_RATE_STEP,
+          enabledInput: this.canControl(),
+          sliderId: 'reader-control-tts-rate-slider',
+          accessibleLabel: '朗读语速',
+          onSliderChange: (rate: number, mode: SliderChangeMode): void => this.changeRate(rate, mode),
+        });
+      }.width('100%').constraintSize({ minHeight: this.secondaryRowHeight() });
+      Divider().strokeWidth(READER_ISLAND_ROW_DIVIDER_HEIGHT).color(readerAppColor('TOK_LINE', this.appScheme)).margin({ left: 12, right: 12 });
+      Stack({ alignContent: Alignment.Center }) {
+        ReaderIslandTimerMoreRow({
+          scrollable: true,
+          scrollStartRevision: this.scrollStartRevision,
+          scheme: this.appScheme,
+          timerText: this.ttsTimerDisplay(),
+          moreText: '音色与更多',
+          enabledInput: this.canControl(),
+          timerEnabledInput: this.canControl(),
+          timerDomainEnabled: true,
+          timerAccessibilityLabel: readerTtsTimerControlAccessibilityText(this.ttsTimerDisplay(), true),
+          reduceMotion: this.reduceMotion,
+          timerButtonId: 'reader-control-tts-timer-cycle',
+          moreButtonId: 'reader-control-tts-more-button',
+          onCycleTimer: (): void => this.cycleQuickTimer(),
+          onOpenMore: (): void => { if (this.canControl()) this.onOpenMore(); },
+        });
+      }.width('100%').constraintSize({ minHeight: this.secondaryRowHeight() });
+    }.width('100%')
+      .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
+  }
+
   build() {
     if (this.sourceOnly !== 'none') {
       this.playback();
@@ -1913,7 +1974,8 @@ export struct ReaderControlTtsContent {
               this.timer();
               this.settings();
             }.width('100%').padding({ top: 0, bottom: 12 }).alignItems(HorizontalAlign.Start);
-          }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+          }.id(this.moreSheetMode ? 'reader-control-module-tts-details' : 'reader-control-module-tts')
+            .width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
             .edgeEffect(this.moreSheetMode ? EdgeEffect.Spring : EdgeEffect.None)
             .onScrollStart((): void => {
               this.rowPress.cancel();
@@ -1923,79 +1985,23 @@ export struct ReaderControlTtsContent {
             .hitTestBehavior(this.interactionEnabled && !this.sourceDetached ? HitTestMode.Default : HitTestMode.None)
             .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
         } else {
-          Scroll(this.quickScroller) {
-            Column({ space: READER_ISLAND_REFINED_ROW_GAP }) {
-              this.morphActorPlayback();
-              if (this.speech.state.errorMessage !== undefined && this.speech.state.errorMessage.length > 0) {
-                Text(this.speech.state.errorMessage).fontSize(12).lineHeight('16fp')
-                  .fontColor(readerAppColor('TOK_DANGER', this.appScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%');
-              }
-              ReaderIslandTealSliderRow({
-                scheme: this.appScheme,
-                frosted: this.isFrosted(),
-                label: '语速',
-                readout: (this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview).toFixed(2) + '×',
-                readoutWidth: 46,
-                value: this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview,
-                min: READER_TTS_RATE_MIN,
-                max: READER_TTS_RATE_MAX,
-                step: READER_TTS_RATE_STEP,
-                enabledInput: this.canControl(),
-                sliderId: 'reader-control-tts-rate-slider',
-                accessibleLabel: '朗读语速',
-                onSliderChange: (rate: number, mode: SliderChangeMode): void => this.changeRate(rate, mode),
-              });
-              ReaderIslandTimerMoreRow({
-                scrollable: true,
-                scrollStartRevision: this.scrollStartRevision,
-                scheme: this.appScheme,
-                frosted: this.isFrosted(),
-                timerText: readerControlTtsTimerDisplay(
-                  this.speech.timerMode,
-                  this.speech.timerMinutes,
-                  this.speech.timerSeconds,
-                  this.speech.state.timerDeadlineMs,
-                  this.speech.state.status,
-                  this.timerNowMs,
-                  this.speech.state.timerPaused,
-                  this.speech.state.timerRemainingMs,
-                ),
-                moreText: '音色与更多',
-                enabledInput: this.canControl(),
-                timerEnabledInput: this.canControl(),
-                timerDomainEnabled: true,
-                timerAccessibilityLabel: readerTtsTimerControlAccessibilityText(
-                  readerControlTtsTimerDisplay(
-                    this.speech.timerMode,
-                    this.speech.timerMinutes,
-                    this.speech.timerSeconds,
-                    this.speech.state.timerDeadlineMs,
-                    this.speech.state.status,
-                    this.timerNowMs,
-                    this.speech.state.timerPaused,
-                    this.speech.state.timerRemainingMs,
-                  ),
-                  true,
-                ),
-                reduceMotion: this.reduceMotion,
-                timerButtonId: 'reader-control-tts-timer-cycle',
-                moreButtonId: 'reader-control-tts-more-button',
-                onCycleTimer: (): void => this.cycleQuickTimer(),
-                onOpenMore: (): void => { if (this.canControl()) this.onOpenMore(); },
-              });
-            }.width('100%')
-              .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
-          }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
-            .onScrollStart((): void => {
+          ReaderControlQuickModuleFrame({
+            moduleId: 'reader-control-module-tts',
+            groupId: 'reader-control-tts-content-group',
+            availableHeight: this.contentHeight ?? 0,
+            scheme: this.appScheme,
+            contentHitTest: this.interactionEnabled && !this.sourceDetached ? HitTestMode.Default : HitTestMode.None,
+            contentAccessibilityLevel: this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto',
+            scroller: this.quickScroller,
+            onScrollStartEvent: (): void => {
               this.rowPress.cancel();
               this.scrollStartRevision++;
-            })
-            .onDidScroll((): void => this.updateActor())
-            .hitTestBehavior(this.interactionEnabled && !this.sourceDetached ? HitTestMode.Default : HitTestMode.None);
+            },
+            onDidScrollEvent: (): void => this.updateActor(),
+            content: (): void => { this.quickIslandRows(); },
+          });
         }
-      }.id(this.moreSheetMode ? 'reader-control-module-tts-details' : 'reader-control-module-tts')
-        .width('100%').height(this.moreSheetMode ? '100%' : (this.contentHeight ?? '100%'))
+      }.width('100%').height(this.moreSheetMode ? '100%' : (this.contentHeight ?? '100%'))
         .bindContentCover(this.field !== '', this.config, {
           modalTransition: ModalTransition.NONE,
           backgroundColor: Color.Transparent,

@@ -273,7 +273,7 @@ test('SourceOrchestrator.editGroup preserves rename, mixed refresh failure, dele
 
     const renameRequest = buildSourceGroupMutationRequest('rename', latest, [], 'g1', ' Renamed ');
     assert.ok(renameRequest);
-    assert.equal(await orchestrator.editGroup('u04-groups', renameRequest), true);
+    assert.equal((await orchestrator.editGroupWithOutcome('u04-groups', renameRequest)).ok, true);
     assert.equal(flow.mutateCalls(), 1);
     assert.deepEqual(flow.mutations[0], {
       expectedRevision: 5, action: 'rename', groupId: 'g1', name: 'Renamed',
@@ -290,7 +290,7 @@ test('SourceOrchestrator.editGroup preserves rename, mixed refresh failure, dele
     flow.setFailLoadSources(true);
     const assignRequest = buildSourceGroupMutationRequest('assign', latest, ['src-3'], 'g1');
     assert.ok(assignRequest);
-    assert.equal(await orchestrator.editGroup('u04-groups', assignRequest), true);
+    assert.equal((await orchestrator.editGroupWithOutcome('u04-groups', assignRequest)).ok, true);
     assert.equal(flow.mutateCalls(), 2);
     assert.deepEqual(flow.mutations[1], {
       expectedRevision: 6, action: 'assign', sourceIds: ['src-3'], targetGroupId: 'g1',
@@ -312,7 +312,7 @@ test('SourceOrchestrator.editGroup preserves rename, mixed refresh failure, dele
     // Deleting a group keeps every source and only clears its group membership.
     const deleteRequest = buildSourceGroupMutationRequest('delete', latest, [], 'g2');
     assert.ok(deleteRequest);
-    assert.equal(await orchestrator.editGroup('u04-groups', deleteRequest), true);
+    assert.equal((await orchestrator.editGroupWithOutcome('u04-groups', deleteRequest)).ok, true);
     assert.equal(flow.mutateCalls(), 3);
     assert.deepEqual(flow.mutations[2], {
       expectedRevision: 7, action: 'delete', groupId: 'g2', targetGroupId: '',
@@ -338,7 +338,7 @@ test('SourceOrchestrator.editGroup preserves rename, mixed refresh failure, dele
     gate = flow.holdNextMutation();
     const lateRequest = buildSourceGroupMutationRequest('rename', latest, [], 'g1', 'Late');
     assert.ok(lateRequest);
-    const pending = orchestrator.editGroup('u04-groups', lateRequest);
+    const pending = orchestrator.editGroupWithOutcome('u04-groups', lateRequest).then(r => r.ok);
     await gate.entered;
     const catalogReadsBeforeDetach = flow.loadCatalogCalls();
     const sourceReadsBeforeDetach = flow.loadSourceCalls();
@@ -425,7 +425,7 @@ test('a wrong-revision delete receipt is rejected by the real gateway before the
     const deleteRequest = buildSourceGroupMutationRequest('delete', latest, [], 'g2');
     assert.ok(deleteRequest);
     flow.injectNextReceiptFault('wrongRevision');
-    assert.equal(await orchestrator.editGroup('u04-groups', deleteRequest), false);
+    assert.equal((await orchestrator.editGroupWithOutcome('u04-groups', deleteRequest)).ok, false);
     assert.equal(flow.mutateCalls(), 1);
     assert.deepEqual(flow.mutations[0], { expectedRevision: 5, action: 'delete', groupId: 'g2', targetGroupId: '' });
     assert.equal(latest.catalog?.revision, 5);
@@ -456,7 +456,7 @@ test('a wrong-member assign receipt is rejected by the real gateway before the o
     const assignRequest = buildSourceGroupMutationRequest('assign', latest, ['src-1', 'src-2'], 'g1');
     assert.ok(assignRequest);
     flow.injectNextReceiptFault('wrongMembers');
-    assert.equal(await orchestrator.editGroup('u04-groups', assignRequest), false);
+    assert.equal((await orchestrator.editGroupWithOutcome('u04-groups', assignRequest)).ok, false);
     assert.equal(flow.mutateCalls(), 1);
     assert.deepEqual(flow.mutations[0], {
       expectedRevision: 5, action: 'assign', sourceIds: ['src-1', 'src-2'], targetGroupId: 'g1',
@@ -487,7 +487,7 @@ test('confirmed ungroup survives failed reads and retry without another write', 
     flow.setFailCatalog(true);
     const request = buildSourceGroupMutationRequest('assign', host.current(), ['src-1'], '');
     assert.ok(request);
-    assert.equal(await host.editGroup('ungroup', request), true);
+    assert.equal((await host.editGroupWithOutcome('ungroup', request)).ok, true);
     const expected = [{ sourceId: 'src-1', groupId: '', locallyAssigned: true }];
     assert.equal(host.current().listReadFailed, true);
     assert.equal(host.current().sources[0].group, undefined);

@@ -748,6 +748,7 @@ export struct ReadingExperience {
       }
       this.playbackAndControl.observePrefetchActivity();
     },
+    inactive: (): void => this.pageChromeAndContinuous.onAutomaticPlaybackInactive(),
   });
 
   private readonly shared: ReadingSessionSharedActors = {
@@ -799,7 +800,8 @@ export struct ReadingExperience {
       invalidateSpeechFollow: (detachManual?: boolean): void => this.playbackAndControl.invalidateSpeechFollow(detachManual),
       onPageTurnCommitted: (): void => this.playbackAndControl.onPageTurnCommitted(),
       openControl: (): void => this.playbackAndControl.openControl(),
-      stepContinuous: (direction, origin) => this.pageChromeAndContinuous.stepContinuousPage(direction, undefined, origin === 'manual'),
+      stepContinuous: (direction, origin, automaticGeneration) => this.pageChromeAndContinuous.stepContinuousPage(
+        direction, undefined, automaticGeneration, origin === 'manual'),
       discardAdjacentMeasurement: (): void => this.pagination.interruptAdjacentMeasurement(),
       publishDestination: (prepared): void => this.pagination.publishPreparedDestination(prepared),
       prepareNeighbour: (target, direction, preparation, selection, lifecycle, ready, error): void =>
@@ -884,7 +886,8 @@ export struct ReadingExperience {
     onChapterWindowExpanded: (): void => {
       this.pageTurn.drainPreparation();
       this.pageTurn.drain();
-      this.autoPage.resumePendingTurn();
+      if (this.renderState.continuousActive()) this.pageChromeAndContinuous.onContinuousWindowExpanded();
+      else this.autoPage.resumePendingTurn();
     },
     finishChapterTurn: (continuous): void => this.pageTurn.finishChapterTurn(continuous),
     onBookmarkDirectoryChanged: (): void => this.pageTurn.onBookmarkDirectoryChanged(),
@@ -938,7 +941,11 @@ export struct ReadingExperience {
         if (direction === 'next') this.chapterSession.nextChapter();
         else this.chapterSession.previousChapter();
       },
-      expandChapter: (chapter): void => { void this.chapterSession.expandEntryWindow(chapter); },
+      expandChapter: (chapter): void => { void this.chapterSession.completeEntryWindow(chapter); },
+      completeEntryWindow: (chapter): Promise<void> => this.chapterSession.completeEntryWindow(chapter),
+      confirmAutomaticBoundary: (generation): void => {
+        this.autoPage.confirmTurnResult(generation, this.pageTurn.turnAutomaticContinuousBoundary(generation));
+      },
       requestCatalog: (): void => this.chapterSession.scheduleCatalog(),
       manualInteraction: (): void => this.playbackAndControl.manualInteraction(),
       retirePagedInput: (): void => this.pageTurn.retirePointer(),
@@ -1032,7 +1039,7 @@ export struct ReadingExperience {
       if (action === 'back') this.playbackAndControl.requestBack();
       else if (action === 'toggleControls') this.playbackAndControl.openControl();
       else if (action === 'pageNext') this.pageTurn.request('next');
-      else if (action === 'scrollNext') this.pageChromeAndContinuous.stepContinuousPage('next', READER_SMART_GESTURE_VIEWPORT_FRACTION, true);
+      else if (action === 'scrollNext') this.pageChromeAndContinuous.stepContinuousPage('next', READER_SMART_GESTURE_VIEWPORT_FRACTION, undefined, true);
     },
     requestPageTurn: (direction): void => { this.pageTurn.request(direction); },
     onConversionChanged: (): void => {

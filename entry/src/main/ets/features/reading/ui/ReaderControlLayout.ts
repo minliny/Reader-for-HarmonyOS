@@ -45,6 +45,7 @@ import {
   READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE,
   READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
   READER_CONTROL_TOP_BAR_HEIGHT,
+  readerControlIslandContentSlotHeight,
   resolveReaderControlLayout,
   type ReaderControlContentBudget,
   type ReaderControlLayoutSnapshot,
@@ -79,8 +80,10 @@ const READER_CONTROL_MOTION_GRABBER_HEIGHT = 4;
 
 export const READER_ISLAND_PLAYBACK_TARGET = 44;
 export const READER_ISLAND_PLAYBACK_HORIZONTAL_INSET = 12;
-// Align the 26vp visual next circle to the 12vp inner edge inside its 44vp touch target ((44 - 26) / 2 = 9vp).
-export const READER_ISLAND_PLAYBACK_RIGHT_INSET = READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - 9;
+export const READER_ISLAND_PLAYBACK_EDGE_DIAMETER = 26;
+// Align the painted skip control, whose touch target extends past its visual edge.
+export const READER_ISLAND_PLAYBACK_RIGHT_INSET =
+  READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - (READER_ISLAND_PLAYBACK_TARGET - READER_ISLAND_PLAYBACK_EDGE_DIAMETER) / 2;
 
 export function readerPlaybackStripShowsBadge(width: number, fontScale: number): boolean {
   const transport = 4 * READER_ISLAND_PLAYBACK_TARGET;
@@ -447,34 +450,50 @@ function sampleReaderControlWholeVisibility(
 export function sampleReaderControlMotionComposition(
   frame: ReaderControlVisualFrame,
   bounds: ReaderControlMotionBounds,
+  island: 'legacy' | 'home' | 'module' = 'legacy',
 ): ReaderControlMotionFrame {
-  const p = readerControlUnit(frame.expansionProgress);
+  const p = island === 'legacy' ? readerControlUnit(frame.expansionProgress) : 0;
   const visibility = readerControlUnit(frame.visibilityProgress);
   const whole = sampleReaderControlWholeVisibility(visibility);
   const height = bounds.quickHeight + (bounds.fullHeight - bounds.quickHeight) * p;
   const shellY = bounds.fullHeight - height;
-  const quickContentHeight = bounds.contentBudget?.quickContentHeightVp ?? Math.min(
-    READER_CONTROL_HOME_TOP_ROW_HEIGHT,
-    Math.max(0, bounds.quickHeight - READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE),
-  );
+  const navigationHeight = bounds.contentBudget?.navigationHeightVp ?? READER_CONTROL_MOTION_NAVIGATION_HEIGHT;
+  const navigationBottom = bounds.contentBudget === undefined
+    ? READER_CONTROL_MOTION_NAVIGATION_BOTTOM
+    : navigationHeight + READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN;
+  const isIsland = island !== 'legacy';
+  const islandContentTop = shellY + READER_CONTROL_MOTION_ISLAND_TOP;
+  const islandContentHeight = readerControlIslandContentSlotHeight(height, navigationHeight);
+  const quickContentHeight = isIsland
+    ? islandContentHeight
+    : (bounds.contentBudget?.quickContentHeightVp ?? Math.min(
+      READER_CONTROL_HOME_TOP_ROW_HEIGHT,
+      Math.max(0, bounds.quickHeight - READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE),
+    ));
   const fullContentHeight = bounds.contentBudget?.fullContentHeightVp ??
     Math.max(0, bounds.fullHeight - READER_CONTROL_MOTION_FULL_CONTENT_VERTICAL_RESERVE);
   const headerHeight = bounds.contentBudget?.headerHeightVp ?? READER_CONTROL_MOTION_HEADER_HEIGHT;
   const contentTopFull = bounds.contentBudget === undefined
     ? READER_CONTROL_MOTION_CONTENT_SURFACE_TOP
     : READER_CONTROL_MOTION_HEADER_TOP + headerHeight + 8;
-  const navigationHeight = bounds.contentBudget?.navigationHeightVp ?? READER_CONTROL_MOTION_NAVIGATION_HEIGHT;
-  const navigationBottom = bounds.contentBudget === undefined
-    ? READER_CONTROL_MOTION_NAVIGATION_BOTTOM
-    : navigationHeight + READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN;
   const inset = Math.min(READER_CONTROL_MOTION_CONTENT_INSET_MAX, bounds.width / 4);
   const fullContentWidth = Math.max(0, bounds.width - inset * 2);
   const quickContentWidth = Math.max(0, fullContentWidth - READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE);
   const brightnessWidth = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH;
   const brightnessRight = READER_CONTROL_CONTENT_PADDING_RIGHT;
-  const brightnessHeight = bounds.contentBudget === undefined
-    ? Math.min(READER_CONTROL_HOME_TOP_ROW_HEIGHT, Math.max(0, bounds.quickHeight - navigationBottom - READER_CONTROL_MOTION_CONTENT_TOP_QUICK))
-    : bounds.contentBudget.brightnessContentHeightVp ?? quickContentHeight;
+  const brightnessHeight = isIsland
+    ? islandContentHeight
+    : (bounds.contentBudget === undefined
+      ? Math.min(READER_CONTROL_HOME_TOP_ROW_HEIGHT, Math.max(0, bounds.quickHeight - navigationBottom - READER_CONTROL_MOTION_CONTENT_TOP_QUICK))
+      : bounds.contentBudget.brightnessContentHeightVp ?? quickContentHeight);
+  const contentX = inset;
+  const contentY = isIsland
+    ? islandContentTop
+    : shellY + READER_CONTROL_MOTION_CONTENT_TOP_QUICK + (contentTopFull - READER_CONTROL_MOTION_CONTENT_TOP_QUICK) * p;
+  const contentWidth = island === 'module'
+    ? fullContentWidth
+    : quickContentWidth + (fullContentWidth - quickContentWidth) * p;
+  const contentHeight = quickContentHeight + (fullContentHeight - quickContentHeight) * p;
   return {
     progress: p,
     visibility,
@@ -488,21 +507,15 @@ export function sampleReaderControlMotionComposition(
       READER_CONTROL_MOTION_GRABBER_HEIGHT,
       1,
     ),
-    header: readerControlActor(inset, shellY + READER_CONTROL_MOTION_HEADER_TOP, fullContentWidth, headerHeight, p),
-    contentSurface: readerControlActor(inset, shellY + contentTopFull, fullContentWidth, fullContentHeight, p),
-    content: readerControlActor(
-      inset,
-      shellY + READER_CONTROL_MOTION_CONTENT_TOP_QUICK + (contentTopFull - READER_CONTROL_MOTION_CONTENT_TOP_QUICK) * p,
-      quickContentWidth + (fullContentWidth - quickContentWidth) * p,
-      quickContentHeight + (fullContentHeight - quickContentHeight) * p,
-      1,
-    ),
+    header: readerControlActor(inset, shellY + READER_CONTROL_MOTION_HEADER_TOP, fullContentWidth, headerHeight, island === 'module' ? 0 : p),
+    contentSurface: readerControlActor(inset, shellY + contentTopFull, fullContentWidth, fullContentHeight, island === 'module' ? 0 : p),
+    content: readerControlActor(contentX, contentY, contentWidth, contentHeight, 1),
     brightness: readerControlActor(
       bounds.width - brightnessRight - brightnessWidth + (brightnessWidth + brightnessRight) * p,
-      shellY + READER_CONTROL_MOTION_CONTENT_TOP_QUICK,
+      isIsland ? islandContentTop : shellY + READER_CONTROL_MOTION_CONTENT_TOP_QUICK,
       brightnessWidth,
       brightnessHeight,
-      brightnessHeight > 0 ? 1 - p : 0,
+      island === 'module' ? 0 : (brightnessHeight > 0 ? 1 - p : 0),
     ),
     navigation: readerControlActor(
       READER_CONTROL_MOTION_NAVIGATION_LEFT,
@@ -554,25 +567,8 @@ export class ReaderControlMotionFrameCache {
     const frame = sampleReaderControlMotionComposition(
       { visibilityProgress: visibility, expansionProgress: island === 'legacy' ? progress : 0 },
       readerControlMotionBounds(width, height, gap, island === 'legacy' ? quickHeight : height, contentBudget),
+      island,
     );
-    if (island !== 'legacy') {
-      const top = frame.shell.y + READER_CONTROL_MOTION_ISLAND_TOP;
-      const height = Math.max(0, frame.navigation.y - top - READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP);
-      frame.content.y = top;
-      frame.content.height = height;
-      if (island === 'module') {
-        frame.header.opacity = 0;
-        frame.content.x = frame.header.x;
-        frame.content.width = frame.header.width;
-        frame.contentSurface.opacity = 0;
-        frame.brightness.opacity = 0;
-      } else {
-        // Outer brightness slot matches content slot height; QuickHome caps its
-        // rendered rail height to the natural left column height (194vp at 1.0x).
-        frame.brightness.y = top;
-        frame.brightness.height = height;
-      }
-    }
     if (reduced) {
       frame.topBar.translateY = 0;
       frame.dock.translateY = 0;

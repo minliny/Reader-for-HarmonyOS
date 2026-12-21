@@ -20,6 +20,7 @@ import {
 import {
   ReadingMeasurementCoordinator,
   ReaderMeasurementRun,
+  completeReadingEntryWindow,
   planForwardReadingMeasurement,
   prepareReadingChapterMeasurement,
 } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementPipeline.ts';
@@ -708,6 +709,13 @@ function createRealSessionHarness(options: {
   chapterOrder?: number[];
   chapterWindow?: ReadingChapterWindow;
   realChapterSession?: boolean;
+  completeContinuousWindow?: (chapter: ReadingSessionChapter) => Promise<void>;
+  autoPageClock?: {
+    schedule: (callback: () => void, delayMs: number) => number;
+    cancel: (handle: number) => void;
+  };
+  completeEntryWindow?: (chapter: ReadingSessionChapter) => Promise<void>;
+  manualInteraction?: () => void;
 } = {}) {
   const nativeMock = createNativeBookTurnMock();
   (globalThis as Record<string, unknown>)[NATIVE_GLOBAL_KEY] = nativeMock.api;
@@ -939,8 +947,8 @@ function createRealSessionHarness(options: {
 
   autoPage = new ReaderAutoPageCoordinator({
     now: () => a05Harness.nowMs,
-    schedule: (cb, ms) => setTimeout(cb, ms) as unknown as number,
-    cancel: (id) => clearTimeout(id as unknown as number),
+    schedule: options.autoPageClock?.schedule ?? ((cb, ms) => setTimeout(cb, ms) as unknown as number),
+    cancel: options.autoPageClock?.cancel ?? ((id) => clearTimeout(id as unknown as number)),
     active: () => renderState.published.mounted && !renderState.published.exiting && appForeground,
     ready: () => renderState.published.ready,
     canResumeTurn: () => !renderState.pageTurn.pageTurnSettlementActive &&
@@ -956,6 +964,7 @@ function createRealSessionHarness(options: {
       renderState.session.autoPageRevision = nextRev;
       pagination.retireStalePlaybackMeasurement();
     },
+    inactive: () => pageChrome.onAutomaticPlaybackInactive(),
   });
 
   const directoryDataPort = {
@@ -1225,7 +1234,11 @@ function createRealSessionHarness(options: {
         if (target !== undefined) openChapterByIndex(target, 0, dir);
       },
       expandChapter: () => {},
-      manualInteraction: () => {},
+      completeEntryWindow: options.completeEntryWindow ?? options.completeContinuousWindow,
+      confirmAutomaticBoundary: (generation) => {
+        autoPage.confirmTurnResult(generation, pageTurn.turnAutomaticContinuousBoundary(generation));
+      },
+      manualInteraction: () => { options.manualInteraction?.(); },
       retirePagedInput: () => pageTurn.retirePointer(),
       requestBack: () => true,
       dispatchShortcut: () => {},
@@ -1342,7 +1355,7 @@ function createRealSessionHarness(options: {
       },
       onPageTurnCommitted: () => { autoPage.pageCommitted(); },
       openControl: () => { controlOpenCount += 1; },
-      stepContinuous: (dir) => pageChrome.stepContinuousPage(dir),
+      stepContinuous: (dir, origin, automaticGeneration) => pageChrome.stepContinuousPage(dir, 0.85, automaticGeneration, origin === 'manual'),
       discardAdjacentMeasurement: () => pagination.interruptAdjacentMeasurement(),
       publishDestination: (prepared) => pagination.publishPreparedDestination(prepared),
       prepareNeighbour: (target, dir, prep, sel, life, ready, fail) =>
@@ -2880,5 +2893,423 @@ test('U01 a05 chapter session rejects cached chapter delivery for stale selectio
     assert.equal(errors.length, 0);
     assert.deepEqual(h.chapterLoadCalls, []);
     assert.ok(h.renderState.published.paginationWork.pendingAdjacentJob, `${stale}: pagination keeps its pending task`);
+  }
+});
+
+for (const scenario of ['no callback', 'reachEnd', 'scroll stop', 'scrollable body', 'window load failure',
+  'catalog already failed', 'catalog fails while due'] as const) {
+  test(`continuous automatic page turn preserves chapter order with ${scenario}`, async () => {
+    const hasScrollableBody = scenario === 'scrollable body';
+    const windowFails = scenario === 'window load failure';
+    const catalogAlreadyFailed = scenario === 'catalog already failed';
+    const catalogFailsWhileDue = scenario === 'catalog fails while due';
+    const catalogUnavailable = catalogAlreadyFailed || catalogFailsWhileDue;
+    const first = hasScrollableBody ? makeLabeledChapter(0, 30, 48) : makeChapter(0, '第一章短文。');
+    if (windowFails) {
+      first.documentRange = { startScalar: 0, endScalar: first.content.length, totalScalars: first.content.length * 2 };
+    }
+    let windowRequests = 0;
+    const second = makeChapter(1, '第二章目标内容。');
+    const timers = new Map<number, { callback: () => void; delay: number }>();
+    let timerHandle = 0;
+    const session = createRealSessionHarness({
+      chapters: new Map([[0, first], [1, second]]),
+      chapterOrder: catalogUnavailable ? [0] : [0, 1],
+      navigationMode: 'continuous',
+      pageTransition: 'none',
+      viewportHeight: 780,
+      completeContinuousWindow: async () => {
+        windowRequests += 1;
+        if (windowFails) throw Error('fixture could not load the rest of the current chapter');
+      },
+      autoPageClock: {
+        schedule: (callback, delay) => {
+          timers.set(++timerHandle, { callback, delay });
+          return timerHandle;
+        },
+        cancel: (handle) => { timers.delete(handle); },
+      },
+    });
+    const published = session.renderState.published;
+    session.chapterWindow.setCurrent(first);
+    session.pagination.measureAndPublishFirstPage(first, 0, 0, 1, 1);
+    await session.flush();
+    assert.ok(published.ready && session.renderState.continuousActive());
+    assert.equal(published.currentChapter?.chapterIndex, 0);
+    // Drive the same catalog phase and failure notification visible to the page-turn owner.
+    if (catalogUnavailable) published.catalogPending = true;
+    const failCatalog = () => {
+      session.renderState.session.entryCatalogLoadFailed = true;
+      session.autoPage.catalogLoadFailed();
+      published.catalogPending = false;
+    };
+    if (catalogAlreadyFailed) failCatalog();
+    const initialSelection = session.route.chapterSelectionToken();
+    let atEnd = !hasScrollableBody;
+    let scrollDistance = 0;
+    session.pageChrome.bindContinuousScroller({
+      isAtEnd: () => atEnd,
+      currentOffset: () => ({ yOffset: scrollDistance }),
+      scrollBy: (_x: number, y: number) => { scrollDistance += y; },
+    } as never);
+    const tick = async () => {
+      const next = timers.entries().next().value;
+      assert.ok(next, 'the active session has a timer');
+      assert.equal(timers.size, 1);
+      const [handle, { callback, delay }] = next;
+      timers.delete(handle);
+      a05Harness.nowMs += delay;
+      callback();
+      await session.flush();
+    };
+    try {
+      session.autoPage.setSpeed(2);
+      session.autoPage.start();
+      session.autoPage.armPageTimer(true);
+      await tick();
+      assert.equal(published.currentChapter?.chapterIndex, 0);
+      await tick();
+      if (catalogUnavailable) {
+        if (catalogFailsWhileDue) {
+          assert.equal(session.autoPage.snapshot().awaitingPageCommit, true);
+          failCatalog();
+        }
+        assert.equal(session.autoPage.snapshot().status, 'stopped');
+        assert.equal(session.autoPage.snapshot().stopReason, 'catalogUnavailable');
+        assert.equal(session.autoPage.snapshot().awaitingPageCommit, false);
+        assert.equal(published.currentChapter?.chapterIndex, 0);
+        assert.equal(session.route.chapterSelectionToken(), initialSelection);
+        assert.equal(timers.size, 0);
+        return;
+      }
+      if (windowFails) {
+        assert.equal(windowRequests, 1);
+        assert.equal(published.currentChapter?.chapterIndex, 0);
+        assert.equal(session.route.chapterSelectionToken(), initialSelection);
+        assert.equal(session.autoPage.snapshot().status, 'paused');
+        assert.equal(session.autoPage.snapshot().awaitingPageCommit, false);
+        assert.equal(timers.size, 0);
+        return;
+      }
+      if (hasScrollableBody) {
+        assert.ok(scrollDistance > 0, 'a chapter with remaining scroll space must scroll first');
+        assert.equal(published.currentChapter?.chapterIndex, 0);
+        assert.equal(session.route.chapterSelectionToken(), initialSelection);
+        assert.equal(session.autoPage.snapshot().awaitingPageCommit, true);
+        atEnd = true;
+        // Preserve the observed movement while awaiting the expanded layout.
+        session.pageChrome.onContinuousWindowExpanded();
+        session.pageChrome.onContinuousReachEnd();
+        session.pageChrome.onContinuousScrollStopped();
+        await session.flush();
+        assert.equal(session.autoPage.snapshot().awaitingPageCommit, true);
+        assert.equal(timers.size, 0);
+        session.pageChrome.onContinuousViewportLayout(session.renderState.pageTurn.continuousRenderRevision);
+        await session.flush();
+        assert.equal(session.autoPage.snapshot().remainingSeconds, 2);
+        assert.equal(session.autoPage.snapshot().awaitingPageCommit, false);
+      }
+      const afterChapter = published.currentChapter;
+      if (scenario === 'reachEnd' || scenario === 'scroll stop') session.pageChrome.onContinuousReachEnd();
+      if (scenario === 'scroll stop') session.pageChrome.onContinuousScrollStopped();
+      await session.flush();
+      assert.equal(afterChapter?.chapterIndex, 1, 'the deadline must present the next chapter without waiting on a no-op scroll');
+      assert.equal(published.currentChapter?.chapterIndex, 1);
+      assert.equal(session.route.chapterSelectionToken(), initialSelection + 1);
+      assert.equal(session.pageChrome.continuousRenderFrame().fragments.map((fragment) => fragment.text).join(''), second.content);
+      if (!hasScrollableBody) assert.equal(scrollDistance, 0);
+      assert.equal(session.autoPage.snapshot().remainingSeconds, 2);
+      assert.equal(session.autoPage.snapshot().awaitingPageCommit, false);
+      await tick();
+      await tick();
+      assert.equal(session.autoPage.snapshot().status, 'stopped');
+      assert.equal(session.autoPage.snapshot().stopReason, 'bookEnd');
+      assert.equal(session.route.chapterSelectionToken(), initialSelection + 1);
+      assert.deepEqual(session.failures, []);
+    } finally {
+      session.autoPage.dispose();
+    }
+  });
+}
+
+for (const expandedBy of ['timer', 'background'] as const) {
+  test(`continuous automatic page waits for expanded window geometry after ${expandedBy} hydration`, async () => {
+    const full = makeLabeledChapter(0, 30, 48);
+    const firstLine = full.content.split('\n')[0];
+    const partial: ReadingSessionChapter = {
+      ...full,
+      content: firstLine,
+      documentRange: { startScalar: 0, endScalar: firstLine.length, totalScalars: full.content.length },
+    };
+    const next = makeChapter(1, '目标章节。');
+    const timers = new Map<number, { callback: () => void; delay: number }>();
+    let sequence = 0;
+    const load = Promise.withResolvers<ReadingSessionChapter>();
+    const complete = (chapter: ReadingSessionChapter): Promise<void> => completeReadingEntryWindow(load.promise, chapter, () => true, {
+      firstPagePersistence: () => undefined,
+      boundaryMode: () => 'blankLineSeparated',
+      admit: (expanded, ranges, map) => {
+        assert.equal(h.pagination.admitExpandedEntryWindow(chapter, expanded, ranges, map), true);
+        h.pageChrome.rebuildContinuousFragments(true);
+        h.pageChrome.onContinuousWindowExpanded();
+      },
+    });
+    const h: ReturnType<typeof createRealSessionHarness> = createRealSessionHarness({
+      chapters: new Map([[0, full], [1, next]]),
+      chapterOrder: [0, 1],
+      navigationMode: 'continuous',
+      pageTransition: 'none',
+      viewportHeight: 780,
+      autoPageClock: {
+        schedule: (callback, delay) => {
+          timers.set(++sequence, { callback, delay });
+          return sequence;
+        },
+        cancel: handle => { timers.delete(handle); },
+      },
+      completeContinuousWindow: complete,
+    });
+    const published = h.renderState.published;
+    h.chapterWindow.setCurrent(partial);
+    h.pagination.measureAndPublishFirstPage(partial, 0, 0, 1, 1);
+    await h.flush();
+    assert.ok(published.ready && h.renderState.continuousActive());
+    const oldRevision = h.renderState.pageTurn.continuousRenderRevision;
+    const selection = h.route.chapterSelectionToken();
+    let atEnd = true;
+    let moves = 0;
+    let visibleOffset = 0;
+    h.pageChrome.bindContinuousScroller({
+      isAtEnd: () => atEnd,
+      scrollBy: () => { moves += 1; },
+      currentOffset: () => ({ yOffset: visibleOffset }),
+    } as never);
+    const tick = async () => {
+      const timer = timers.entries().next().value;
+      assert.ok(timer);
+      const [handle, { callback, delay }] = timer;
+      timers.delete(handle);
+      a05Harness.nowMs += delay;
+      callback();
+      await h.flush();
+    };
+    try {
+      h.autoPage.setSpeed(2);
+      h.autoPage.start();
+      h.autoPage.armPageTimer(true);
+      await tick();
+      if (expandedBy === 'background') {
+        load.resolve(full);
+        await complete(partial);
+      }
+      await tick();
+      assert.equal(h.autoPage.snapshot().awaitingPageCommit, true);
+      if (expandedBy === 'timer') load.resolve(full);
+      await h.flush();
+      const newRevision = h.renderState.pageTurn.continuousRenderRevision;
+      assert.ok(newRevision > oldRevision);
+      assert.equal(published.currentChapter?.content, full.content);
+      h.pageChrome.onContinuousViewportLayout(oldRevision);
+      h.pageChrome.onContinuousScrollStopped();
+      await h.flush();
+      assert.equal(h.route.chapterSelectionToken(), selection);
+      assert.equal(moves, 0);
+      assert.equal(h.autoPage.snapshot().awaitingPageCommit, true);
+      atEnd = false;
+      h.pageChrome.onContinuousViewportLayout(newRevision);
+      await h.flush();
+      assert.equal(moves, 1, 'the newly laid out body must scroll before considering the next chapter');
+      assert.equal(published.currentChapter?.chapterIndex, 0);
+      assert.equal(h.route.chapterSelectionToken(), selection);
+      h.pageChrome.onContinuousScrollStopped();
+      await h.flush();
+      assert.equal(h.autoPage.snapshot().awaitingPageCommit, true, 'a late stop before movement cannot acknowledge the new scroll');
+      assert.equal(timers.size, 0);
+      visibleOffset = 120;
+      atEnd = true;
+      h.pageChrome.onContinuousScrollStopped();
+      await h.flush();
+      await tick();
+      await tick();
+      assert.equal(published.currentChapter?.chapterIndex, 1);
+      assert.equal(h.route.chapterSelectionToken(), selection + 1);
+    } finally {
+      h.autoPage.dispose();
+    }
+  });
+}
+
+test('continuous automatic scroll can finish progress across background expansion', async () => {
+  const full = makeLabeledChapter(0, 30, 48);
+  const prefix = full.content.split('\n\n').slice(0, 8).join('\n\n');
+  const partial = { ...full, content: prefix,
+    documentRange: { startScalar: 0, endScalar: prefix.length, totalScalars: full.content.length } };
+  const timers = new Map<number, { callback: () => void; delay: number }>();
+  let sequence = 0;
+  const h = createRealSessionHarness({
+    chapters: new Map([[0, full]]), chapterOrder: [0], navigationMode: 'continuous', pageTransition: 'none',
+    autoPageClock: {
+      schedule: (callback, delay) => { timers.set(++sequence, { callback, delay }); return sequence; },
+      cancel: (handle) => { timers.delete(handle); },
+    },
+  });
+  h.chapterWindow.setCurrent(partial);
+  h.pagination.measureAndPublishFirstPage(partial, 0, 0, 1, 1);
+  await h.flush();
+  h.persistCalls.length = 0;
+  const published = h.renderState.published;
+  const selection = h.route.chapterSelectionToken();
+  assert.ok(published.ready && h.renderState.continuousActive());
+  let offset = 0;
+  h.pageChrome.bindContinuousScroller({
+    isAtEnd: () => false,
+    currentOffset: () => ({ yOffset: offset }),
+    scrollBy: (_x: number, y: number) => { offset += y; },
+  } as never);
+  const oldWrite = Promise.withResolvers<unknown>();
+  h.setPersistImpl(() => oldWrite.promise);
+  try {
+    h.autoPage.setSpeed(2);
+    h.autoPage.start();
+    h.autoPage.armPageTimer(true);
+    for (let i = 0; i < 2; i += 1) {
+      const scheduled = timers.entries().next().value;
+      assert.ok(scheduled);
+      const [handle, { callback, delay }] = scheduled;
+      timers.delete(handle);
+      a05Harness.nowMs += delay;
+      callback();
+    }
+    assert.ok(offset > 0);
+    h.pageChrome.onContinuousVisibleRangeChanged(1, 4, 0);
+    h.pageChrome.onContinuousScrollStopped();
+    assert.equal(h.persistCalls.length, 1);
+    const captured = h.persistCalls[0];
+    assert.ok(captured.chapterOffset > 0);
+    await completeReadingEntryWindow(Promise.resolve(full), partial, () => true, {
+      firstPagePersistence: () => undefined,
+      boundaryMode: () => 'blankLineSeparated',
+      admit: (expanded, ranges, map) => {
+        assert.ok(h.pagination.admitExpandedEntryWindow(partial, expanded, ranges, map));
+        h.pageChrome.rebuildContinuousFragments(true);
+        h.pageChrome.onContinuousWindowExpanded();
+      },
+    });
+    assert.equal(published.currentChapter?.content, full.content);
+    h.pageChrome.onContinuousViewportLayout(h.renderState.pageTurn.continuousRenderRevision);
+    assert.equal(h.persistCalls.length, 1, 'a second writer must not run while the original is in flight');
+    h.setPersistImpl(undefined);
+    oldWrite.resolve({ ...captured, bookId: 'book-a05', bodyVersion: 'body-v1',
+      processingVersion: 'proc-v1', updatedAt: a05Harness.nowMs, locationRevision: 'old-window' });
+    await h.flush();
+    assert.equal(h.route.chapterSelectionToken(), selection);
+    assert.equal(published.currentChapter?.chapterIndex, 0);
+    assert.equal(h.exitProgress.committed?.chapterOffset, captured.chapterOffset);
+    assert.equal(h.persistCalls.length, 2, 'the existing drain admits one fresh observation for the expanded chapter');
+    assert.equal(h.autoPage.snapshot().awaitingPageCommit, false);
+    assert.equal(h.autoPage.snapshot().remainingSeconds, 2);
+    assert.equal(timers.size, 1);
+  } finally {
+    oldWrite.resolve(undefined);
+    h.autoPage.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// R6 Gate 1.4: drag-pause resume + manual zero-displacement boundary advance
+// ---------------------------------------------------------------------------
+for (const scenario of ['direct', 'drag', 'drag stop'] as const) {
+  test(`R6-1.4 continuous automatic scroll pause and resume (${scenario}) restores active timer`, async () => {
+    const ch0 = makeLabeledChapter(0, 24, 48);
+    const ch1 = makeLabeledChapter(1, 2, 48);
+    const timers = new Map<number, { callback: () => void; delay: number }>();
+    let timerId = 0;
+    let offset = 0;
+    const h = createRealSessionHarness({
+      chapters: new Map([[0, ch0], [1, ch1]]),
+      chapterOrder: [0, 1],
+      navigationMode: 'continuous',
+      pageTransition: 'none',
+      viewportWidth: 390,
+      viewportHeight: 780,
+      autoPageClock: {
+        schedule: (cb, ms) => { timers.set(++timerId, { callback: cb, delay: ms }); return timerId; },
+        cancel: (id) => { timers.delete(id); },
+      },
+      manualInteraction: () => { h.autoPage.pause('touch'); },
+    });
+    h.chapterWindow.setCurrent(ch0);
+    h.pagination.measureAndPublishFirstPage(ch0, 0, 0, 1, 1);
+    await h.flush();
+    h.pageChrome.bindContinuousScroller({
+      isAtEnd: () => false,
+      currentOffset: () => ({ yOffset: offset }),
+      scrollBy: (_x: number, y: number) => { offset += y; },
+    } as never);
+    const tick = async () => {
+      const entry = timers.entries().next().value;
+      assert.ok(entry);
+      const [id, { callback, delay }] = entry;
+      timers.delete(id);
+      a05Harness.nowMs += delay;
+      callback();
+      await h.flush();
+    };
+    try {
+      h.autoPage.setSpeed(2);
+      h.autoPage.start();
+      h.autoPage.armPageTimer(true);
+      await tick();
+      await tick();
+      assert.equal(h.autoPage.snapshot().awaitingPageCommit, true);
+      if (scenario === 'direct') {
+        h.autoPage.pause('manual');
+      } else {
+        h.pageChrome.onContinuousManualInteraction();
+        if (scenario === 'drag stop') h.pageChrome.onContinuousScrollStopped();
+      }
+      await h.flush();
+      assert.equal(h.autoPage.snapshot().status, 'paused');
+      assert.equal(h.autoPage.snapshot().awaitingPageCommit, false, 'pause must clear cancelled awaitingPageCommit');
+      h.autoPage.resume();
+      h.autoPage.armPageTimer(true);
+      await h.flush();
+      const resumed = h.autoPage.snapshot();
+      assert.equal(resumed.status, 'running');
+      assert.equal(resumed.awaitingPageCommit, false, 'resume left orphaned awaitingPageCommit');
+      assert.equal(resumed.remainingSeconds, 2);
+      assert.equal(timers.size, 1);
+    } finally {
+      h.autoPage.dispose();
+    }
+  });
+}
+
+test('R6-1.4 manual stepContinuousPage advances chapter when scroller reports zero displacement at end without scrollStop', async () => {
+  const ch0 = makeLabeledChapter(0, 2, 48);
+  const ch1 = makeLabeledChapter(1, 2, 48);
+  const h = createRealSessionHarness({
+    chapters: new Map([[0, ch0], [1, ch1]]),
+    chapterOrder: [0, 1],
+    navigationMode: 'continuous',
+    pageTransition: 'none',
+  });
+  h.chapterWindow.setCurrent(ch0);
+  h.pagination.measureAndPublishFirstPage(ch0, 0, 0, 1, 1);
+  await h.flush();
+  let reads = 0;
+  h.pageChrome.bindContinuousScroller({
+    isAtEnd: () => (reads++ > 0),
+    currentOffset: () => ({ yOffset: 0 }),
+    scrollBy: () => {},
+  } as never);
+  try {
+    const outcome = h.pageChrome.stepContinuousPage('next', 0.85, undefined, true);
+    assert.equal(outcome.kind, 'started');
+    await new Promise(resolve => setTimeout(resolve, 240));
+    await h.flush();
+    assert.equal(h.renderState.published.currentChapter?.chapterIndex, 1);
+  } finally {
+    h.autoPage.dispose();
   }
 });

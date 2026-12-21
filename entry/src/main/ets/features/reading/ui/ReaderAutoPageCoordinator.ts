@@ -33,6 +33,7 @@ export interface ReaderAutoPageHost {
   canResumeTurn(): boolean;
   turn(): ReaderPageTurnOutcome;
   changed(): void;
+  inactive?(): void;
 }
 
 /** Owns the automatic-reading intent, both deadlines and pending page commit.
@@ -87,6 +88,7 @@ export class ReaderAutoPageCoordinator {
   stop(reason: ReaderAutoPageStopReason = 'manual'): void {
     this.cancelStart(); this.turnPending = false;
     this.clearPageTimer(); this.clearSessionTimer();
+    this.host.inactive?.();
     this.publish(stopReaderAutoPage(this.state, reason));
     this.resetSessionDuration();
   }
@@ -94,11 +96,13 @@ export class ReaderAutoPageCoordinator {
     if (this.state.status !== 'running') return;
     this.turnPending = false;
     this.clearPageTimer(); this.clearSessionTimer();
+    this.host.inactive?.();
     this.publish(endReaderAutoPageAtBookEnd(this.state, this.state.generation));
   }
   dispose(): void {
     this.cancelStart(); this.turnPending = false;
     this.clearPageTimer(); this.clearSessionTimer();
+    this.host.inactive?.();
     this.publish(invalidateReaderAutoPageState(this.state));
   }
   pause(reason: ReaderAutoPagePauseReason): void {
@@ -114,6 +118,7 @@ export class ReaderAutoPageCoordinator {
     // Resume counts from the captured remainder, even when the pause ends
     // before the old deadline. Retaining that deadline consumes paused time.
     this.clearPageTimer(); this.clearSessionTimer();
+    this.host.inactive?.();
   }
   /** A no-op publishes no speed change, so the caller can retire its preview. */
   setSpeed(speed: number): boolean {
@@ -159,14 +164,24 @@ export class ReaderAutoPageCoordinator {
     if (!this.host.canResumeTurn()) return;
     this.requestTurn(this.state.generation);
   }
+  confirmTurnResult(generation: number, result: ReaderPageTurnOutcome): void {
+    if (generation !== this.state.generation || this.state.status !== 'running' || !this.state.awaitingPageCommit) return;
+    this.turnPending = false;
+    if (result.kind === 'boundary' && result.edge === 'end') {
+      this.host.inactive?.();
+      this.publish(endReaderAutoPageAtBookEnd(this.state, generation));
+      this.clearPageTimer(); this.clearSessionTimer();
+    } else if (result.kind === 'blocked' && result.reason === 'catalogUnavailable') {
+      this.stop('catalogUnavailable');
+    } else if (result.kind === 'busy' || result.kind === 'preparing') {
+      this.turnPending = true;
+    }
+  }
   requestTurn(generation: number): void {
     if (generation !== this.state.generation || !isReaderAutoPageTurnDue(this.state)) return;
     this.turnPending = false;
     const result = this.host.turn();
-    if (result.kind === 'boundary' && result.edge === 'end') {
-      this.publish(endReaderAutoPageAtBookEnd(this.state, generation));
-      this.clearPageTimer(); this.clearSessionTimer();
-    } else if (result.kind === 'busy' || result.kind === 'preparing') this.turnPending = true;
+    this.confirmTurnResult(generation, result);
   }
   armPageTimer(resetDeadline: boolean): void {
     this.clearPageTimer(false);

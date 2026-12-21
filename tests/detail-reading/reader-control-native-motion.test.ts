@@ -93,9 +93,11 @@ test('ReaderControlPanel isolates directSheet above scrim and base control dock 
   const dock = controlPanel.match(/private Dock\([\s\S]*?(?=  @Builder)/)?.[0] ?? '';
   const scrim = panelSurface.slice(panelSurface.indexOf('export function ReaderControlPanelScrim('));
   assert.match(controlPanel, /this\.Dock\(\{ frame: this\.geometry\.baseLayoutFrame\(\), direct: false \}\)/);
-  assert.match(controlPanel, /this\.Dock\(\{ frame: this\.geometry\.directSheetLayoutFrame\(\), direct: true \}\)/);
+  assert.match(controlPanel, /private usesNativeDirectSheet\(\): boolean \{[\s\S]*?return true;\s*\}/);
+  assert.match(controlPanel, /surfaceWidth:\s*this\.moreSheetBudget\(\)\.surfaceWidth/);
+  assert.doesNotMatch(controlPanel, /this\.Dock\(\{ frame: this\.geometry\.directSheetLayoutFrame\(\), direct: true \}\)/);
+  assert.doesNotMatch(controlPanel, /if \(!this\.usesNativeDirectSheet\(\) && this\.geometry\.directSheetVisible\(\)\)/);
   assert.match(dock, /\.zIndex\(\$\$\.direct \? 4 : 2\)/);
-  assert.match(controlPanel, /if \(!this\.usesNativeDirectSheet\(\) && this\.geometry\.directSheetVisible\(\)\) \{\s*ReaderControlPanelScrim\(\{\s*direct: true,/);
   assert.match(scrim, /\.zIndex\(\$\$\.direct \? 3 : 1\)/);
   assert.doesNotMatch(dock.replace(/\$\$\.direct \? this\.motionPaint\.directSheetTranslate[XY] : 0/g, ''),
     /directSheetTranslate[XY]/);

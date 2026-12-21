@@ -1,3 +1,4 @@
+import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import {
@@ -138,6 +139,7 @@ export struct ReaderContinuousReadingStage {
   onScrollStopped: () => void = (): void => {};
   onReachStart: () => void = (): void => {};
   onReachEnd: () => void = (): void => {};
+  onViewportLayout: (revision: number) => void = (_revision: number): void => {};
   onBoundaryDrag: (direction: 'previous' | 'next') => void =
     (_direction: 'previous' | 'next'): void => {};
   onTurn: (direction: ReaderPageTurnDirection) => ReaderPageTurnOutcome =
@@ -178,6 +180,7 @@ export struct ReaderContinuousReadingStage {
   private completedStationaryTouch: boolean = false;
   private manualInteractionReported: boolean = false;
   private lastAppliedContentRevision: number = -1;
+  private pendingViewportRevision: number = -1;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -282,7 +285,13 @@ export struct ReaderContinuousReadingStage {
             .customProperty('readerTransitionIgnoreBody', readerTransitionsEnabled() && fragment.id === CONTINUOUS_TITLE_ID)
             .alignItems(HorizontalAlign.Start);
           }
-          .width('100%');
+          .width('100%')
+          .id(this.textLayoutId(fragment))
+          .onAreaChange((): void => {
+            if (mountIdentity === this.listMountIdentity && this.pendingViewportRevision >= 0) {
+              this.reportViewportAfterLayout();
+            }
+          });
         }, (fragment: ReadingSurfacePageFragment): string => this.fragmentRenderKey(fragment, mountIdentity));
       }
       .id('reader-reading-interaction-host-continuous')
@@ -304,7 +313,8 @@ export struct ReaderContinuousReadingStage {
       .enabled(this.interactionEnabled)
       .onAttach((): void => this.onListAttached(mountIdentity))
       .onScrollIndex((start: number, end: number, _center: number): void => {
-        if (mountIdentity === this.listMountIdentity) this.reportVisibleRange(start, end);
+        if (mountIdentity !== this.listMountIdentity) return;
+        this.reportVisibleRange(start, end);
       })
       .onDidScroll((offset: number, state: ScrollState): void => {
         if (mountIdentity === this.listMountIdentity) this.onContentScrolled(offset, state);
@@ -385,7 +395,12 @@ export struct ReaderContinuousReadingStage {
     // replace its former Blank branch; untouched text/image rows keep keys.
     const imageRevision = fragment.text.length === 0 ?
       `:${fragment.fileUri ?? ''}:${fragment.imageHeight}:${fragment.imageWidthBasisPoints}` : '';
-    return `${mountIdentity}:${fragment.id}${imageRevision}:${fragment.unavailable ?? ''}`;
+    return `${mountIdentity}:${fragment.id}:${fragment.nativeParagraph?.key ?? ''}${imageRevision}:${fragment.unavailable ?? ''}`;
+  }
+
+  private textLayoutId(fragment: ReadingSurfacePageFragment): string | undefined {
+    const paragraph = fragment.nativeParagraph;
+    return paragraph === undefined ? undefined : `reader-continuous-layout:${paragraph.key}`;
   }
 
   private hasTitleItem(): boolean {
@@ -632,6 +647,7 @@ export struct ReaderContinuousReadingStage {
       const frame = this.frameProvider();
       if (frame === undefined || frame.fragments.length === 0) return;
       this.applyContentFrame(frame);
+      if (this.listAttached) this.reportViewportAfterLayout();
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'Continuous content update failed: %{private}s', errorMessageOf(error));
     }
@@ -743,6 +759,39 @@ export struct ReaderContinuousReadingStage {
     this.listAttached = true;
     this.tryApplyInitialScroll(this.viewport.initialGeneration);
     this.onScrollerReady(this.listScroller);
+    this.reportViewportAfterLayout();
+  }
+
+  private reportViewportAfterLayout(): void {
+    const revision = this.lastAppliedContentRevision;
+    const identity = this.listMountIdentity;
+    this.pendingViewportRevision = revision;
+    const context = this.getUIContext();
+    context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
+      this.reportViewportLayout(identity, revision);
+    }));
+  }
+
+  private reportViewportLayout(identity: string, revision: number): void {
+    if (!this.mounted || !this.listAttached || identity !== this.listMountIdentity || this.viewport.initialPending ||
+      revision < 0 || revision !== this.pendingViewportRevision || revision !== this.lastAppliedContentRevision) return;
+    try {
+      const row = this.listScroller.getItemRect(this.viewport.visibleStart + this.titleItemCount);
+      if (row.height <= 0) return;
+      // A stale List can still report end. A text row replaced in-place must
+      // have its own native layout, even when the row count did not change.
+      if (this.listScroller.isAtEnd()) {
+        const last = this.fragmentDataSource.totalCount() - 1;
+        if (this.listScroller.getItemRect(last).height <= 0) return;
+        const id = this.textLayoutId(this.fragmentDataSource.getData(last));
+        if (id !== undefined) {
+          const context = this.getUIContext();
+          if (context.getFrameNodeById(id) === null || context.getComponentUtils().getRectangleById(id).size.height <= 0) return;
+        }
+      }
+      this.pendingViewportRevision = -1;
+      this.onViewportLayout(revision);
+    } catch (_) { /* Native layout for this revision is not available yet. */ }
   }
 
   private releaseInitialParagraph(): void {

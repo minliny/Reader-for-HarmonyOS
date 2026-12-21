@@ -523,7 +523,7 @@ test('search tools, history chips and shelf actions keep hit and paint ownership
     ['bookshelf/ui/BookshelfScene', 'continueButton'],
     ['bookshelf/ui/BookshelfScene', 'filterCard'],
     ['bookshelf/ui/BookshelfDialogs', 'choice'],
-    ['bookshelf/ui/BookshelfDialogs', 'message'],
+    ['bookshelf/ui/BookshelfDialogs', 'messageContent'],
     ['search/ui/LibrarySearchResults', 'filterSheetActions'],
     ['search/ui/LibrarySearchResults', 'resultAction'],
   ]) {
@@ -761,20 +761,41 @@ test('ReaderControlPanelHost uses reader-control-details compact spec, caches mo
   assert.equal(navText.get('maxLines')?.getText(), '1');
   assert.match(navText.get('height')?.getText() ?? '', /navHeight/);
 
+  const quickFrame = findNodes(source('features/reading/ui/ReaderControlQuickModuleFrame'),
+    node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlQuickModuleFrame')[0];
+  assert.ok(quickFrame, 'missing shared ReaderControlQuickModuleFrame');
+  const frameBuild = method(quickFrame, 'build');
+  const [viewport] = componentAttributes(frameBuild, 'Stack');
+  assert.ok(viewport, 'ReaderControlQuickModuleFrame must paint the outline on a fixed viewport outside Scroll');
+  assert.equal(viewport.attributes.get('height')?.getText(), "this.moreSheetMode ? '100%' : this.availableHeight");
+  assert.equal(viewport.attributes.get('clip')?.getText(), '!this.moreSheetMode');
+  assert.ok(viewport.attributes.has('border') && viewport.attributes.has('borderRadius') &&
+    viewport.attributes.has('backgroundColor'));
+  const [scroll] = componentAttributes(viewport.component, 'Scroll');
+  assert.equal(scroll?.attributes.get('height')?.text, '100%');
+  assert.equal(scroll.attributes.has('constraintSize'), false);
+  const findCustomStructCall = (root, structName) => findNodes(root, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === structName)[0];
+  const expectedGroupIds = {
+    ReaderControlAppearanceContent: "this.moreSheetMode ? '' : 'reader-control-appearance-content-group'",
+    ReaderControlSettingsContent: "this.moreSheetMode ? '' : 'reader-control-settings-content-group'",
+  };
   for (const name of ['ReaderControlAppearanceContent', 'ReaderControlSettingsContent']) {
     const mod = findNodes(source(`features/reading/ui/${name}`),
       node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === name)[0];
-    const build = method(mod, 'build');
-    const [viewport] = componentAttributes(build, 'Stack');
-    assert.ok(viewport, `${name} must paint the outline on a fixed viewport outside Scroll`);
-    assert.equal(viewport.attributes.get('height')?.getText(), "this.moreSheetMode ? '100%' : this.availableHeight", name);
-    assert.equal(viewport.attributes.get('clip')?.getText(), '!this.moreSheetMode', name);
-    assert.ok(viewport.attributes.has('border') && viewport.attributes.has('borderRadius') &&
-      viewport.attributes.has('backgroundColor'), name);
-    const [scroll] = componentAttributes(viewport.component, 'Scroll');
-    assert.equal(scroll?.attributes.get('height')?.text, '100%', name);
-    assert.equal(scroll.attributes.has('constraintSize'), false, name);
+    const frameInvoke = findCustomStructCall(method(mod, 'build'), 'ReaderControlQuickModuleFrame');
+    assert.ok(frameInvoke, `${name} must reuse ReaderControlQuickModuleFrame`);
+    const frameProps = nodeProperties(frameInvoke.arguments[0]);
+    assert.equal(frameProps.availableHeight, 'this.availableHeight', name);
+    assert.equal(frameProps.groupId, expectedGroupIds[name], `${name} groupId`);
   }
+  const autoIsland = findNodes(source('features/reading/ui/ReaderControlAutoPageIslandSection'),
+    node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageIslandSection')[0];
+  const autoIslandFrame = findCustomStructCall(method(autoIsland, 'islandContent'), 'ReaderControlQuickModuleFrame');
+  assert.ok(autoIslandFrame, 'ReaderControlAutoPageIslandSection must reuse ReaderControlQuickModuleFrame');
+  assert.equal(nodeProperties(autoIslandFrame.arguments[0]).availableHeight, 'this.availableHeight');
+  assert.equal(nodeProperties(autoIslandFrame.arguments[0]).groupId, "'reader-control-auto-page-content-group'");
   const autoPage = findNodes(source('features/reading/ui/ReaderControlAutoPageContent'),
     node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageContent')[0];
   const autoPageScroll = componentAttributes(method(autoPage, 'Details'), 'Scroll')[0].attributes;
@@ -782,7 +803,11 @@ test('ReaderControlPanelHost uses reader-control-details compact spec, caches mo
   assert.equal(autoPageScroll.has('constraintSize'), false);
   const tts = findNodes(source('features/reading/ui/ReaderControlTtsContent'),
     node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlTtsContent')[0];
-  const ttsStack = componentAttributes(method(tts, 'build'), 'Stack').find(({ attributes }) => attributes.has('id'))?.attributes;
+  const ttsFrame = findCustomStructCall(method(tts, 'build'), 'ReaderControlQuickModuleFrame');
+  assert.ok(ttsFrame, 'ReaderControlTtsContent quick branch must reuse ReaderControlQuickModuleFrame');
+  assert.equal(nodeProperties(ttsFrame.arguments[0]).availableHeight, 'this.contentHeight ?? 0');
+  assert.equal(nodeProperties(ttsFrame.arguments[0]).groupId, "'reader-control-tts-content-group'");
+  const ttsStack = componentAttributes(method(tts, 'build'), 'Stack')[0]?.attributes;
   assert.ok(ttsStack);
   assert.equal(ttsStack.get('height')?.getText(), "this.moreSheetMode ? '100%' : (this.contentHeight ?? '100%')");
 });
@@ -942,13 +967,23 @@ test('Batch 6: grabber stays 36x4 with sub-module tap-to-More, auto-brightness p
 
   const nav = source('features/reading/ui/ReaderControlModuleNavigation');
   const [navRow] = componentAttributes(method(nav, 'build'), 'Row');
-  const navFrame = callArgs(navRow.attributes.get('attributeModifier'), 'ReaderPanelFrame');
-  assert.equal(navFrame[0].text, 'reader-card');
+  assert.equal(navRow.attributes.get('attributeModifier'), undefined,
+    'ReaderControlModuleNavigation must not wrap the four entries in a separate ReaderPanelFrame');
 
   const refined = source('features/reading/ui/ReaderIslandRefinedControls');
   const playbackBtns = componentAttributes(refined, 'Button')
     .filter(({ attributes }) => attributes.get('width')?.getText() === 'READER_ISLAND_PLAYBACK_TARGET');
   assert.equal(playbackBtns.length, 1);
+  for (const strip of [
+    source('features/reading/ui/ReaderIslandRefinedControls'),
+  ]) {
+    const padding = componentAttributes(method(findNodes(strip, node =>
+      node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderIslandTealSliderRow')[0], 'build'), 'Column')[0]
+      .attributes.get('padding');
+    const inset = nodeProperties(padding);
+    assert.equal(inset.left, '12');
+    assert.equal(inset.right, '12');
+  }
   const toggleRimColors = findNodes(playbackBtns[0].component.body, node => attributeName(node) === 'border')
     .map(node => node.arguments[0].getText());
   assert.ok(toggleRimColors.some(text => text.includes("readerAppColor('app.tts.transportHighlight'")));
@@ -1596,12 +1631,12 @@ test('#10 control modules unify outer width, TopStart Scroll alignment, More she
     assert.ok(ok, `${label} outer Column must not add left/right inset inside 338vp slot`);
   }
 
-  // 2) All Scroll containers align TopStart
+  // 2) All Scroll containers align TopStart (shared frame + full/details scrolls)
+  const quickFrameStruct = findNodes(source('features/reading/ui/ReaderControlQuickModuleFrame'),
+    node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlQuickModuleFrame')[0];
   for (const [label, container] of [
-    ['Appearance.build', method(appearanceStruct, 'build')],
-    ['Settings.build', method(settingsStruct, 'build')],
+    ['QuickModuleFrame.build', method(quickFrameStruct, 'build')],
     ['AutoPage.Details', method(autoPageStruct, 'Details')],
-    ['AutoPageIsland.islandContent', method(autoIslandStruct, 'islandContent')],
     ['Tts.build', method(ttsStruct, 'build')],
   ]) {
     const scrolls = componentAttributes(container, 'Scroll');
@@ -1657,9 +1692,12 @@ test('#10 control modules unify outer width, TopStart Scroll alignment, More she
       `${label} switch row label must use unified 13.5fp`);
   }
 
-  // Also check TTS full column padding & Scroll TopStart alignment
+  // Also check TTS full Scroll + shared quick frame Scroll & padding
   const ttsScrolls = componentAttributes(method(ttsStruct, 'build'), 'Scroll');
-  assert.equal(ttsScrolls.length, 2);
+  assert.equal(ttsScrolls.length, 1);
+  assert.equal(findNodes(method(ttsStruct, 'build'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderControlQuickModuleFrame').length, 1);
   const ttsFullCols = componentAttributes(method(ttsStruct, 'build'), 'Column');
   const ttsFullPadArg = ttsFullCols[0]?.attributes.get('padding');
   assert.ok(ttsFullPadArg !== undefined && ts.isObjectLiteralExpression(ttsFullPadArg));
@@ -2269,15 +2307,15 @@ test('WP-3A Settings module consumes panel availableWidth rather than global win
   assert.equal(props.availableHeight, '$$.scene.geometry.height()');
 });
 
-test('R5-01 (ETS SDK AST): launch stage matches strip tokens, removes dead voiceOptions, resets generation, reconciles appearance, and guards TTS/AutoPage actor retirement', () => {
+test('R5-01 (ETS SDK AST): launch stage consumes capsule material, removes dead voiceOptions, resets generation, reconciles appearance, and guards TTS/AutoPage actor retirement', () => {
   const surfaceHostTree = source('features/reading/ui/ReaderReadingSurfaceHost');
   const launchInvoke = findNodes(surfaceHostTree, node =>
     (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
     node.expression.getText() === 'ReaderSessionLaunchStage')[0];
   assert.ok(launchInvoke, 'missing ReaderSessionLaunchStage invocation');
   const launchProps = nodeProperties(launchInvoke.arguments[0]);
-  assert.equal(launchProps.sourceSurfaceColor, "readerAppColor('TOK_READ_STRIP', this.view!.scheme())");
-  assert.equal(launchProps.sourceBorderColor, "readerAppColor('TOK_READ_STRIP_LINE', this.view!.scheme())");
+  assert.equal(launchProps.material, 'this.view!.sessionLaunchMaterial()');
+  assert.equal(launchProps.themeScheme, 'this.view!.scheme()');
   assert.equal(launchProps.sharpSource.includes('voiceOptions'), false);
 
   const launchStageTree = source('features/reading/ui/ReaderSessionLaunchStage');
@@ -2356,6 +2394,10 @@ test('R5-04/05 (ETS SDK AST): native direct sheet watches scheme/prefs and reset
   const syncMountText = method(panelHostStruct, 'syncNativeDirectSheetMount').getText();
   assert.ok(syncMountText.includes('this.nativeDirectSheetBodyWidth = 0'), 'must reset cached native sheet width');
   assert.ok(syncMountText.includes('this.nativeDirectSheetBodyHeight = 0'), 'must reset cached native sheet height');
+  assert.ok(method(panelHostStruct, 'usesNativeDirectSheet').getText().includes('return true;'),
+    'direct sheets must route exclusively through shared ReaderBottomSheet');
+  assert.ok(method(panelHostStruct, 'NativeDirectSheet').getText().includes('this.moreSheetBudget().surfaceWidth'),
+    'direct sheets must share moreSheetBudget().surfaceWidth on expanded windows');
   const dockToastCalls = findNodes(method(panelHostStruct, 'Dock'), node =>
     (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
     node.expression.getText() === 'ReaderTransientToast');
@@ -2827,23 +2869,8 @@ test('R5-FB9/10/11/12: detail cover stability, rules return fallback, manga mult
   assert.equal(coverStack.attributes.get('backgroundColor')?.getText(),
     "readerAppColor('app.cover.placeholder', this.scheme)");
 
-  const lifecycleTree = parse('entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
-  const lifecycleClass = findNodes(lifecycleTree, node =>
-    ts.isClassDeclaration(node) && node.name?.text === 'ReadingEntryHost')[0];
-  const coverKeyStmt = method(lifecycleClass, 'coverKeyFor').body;
-  assert.ok(coverKeyStmt.getText().includes('book.sourceVersion'),
-    'coverKeyFor must retain sourceVersion for rule-update invalidation and drift retry');
-  const resolveIfs = findNodes(method(lifecycleClass, 'resolveRemoteDisplayCover'), ts.isIfStatement);
-  assert.ok(resolveIfs.some(node =>
-    node.expression.getText() === '!sameAsset' &&
-    node.thenStatement.getText() === 'this.decodedCoverUrl = undefined;'),
-  'resolveRemoteDisplayCover must keep decodedCoverUrl visible during same-asset sourceVersion refresh');
-  const decodeIfs = findNodes(method(lifecycleClass, 'decodeRemoteDisplayCover'), ts.isIfStatement);
-  assert.ok(decodeIfs.some(node =>
-    node.expression.getText() === "result.kind !== 'decoded'" &&
-    node.thenStatement.getText().includes('this.decodedCoverUrl = undefined;') &&
-    node.thenStatement.getText().includes('this.decodedCoverTransferId = undefined;')),
-  'decodeRemoteDisplayCover must clear/release stale decoded cover when updated source stops decoding');
+  // Request versions, retained display URLs, and transfer ownership are exercised through
+  // ReadingEntryHost in tests/detail-reading/reading-entry-cover-lifecycle.test.ts.
 
   const settingsJourneyTree = source('app/composition/ReaderSettingsJourney');
   const returnIfs = findNodes(method(settingsJourneyTree, 'returnFromRulesManagement'), ts.isIfStatement);

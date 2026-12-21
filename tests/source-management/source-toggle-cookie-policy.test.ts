@@ -158,7 +158,7 @@ test('stale pre-upgrade source.update cookie cleanup file is drained cleanly wit
     };
 
     const owner = RulesMutationOwner.forRuntime(runtime as never);
-    assert.equal(await owner.hasPendingCookieCleanup(), false);
+    assert.equal((await owner.pendingCookieCleanupOperationId()) !== undefined, false);
     assert.equal(await owner.hasPendingPersistedRecovery(), false);
     assert.equal(owner.snapshot().blocked, false);
     assert.equal(readFileSync(cookiePath, 'utf8'), '');

@@ -7,8 +7,16 @@ const MAX_SAMPLE_WINDOW_MS = 1200;
 const HIGH_VISIBILITY = .5;
 
 export const READER_LAUNCH_PROXY = 'reader-session-launch-proxy';
+export const READER_LAUNCH_SURFACE = 'reader-session-launch-surface';
 export const READER_LAUNCH_SOURCE = 'reader-session-launch-source';
 export const READER_LAUNCH_SHARP = 'reader-session-launch-sharp';
+const READER_LAUNCH_AUTO_PAGE_GLYPH = 'reader-session-launch-auto-page-playback-glyph';
+const READER_LAUNCH_TTS_GLYPH = 'reader-session-launch-tts-playback-glyph';
+
+export function readerLaunchPlaybackGlyphId(action: string): string {
+  return action === 'autoPage' ? READER_LAUNCH_AUTO_PAGE_GLYPH : action === 'tts' ? READER_LAUNCH_TTS_GLYPH : '';
+}
+
 export const READER_LAUNCH_LEADING = 'reader-session-launch-leading';
 export const READER_LAUNCH_LEADING_ICON = 'reader-session-launch-leading-icon';
 export const READER_LAUNCH_LEADING_LABEL = 'reader-session-launch-leading-label';
@@ -38,8 +46,9 @@ export interface ReaderLaunchMotionGeometry {
 }
 
 export function readerTransitionLaunchNodes(sourceActorId: string): string[] {
-  return [sourceActorId, READER_LAUNCH_PROXY, READER_LAUNCH_SOURCE, READER_LAUNCH_SHARP,
-    READER_LAUNCH_LEADING, READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADING_LABEL, READER_LAUNCH_PAUSE];
+  return [sourceActorId, READER_LAUNCH_PROXY, READER_LAUNCH_SURFACE, READER_LAUNCH_SOURCE, READER_LAUNCH_SHARP,
+    READER_LAUNCH_AUTO_PAGE_GLYPH, READER_LAUNCH_TTS_GLYPH, READER_LAUNCH_LEADING, READER_LAUNCH_LEADING_ICON,
+    READER_LAUNCH_LEADING_LABEL, READER_LAUNCH_PAUSE];
 }
 
 export type ReaderTransitionKind = 'surface' | 'route' | 'launch' | 'chapter';
@@ -207,6 +216,9 @@ function launchRule(input: ReaderTransitionObservation, frames: ReaderTransition
   let minHeight = Number.POSITIVE_INFINITY;
   let maxHeight = 0;
   let maxTravelVp = 0;
+  let sawProxy = false;
+  let expanded = false;
+  let previousProxyWidth = 0;
   let sawSharp = false;
   let sawLeadingIcon = false;
   let sawLeadingLabel = false;
@@ -214,6 +226,10 @@ function launchRule(input: ReaderTransitionObservation, frames: ReaderTransition
   let sawRestoredSource = false;
   for (let index = 0; index < frames.length; index += 1) {
     const frame = frames[index];
+    if (frame.nodes.length === 0) {
+      result.violations.push({ rule: 'T3', code: 'launch-frame-empty', frame: index });
+      return true;
+    }
     const live = node(frame, input.nodes[0]);
     const proxy = node(frame, READER_LAUNCH_PROXY);
     const sharp = node(frame, READER_LAUNCH_SHARP);
@@ -221,6 +237,9 @@ function launchRule(input: ReaderTransitionObservation, frames: ReaderTransition
     const leadingLabel = node(frame, READER_LAUNCH_LEADING_LABEL);
     const pause = node(frame, READER_LAUNCH_PAUSE);
     if (proxy?.visible === true) {
+      if (sawProxy && previousProxyWidth > 0 && proxy.width > previousProxyWidth + TOLERANCE_VP) expanded = true;
+      sawProxy = true;
+      previousProxyWidth = proxy.width;
       proxyFrames += 1;
       lastProxyFrame = index;
       minWidth = Math.min(minWidth, proxy.width);
@@ -234,12 +253,15 @@ function launchRule(input: ReaderTransitionObservation, frames: ReaderTransition
         const dy = proxy.y - firstProxy.y;
         maxTravelVp = Math.max(maxTravelVp, Math.sqrt(dx * dx + dy * dy));
       }
+    } else if (sawProxy && !expanded && input.launchHandoff !== true && input.staticMotion !== true) {
+      result.violations.push({ rule: 'T3', code: 'launch-proxy-dropped', frame: index });
+      return true;
     }
     if (live?.visible === true && proxyFrames > 0) sawRestoredSource = true;
     sawSharp = sawSharp || sharp?.visible === true;
-    sawLeadingIcon = sawLeadingIcon || leadingIcon?.visible === true;
-    sawLeadingLabel = sawLeadingLabel || leadingLabel?.visible === true;
-    sawPause = sawPause || pause?.visible === true;
+    sawLeadingIcon = sawLeadingIcon || isLaunchInkPainted(leadingIcon);
+    sawLeadingLabel = sawLeadingLabel || isLaunchInkPainted(leadingLabel);
+    sawPause = sawPause || isLaunchInkPainted(pause);
     // During a return, the canonical capsule may fade while the card is
     // restored. A visible source shell or sharp content still duplicates it.
     const proxyShowsSource = input.launchHandoff !== true ||
@@ -269,7 +291,7 @@ function launchRule(input: ReaderTransitionObservation, frames: ReaderTransition
     }
   }
   return hasRequiredActors && (input.staticMotion === true || input.launchHandoff === true ||
-    launchFlightRule(input.launchGeometry, frames, result));
+    launchFlightRule(input.launchGeometry, readerLaunchPlaybackGlyphId(input.action), frames, result));
 }
 
 function sameLaunchBounds(actor: ReaderTransitionNode, expected: ReaderLaunchMotionBounds): boolean {
@@ -277,28 +299,43 @@ function sameLaunchBounds(actor: ReaderTransitionNode, expected: ReaderLaunchMot
     !excessive(actor.width, expected.width) && !excessive(actor.height, expected.height);
 }
 
-function launchFlightRule(geometry: ReaderLaunchMotionGeometry | undefined, frames: ReaderTransitionFrame[],
-  result: ReaderTransitionEvaluation): boolean {
+function isLaunchInkPainted(actor: ReaderTransitionNode | undefined): actor is ReaderTransitionNode {
+  return actor?.visible === true && actor.opacity >= HIGH_VISIBILITY && actor.opacity <= 1 && actor.width > 0 && actor.height > 0;
+}
+
+function launchFlightRule(geometry: ReaderLaunchMotionGeometry | undefined, playbackGlyphId: string,
+  frames: ReaderTransitionFrame[], result: ReaderTransitionEvaluation): boolean {
   if (geometry === undefined) return false;
   let previous: ReaderTransitionNode | undefined;
-  let firstMovingContent: ReaderTransitionNode | undefined;
-  let firstMovingContentAtMs = 0;
-  let sawDistinctMovingContent = false;
+  let firstMovingGlyph: ReaderTransitionNode | undefined;
+  let firstMovingGlyphAtMs = 0;
+  let sawMovingGlyph = false;
   let arrived = false;
   let expanded = false;
+  let sawPaintedDot = false;
+  let sawPaintedCapsule = false;
+  let sawProxyStart = false;
   const targetRight = geometry.dot.x + geometry.dot.width;
-  if (geometry.sourceGroup !== undefined &&
-    (sameLaunchBounds(geometry.source, geometry.sourceGroup) ||
-      geometry.source.height >= geometry.sourceGroup.height * 0.9)) {
+  const hasValidSourceGroup = geometry.sourceGroup !== undefined && geometry.sourceGroup.height > 0;
+  if (hasValidSourceGroup &&
+    (sameLaunchBounds(geometry.source, geometry.sourceGroup!) ||
+      geometry.source.height >= geometry.sourceGroup!.height * 0.9)) {
     result.violations.push({ rule: 'T3', code: 'launch-source-is-full-group', frame: 0 });
     return true;
   }
   for (let index = 0; index < frames.length; index += 1) {
     const frame = frames[index];
     const proxy = node(frame, READER_LAUNCH_PROXY);
-    if (proxy?.visible !== true) continue;
-    if (previous === undefined && geometry.sourceGroup !== undefined &&
-      (sameLaunchBounds(proxy, geometry.sourceGroup) || proxy.height >= geometry.sourceGroup.height * 0.9)) {
+    if (proxy?.visible !== true) {
+      if (sawProxyStart && !expanded) {
+        result.violations.push({ rule: 'T3', code: 'launch-proxy-dropped', frame: index });
+        return true;
+      }
+      continue;
+    }
+    sawProxyStart = true;
+    if (previous === undefined && hasValidSourceGroup &&
+      (sameLaunchBounds(proxy, geometry.sourceGroup!) || proxy.height >= geometry.sourceGroup!.height * 0.9)) {
       result.violations.push({ rule: 'T3', code: 'launch-source-is-full-group', frame: index });
       return true;
     }
@@ -306,7 +343,22 @@ function launchFlightRule(geometry: ReaderLaunchMotionGeometry | undefined, fram
       result.violations.push({ rule: 'T3', code: 'launch-proxy-wrong-origin', frame: index });
       return true;
     }
-    if (sameLaunchBounds(proxy, geometry.dot)) arrived = true;
+    const surface = node(frame, READER_LAUNCH_SURFACE);
+    if (node(frame, READER_LAUNCH_SOURCE)?.visible === true || (!arrived && surface?.visible === true &&
+      (surface.width > geometry.dot.width + TOLERANCE_VP || surface.height > geometry.dot.height + TOLERANCE_VP))) {
+      result.violations.push({ rule: 'T3', code: 'launch-playback-card-visible', frame: index });
+      return true;
+    }
+    if (!arrived &&
+      (node(frame, READER_LAUNCH_LEADING_ICON)?.visible === true ||
+        node(frame, READER_LAUNCH_LEADING_LABEL)?.visible === true || node(frame, READER_LAUNCH_PAUSE)?.visible === true)) {
+      result.violations.push({ rule: 'T3', code: 'launch-capsule-content-before-dot', frame: index });
+      return true;
+    }
+    if (sameLaunchBounds(proxy, geometry.dot)) {
+      arrived = true;
+      if (isLaunchInkPainted(surface) && sameLaunchBounds(surface, geometry.dot)) sawPaintedDot = true;
+    }
     if (previous !== undefined && proxy.width > previous.width + TOLERANCE_VP) {
       if (!arrived) {
         result.violations.push({ rule: 'T3', code: 'launch-expanded-before-dot', frame: index });
@@ -318,21 +370,24 @@ function launchFlightRule(geometry: ReaderLaunchMotionGeometry | undefined, fram
       }
       expanded = true;
     }
-    const sharp = node(frame, READER_LAUNCH_SHARP);
-    if (!arrived && !sawDistinctMovingContent && sharp?.visible === true && sharp.bodyVisible === true &&
+    if (expanded && isLaunchInkPainted(surface) && sameLaunchBounds(surface, proxy)) sawPaintedCapsule = true;
+    const glyph = node(frame, playbackGlyphId);
+    if (!arrived && !sawMovingGlyph && node(frame, READER_LAUNCH_SHARP)?.visible === true &&
+      isLaunchInkPainted(glyph) && highVisibilityOverlap(proxy, glyph) &&
       (excessive(proxy.x, geometry.source.x) || excessive(proxy.y, geometry.source.y)) &&
       (proxy.width < geometry.source.width - TOLERANCE_VP || proxy.height < geometry.source.height - TOLERANCE_VP)) {
-      if (firstMovingContent === undefined) {
-        firstMovingContent = proxy;
-        firstMovingContentAtMs = frame.atMs;
-      } else if (frame.atMs > firstMovingContentAtMs &&
-        (excessive(proxy.x, firstMovingContent.x) || excessive(proxy.y, firstMovingContent.y))) {
-        sawDistinctMovingContent = true;
+      if (firstMovingGlyph === undefined) {
+        firstMovingGlyph = glyph;
+        firstMovingGlyphAtMs = frame.atMs;
+      } else if (glyph.nativeId === firstMovingGlyph.nativeId && frame.atMs > firstMovingGlyphAtMs &&
+        (excessive(glyph.x, firstMovingGlyph.x) || excessive(glyph.y, firstMovingGlyph.y)) &&
+        (glyph.width < firstMovingGlyph.width - TOLERANCE_VP || glyph.height < firstMovingGlyph.height - TOLERANCE_VP)) {
+        sawMovingGlyph = true;
       }
     }
     previous = proxy;
   }
-  return sawDistinctMovingContent && arrived && expanded;
+  return sawMovingGlyph && arrived && expanded && sawPaintedDot && sawPaintedCapsule;
 }
 
 function highVisibilityOverlap(sharp: ReaderTransitionNode, actor?: ReaderTransitionNode): boolean {

@@ -1017,10 +1017,6 @@ export class SourceOrchestrator {
     }
   }
 
-  async editGroup(identity: string, request: SourceGroupMutationRequest): Promise<boolean> {
-    return (await this.editGroupWithOutcome(identity, request, 'page')).ok;
-  }
-
   async editGroupWithOutcome(
     identity: string,
     request: SourceGroupMutationRequest,
