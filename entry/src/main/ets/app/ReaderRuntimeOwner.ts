@@ -153,7 +153,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private acceptsDirectRequest(method: string, params: JsonObject): boolean {
     if (this.acceptsReadyWork()) return true;
     if (this.state !== 'ready') return false;
-    if (this.drainingShelfRemoval) return method === 'bookshelf.management.mutation.query';
+    if (this.drainingShelfRemoval) {
+      return method === 'bookshelf.management.mutation.query' ||
+        method === 'local_book.original.reclaim.verify';
+    }
     return this.drainingReadingProgress && params['kind'] !== 'manga' &&
       (method === 'reading.progress.get' || method === 'reading.progress.update' ||
         method === 'reading.progress.operation.query' || method === 'read-record.accumulate' ||

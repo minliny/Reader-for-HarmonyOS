@@ -736,6 +736,7 @@ test('runtime teardown reconciles the exact lost shelf removal receipt before un
   let original: JsonObject | undefined;
   let receipt: JsonObject | undefined;
   let exactQueries = 0;
+  let reclaimVerifyCalls = 0;
   let applyCount = 0;
   let closing: Promise<void> | undefined;
   try {
@@ -764,6 +765,10 @@ test('runtime teardown reconciles the exact lost shelf removal receipt before un
           exactQueryEntered.resolve();
           await releaseReceipt.promise;
           return { data: { head: receipt['binding'], receipt, canApplySameOriginal: false } };
+        case 'local_book.original.reclaim.verify':
+          assert.deepEqual(params, { bookId: identity.bookId, sha256: hash });
+          reclaimVerifyCalls += 1;
+          return { data: { bookId: identity.bookId, sha256: hash, reclaimable: true, checkedRevision: 'rev-1', blockers: [] } };
         case 'runtime.storage.flush':
           flushEntered.resolve();
           await releaseFlush.promise;
@@ -793,6 +798,7 @@ test('runtime teardown reconciles the exact lost shelf removal receipt before un
     await assert.rejects(owner.request(queryMethod, { operationId: original['operationId'], expected: original }),
       /no longer available after teardown/);
     assert.equal(exactQueries, 2);
+    assert.equal(reclaimVerifyCalls, 1);
     assert.equal(applyCount, 1);
     releaseFlush.resolve();
     await closing;
@@ -805,6 +811,154 @@ test('runtime teardown reconciles the exact lost shelf removal receipt before un
       delete spy.coreRequest;
       delete spy.startupCapabilities;
       await rm(filesDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('runtime teardown retains originals and pending cleanup when reclaim.verify fails, and settles without deleting when blocked', { timeout: 5000 }, async () => {
+  for (const mode of ['rpc_error', 'blocked'] as const) {
+    resetSpy();
+    const filesDir = await mkdtemp(join(tmpdir(), `reader-shelf-removal-teardown-${mode}-`));
+    const owner = ReaderRuntimeOwner.install({ filesDir, cacheDir: filesDir } as never);
+    const hash = 'c'.repeat(64);
+    const identity = { sourceId: 'local', bookId: 'local:' + hash };
+    const assetDir = join(filesDir, 'reader-import', 'books');
+    const source = join(assetDir, hash + '.source');
+    const epub = join(assetDir, hash + '.epub');
+    const queryMethod = 'bookshelf.management.mutation.query';
+    const removalMethod = 'bookshelf.remove';
+    const exactQueryEntered = Promise.withResolvers<void>();
+    const releaseReceipt = Promise.withResolvers<void>();
+    let original: JsonObject | undefined;
+    let receipt: JsonObject | undefined;
+    let exactQueries = 0;
+    let reclaimVerifyCalls = 0;
+    let closing: Promise<void> | undefined;
+    try {
+      await mkdir(assetDir, { recursive: true });
+      await Promise.all([writeFile(source, 'retained source'), writeFile(epub, 'retained epub')]);
+      spy.startupCapabilities = ['bookshelf.removalMutation.v1'];
+      await owner.start();
+      spy.coreRequest = async (method, params) => {
+        switch (method) {
+          case 'bookshelf.management.mutation.apply': {
+            original = params;
+            const binding = { operationId: params['operationId'], sequence: params['sequence'], payloadFingerprint: 'd'.repeat(64) };
+            const data = { removed: true };
+            const ackFingerprint = createHash('sha256').update(JSON.stringify([removalMethod, 'applied', data])).digest('hex');
+            receipt = { binding, method: removalMethod, outcome: 'applied', data, ackFingerprint };
+            throw new Error('DELETE_ACK_LOST');
+          }
+          case queryMethod:
+            if (params['operationId'] === undefined) return { data: { head: null, receipt: null, canApplySameOriginal: false } };
+            assert.ok(original && receipt);
+            exactQueries += 1;
+            if (exactQueries === 1) throw new Error('DELETE_QUERY_REPLY_LOST');
+            if (mode === 'rpc_error' && exactQueries === 2) {
+              return { data: { head: receipt['binding'], receipt, canApplySameOriginal: false } };
+            }
+            exactQueryEntered.resolve();
+            await releaseReceipt.promise;
+            return { data: { head: receipt['binding'], receipt, canApplySameOriginal: false } };
+          case 'local_book.original.reclaim.verify':
+            assert.deepEqual(params, { bookId: identity.bookId, sha256: hash });
+            reclaimVerifyCalls += 1;
+            if (mode === 'rpc_error') throw new Error('RECLAIM_VERIFY_DOWN');
+            return {
+              data: {
+                bookId: identity.bookId,
+                sha256: hash,
+                reclaimable: false,
+                checkedRevision: 'rev-2',
+                blockers: [{ category: 'bookshelf_rows', source: 'bookshelf_rows', reason: 're-imported' }],
+              },
+            };
+          case 'runtime.storage.flush':
+            return { data: {} };
+          default:
+            assert.fail(`Unexpected Core dispatch while closing shelf (${mode}): ${method}`);
+        }
+      };
+      const gateway = BookshelfManagementGateway.forRuntime(owner);
+      await assert.rejects(gateway.write(removalMethod, identity, new ReaderWriteEvidence(), () => true), /DELETE_ACK_LOST/);
+      if (mode === 'rpc_error') {
+        const operationId = gateway.mutationSnapshot('removal').operationId;
+        assert.ok(operationId);
+        await assert.rejects(
+          gateway.recoverWrites(() => true, { operationId, method: removalMethod }, 'removal'),
+          /LOCAL_BOOK_RECLAIM_VERIFY_UNAVAILABLE:rpc_error/,
+        );
+        const pendingAfterFailure = gateway.mutationSnapshot('removal');
+        assert.equal(pendingAfterFailure.blocked, true,
+          'uncompleted reclaim.verify must keep pending removal cleanup unresolved');
+        assert.equal(pendingAfterFailure.canContinueOriginal, true);
+        assert.equal(await readFile(source, 'utf8'), 'retained source');
+        assert.equal(await readFile(epub, 'utf8'), 'retained epub');
+        closing = owner.close();
+        await closing;
+        assert.equal(reclaimVerifyCalls, 2, 'teardown must re-run read-only reclaim.verify while drainingShelfRemoval');
+      } else {
+        closing = owner.close();
+        await exactQueryEntered.promise;
+        releaseReceipt.resolve();
+        await closing;
+        assert.equal(reclaimVerifyCalls, 1, 'blocked: teardown must invoke read-only reclaim.verify while drainingShelfRemoval');
+      }
+      assert.equal(await readFile(source, 'utf8'), 'retained source', `${mode}: source must be retained`);
+      assert.equal(await readFile(epub, 'utf8'), 'retained epub', `${mode}: epub must be retained`);
+      if (mode === 'blocked') {
+        // Confirm definite blocked_by_references settles cleanly on a live gateway too.
+        const liveFiles = await mkdtemp(join(tmpdir(), 'reader-shelf-removal-blocked-live-'));
+        const liveOwner = ReaderRuntimeOwner.install({ filesDir: liveFiles, cacheDir: liveFiles } as never);
+        const liveAssetDir = join(liveFiles, 'reader-import', 'books');
+        const liveSource = join(liveAssetDir, hash + '.source');
+        try {
+          await mkdir(liveAssetDir, { recursive: true });
+          await writeFile(liveSource, 'retained live source');
+          spy.startupCapabilities = ['bookshelf.removalMutation.v1'];
+          await liveOwner.start();
+          spy.coreRequest = async (method, params) => {
+            if (method === queryMethod && params['operationId'] === undefined) {
+              return { data: { head: null, receipt: null, canApplySameOriginal: false } };
+            }
+            if (method === 'bookshelf.management.mutation.apply') {
+              const binding = { operationId: params['operationId'], sequence: params['sequence'], payloadFingerprint: 'e'.repeat(64) };
+              const data = { removed: true };
+              const ackFingerprint = createHash('sha256').update(JSON.stringify([removalMethod, 'applied', data])).digest('hex');
+              return { data: { binding, method: removalMethod, outcome: 'applied', data, ackFingerprint } };
+            }
+            if (method === 'local_book.original.reclaim.verify') {
+              return {
+                data: {
+                  bookId: identity.bookId,
+                  sha256: hash,
+                  reclaimable: false,
+                  checkedRevision: 'rev-3',
+                  blockers: [{ category: 'bookshelf_rows', source: 'bookshelf_rows', reason: 're-imported' }],
+                },
+              };
+            }
+            return { data: {} };
+          };
+          const liveGateway = BookshelfManagementGateway.forRuntime(liveOwner);
+          await liveGateway.write(removalMethod, identity, new ReaderWriteEvidence(), () => true);
+          assert.equal(liveGateway.mutationSnapshot('removal').blocked, false,
+            'definite blocked_by_references verdict must settle historical removal without deleting');
+          assert.equal(await readFile(liveSource, 'utf8'), 'retained live source');
+        } finally {
+          await liveOwner.close();
+          await rm(liveFiles, { recursive: true, force: true });
+        }
+      }
+    } finally {
+      releaseReceipt.resolve();
+      try {
+        await (closing ?? owner.close());
+      } finally {
+        delete spy.coreRequest;
+        delete spy.startupCapabilities;
+        await rm(filesDir, { recursive: true, force: true });
+      }
     }
   }
 });

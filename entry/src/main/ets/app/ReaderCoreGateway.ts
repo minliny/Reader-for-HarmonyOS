@@ -1,4 +1,6 @@
 import type { JsonObject } from '@reader/core-harmony';
+import { verifyLocalBookOriginalReclaimable } from '../common/LocalBookImportContracts';
+import { readerCoreRequestTimeoutMs } from './ReaderCoreRequestTimeout';
 import type { ReaderRuntimeOwner } from './ReaderRuntimeOwner';
 import type {
   BookshelfAddReceipt,
@@ -193,7 +195,27 @@ export class ReaderCoreGateway {
         if (!originalLibrary()) throw new Error('BOOKSHELF_REMOVAL_CLEANUP_RETIRED');
         const index = nextIndex;
         nextIndex += 1;
-        await this.runtimeOwner.releaseLocalBookAsset(bookIds[index], originalLibrary);
+        const bookId = bookIds[index];
+        const verdict = await verifyLocalBookOriginalReclaimable(
+          this.runtimeOwner,
+          bookId,
+          undefined,
+          {
+            timeoutMs: readerCoreRequestTimeoutMs('local_book.original.reclaim.verify'),
+            canDispatch: originalLibrary,
+            shouldCancel: (): boolean => !originalLibrary(),
+          },
+        );
+        if (!originalLibrary() || verdict.reason === 'cancelled') {
+          throw new Error('BOOKSHELF_REMOVAL_CLEANUP_RETIRED');
+        }
+        if (!verdict.reclaimable) {
+          if (verdict.reason === 'blocked_by_references' || verdict.reason === 'not_reclaimable') {
+            continue;
+          }
+          throw new Error(`LOCAL_BOOK_RECLAIM_VERIFY_UNAVAILABLE:${verdict.reason}`);
+        }
+        await this.runtimeOwner.releaseLocalBookAsset(bookId, originalLibrary);
       }
     };
     const workers: Array<Promise<void>> = [];

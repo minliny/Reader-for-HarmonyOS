@@ -633,6 +633,7 @@ test('System restore retains an interrupted original book and resumes from the l
         let status = 'missing';
         let prepared = 0;
         let discarded = 0;
+        let released = 0;
         let historical = false;
         const late: string[] = [];
         const writes: string[] = [];
@@ -651,6 +652,7 @@ test('System restore retains an interrupted original book and resumes from the l
             },
             async commitLocalBookInput(input: { path: string }) { step('commit'); return { path: input.path }; },
             async discardLocalBookInput() { discarded++; },
+            releaseActiveLocalBookStage() { released++; },
           },
           async request(method: string, params: Record<string, unknown>, options: { canDispatch?: () => boolean }) {
             if (method === 'library.package.inspect') return { data: {
@@ -681,7 +683,11 @@ test('System restore retains an interrupted original book and resumes from the l
         assert.equal(await resume(), 'interrupted');
         assert.equal(active, false, 'injected timing was reached');
         assert.deepEqual(late, []);
-        assert.equal(prepared, discarded);
+        assert.equal(released, 0, 'committed or pre-commit retirement must not leave a ghost deferred stage');
+        assert.equal(discarded, stop === 'commit' ? 0 : prepared,
+          stop === 'commit'
+            ? 'retire after commit and before verifiedOriginal must not discard stage'
+            : 'stage must be discarded after non-commit interruption');
         assert.equal(await readFile(join(recovery, 'restore.json'), 'utf8'), journal);
         assert.deepEqual(await readFile(join(recovery, 'pending.readerbackup')), bytes);
         assert.equal(await readFile(join(recovery, 'rollback.metadata'), 'utf8'), content);
@@ -691,7 +697,8 @@ test('System restore retains an interrupted original book and resumes from the l
         assert.equal(await resume(), historical ? 'restoredHistorical' : 'restored');
         assert.equal(await resume(), 'none');
         assert.deepEqual(writes, historical ? [] : ['persist', 'finalize']);
-        assert.equal(prepared, discarded);
+        assert.equal(released, 0);
+        assert.equal(discarded, stop === 'commit' ? prepared - 1 : prepared);
         await assert.rejects(readFile(join(recovery, 'restore.json')), { code: 'ENOENT' });
       });
     }

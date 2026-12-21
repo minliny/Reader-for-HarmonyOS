@@ -136,18 +136,24 @@ export class ReaderHostLocalBookAssets {
     return ReaderHostLocalBookAssets.activeStageNames.get(directory)?.has(stageName) === true;
   }
 
-  private static hasActiveOrDeferredStageForHash(directory: string, hash: string): boolean {
+  private static isStageDeferred(directory: string, stageName: string): boolean {
+    return ReaderHostLocalBookAssets.deferredStages.get(directory)?.includes(stageName) === true;
+  }
+
+  private static removeStageDeferred(directory: string, stageName: string): void {
+    const deferred = ReaderHostLocalBookAssets.deferredStages.get(directory);
+    if (deferred === undefined) return;
+    const remaining = deferred.filter((name: string): boolean => name !== stageName);
+    if (remaining.length > 0) ReaderHostLocalBookAssets.deferredStages.set(directory, remaining);
+    else ReaderHostLocalBookAssets.deferredStages.delete(directory);
+  }
+
+  private static hasActiveStageForHash(directory: string, hash: string): boolean {
     const suffixSource = `-${hash}.source`;
     const suffixEpub = `-${hash}.epub`;
     const active = ReaderHostLocalBookAssets.activeStageNames.get(directory);
     if (active !== undefined) {
       for (const name of active) {
-        if (name.endsWith(suffixSource) || name.endsWith(suffixEpub)) return true;
-      }
-    }
-    const deferred = ReaderHostLocalBookAssets.deferredStages.get(directory);
-    if (deferred !== undefined) {
-      for (const name of deferred) {
         if (name.endsWith(suffixSource) || name.endsWith(suffixEpub)) return true;
       }
     }
@@ -344,22 +350,35 @@ export class ReaderHostLocalBookAssets {
     lane.pending += 1;
     return lane.serial.enqueue(async (): Promise<LocalBookAssetCommit> => {
       try {
-        if (await fileIo.access(finalPath)) {
+        const finalState = await this.verifyDurableOriginal(finalPath, hash);
+        if (finalState === 'verified') {
           await this.discardLocalBookInput(input);
           return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: false };
+        }
+        if (finalState !== 'missing') {
+          throw new Error('Existing local book original failed integrity verification');
         }
         try {
           await fileIo.moveFile(stagedPath, finalPath);
           return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: true };
         } catch (error) {
-          // A second, identical import may have committed between access and
-          // move. Accept only the concrete final file and discard our stage.
-          if (await fileIo.access(finalPath)) {
+          // A second, identical import may have committed between verification and
+          // move. Accept the durable file only after byte-integrity verification.
+          let raceState: 'missing' | 'verified' | 'invalid' = 'invalid';
+          try {
+            raceState = await this.verifyDurableOriginal(finalPath, hash);
+          } catch (_) {
+            raceState = 'invalid';
+          }
+          if (raceState === 'verified') {
             await this.discardLocalBookInput(input);
             return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: false };
           }
           throw error;
         }
+      } catch (error) {
+        this.releaseActiveLocalBookStage(input);
+        throw error;
       } finally {
         ReaderHostLocalBookAssets.clearStageActive(directory, stageName);
         lane.pending -= 1;
@@ -387,6 +406,10 @@ export class ReaderHostLocalBookAssets {
     const stagedPath = this.requireLocalBookStagePath(input, hash);
     const directory = this.localBookStageDirectory();
     const stageName = stagedPath.slice(directory.length + 1);
+    if (ReaderHostLocalBookAssets.isStageDeferred(directory, stageName)) {
+      ReaderHostLocalBookAssets.clearStageActive(directory, stageName);
+      return;
+    }
     try {
       await this.unlinkIfPresent(stagedPath);
     } finally {
@@ -416,12 +439,23 @@ export class ReaderHostLocalBookAssets {
 
   /**
    * Release the Host-owned source archive after Core has committed a local
-   * book deletion. The legacy EPUB name remains eligible for cleanup after migration.
+   * book deletion. Re-checks pending import intents and active/deferred stages
+   * on the shared stage lane to close the check-to-unlink race.
    */
   async releaseLocalBookAsset(bookId: string): Promise<void> {
     const hash = this.requireLocalBookHash(bookId);
-    await this.unlinkIfPresent(`${this.localBookAssetDirectory()}/${hash}.source`);
-    await this.unlinkIfPresent(`${this.localBookAssetDirectory()}/${hash}.epub`);
+    const stageDirectory = this.localBookStageDirectory();
+    const lane = ReaderHostLocalBookAssets.stageScanLaneFor(stageDirectory);
+    lane.pending += 1;
+    await lane.serial.enqueue(async (): Promise<void> => {
+      try {
+        if (!(await this.canUnlinkLocalBookAsset(bookId, hash))) return;
+        await this.unlinkIfPresent(`${this.localBookAssetDirectory()}/${hash}.source`);
+        await this.unlinkIfPresent(`${this.localBookAssetDirectory()}/${hash}.epub`);
+      } finally {
+        lane.pending -= 1;
+      }
+    });
   }
 
   /**
@@ -550,21 +584,34 @@ export class ReaderHostLocalBookAssets {
     }
   }
 
+  private async hasLiveActiveOrDeferredStageForHash(directory: string, hash: string): Promise<boolean> {
+    if (ReaderHostLocalBookAssets.hasActiveStageForHash(directory, hash)) return true;
+    return this.hasLiveDeferredStage(directory, hash);
+  }
+
   private async hasLiveDeferredStage(directory: string, contentHash: string, ownPath?: string): Promise<boolean> {
     const abandoned = ReaderHostLocalBookAssets.deferredStages.get(directory);
     if (abandoned === undefined || abandoned.length === 0) return false;
-    for (const name of abandoned) {
-      const path = `${directory}/${name}`;
-      if (path === ownPath || ReaderHostLocalBookAssets.isStageActive(directory, name) ||
-        (!name.endsWith(`-${contentHash}.source`) && !name.endsWith(`-${contentHash}.epub`))) continue;
-      try {
-        await fileIo.stat(path);
-        if (!ReaderHostLocalBookAssets.isStageActive(directory, name)) return true;
-      } catch (error) {
-        if (!this.isMissingFile(error)) throw error;
+    const missingNames: string[] = [];
+    try {
+      for (const name of abandoned) {
+        const path = `${directory}/${name}`;
+        if (path === ownPath || ReaderHostLocalBookAssets.isStageActive(directory, name) ||
+          (!name.endsWith(`-${contentHash}.source`) && !name.endsWith(`-${contentHash}.epub`))) continue;
+        try {
+          await fileIo.stat(path);
+          if (!ReaderHostLocalBookAssets.isStageActive(directory, name)) return true;
+        } catch (error) {
+          if (this.isMissingFile(error)) missingNames.push(name);
+          else throw error;
+        }
+      }
+      return false;
+    } finally {
+      for (const name of missingNames) {
+        ReaderHostLocalBookAssets.removeStageDeferred(directory, name);
       }
     }
-    return false;
   }
 
   private async copyAndHashLocalBook(uri: string, stagePath: string): Promise<string> {
@@ -754,10 +801,42 @@ export class ReaderHostLocalBookAssets {
     return this.scanStageDirectory(true, false, async (): Promise<boolean> => false);
   }
 
+  /** Verify a durable asset path is a regular file whose SHA-256 matches `expectedHash`. */
+  private async verifyDurableOriginal(
+    path: string,
+    expectedHash: string,
+  ): Promise<'missing' | 'verified' | 'invalid'> {
+    let stat: fileIo.Stat;
+    try {
+      stat = await fileIo.lstat(path);
+    } catch (error) {
+      if (this.isMissingFile(error)) return 'missing';
+      throw error;
+    }
+    if (!stat.isFile()) return 'invalid';
+    let actualHash: string | undefined;
+    try {
+      actualHash = await this.hashLocalBookFile(path);
+    } catch (error) {
+      if (this.isMissingFile(error)) return 'missing';
+      throw error;
+    }
+    return actualHash === expectedHash ? 'verified' : 'invalid';
+  }
+
+  private async canUnlinkLocalBookAsset(bookId: string, hash: string): Promise<boolean> {
+    const stageDirectory = this.localBookStageDirectory();
+    const latestPending = await this.readPendingLocalImportIntentBookIds();
+    return latestPending !== undefined &&
+      !latestPending.has(bookId) &&
+      !(await this.hasLiveActiveOrDeferredStageForHash(stageDirectory, hash));
+  }
+
   /** Reconcile completed staged local books only against authoritative Core truth. */
   async reconcileAbandonedStagesWithCore(
     isBookExpected: (bookId: string) => Promise<boolean | undefined>,
   ): Promise<boolean> {
+    const directory = this.localBookStageDirectory();
     const pendingIntentBookIds = await this.readPendingLocalImportIntentBookIds();
     return this.scanStageDirectory(false, true, async (stagePath: string, hash: string, ext: string): Promise<boolean> => {
       const bookId = `local:${hash}`;
@@ -768,11 +847,30 @@ export class ReaderHostLocalBookAssets {
       if (expected === true) {
         await ensureReaderHostDirectory(this.localBookAssetDirectory());
         const destination = `${this.localBookAssetDirectory()}/${hash}.${ext}`;
-        if (await fileIo.access(destination)) await this.unlinkIfPresent(stagePath);
-        else await fileIo.moveFile(stagePath, destination);
-        return true;
+        const destinationState = await this.verifyDurableOriginal(destination, hash);
+        if (destinationState === 'verified') {
+          await this.unlinkIfPresent(stagePath);
+          return true;
+        }
+        if (destinationState === 'missing') {
+          await fileIo.moveFile(stagePath, destination);
+          return true;
+        }
+        hilog.warn(LOG_DOMAIN, 'Reader',
+          'Retaining staged local book because existing destination failed integrity verification: %{private}s',
+          stagePath.slice(directory.length + 1));
+        return false;
       }
       if (expected === false) {
+        const stageName = stagePath.slice(directory.length + 1);
+        if (ReaderHostLocalBookAssets.isStageActive(directory, stageName) ||
+          ReaderHostLocalBookAssets.releasesDuringScan.get(directory)?.has(stageName) === true) {
+          return false;
+        }
+        const latestPending = await this.readPendingLocalImportIntentBookIds();
+        if (latestPending === undefined || latestPending.has(bookId)) {
+          return false;
+        }
         await this.unlinkIfPresent(stagePath);
         return true;
       }
@@ -805,12 +903,15 @@ export class ReaderHostLocalBookAssets {
           const hash = match[1];
           const bookId = `local:${hash}`;
           const assetPath = `${assetDirectory}/${name}`;
-          if (pendingIntentBookIds.has(bookId) ||
-            ReaderHostLocalBookAssets.hasActiveOrDeferredStageForHash(stageDirectory, hash)) {
+          if (pendingIntentBookIds.has(bookId)) {
             allClean = false;
             continue;
           }
           try {
+            if (await this.hasLiveActiveOrDeferredStageForHash(stageDirectory, hash)) {
+              allClean = false;
+              continue;
+            }
             const stat = await fileIo.lstat(assetPath);
             if (!stat.isFile()) {
               allClean = false;
@@ -818,9 +919,7 @@ export class ReaderHostLocalBookAssets {
             }
             const expected = await isBookExpected(bookId);
             if (expected === false) {
-              const latestPending = await this.readPendingLocalImportIntentBookIds();
-              if (latestPending === undefined || latestPending.has(bookId) ||
-                ReaderHostLocalBookAssets.hasActiveOrDeferredStageForHash(stageDirectory, hash)) {
+              if (!(await this.canUnlinkLocalBookAsset(bookId, hash))) {
                 allClean = false;
                 continue;
               }

@@ -1045,14 +1045,19 @@ export class LocalRecoveryGateway {
     const hashBookId = `local:${original.sha256}`;
     if (materialized.state !== 'ready') throw new Error('Could not stage the original book');
     const input = materialized.input;
+    let committed = false;
+    let keepStageForRecovery = false;
     try {
       if (input.bookId !== hashBookId) throw new Error('Original staging identity changed');
       if (admit !== undefined) await admit();
       this.checkCurrent(current);
+      keepStageForRecovery = true;
       const commit = await runtime.localBooks.commitLocalBookInput(input);
+      committed = true;
       this.checkCurrent(current);
       if (!await this.verifiedOriginal(commit.path, original))
         throw new Error('Retained original does not match the recovery receipt');
+      keepStageForRecovery = false;
       if (receipt['status'] === 'missing') {
         const expectation = this.object(receipt['originalExpectation']);
         const basis = expectation['basis'];
@@ -1085,7 +1090,16 @@ export class LocalRecoveryGateway {
       }
       if (receipt['status'] !== 'finalized') throw new Error('Original publication is unconfirmed');
       return 'restored';
-    } finally { await runtime.localBooks.discardLocalBookInput(input).catch(() => {}); }
+    } finally {
+      if (keepStageForRecovery) {
+        if (!committed) {
+          try { runtime.localBooks.releaseActiveLocalBookStage(input); }
+          catch (_) { /* Preserve the recovery failure; startup scan retains unconfirmed stages. */ }
+        }
+      } else {
+        await runtime.localBooks.discardLocalBookInput(input).catch(() => {});
+      }
+    }
   }
 
   private async resourceStatus(binding: JsonObject, parentOperationId: string,

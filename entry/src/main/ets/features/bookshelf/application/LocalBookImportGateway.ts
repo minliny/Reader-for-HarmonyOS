@@ -153,11 +153,13 @@ export class LocalBookImportGateway {
     let rollbackToken: JsonObject | undefined = undefined;
     let assetCommit: LocalBookAssetCommit | undefined = undefined;
     let persistenceStarted = false;
+    let commitStarted = false;
     let shelfAddStarted = false;
     try {
       const input = selection.input;
       if (preserveExisting && await this.readableOriginal(input.bookId)) {
-        await this.runtimeOwner.localBooks.commitLocalBookInput(input);
+        commitStarted = true;
+        assetCommit = await this.runtimeOwner.localBooks.commitLocalBookInput(input);
         return { fileName: input.fileName, state: 'success', disposition: 'existing' };
       }
       const parsed = await this.parse(input.bookId, input.stagedPath, input.fileName);
@@ -167,6 +169,7 @@ export class LocalBookImportGateway {
       const persisted = await this.persist(input.bookId, parsed);
       rollbackToken = this.requiredObject(persisted.data, 'rollbackToken');
       const shelfParams = this.shelfAddParams(persisted);
+      commitStarted = true;
       assetCommit = await this.runtimeOwner.localBooks.commitLocalBookInput(selection.input);
       shelfAddStarted = true;
       // Reuse the existing full composite-key ACK decoder.
@@ -176,9 +179,11 @@ export class LocalBookImportGateway {
         cleanupDeferred: !await this.finalizeCommittedImport(rollbackToken) || undefined };
     } catch (error) {
       const message = errorMessageOf(error);
-      // Lost admission or add replies leave the source bytes and journal owned by Core recovery.
-      let recoveryPending = ((persistenceStarted && rollbackToken === undefined) || shelfAddStarted) &&
-        !this.isDeterministicCoreRejection(error);
+      // Lost admission, commit or add replies leave the source bytes and journal owned by Core recovery.
+      const commitUnresolved = commitStarted && assetCommit === undefined;
+      let recoveryPending = commitUnresolved ||
+        (((persistenceStarted && rollbackToken === undefined) || shelfAddStarted) &&
+          !this.isDeterministicCoreRejection(error));
       if (recoveryPending && assetCommit === undefined) {
         this.runtimeOwner.localBooks.releaseActiveLocalBookStage(selection.input);
       } else if (!recoveryPending) {

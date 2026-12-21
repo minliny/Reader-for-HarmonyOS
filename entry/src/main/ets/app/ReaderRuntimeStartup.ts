@@ -259,13 +259,21 @@ export async function recoverPendingLocalImportFinalizes(
       { timeoutMs: readerCoreRequestTimeoutMs('bookshelf.list'), shouldCancel });
     const books = shelf.data['books'];
     const total = shelf.data['total'];
-    if (Array.isArray(books) && typeof total === 'number' && books.length === total) {
-      localBookIds = new Set<string>();
+    if (Array.isArray(books) && typeof total === 'number' && Number.isSafeInteger(total) &&
+      total >= 0 && books.length === total) {
+      const parsedIds = new Set<string>();
+      let valid = true;
       for (const row of books) {
-        if (typeof row === 'object' && row !== null && typeof (row as JsonObject)['bookId'] === 'string') {
-          localBookIds.add((row as JsonObject)['bookId'] as string);
+        if (typeof row === 'object' && row !== null && !Array.isArray(row) &&
+          typeof (row as JsonObject)['bookId'] === 'string' &&
+          ((row as JsonObject)['bookId'] as string).length > 0) {
+          parsedIds.add((row as JsonObject)['bookId'] as string);
+        } else {
+          valid = false;
+          break;
         }
       }
+      if (valid) localBookIds = parsedIds;
     }
   } catch (_) {
     // Unavailable or partial shelf listing leaves staged files deferred rather than risking deletion.
@@ -280,9 +288,15 @@ export async function recoverPendingLocalImportFinalizes(
       const tocResult = await runtime.request('local_book.toc', { bookId },
         { timeoutMs: readerCoreRequestTimeoutMs('local_book.toc'), shouldCancel });
       if (shouldCancel()) return undefined;
-      return tocResult.data['sourceId'] === 'local' &&
-        tocResult.data['bookId'] === bookId &&
-        Array.isArray(tocResult.data['toc']);
+      const data = tocResult?.data;
+      if (typeof data === 'object' && data !== null && !Array.isArray(data) &&
+        data['sourceId'] === 'local' &&
+        data['bookId'] === bookId &&
+        Array.isArray(data['toc'])) {
+        return true;
+      }
+      hilog.warn(LOG_DOMAIN, 'Reader', 'Retaining local original (fail-closed): malformed local_book.toc response');
+      return undefined;
     } catch (error) {
       if (!shouldCancel() && isLocalBookNotMaterializedError(error, bookId)) {
         const verdict = await verifyLocalBookOriginalReclaimable(

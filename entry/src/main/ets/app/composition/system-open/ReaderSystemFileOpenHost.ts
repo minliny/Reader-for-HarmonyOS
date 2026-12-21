@@ -1,5 +1,7 @@
 import type { Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { errorMessageOf } from '../../../common/ErrorMessage';
+import { localImportFailure } from '../../../common/LocalBookImportContracts';
 import { LocalBookImportGateway } from '../../../features/bookshelf/application/LocalBookImportGateway';
 import { ReaderCoreGateway, type ShelfBook } from '../../ReaderCoreGateway';
 import type { ReaderRuntimeOwner } from '../../ReaderRuntimeOwner';
@@ -27,6 +29,7 @@ export class ReaderSystemFileOpenHost {
       if (selection.state === 'failed') return { failure: selection.failure };
       const gateway = new LocalBookImportGateway(owner);
       let handedToImport = false;
+      let stageOwnedByCommit = false;
       try {
         await (typeof ready === 'function' ? ready() : ready);
         if (!isCurrent()) return {};
@@ -40,7 +43,14 @@ export class ReaderSystemFileOpenHost {
         if (existing !== undefined) {
           // Content hash is the Core identity. Opening the same bytes again
           // must not reparse/upsert metadata, migrate positions or reset progress.
-          await owner.localBooks.commitLocalBookInput(selection.input);
+          stageOwnedByCommit = true;
+          try {
+            await owner.localBooks.commitLocalBookInput(selection.input);
+          } catch (error) {
+            try { owner.localBooks.releaseActiveLocalBookStage(selection.input); }
+            catch (_) { /* Preserve the commit failure; startup scan retains unconfirmed stages. */ }
+            return { failure: localImportFailure(errorMessageOf(error), true) };
+          }
           return { book: existing };
         }
         handedToImport = true;
@@ -57,7 +67,7 @@ export class ReaderSystemFileOpenHost {
         return book !== undefined ? { book } :
           { failure: { code: 'recoveryPending', message: '文件已保存，请返回书架重试打开' } };
       } finally {
-        if (!handedToImport) await gateway.releaseUnusedSelections([selection]);
+        if (!handedToImport && !stageOwnedByCommit) await gateway.releaseUnusedSelections([selection]);
       }
     });
   }
