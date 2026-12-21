@@ -16,11 +16,14 @@ interface NetState {
   setHostIpCalls: Array<{ host: string; ip: string; ttl: number }>;
   clearHostIpCalls: string[];
   proxyApplyCalls: number;
+  proxyApplyImpl?: (ack: () => void) => void;
   proxyRemoveCalls: number;
   proxyRemoveImpl?: (ack: () => void) => void;
   netListeners: Map<string, Array<() => void>>;
   vpnListeners: Map<string, Array<() => void>>;
   currentUrl?: string;
+  stopCalls: number;
+  getAddressesByNameImpl?: () => Promise<Array<{ address: string }>>;
 }
 
 const state: NetState = {
@@ -37,6 +40,7 @@ const state: NetState = {
   proxyRemoveCalls: 0,
   netListeners: new Map(),
   vpnListeners: new Map(),
+  stopCalls: 0,
 };
 
 (globalThis as Record<string, unknown>)['__r5NetState'] = state;
@@ -74,6 +78,9 @@ const hooks = registerStrictHarmonyHooks({
         return {
           netId,
           async getAddressesByName() {
+            if (globalThis.__r5NetState.getAddressesByNameImpl) {
+              return globalThis.__r5NetState.getAddressesByNameImpl();
+            }
             return globalThis.__r5NetState.dnsAddresses.map((address) => ({ address }));
           },
         };
@@ -83,6 +90,9 @@ const hooks = registerStrictHarmonyHooks({
         async getDefaultNet() { return makeHandle(100); },
         async getAllNets() { return [makeHandle(100)]; },
         async getAddressesByName() {
+          if (globalThis.__r5NetState.getAddressesByNameImpl) {
+            return globalThis.__r5NetState.getAddressesByNameImpl();
+          }
           return globalThis.__r5NetState.dnsAddresses.map((address) => ({ address }));
         },
         async getDefaultHttpProxy() { return { host: '', port: 0, exclusionList: [] }; },
@@ -120,7 +130,11 @@ const hooks = registerStrictHarmonyHooks({
         },
         ProxyConfig: class { insertDirectRule() {} },
         ProxyController: {
-          applyProxyOverride(_c, cb) { s.proxyApplyCalls += 1; cb?.(); },
+          applyProxyOverride(_c, cb) {
+            s.proxyApplyCalls += 1;
+            if (s.proxyApplyImpl) s.proxyApplyImpl(cb);
+            else cb?.();
+          },
           removeProxyOverride(cb) {
             s.proxyRemoveCalls += 1;
             if (s.proxyRemoveImpl) s.proxyRemoveImpl(cb);
@@ -133,7 +147,7 @@ const hooks = registerStrictHarmonyHooks({
           runJavaScript() { return Promise.resolve('"<html></html>"'); }
           getUrl() { return s.currentUrl ?? 'https://vpn-check.example/'; }
           getTitle() { return 'Check'; }
-          stop() {}
+          stop() { s.stopCalls += 1; }
           static setHostIP(host, ip, ttl) { s.setHostIpCalls.push({ host, ip, ttl }); }
           static clearHostIP(host) { s.clearHostIpCalls.push(host); }
         },
@@ -286,5 +300,256 @@ test('U-P0-7: ArkWebExecutor clears ownedDnsPins and evicts proxyLease on VPN/ne
   releaseRemoveAck?.();
   assert.equal(internal.proxyLease, undefined, 'proxyLease must be evicted once async removeProxyOverride ACKs');
 
+  resetNetworkMetadataObserverForTests();
+});
+
+test('U-P0-7-F3: configureProxy fails fast (<100ms) on VPN switch during pending ACK and clears active pinnedHosts', async () => {
+  state.setHostIpCalls.length = 0;
+  state.clearHostIpCalls.length = 0;
+  state.proxyApplyCalls = 0;
+  state.proxyRemoveCalls = 0;
+  state.proxyApplyImpl = undefined;
+  state.proxyRemoveImpl = undefined;
+  state.stopCalls = 0;
+
+  await prepareNetworkTarget('https://vpn-f3-init.example/');
+
+  const executor = new ArkWebExecutor();
+  const internal = executor as unknown as {
+    active: {
+      surface?: { id: number; requestId: number; controller: { stop(): void; loadUrl(u: string): void } };
+      requestId: number;
+      operationId: number;
+      document: { kind: 'url'; url: string };
+      javaScript: string;
+      headers: unknown[];
+      settleDelayMillis: number;
+      deadlineAt: number;
+      cancelled: boolean;
+      pinnedHost?: string;
+      pinnedHosts: Set<string>;
+      pendingRedirectUrls: Map<string, number>;
+      route?: { bypassSystemProxy?: boolean };
+      proxyLease?: { releaseRequested: boolean; admission: { phase: string } };
+      nativeFailure?: { code?: string; retryable?: boolean; details?: { phase?: string } };
+      loadStarted?: boolean;
+      waitRejectors: Set<(error: unknown) => void>;
+      waitWakeups: Set<() => void>;
+      pageReadyAt: number;
+      interactive: boolean;
+      navigationGeneration: number;
+      supersededNavigations: unknown[];
+      presentationTitle: string;
+      userFinished: boolean;
+      observedHosts: Set<string>;
+    } | undefined;
+    surfaceLease: { surface: unknown; attached: boolean; retired: boolean } | undefined;
+    ownedDnsPins: Map<string, { host: string; ttlMs: number }>;
+    proxyLease: { direct: boolean; admission: { phase: string }; releaseRequested: boolean } | undefined;
+    configureProxy(job: Record<string, unknown>): Promise<void>;
+  };
+
+  // (a) Direct override ACK hangs while deadlineAt is 30s in the future.
+  // VPN toggle must abort configureProxy in <100ms (never hanging for 5s/30s).
+  let releaseApplyAck: (() => void) | undefined;
+  let releaseRemoveAck: (() => void) | undefined;
+  state.proxyApplyImpl = (cb) => { releaseApplyAck = cb; };
+  state.proxyRemoveImpl = (cb) => { releaseRemoveAck = cb; };
+
+  const configureJob = {
+    requestId: 101,
+    operationId: 101,
+    document: { kind: 'url' as const, url: 'https://vpn-cfg.example/' },
+    javaScript: '',
+    headers: [],
+    settleDelayMillis: 0,
+    cancelled: false,
+    pinnedHosts: new Set<string>(['vpn-cfg.example']),
+    pendingRedirectUrls: new Map<string, number>(),
+    route: { bypassSystemProxy: true },
+    deadlineAt: Date.now() + 30_000,
+    waitRejectors: new Set<(error: unknown) => void>(),
+    waitWakeups: new Set<() => void>(),
+    pageReadyAt: 0,
+    interactive: false,
+    navigationGeneration: 1,
+    supersededNavigations: [],
+    presentationTitle: '',
+    userFinished: false,
+    observedHosts: new Set<string>(),
+  };
+  internal.active = configureJob;
+  const startedAt = Date.now();
+  const configurePromise = internal.configureProxy(configureJob);
+  setTimeout(() => fireVpnEvent('netCapabilitiesChange'), 10);
+
+  const raced = await Promise.race([
+    configurePromise.then(() => 'resolved', (err: unknown) => err),
+    new Promise<string>((resolve) => setTimeout(() => resolve('HUNG_TIMEOUT'), 100)),
+  ]);
+  const elapsedMs = Date.now() - startedAt;
+  assert.notEqual(raced, 'HUNG_TIMEOUT', `configureProxy hung >100ms on VPN toggle (${elapsedMs}ms)`);
+  assert.ok(raced instanceof Error, `expected route-changed Error, got ${String(raced)}`);
+  assert.equal((raced as { code?: string }).code, 'NETWORK_ERROR');
+  assert.equal((raced as { retryable?: boolean }).retryable, true);
+  assert.equal((raced as { details?: { phase?: string } }).details?.phase, 'route');
+
+  // Once stale apply ACK finally arrives, removeProxyOverride must run and retire proxyLease.
+  releaseApplyAck?.();
+  assert.equal(state.proxyRemoveCalls, 1, 'late configure ACK after releaseRequested must trigger removeProxyOverride');
+  releaseRemoveAck?.();
+  assert.equal(internal.proxyLease, undefined, 'proxyLease must be evicted once deferred remove ACKs');
+  internal.active = undefined;
+
+  // (a2) Non-direct lease invalidated while configuring must also evict proxyLease when late configure ACK arrives.
+  state.proxyApplyImpl = undefined;
+  state.proxyRemoveImpl = (cb) => { releaseRemoveAck = cb; };
+  const nonDirectJob = {
+    ...configureJob,
+    requestId: 102,
+    operationId: 102,
+    route: { bypassSystemProxy: false },
+    pinnedHosts: new Set<string>(['vpn-cfg.example']),
+    pendingRedirectUrls: new Map<string, number>(),
+    waitRejectors: new Set<(error: unknown) => void>(),
+    waitWakeups: new Set<() => void>(),
+    nativeFailure: undefined,
+  };
+  internal.active = nonDirectJob;
+  const nonDirectPromise = internal.configureProxy(nonDirectJob);
+  setTimeout(() => fireVpnEvent('netAvailable'), 10);
+  const nonDirectOutcome = await Promise.race([
+    nonDirectPromise.then(() => 'resolved', (err: unknown) => err),
+    new Promise<string>((resolve) => setTimeout(() => resolve('HUNG_TIMEOUT'), 100)),
+  ]);
+  assert.notEqual(nonDirectOutcome, 'HUNG_TIMEOUT', 'non-direct configureProxy hung on VPN toggle');
+  assert.ok(nonDirectOutcome instanceof Error);
+  releaseRemoveAck?.();
+  assert.equal(internal.proxyLease, undefined, 'retired non-direct proxyLease must not stay dangling');
+  internal.active = undefined;
+
+  // (b) Active interactive page load: VPN toggle clears pinnedHosts/pinnedHost, aborts job, and blocks redirects.
+  state.proxyRemoveImpl = undefined;
+  let waitedError: unknown;
+  const surface = {
+    id: 99,
+    requestId: 777,
+    controller: { stop() { state.stopCalls += 1; }, loadUrl() {} },
+  };
+  const activeJob = {
+    surface,
+    requestId: 777,
+    operationId: 777,
+    document: { kind: 'url' as const, url: 'https://vpn-active.example/start' },
+    javaScript: '',
+    headers: [],
+    settleDelayMillis: 0,
+    deadlineAt: Date.now() + 30_000,
+    cancelled: false,
+    pinnedHost: 'vpn-active.example',
+    pinnedHosts: new Set(['vpn-active.example']),
+    pendingRedirectUrls: new Map([['https://redir.example/a', 1]]),
+    route: { bypassSystemProxy: false },
+    loadStarted: true,
+    waitRejectors: new Set<(error: unknown) => void>([(err) => { waitedError = err; }]),
+    waitWakeups: new Set<() => void>(),
+    pageReadyAt: 0,
+    interactive: true,
+    navigationGeneration: 1,
+    supersededNavigations: [],
+    presentationTitle: 'Login',
+    userFinished: false,
+    observedHosts: new Set(['vpn-active.example']),
+  };
+  internal.ownedDnsPins.set('vpn-active.example', { host: 'vpn-active.example', ttlMs: 30_000 });
+  internal.active = activeJob;
+  internal.surfaceLease = { surface, attached: true, retired: false };
+  state.dnsAddresses = ['1.2.3.4'];
+  let redirectPinAttempts = 0;
+  const origDns = state.dnsAddresses;
+  Object.defineProperty(state, 'dnsAddresses', {
+    configurable: true,
+    get() { redirectPinAttempts += 1; return origDns; },
+  });
+
+  fireVpnEvent('netCapabilitiesChange');
+
+  assert.equal(activeJob.pinnedHosts.size, 0, 'VPN invalidation must clear job.pinnedHosts');
+  assert.equal(activeJob.pinnedHost, undefined, 'VPN invalidation must clear job.pinnedHost');
+  assert.equal(activeJob.pendingRedirectUrls.size, 0, 'VPN invalidation must clear pendingRedirectUrls');
+  assert.ok(activeJob.nativeFailure !== undefined, 'VPN invalidation must set retryable route nativeFailure');
+  assert.equal(activeJob.nativeFailure?.retryable, true);
+  assert.equal(activeJob.nativeFailure?.details?.phase, 'route');
+  assert.ok(waitedError !== undefined, 'VPN invalidation must reject active pending waits');
+  assert.ok(state.stopCalls >= 1, 'VPN invalidation must stop active WebviewController');
+
+  // Same-host redirect and cross-host GET redirect must both be blocked without initiating DNS/pinning.
+  assert.equal(
+    executor.blockNetworkUrl('https://vpn-active.example/next', surface as never, true, 'GET'),
+    true,
+    'subsequent same-host request must be blocked after VPN invalidation',
+  );
+  assert.equal(
+    executor.blockNetworkUrl('https://other-host.example/redir', surface as never, true, 'GET'),
+    true,
+    'subsequent redirect must be blocked after VPN invalidation',
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(redirectPinAttempts, 0, 'aborted job must never call pinDocumentTarget/DNS for post-invalidation redirect');
+
+  Object.defineProperty(state, 'dnsAddresses', { configurable: true, writable: true, value: origDns });
+
+  // (c) In-flight admitInteractiveRedirect suspended in DNS lookup: VPN invalidation must prevent loadUrl
+  // and must not overwrite network.routeChanged with recordInteractiveError or set cancelled=true.
+  let loadUrlCalls = 0;
+  const redirectSurface = {
+    id: 100,
+    requestId: 778,
+    controller: { stop() { state.stopCalls += 1; }, loadUrl() { loadUrlCalls += 1; } },
+  };
+  const redirectJob = {
+    ...activeJob,
+    surface: redirectSurface,
+    requestId: 778,
+    operationId: 778,
+    cancelled: false,
+    pinnedHost: 'vpn-origin.example',
+    pinnedHosts: new Set(['vpn-origin.example']),
+    pendingRedirectUrls: new Map<string, number>(),
+    nativeFailure: undefined,
+    interactiveError: undefined,
+    interactiveAdmissionGeneration: undefined,
+    waitRejectors: new Set<(error: unknown) => void>(),
+    waitWakeups: new Set<() => void>(),
+    navigationGeneration: 1,
+    supersededNavigations: [],
+    observedHosts: new Set(['vpn-origin.example']),
+  };
+  internal.active = redirectJob;
+  internal.surfaceLease = { surface: redirectSurface, attached: true, retired: false };
+  const dnsEntered = Promise.withResolvers<void>();
+  const releaseDns = Promise.withResolvers<Array<{ address: string }>>();
+  state.getAddressesByNameImpl = async () => {
+    dnsEntered.resolve();
+    return releaseDns.promise;
+  };
+  const redirectInternal = executor as unknown as {
+    admitInteractiveRedirect(job: typeof redirectJob, surface: typeof redirectSurface, url: string): Promise<void>;
+  };
+  const admitPromise = redirectInternal.admitInteractiveRedirect(
+    redirectJob, redirectSurface, 'https://redirect-in-flight.example/login',
+  );
+  await dnsEntered.promise;
+  fireVpnEvent('netCapabilitiesChange');
+  releaseDns.resolve([{ address: '203.0.113.10' }]);
+  await admitPromise;
+  state.getAddressesByNameImpl = undefined;
+
+  assert.equal(loadUrlCalls, 0, 'in-flight admitInteractiveRedirect must never call loadUrl after VPN invalidation');
+  assert.equal(redirectJob.cancelled, false, 'route invalidation must remain distinct from user cancellation');
+  assert.equal(redirectJob.interactiveError, undefined, 'route invalidation must not be overwritten by recordInteractiveError');
+  assert.equal(redirectJob.nativeFailure?.details?.phase, 'route');
+  assert.equal(redirectJob.nativeFailure?.retryable, true);
+  assert.equal(executor.isSurfaceCurrent(redirectSurface as never), false);
   resetNetworkMetadataObserverForTests();
 });

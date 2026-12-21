@@ -585,6 +585,8 @@ export class ReadingOfflineHost {
 
   private async notifyCoordinatorBookCleared(captured: RemoteReadingSession): Promise<void> {
     if (!this.dependencies.ownsRuntime()) return;
+    // ReadingOfflineGateway.clearBook / Core cache.clear return void without protectedVersions;
+    // real protectedVersions flows through operateManga('deleteDownloads', ...).
     await this.dependencies.coordinator?.notifyMangaBookChanged?.(
       { ...captured.book, ...captured.identity, contentKind: captured.contentKind, addedAt: 0 },
       'deleteDownloads',

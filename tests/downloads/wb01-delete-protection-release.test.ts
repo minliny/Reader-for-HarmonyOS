@@ -9,6 +9,8 @@ import { STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../help
 interface OfflineHooks {
   clearBook?: () => Promise<void>;
   clearChapter?: (index: number) => Promise<void>;
+  prefetchSelectedChapter?: (session: unknown, index: number, isCurrent?: () => boolean) => Promise<unknown>;
+  prefetchTextRange?: (session: unknown, start: number, end: number, options?: unknown) => Promise<unknown>;
 }
 const offlineHooks: OfflineHooks = {};
 (globalThis as Record<string, unknown>)['__wb01OfflineHooks'] = offlineHooks;
@@ -47,6 +49,24 @@ const hooks = registerStrictHarmonyHooks({
           const hooks = globalThis.__wb01OfflineHooks;
           return hooks && hooks.clearChapter ? hooks.clearChapter(index) : Promise.resolve();
         }
+        prefetchSelectedChapter(session, index, isCurrent) {
+          const hooks = globalThis.__wb01OfflineHooks;
+          return hooks && hooks.prefetchSelectedChapter
+            ? hooks.prefetchSelectedChapter(session, index, isCurrent)
+            : Promise.resolve({ completedChapters: 1, failedChapters: 0 });
+        }
+        prefetchTextRange(session, start, end, options) {
+          const hooks = globalThis.__wb01OfflineHooks;
+          return hooks && hooks.prefetchTextRange
+            ? hooks.prefetchTextRange(session, start, end, options)
+            : Promise.resolve({ completed: new Set([start]), failures: new Map() });
+        }
+        loadProjection(session) {
+          return Promise.resolve(session.entries ?? []);
+        }
+        loadDirectoryProjection(session) {
+          return Promise.resolve(session.entries ?? []);
+        }
       }`,
     '/ReadingLegacyOperationDrain': 'export class CacheClearOperationIntentStore {}',
   },
@@ -54,6 +74,12 @@ const hooks = registerStrictHarmonyHooks({
 
 const { SharedDownloadCoordinator } = await import(
   '../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts'
+);
+const { ReadingOfflineHost } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReadingOfflineHost.ts'
+);
+const { readerForegroundWork } = await import(
+  '../../entry/src/main/ets/common/ReaderForegroundWork.ts'
 );
 const { createReadingDownloadServices } = await import(
   '../../entry/src/main/ets/features/reading/application/ReadingDownloadServices.ts'
@@ -167,5 +193,248 @@ test('WB01: a failed clearBook keeps the retained job so its chapters stay prote
     delete offlineHooks.clearBook;
     delete offlineHooks.clearChapter;
     await coordinator.close();
+  }
+});
+
+test('X-P1-10-F3: notifyMangaBookChanged aborts in-flight manga/text work and ReadingOfflineHost preserves protectedVersions', async () => {
+  const savedAfterClear: unknown[] = [];
+  let clearMarked = false;
+  const persisted = new Map<string, { sourceId: string; bookId: string; addedAt: number; remainingIndexes: number[] }>();
+  const queueStore = {
+    loadPendingQueueEntry: async (book: { sourceId: string; bookId: string; addedAt: number }) => {
+      const entry = persisted.get(`${book.sourceId}:${book.bookId}`);
+      return entry && entry.addedAt === book.addedAt ? entry : undefined;
+    },
+    savePendingQueueEntry: async (entry: { sourceId: string; bookId: string; addedAt: number; remainingIndexes: number[] }) => {
+      if (clearMarked) savedAfterClear.push(entry);
+      persisted.set(`${entry.sourceId}:${entry.bookId}`, { ...entry, remainingIndexes: [...entry.remainingIndexes] });
+    },
+    removePendingQueueEntry: async (sid: string, bid: string) => {
+      persisted.delete(`${sid}:${bid}`);
+    },
+  };
+
+  // --- Scenario 1: In-flight MANGA chapter + protectedVersions > 0 ---
+  const mangaBook: ShelfBook = { sourceId: 'ms1', bookId: 'mb1', title: 'Manga', author: 'A', contentKind: 'manga', addedAt: 101 };
+  const mangaEntered = Promise.withResolvers<void>();
+  const mangaRelease = Promise.withResolvers<void>();
+  let mangaOwnsChapter: (() => boolean) | undefined;
+  offlineHooks.prefetchSelectedChapter = async (_session, _index, isCurrent) => {
+    mangaOwnsChapter = isCurrent;
+    mangaEntered.resolve();
+    await mangaRelease.promise;
+    return { completedChapters: 1, failedChapters: 0 };
+  };
+  const mangaRuntime = createDownloadRuntimePortFixture({
+    getUIAbilityContext: () => ({ filesDir: '' }),
+    request: async (method: string) => {
+      if (method === 'cache.book.status') {
+        return result(1, {
+          sourceId: mangaBook.sourceId, bookId: mangaBook.bookId, tocAvailable: true, catalogVersion: 'cat-v1',
+          chapters: [0, 1].map(index => ({ chapterIndex: index, title: `Ch ${index}`, url: `https://example.test/ch${index}`, state: 'missing' })) as unknown as JsonObject[],
+        });
+      }
+      if (method === 'cache.download.operation.query') return result(2, { head: null, receipt: null, canResumeOriginal: false });
+      return result(3, {});
+    },
+  }, {
+    downloads: { getDownloadStorageGateway: () => queueStore, waitForDownloadStorageIdle: async () => {} },
+  });
+  readerForegroundWork(mangaRuntime).setForeground(true);
+  const mangaCoordinator = new SharedDownloadCoordinator(mangaRuntime as never, () => true, async () => [mangaBook]);
+  try {
+    await mangaCoordinator.submitBook(mangaBook, [0, 1], undefined, { expectedCatalogVersion: 'cat-v1' });
+    await mangaEntered.promise;
+    const internal = mangaCoordinator as unknown as {
+      work: Map<string, { withdraw?: Set<number>; cancelActiveRange?: boolean; stopped: boolean }>;
+    };
+    const activeItem = internal.work.get(JSON.stringify([mangaBook.sourceId, mangaBook.bookId]));
+    assert.ok(activeItem !== undefined);
+    const session = {
+      identity: { sourceId: mangaBook.sourceId, bookId: mangaBook.bookId },
+      contentKind: 'manga' as const,
+      book: { title: 'Manga', author: 'A' },
+      entries: [0, 1].map(index => ({ index, title: `Ch ${index}`, url: `https://example.test/ch${index}`, navigable: true, variables: [] })),
+    };
+
+    // Protected outcome MUST flow through real operateManga('deleteDownloads') -> mangaActions.deleteSelectedDownloads.
+    const protectedHost = new ReadingOfflineHost({
+      ownsRuntime: () => true,
+      gateway: {
+        clearBook: async () => {},
+        loadProjection: async () => session.entries,
+        loadDirectoryProjection: async () => session.entries,
+      } as never,
+      mangaActions: {
+        deleteSelectedDownloads: async () => ({ removedVersions: 1, protectedVersions: 1 }),
+      } as never,
+      coordinator: mangaCoordinator,
+    });
+    await protectedHost.operateManga(
+      'deleteDownloads',
+      0,
+      { session: session as never, current: () => true, currentEntries: () => session.entries as never, emitEntries: () => {} },
+      [{ chapterIndex: 0, chapterId: 'https://example.test/ch0', manifestVersion: 'v1' }],
+    );
+    assert.ok(mangaCoordinator.job(mangaBook.sourceId, mangaBook.bookId) !== undefined,
+      'protectedVersions > 0 from deleteSelectedDownloads must preserve coordinator download job');
+    assert.equal(persisted.has('ms1:mb1'), true, 'protectedVersions > 0 must preserve persisted queue');
+
+    // Unprotected clearBook (void return matching ReadingOfflineGateway.clearBook) MUST abort active coroutine immediately.
+    const unprotectedHost = new ReadingOfflineHost({
+      ownsRuntime: () => true,
+      gateway: {
+        clearBook: async () => {},
+        loadProjection: async () => session.entries,
+        loadDirectoryProjection: async () => session.entries,
+      } as never,
+      coordinator: mangaCoordinator,
+    });
+    clearMarked = true;
+    await unprotectedHost.clearBook({
+      session: session as never, current: () => true, currentEntries: () => session.entries as never, emitEntries: () => {},
+    });
+    assert.equal(activeItem.stopped, true);
+    assert.equal(activeItem.cancelActiveRange, true, 'clearBook must set cancelActiveRange=true');
+    assert.equal(activeItem.withdraw?.has(0), true, 'clearBook must withdraw in-flight chapter 0');
+    assert.equal(activeItem.withdraw?.has(1), true, 'clearBook must withdraw queued chapter 1');
+    assert.equal(mangaOwnsChapter?.(), false, 'manga ownsChapter must return false immediately');
+    assert.equal(mangaCoordinator.job(mangaBook.sourceId, mangaBook.bookId), undefined);
+
+    mangaRelease.resolve();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(mangaCoordinator.job(mangaBook.sourceId, mangaBook.bookId), undefined);
+    assert.deepEqual(savedAfterClear, [], 'evicted manga coroutine must not persist queue after clearBook');
+    assert.equal(persisted.has('ms1:mb1'), false);
+  } finally {
+    mangaRelease.resolve();
+    delete offlineHooks.prefetchSelectedChapter;
+    await mangaCoordinator.close();
+  }
+
+  // --- Scenario 1b: In-flight queue save must finish strictly BEFORE notifyMangaBookChanged deletes persisted queue ---
+  const raceOrder: string[] = [];
+  const saveEntered = Promise.withResolvers<void>();
+  const releaseSave = Promise.withResolvers<void>();
+  const racePersisted = new Map<string, { sourceId: string; bookId: string; addedAt: number; remainingIndexes: number[] }>();
+  let blockNextSave = false;
+  const raceStore = {
+    loadPendingQueueEntry: async () => undefined,
+    savePendingQueueEntry: async (entry: { sourceId: string; bookId: string; addedAt: number; remainingIndexes: number[] }) => {
+      if (blockNextSave) {
+        blockNextSave = false;
+        raceOrder.push('save:start');
+        saveEntered.resolve();
+        await releaseSave.promise;
+        racePersisted.set(`${entry.sourceId}:${entry.bookId}`, { ...entry, remainingIndexes: [...entry.remainingIndexes] });
+        raceOrder.push('save:end');
+        return;
+      }
+      racePersisted.set(`${entry.sourceId}:${entry.bookId}`, { ...entry, remainingIndexes: [...entry.remainingIndexes] });
+    },
+    removePendingQueueEntry: async (sid: string, bid: string) => {
+      raceOrder.push('remove');
+      racePersisted.delete(`${sid}:${bid}`);
+    },
+  };
+  const raceBook: ShelfBook = { sourceId: 'rs1', bookId: 'rb1', title: 'Race', author: 'A', contentKind: 'manga', addedAt: 102 };
+  const raceRuntime = createDownloadRuntimePortFixture({
+    getUIAbilityContext: () => ({ filesDir: '' }),
+    request: async (method: string) => {
+      if (method === 'cache.book.status') {
+        return result(1, {
+          sourceId: raceBook.sourceId, bookId: raceBook.bookId, tocAvailable: true, catalogVersion: 'cat-v1',
+          chapters: [0, 1].map(index => ({ chapterIndex: index, title: `Ch ${index}`, url: `https://example.test/ch${index}`, state: 'missing' })) as unknown as JsonObject[],
+        });
+      }
+      if (method === 'cache.download.operation.query') return result(2, { head: null, receipt: null, canResumeOriginal: false });
+      return result(3, {});
+    },
+  }, {
+    downloads: { getDownloadStorageGateway: () => raceStore, waitForDownloadStorageIdle: async () => {} },
+  });
+  const ch0Done = Promise.withResolvers<void>();
+  offlineHooks.prefetchSelectedChapter = async () => {
+    await ch0Done.promise;
+    return { completedChapters: 1, failedChapters: 0 };
+  };
+  readerForegroundWork(raceRuntime).setForeground(true);
+  const raceCoordinator = new SharedDownloadCoordinator(raceRuntime as never, () => true, async () => [raceBook]);
+  try {
+    await raceCoordinator.submitBook(raceBook, [0, 1], undefined, { expectedCatalogVersion: 'cat-v1' });
+    blockNextSave = true;
+    ch0Done.resolve();
+    await saveEntered.promise;
+    let notifyResolved = false;
+    const notifyPromise = raceCoordinator
+      .notifyMangaBookChanged(raceBook, 'deleteDownloads', undefined, { removedVersions: 1, protectedVersions: 0 })
+      .then(() => { notifyResolved = true; });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(notifyResolved, false, 'notifyMangaBookChanged must wait for in-flight queue save to drain');
+    releaseSave.resolve();
+    await notifyPromise;
+    assert.deepEqual(raceOrder, ['save:start', 'save:end', 'remove'], 'remove must run strictly after in-flight save settles');
+    assert.equal(racePersisted.has('rs1:rb1'), false, 'in-flight save must never resurrect deleted queue entry');
+  } finally {
+    ch0Done.resolve();
+    releaseSave.resolve();
+    delete offlineHooks.prefetchSelectedChapter;
+    await raceCoordinator.close();
+  }
+
+  // --- Scenario 2: In-flight TEXT range ---
+  clearMarked = false;
+  savedAfterClear.length = 0;
+  const textBook = makeBook();
+  const textEntered = Promise.withResolvers<void>();
+  const textRelease = Promise.withResolvers<void>();
+  let textKeepRange: (() => boolean) | undefined;
+  let textWantsCh0: (() => boolean) | undefined;
+  let textIsCurrent: (() => boolean) | undefined;
+  let finishTextPrefetchCalls = 0;
+  offlineHooks.prefetchTextRange = async (_session, _start, _end, options) => {
+    const opts = options as { keepRange: () => boolean; wantsChapter: (i: number) => boolean; isCurrent: () => boolean };
+    textKeepRange = opts.keepRange;
+    textWantsCh0 = () => opts.wantsChapter(0);
+    textIsCurrent = opts.isCurrent;
+    textEntered.resolve();
+    await textRelease.promise;
+    return { completed: new Set([0, 1]), failures: new Map() };
+  };
+  const textRuntime = createDownloadRuntimePortFixture({
+    getUIAbilityContext: () => ({ filesDir: '' }),
+    request: async (method: string) => {
+      if (method === 'cache.book.status') {
+        return result(1, {
+          sourceId: textBook.sourceId, bookId: textBook.bookId, tocAvailable: true, catalogVersion: 'cat-v1',
+          chapters: [0, 1].map(index => ({ chapterIndex: index, title: `Ch ${index}`, url: `https://example.test/ch${index}`, state: 'missing' })) as unknown as JsonObject[],
+        });
+      }
+      if (method === 'cache.download.operation.query') return result(2, { head: null, receipt: null, canResumeOriginal: false });
+      if (method === 'cache.book.finish') finishTextPrefetchCalls += 1;
+      return result(3, {});
+    },
+  }, {
+    downloads: { getDownloadStorageGateway: () => queueStore, waitForDownloadStorageIdle: async () => {} },
+  });
+  readerForegroundWork(textRuntime).setForeground(true);
+  const textCoordinator = new SharedDownloadCoordinator(textRuntime as never, () => true, async () => [textBook]);
+  try {
+    await textCoordinator.submitBook(textBook, [0, 1], undefined, { expectedCatalogVersion: 'cat-v1' });
+    await textEntered.promise;
+    clearMarked = true;
+    await textCoordinator.notifyMangaBookChanged(textBook, 'deleteDownloads', undefined, { removedVersions: 1, protectedVersions: 0 });
+    assert.equal(textKeepRange?.(), false, 'text keepRange must immediately return false after clearBook');
+    assert.equal(textWantsCh0?.(), false, 'text wantsChapter(0) must immediately return false after clearBook');
+    assert.equal(textIsCurrent?.(), false, 'text isCurrent must immediately return false after clearBook');
+    textRelease.resolve();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(textCoordinator.job(textBook.sourceId, textBook.bookId), undefined);
+    assert.equal(finishTextPrefetchCalls, 0);
+    assert.deepEqual(savedAfterClear, []);
+  } finally {
+    textRelease.resolve();
+    delete offlineHooks.prefetchTextRange;
+    await textCoordinator.close();
   }
 });

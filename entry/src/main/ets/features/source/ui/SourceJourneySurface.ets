@@ -2159,7 +2159,12 @@ export struct SourceJourneySurface {
   private groupFilterSheetLayout(): SourceFilterSheetLayout {
     this.metricsRevision;
     const viewport = readerBottomSheetViewport(ReaderWindowCoordinator.metrics());
-    return resolveSourceFilterSheetLayout(viewport.viewport.height, viewport.bottomSafeInset, this.fontScale);
+    return resolveSourceFilterSheetLayout(
+      viewport.viewport.height,
+      viewport.bottomSafeInset,
+      this.fontScale,
+      this.editorKeyboardVisible(),
+    );
   }
 
   private editorViewportHeight(): number {
@@ -3064,9 +3069,7 @@ export struct SourceJourneySurface {
           }
         }.width('100%')
           .constraintSize({
-            maxHeight: this.editorKeyboardVisible()
-              ? Math.max(120, this.groupFilterSheetLayout().listMaxHeight)
-              : this.groupFilterSheetLayout().listMaxHeight,
+            maxHeight: this.groupFilterSheetLayout().listMaxHeight,
           })
           .cachedCount(8)
           .scrollBar(BarState.Auto)

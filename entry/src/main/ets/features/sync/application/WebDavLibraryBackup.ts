@@ -22,6 +22,7 @@ export const WEBDAV_META_ARCHIVE_MAX_BYTES = 1 * 1024 * 1024;
 export const WEBDAV_BOOK_CHUNK_BYTES = 1 * 1024 * 1024;
 
 const BOOK_MANIFEST_FORMAT = 'reader.webdav.book';
+const BOOK_PART_FILE_PATTERN = /^part-\d{3}\.bin$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const MAX_BOOK_MANIFEST_BYTES = 512 * 1024;
 const MAX_LIST_BYTES = 2 * 1024 * 1024;
@@ -60,7 +61,7 @@ export interface WebDavPublishBookOptions {
 export class WebDavLibraryBackupError extends Error {
   readonly reason: WebDavLibraryBackupFailure;
 
-  constructor(reason: WebDavLibraryBackupFailure) { super(reason); this.reason = reason; }
+  constructor(reason: WebDavLibraryBackupFailure, message?: string) { super(message ?? reason); this.reason = reason; }
 }
 
 export interface WebDavBackupEndpoint {
@@ -311,6 +312,7 @@ export class WebDavLibraryBackup {
     const base = checkedUrl(`${this.collection}/${versions}/`);
     const versionResources = await this.parseListing(listing);
     await this.sweepOrphanBookVersions(bookSha256, versionResources);
+    const corruptVersions: string[] = [];
     for (const resource of versionResources) {
       const tail = this.relativeEntryTail(base, object(resource)['href']);
       if (tail === undefined) continue;
@@ -318,49 +320,16 @@ export class WebDavLibraryBackup {
       if (!match) continue;
       const existing = await this.tryReadBookManifest(bookSha256, originalBytes, match[1]);
       if (!existing || !await this.matchesBookPassword(existing, backupPassword, workDir)) continue;
-      const chunkListing = await this.listResponse(this.subCollectionPath(`${versions}/${match[1]}`));
-      if (chunkListing['status'] !== 207) continue;
-      const chunkEntries = new Map<string, number | undefined>();
-      const chunkBase = checkedUrl(`${this.collection}/${versions}/${match[1]}/`);
-      for (const item of await this.parseListing(chunkListing)) {
-        const entryObj = object(item);
-        const partName = this.relativeEntryTail(chunkBase, entryObj['href']);
-        if (partName === undefined || partName.length === 0 || partName.includes('/')) continue;
-        const len = entryObj['contentLength'];
-        chunkEntries.set(partName, typeof len === 'number' && Number.isSafeInteger(len) && len >= 0 ? len : undefined);
-      }
-      let complete = true;
-      for (const chunk of existing.chunks) {
-        const name = partFileName(chunk.index);
-        if (!chunkEntries.has(name)) {
-          complete = false;
-          break;
-        }
-        let remoteSize = chunkEntries.get(name);
-        if (remoteSize === undefined) {
-          const head = await this.request({
-            url: `${this.collection}/${versions}/${match[1]}/${name}`,
-            method: 'HEAD',
-          }, MAX_BOOK_MANIFEST_BYTES);
-          if (head.status !== 200) {
-            complete = false;
-            break;
-          }
-          const contentLengthKey = Object.keys(head.headers)
-            .find((key: string): boolean => key.toLowerCase() === 'content-length');
-          const rawLen = contentLengthKey === undefined ? undefined : head.headers[contentLengthKey];
-          if (typeof rawLen === 'string' && /^\d+$/.test(rawLen.trim())) {
-            remoteSize = Number(rawLen.trim());
-          }
-        }
-        if (remoteSize !== chunk.bytes) {
-          complete = false;
-          break;
-        }
-      }
+      const complete = await this.hasCompleteBookChunks(`${versions}/${match[1]}`, existing, false);
       if (complete) {
         if (options?.verifyContent === true) {
-          if (!await this.verifyRemoteBookChunks(existing, workDir)) continue;
+          if (!await this.verifyRemoteBookChunks(existing, workDir)) {
+            corruptVersions.push(match[1]);
+            continue;
+          }
+          if (corruptVersions.length > 0) {
+            await this.cleanupCorruptBookVersions(versions, corruptVersions, match[1]);
+          }
           onVerification?.('contentVerified');
           return match[1];
         }
@@ -445,6 +414,9 @@ export class WebDavLibraryBackup {
         const manifestSha = await recoveryDigest(manifestBytes);
         manifestPutAttempted = true;
         await this.publishBinaryImmutable(`${versions}/${encryptedSha256}.json`, manifestBytes, manifestSha, MAX_BOOK_MANIFEST_BYTES);
+        if (corruptVersions.length > 0) {
+          await this.cleanupCorruptBookVersions(versions, corruptVersions, encryptedSha256);
+        }
         onVerification?.('contentVerified');
         return encryptedSha256;
       } catch (error) {
@@ -491,28 +463,75 @@ export class WebDavLibraryBackup {
     }
   }
 
-  /** Verify remote manifest (and v4 version directory) presence without downloading chunk bodies. */
+  /** Verify remote manifest (and v4 chunk files) presence without downloading chunk bodies. */
   async hasBookArchive(bookSha256: string, encryptedSha256?: string): Promise<boolean> {
     if (!SHA256.test(bookSha256) || (encryptedSha256 !== undefined && !SHA256.test(encryptedSha256))) {
       return false;
     }
-    const manifestRel = encryptedSha256 === undefined
-      ? `${BOOKS_DIR}/${bookSha256}/manifest.json`
-      : `${BOOKS_DIR}/${bookSha256}/versions/${encryptedSha256}.json`;
-    const head = await this.request({
-      url: `${this.collection}/${manifestRel}`,
-      method: 'HEAD',
-    }, MAX_BOOK_MANIFEST_BYTES);
-    if (head.status === 404) return false;
-    if (head.status === 405 || head.status === 501) {
-      if (await this.getBinary(manifestRel, MAX_BOOK_MANIFEST_BYTES) === undefined) return false;
-    } else if (head.status !== 200) {
-      throw new WebDavLibraryBackupError('failed');
+    if (encryptedSha256 === undefined) {
+      const manifestRel = `${BOOKS_DIR}/${bookSha256}/manifest.json`;
+      const head = await this.request({
+        url: `${this.collection}/${manifestRel}`,
+        method: 'HEAD',
+      }, MAX_BOOK_MANIFEST_BYTES);
+      if (head.status === 404) return false;
+      if (head.status === 405 || head.status === 501) {
+        if (await this.getBinary(manifestRel, MAX_BOOK_MANIFEST_BYTES) === undefined) return false;
+      } else if (head.status !== 200) {
+        throw new WebDavLibraryBackupError('failed');
+      }
+      return true;
     }
-    if (encryptedSha256 === undefined) return true;
-    const dirCheck = await this.listResponse(this.subCollectionPath(`${BOOKS_DIR}/${bookSha256}/versions/${encryptedSha256}`));
-    if (dirCheck['status'] === 404) return false;
-    if (dirCheck['status'] !== 207) throw new WebDavLibraryBackupError('failed');
+    let manifest: WebDavBookChunkManifest | undefined;
+    try {
+      manifest = await this.tryReadBookManifest(bookSha256, undefined, encryptedSha256);
+    } catch (error) {
+      if (error instanceof WebDavLibraryBackupError && error.reason === 'corrupt') return false;
+      throw error;
+    }
+    if (manifest === undefined) return false;
+    return this.hasCompleteBookChunks(`${BOOKS_DIR}/${bookSha256}/versions/${encryptedSha256}`, manifest, true);
+  }
+
+  private async hasCompleteBookChunks(
+    versionRel: string,
+    manifest: WebDavBookChunkManifest,
+    throwOnUnexpectedStatus: boolean,
+  ): Promise<boolean> {
+    const chunkListing = await this.listResponse(this.subCollectionPath(versionRel));
+    if (chunkListing['status'] === 404) return false;
+    if (chunkListing['status'] !== 207) {
+      if (throwOnUnexpectedStatus) throw new WebDavLibraryBackupError('failed');
+      return false;
+    }
+    const chunkEntries = new Map<string, number | undefined>();
+    const chunkBase = checkedUrl(`${this.collection}/${versionRel}/`);
+    for (const item of await this.parseListing(chunkListing)) {
+      const entryObj = object(item);
+      const partName = this.relativeEntryTail(chunkBase, entryObj['href']);
+      if (partName === undefined || partName.length === 0 || partName.includes('/')) continue;
+      const len = entryObj['contentLength'];
+      chunkEntries.set(partName, typeof len === 'number' && Number.isSafeInteger(len) && len >= 0 ? len : undefined);
+    }
+    for (const chunk of manifest.chunks) {
+      const name = partFileName(chunk.index);
+      if (!chunkEntries.has(name)) return false;
+      let remoteSize = chunkEntries.get(name);
+      if (remoteSize === undefined) {
+        const head = await this.request({
+          url: `${this.collection}/${versionRel}/${name}`,
+          method: 'HEAD',
+        }, MAX_BOOK_MANIFEST_BYTES);
+        if (head.status !== 200) return false;
+        const contentLengthKey = Object.keys(head.headers)
+          .find((key: string): boolean => key.toLowerCase() === 'content-length');
+        const rawLen = contentLengthKey === undefined ? undefined : head.headers[contentLengthKey];
+        if (typeof rawLen === 'string' && /^\d+$/.test(rawLen.trim())) {
+          remoteSize = Number(rawLen.trim());
+        }
+      }
+      if (remoteSize !== chunk.bytes) return false;
+    }
     return true;
   }
 
@@ -777,15 +796,18 @@ export class WebDavLibraryBackup {
     }
   }
 
-  private async tryReadBookManifest(bookSha256: string, expectedOriginalBytes: number, version?: string): Promise<WebDavBookChunkManifest | undefined> {
+  private async tryReadBookManifest(bookSha256: string, expectedOriginalBytes?: number, version?: string): Promise<WebDavBookChunkManifest | undefined> {
     const file = version === undefined ? 'manifest.json' : `versions/${version}.json`;
     const remote = await this.getBinary(`${BOOKS_DIR}/${bookSha256}/${file}`, MAX_BOOK_MANIFEST_BYTES);
     if (remote === undefined) return undefined;
     try {
       const parsed = JSON.parse(recoveryText(remote.bytes)) as WebDavBookChunkManifest;
+      const originalBytesValid = expectedOriginalBytes === undefined
+        ? Number.isSafeInteger(parsed.originalBytes) && parsed.originalBytes > 0 && parsed.originalBytes <= LOCAL_RECOVERY_MAX_BYTES
+        : parsed.originalBytes === expectedOriginalBytes;
       if (parsed.format !== BOOK_MANIFEST_FORMAT || parsed.version !== (version === undefined ? 3 : 4) ||
         (version !== undefined && parsed.encryptedSha256 !== version) ||
-        parsed.bookSha256 !== bookSha256 || parsed.originalBytes !== expectedOriginalBytes ||
+        parsed.bookSha256 !== bookSha256 || !originalBytesValid ||
         !SHA256.test(parsed.encryptedSha256) || !Number.isSafeInteger(parsed.encryptedBytes) || parsed.encryptedBytes <= 0 ||
         parsed.chunkBytes !== WEBDAV_BOOK_CHUNK_BYTES || !Array.isArray(parsed.chunks) ||
         parsed.chunks.length !== Math.ceil(parsed.encryptedBytes / WEBDAV_BOOK_CHUNK_BYTES) ||
@@ -846,6 +868,56 @@ export class WebDavLibraryBackup {
     }
   }
 
+  private async cleanupCorruptBookVersions(
+    versions: string,
+    corruptIds: ReadonlyArray<string>,
+    excludeId: string,
+  ): Promise<void> {
+    const uniqueIds = Array.from(new Set(corruptIds)).filter((id: string): boolean => id !== excludeId);
+    if (uniqueIds.length === 0) return;
+    const deadline = Date.now() + WEBDAV_CLEANUP_TIMEOUT_MS;
+    const isCleanupTimedOut = (): boolean => Date.now() >= deadline;
+    await this.assertCleanupAuthorized();
+    const failedManifests: string[] = [];
+    for (const corruptId of uniqueIds) {
+      const manifestPath = `${versions}/${corruptId}.json`;
+      try {
+        // Delete the manifest explicitly so subsequent PROPFINDs can never silently re-poison.
+        await this.executeCleanupDelete(manifestPath, deadline, isCleanupTimedOut, true);
+      } catch (error) {
+        failedManifests.push(corruptId);
+        console.warn(`[WebDavLibraryBackup] failed to delete corrupt manifest ${manifestPath}:`, error);
+        continue;
+      }
+      const versionDir = `${versions}/${corruptId}`;
+      try {
+        if (!isCleanupTimedOut()) {
+          const chunkListing = await this.listResponse(this.subCollectionPath(versionDir));
+          if (chunkListing['status'] === 207) {
+            const chunkBase = checkedUrl(`${this.collection}/${versionDir}/`);
+            for (const item of await this.parseListing(chunkListing)) {
+              if (isCleanupTimedOut()) break;
+              const partName = this.relativeEntryTail(chunkBase, object(item)['href']);
+              if (partName === undefined || !BOOK_PART_FILE_PATTERN.test(partName)) continue;
+              await this.deletePathQuietly(`${versionDir}/${partName}`, deadline, isCleanupTimedOut);
+            }
+          }
+        }
+        if (!isCleanupTimedOut()) {
+          await this.deletePathQuietly(`${versionDir}/`, deadline, isCleanupTimedOut);
+        }
+      } catch (error) {
+        console.warn(`[WebDavLibraryBackup] best-effort cleanup of corrupt dir ${versionDir} failed:`, error);
+      }
+    }
+    if (failedManifests.length > 0) {
+      throw new WebDavLibraryBackupError(
+        'cleanupFailed',
+        `新完好版本已提交，但旧损坏清单删除失败（${failedManifests.join(', ')}），存在回毒风险需重试清理`,
+      );
+    }
+  }
+
   private async assertCleanupAuthorized(): Promise<void> {
     if (this.assertProviderCurrent !== undefined) {
       await this.assertProviderCurrent();
@@ -864,28 +936,35 @@ export class WebDavLibraryBackup {
   ): Promise<void> {
     try {
       if (deadline !== undefined && isCleanupTimedOut !== undefined) {
-        await this.cleanupDeleteRequest(relativePath, deadline, isCleanupTimedOut);
+        await this.executeCleanupDelete(relativePath, deadline, isCleanupTimedOut, false);
         return;
       }
       await this.request({
         url: `${this.collection}/${relativePath}`,
         method: 'DELETE',
       }, MAX_BOOK_MANIFEST_BYTES);
-    } catch (_) {
-      /* Servers returning 404/405/501/readOnly leave orphan reclamation to later sweeps. */
+    } catch (error) {
+      console.warn(`[WebDavLibraryBackup] best-effort DELETE failed for ${relativePath}:`, error);
     }
   }
 
-  private async cleanupDeleteRequest(
+  private async executeCleanupDelete(
     relativePath: string,
     deadline: number,
     isCleanupTimedOut: () => boolean,
+    strict: boolean,
   ): Promise<void> {
     const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) return;
+    if (remainingMs <= 0) {
+      if (strict) throw new Error(`DELETE timeout before dispatch for ${relativePath}`);
+      return;
+    }
     await this.assertCleanupAuthorized();
     const postAuthRemainingMs = deadline - Date.now();
-    if (postAuthRemainingMs <= 0 || isCleanupTimedOut()) return;
+    if (postAuthRemainingMs <= 0 || isCleanupTimedOut()) {
+      if (strict) throw new Error(`DELETE timeout after auth for ${relativePath}`);
+      return;
+    }
     const headers: JsonObject = {};
     if (this.authorization !== undefined) headers['Authorization'] = this.authorization;
     const outgoing: JsonObject = {
@@ -897,10 +976,22 @@ export class WebDavLibraryBackup {
     try {
       const request = HttpExecuteHost.instance.executeWebDav(
         this.baseUrl, outgoing, MAX_BOOK_MANIFEST_BYTES, isCleanupTimedOut, this.allowInsecureTls);
-      const timeout = new Promise<void>((resolve: () => void): void => {
-        timer = setTimeout(resolve, postAuthRemainingMs) as unknown as number;
+      if (!strict) {
+        const timeout = new Promise<void>((resolve: () => void): void => {
+          timer = setTimeout(resolve, postAuthRemainingMs) as unknown as number;
+        });
+        await Promise.race([request.catch((error: unknown): void => {
+          console.warn(`[WebDavLibraryBackup] best-effort cleanup DELETE failed for ${relativePath}:`, error);
+        }), timeout]);
+        return;
+      }
+      const timeout = new Promise<never>((_resolve, reject: (reason: Error) => void): void => {
+        timer = setTimeout((): void => reject(new Error(`DELETE timed out for ${relativePath}`)), postAuthRemainingMs) as unknown as number;
       });
-      await Promise.race([request.catch((): void => { /* Best-effort cleanup failure. */ }), timeout]);
+      const response = await Promise.race([request, timeout]);
+      if (response.status !== 200 && response.status !== 204 && response.status !== 404) {
+        throw new Error(`DELETE ${relativePath} returned HTTP ${response.status}`);
+      }
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
@@ -971,7 +1062,7 @@ export class WebDavLibraryBackup {
           }
           if (partName.length === 0) continue;
           const partModified = parseLastModified(itemObj['lastModified']);
-          if (!/^part-\d{3}\.bin$/.test(partName) ||
+          if (!BOOK_PART_FILE_PATTERN.test(partName) ||
             partModified <= 0 || nowMs - partModified < WEBDAV_ORPHAN_VERSION_TTL_MS) {
             safeToSweep = false;
             break;

@@ -949,6 +949,33 @@ export class BookshelfOperationOwner {
       dropped === undefined ? { stage: 'picker', completed: 0, total: 0 } : { stage: 'preparing', completed: 0, total: dropped.length });
     const gateway = new BookshelfFlowGateway(this.owner, filter), evidence = new ReaderWriteEvidence();
     let targets: PendingLocalImportTarget[] = [];
+    let streamingMode = false;
+    const allItems: LocalImportBatch['items'] = [];
+    let importedTotal = 0;
+    const recoveryPendingTargets: PendingLocalImportTarget[] = [];
+    let readbackAttempted = false;
+    const refreshCommittedStreaming = async (unknownMessage: string): Promise<void> => {
+      if (!streamingMode || importedTotal <= 0 || readbackAttempted) return;
+      readbackAttempted = true;
+      const readback = await gateway.finalizeImportReadback({
+        state: 'completed',
+        imported: importedTotal,
+        failed: allItems.length - importedTotal,
+        items: allItems,
+      });
+      readback.receipt.facts.generation = this.state.generation;
+      this.state.receipt = recoveryPendingTargets.length > 0 || targets.length > 0
+        ? projectPersistedReceipt({
+            confirmation: 'unknown',
+            readback: readback.receipt.receipt.readback,
+            value: readback.receipt.value,
+            generation: this.state.generation,
+            canRetry: true,
+            message: unknownMessage,
+            refreshError: readback.receipt.refreshError,
+          })
+        : readback.receipt;
+    };
     const pickerState = { sawPending: ReaderDocumentPickerActivity.isPending(), exited: false, released: false };
     const unsubscribePicker = dropped === undefined ? ReaderDocumentPickerActivity.subscribe((): void => {
       if (!current()) return;
@@ -977,15 +1004,13 @@ export class BookshelfOperationOwner {
         );
       }
       if (uris !== undefined) {
+        streamingMode = true;
         pickerState.released = true;
         unsubscribePicker?.();
         if (!current()) return undefined;
         if (uris.length === 0) { this.showImport('fileSelection'); return undefined; }
         const totalUris = uris.length;
-        const allItems: LocalImportBatch['items'] = [];
-        let importedTotal = 0;
         let cancelled = false;
-        const recoveryPendingTargets: PendingLocalImportTarget[] = [];
         const persistCancelledPending = async (): Promise<void> => {
           await this.persistPendingImportTargets(recoveryPendingTargets);
           if (recoveryPendingTargets.length > 0) {
@@ -1030,8 +1055,14 @@ export class BookshelfOperationOwner {
           this.pendingImportTargets = targets;
           if (targets.length > 0 && !(await this.savePendingImportTargets(targets))) {
             await gateway.localImport.releaseUnusedSelections(chunkSelections);
+            // Drop un-dispatched chunk targets immediately so a readback error never persists them.
+            targets = recoveryPendingTargets.slice();
             await persistCancelledPending();
-            if (current()) this.showImport('fileSelection', '导入未完成，请重试；已成功保存的书籍会保留');
+            await refreshCommittedStreaming('导入结果待核对；已成功保存的书籍会保留');
+            const message = importedTotal > 0
+              ? `已导入 ${importedTotal} 本，剩余文件未提交，请重试`
+              : '导入未完成，请重试；已成功保存的书籍会保留';
+            if (current()) this.showImport('fileSelection', message);
             return undefined;
           }
           this.showImport('importing', '', undefined, { stage: 'importing', completed: offset, total: totalUris });
@@ -1066,6 +1097,8 @@ export class BookshelfOperationOwner {
             }
           }
           await this.persistPendingImportTargets(recoveryPendingTargets);
+          // Drop committed chunk targets immediately so a later staging fault never re-persists them.
+          targets = recoveryPendingTargets.slice();
         }
         const batchState: LocalImportBatch['state'] = cancelled && allItems.length === 0 ? 'cancelled' : 'completed';
         const result = await gateway.finalizeImportReadback({
@@ -1137,17 +1170,30 @@ export class BookshelfOperationOwner {
         result.receipt.refreshError ?? '', result.batch);
       return result;
     } catch (error) {
-      const unknown = evidence.hasDispatched();
-      const message = !unknown && error instanceof LocalBookSelectionFailure ? error.message :
-        unknown ? '导入结果待核对；已成功保存的书籍会保留' : '导入未完成，请重试；已成功保存的书籍会保留';
+      const hasUnresolvedTargets = targets.length > 0;
+      const unknown = evidence.hasDispatched() && (hasUnresolvedTargets || !streamingMode || importedTotal === 0);
+      const message = !unknown && error instanceof LocalBookSelectionFailure
+        ? error.message
+        : unknown
+          ? '导入结果待核对；已成功保存的书籍会保留'
+          : (streamingMode && importedTotal > 0
+            ? `已导入 ${importedTotal} 本，剩余文件未提交，请重试`
+            : '导入未完成，请重试；已成功保存的书籍会保留');
       if (unknown) {
         this.pendingImportTargets = targets;
         await this.savePendingImportTargets(targets);
-        this.state.receipt = projectPersistedReceipt({ confirmation: 'unknown', readback: 'idle',
-          generation: this.state.generation, canRetry: true, message });
+        if (streamingMode && importedTotal > 0) {
+          await refreshCommittedStreaming(message);
+        } else {
+          this.state.receipt = projectPersistedReceipt({ confirmation: 'unknown', readback: 'idle',
+            generation: this.state.generation, canRetry: true, message });
+        }
       } else {
         this.pendingImportTargets = [];
         await this.clearPendingImportTargets();
+        if (streamingMode && importedTotal > 0) {
+          await refreshCommittedStreaming(message);
+        }
       }
       if (current()) this.showImport('fileSelection', message);
       return undefined;

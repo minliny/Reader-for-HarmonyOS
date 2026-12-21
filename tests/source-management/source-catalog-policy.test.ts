@@ -576,6 +576,23 @@ test('resolveSourceFilterSheetLayout bounds virtualized group list across phone,
   const largeFont = resolveSourceFilterSheetLayout(800, 28, 1.4);
   assert.ok(largeFont.listMaxHeight >= 96 && largeFont.listMaxHeight < phone.listMaxHeight);
   assert.ok(largeFont.listMaxHeight + 478 <= largeFont.maxSurfaceHeight);
+
+  // Compact IME-open mode deducts inline footer spacing (Column space 12 + unscaled top padding 8)
+  // without forcing a 120vp minimum height floor.
+  const imeCompact = resolveSourceFilterSheetLayout(460, 0, 1, true);
+  assert.equal(imeCompact.maxSurfaceHeight, 434);
+  assert.equal(imeCompact.listMaxHeight, 88);
+  assert.ok(imeCompact.listMaxHeight < keyboardOpen.listMaxHeight);
+  assert.ok(imeCompact.listMaxHeight < 120);
+
+  const imeTiny = resolveSourceFilterSheetLayout(360, 0, 1, true);
+  assert.equal(imeTiny.maxSurfaceHeight, 360);
+  assert.equal(imeTiny.listMaxHeight, 14);
+  assert.ok(imeTiny.listMaxHeight < extremeTiny.listMaxHeight);
+  assert.ok(imeTiny.listMaxHeight < 120);
+
+  const imeLargeFont = resolveSourceFilterSheetLayout(460, 0, 1.4, true);
+  assert.equal(imeLargeFont.listMaxHeight, 0);
 });
 
 test('resolveSourceCatalogLayerInteractive covers groups, import, and create return paths symmetrically', () => {

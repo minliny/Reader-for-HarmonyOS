@@ -1392,7 +1392,7 @@ export const journeys = {
       all: [
         { ...readBook, label: '继续阅读' },
         { id: 'reader-detail-reading-label', text: '正在阅读' },
-        { id: 'reader-detail-reading-meta', text: /^第 \d+ \/ \d+ 章 · (?:<1|[1-9]\d*)%$/u },
+        { id: 'reader-detail-reading-meta', text: /^第 [1-9]\d* \/ [1-9]\d* 章 · (?:<1|[1-9]\d*)%$/u },
       ],
       none: [
         { ...readBook, label: '开始阅读' },
@@ -1417,7 +1417,7 @@ export const journeys = {
       all: [
         { ...readBook, label: '继续阅读' },
         { id: 'reader-detail-reading-label', text: '正在阅读' },
-        { id: 'reader-detail-reading-meta', text: /^第 \d+ \/ \d+ 章 · (?:<1|[1-9]\d*)%$/u },
+        { id: 'reader-detail-reading-meta', text: /^第 [1-9]\d* \/ [1-9]\d* 章 · (?:<1|[1-9]\d*)%$/u },
       ],
       none: [
         { ...readBook, label: '开始阅读' },

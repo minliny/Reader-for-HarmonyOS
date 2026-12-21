@@ -402,3 +402,154 @@ test('X-P1-10: ReadingOfflineHost.clearBook synchronously notifies SharedDownloa
     'evicted job must not republish active jobs after clearBook',
   );
 });
+
+test('X-P1-10-F3: clearBook withdraws active manga/text download coroutines and preserves protectedVersions > 0', async (t) => {
+  const sourceId = 'r5-f3-clear-src';
+  const bookId = 'r5-f3-clear-book';
+  const { filesDir, cli, stored, catalogVersion, sourceVersion } = await createRealShelfFixture(t, sourceId, bookId, 'manga');
+  const ch0Url = downloadChapterUrl(bookId, 0);
+  const ch1Url = downloadChapterUrl(bookId, 1);
+
+  const persisted = new Map<string, PendingQueueEntryRecord>();
+  const queueSavesAfterClear: PendingQueueEntryRecord[] = [];
+  let clearMarked = false;
+  const queueStore = {
+    loadPendingQueueEntry: async (book: { sourceId: string; bookId: string; addedAt: number }) => {
+      const entry = persisted.get(`${book.sourceId}:${book.bookId}`);
+      if (!entry || entry.addedAt !== book.addedAt) return undefined;
+      return entry;
+    },
+    savePendingQueueEntry: async (entry: PendingQueueEntryRecord) => {
+      const copy = { ...entry, remainingIndexes: [...entry.remainingIndexes] };
+      if (clearMarked) queueSavesAfterClear.push(copy);
+      persisted.set(`${entry.sourceId}:${entry.bookId}`, copy);
+    },
+    removePendingQueueEntry: async (sid: string, bid: string) => {
+      persisted.delete(`${sid}:${bid}`);
+    },
+  };
+
+  const prefetchEntered = Promise.withResolvers<void>();
+  const releasePrefetch = Promise.withResolvers<void>();
+  let capturedOwnsChapter: (() => boolean) | undefined;
+  const runtime = createDownloadRuntimePortFixture({
+    ...cli,
+    getUIAbilityContext: () => ({ filesDir }),
+    supportsCoreCapability: (cap: string) => cli.supportsCoreCapability(cap),
+    bookAcquisitions: () => ({
+      currentSourceVersion: async () => sourceVersion,
+      request: (m: string, p: JsonObject = {}, o?: unknown) => runtime.request(m, p, o),
+    }),
+    async request(method: string, params: JsonObject = {}, options?: unknown) {
+      if (method === 'manga.chapter.prefetch') {
+        capturedOwnsChapter = (options as { canContinue?: () => boolean } | undefined)?.canContinue;
+        prefetchEntered.resolve();
+        await releasePrefetch.promise;
+      }
+      return cli.request(method, params, options as never);
+    },
+  }, {
+    downloads: {
+      getDownloadStorageGateway: () => queueStore,
+      waitForDownloadStorageIdle: async () => {},
+      releaseLegacyDownloadProtection: async () => {},
+    },
+  });
+  readerForegroundWork(runtime).setForeground(true);
+
+  const coordinator = new SharedDownloadCoordinator(runtime, () => true, async () => [stored]);
+  t.after(async () => {
+    releasePrefetch.resolve();
+    await coordinator.close();
+  });
+
+  await coordinator.operate('resume', { book: stored, chapterIndexes: [0, 1] });
+  await prefetchEntered.promise;
+
+  // Inspect active in-flight work item right before clearBook().
+  const internal = coordinator as unknown as {
+    work: Map<string, { withdraw?: Set<number>; cancelActiveRange?: boolean; stopped: boolean }>;
+  };
+  const key = JSON.stringify([sourceId, bookId]);
+  const activeWork = internal.work.get(key);
+  assert.ok(activeWork !== undefined, 'expected active work entry');
+
+  const session: RemoteReadingSession = {
+    identity: { sourceId, bookId },
+    contentKind: 'manga',
+    acquisitionMode: 'offline',
+    sourceVersion,
+    catalogVersion,
+    detailUrl: `https://example.test/${bookId}`,
+    tocUrl: `https://example.test/${bookId}`,
+    book: { title: 'R5 F3 Book', author: 'Author' },
+    continuationVariables: [],
+    continuationSourceVersion: sourceVersion,
+    hostRequirements: [],
+    entries: [
+      { index: 0, title: 'Ch 0', url: ch0Url, variables: [], navigable: true },
+      { index: 1, title: 'Ch 1', url: ch1Url, variables: [], navigable: true },
+    ],
+  };
+
+  // (a) protectedVersions > 0 from real operateManga('deleteDownloads') -> mangaActions.deleteSelectedDownloads
+  // MUST preserve coordinator job & queue.
+  const protectedHost = new ReadingOfflineHost({
+    ownsRuntime: () => true,
+    gateway: {
+      clearBook: async () => {},
+      loadProjection: async () => session.entries as LocalReadingTocEntry[],
+      loadDirectoryProjection: async () => session.entries as LocalReadingTocEntry[],
+    } as never,
+    mangaActions: {
+      deleteSelectedDownloads: async () => ({ removedVersions: 1, protectedVersions: 1 }),
+    } as never,
+    coordinator,
+  });
+  await protectedHost.operateManga(
+    'deleteDownloads',
+    0,
+    {
+      session,
+      current: () => true,
+      currentEntries: () => session.entries as LocalReadingTocEntry[],
+      emitEntries: () => {},
+    },
+    [{ chapterIndex: 0, chapterId: ch0Url, manifestVersion: 'v1' }],
+  );
+  assert.ok(coordinator.job(sourceId, bookId) !== undefined, 'protectedVersions > 0 must NOT wipe active download job');
+  assert.equal(persisted.has(`${sourceId}:${bookId}`), true, 'protectedVersions > 0 must NOT delete persisted queue');
+
+  // (b) Unprotected clearBook (void return matching ReadingOfflineGateway.clearBook) MUST signal withdraw + cancelActiveRange.
+  const clearHost = new ReadingOfflineHost({
+    ownsRuntime: () => true,
+    gateway: {
+      clearBook: async () => {},
+      loadProjection: async () => session.entries as LocalReadingTocEntry[],
+      loadDirectoryProjection: async () => session.entries as LocalReadingTocEntry[],
+    } as never,
+    coordinator,
+  });
+  clearMarked = true;
+  await clearHost.clearBook({
+    session,
+    current: () => true,
+    currentEntries: () => session.entries as LocalReadingTocEntry[],
+    emitEntries: () => {},
+  });
+  assert.equal(activeWork.stopped, true, 'clearBook must mark active item stopped');
+  assert.equal(activeWork.cancelActiveRange, true, 'clearBook must set cancelActiveRange=true on active item');
+  assert.equal(activeWork.withdraw?.has(0), true, 'clearBook must add in-flight chapter 0 to item.withdraw');
+  assert.equal(activeWork.withdraw?.has(1), true, 'clearBook must add remaining chapter 1 to item.withdraw');
+  if (capturedOwnsChapter !== undefined) {
+    assert.equal(capturedOwnsChapter(), false, 'ownsChapter must immediately return false after clearBook');
+  }
+  assert.equal(coordinator.job(sourceId, bookId), undefined);
+
+  // Release the in-flight prefetch and confirm 0 chapters are written back to queue or state.
+  releasePrefetch.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(coordinator.job(sourceId, bookId), undefined);
+  assert.deepEqual(queueSavesAfterClear, [], 'no queue persistence may happen after clearBook');
+  assert.equal(persisted.has(`${sourceId}:${bookId}`), false);
+});
