@@ -47,9 +47,13 @@ test('D2-4: classifyImportTransactionQueryResponse covers all 7 SPEC_2 §4.2 bra
   // 1. receipt omitted / null
   assert.equal(classifyImportTransactionQueryResponse({}, tx), 'omitted');
   assert.equal(classifyImportTransactionQueryResponse({ receipt: null }, tx), 'omitted');
-  // 2. committed with matching rollbackToken
+  // 2. committed with matching nested localBook rollbackToken wire shape
   assert.equal(classifyImportTransactionQueryResponse({
-    receipt: { transactionId: tx, status: 'committed', rollbackToken: { transactionId: tx, token: 'opaque' } },
+    receipt: {
+      transactionId: tx,
+      status: 'committed',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 } } },
+    },
   }, tx), 'committed_with_token');
   // 3. committed without rollbackToken
   assert.equal(classifyImportTransactionQueryResponse({
@@ -63,13 +67,34 @@ test('D2-4: classifyImportTransactionQueryResponse covers all 7 SPEC_2 §4.2 bra
   assert.equal(classifyImportTransactionQueryResponse({
     receipt: { transactionId: tx, status: 'finalized' },
   }, tx), 'finalized');
-  // 6. wrong tx / wrong token tx / malformed
+  // 6. wrong tx / wrong token tx / flat token / wrong kind / missing journal / malformed
   assert.equal(classifyImportTransactionQueryResponse({
     receipt: { transactionId: 'other-tx', status: 'finalized' },
   }, tx), 'invalid');
   assert.equal(classifyImportTransactionQueryResponse({
-    receipt: { transactionId: tx, status: 'committed', rollbackToken: { transactionId: 'other-tx' } },
+    receipt: {
+      transactionId: tx,
+      status: 'committed',
+      rollbackToken: { kind: 'localBook', token: { transactionId: 'other-tx', journal: { version: 1 } } },
+    },
   }, tx), 'invalid');
+  assert.equal(classifyImportTransactionQueryResponse({
+    receipt: { transactionId: tx, status: 'committed', rollbackToken: { transactionId: tx, token: 'opaque' } },
+  }, tx), 'invalid', 'flat rollbackToken must be rejected');
+  assert.equal(classifyImportTransactionQueryResponse({
+    receipt: {
+      transactionId: tx,
+      status: 'committed',
+      rollbackToken: { kind: 'otherKind', token: { transactionId: tx, journal: { version: 1 } } },
+    },
+  }, tx), 'invalid', 'wrong rollbackToken kind must be rejected');
+  assert.equal(classifyImportTransactionQueryResponse({
+    receipt: {
+      transactionId: tx,
+      status: 'committed',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx } },
+    },
+  }, tx), 'invalid', 'rollbackToken body missing journal must be rejected');
   assert.equal(classifyImportTransactionQueryResponse({
     receipt: 'not-an-object' as never,
   }, tx), 'invalid');
@@ -78,7 +103,10 @@ test('D2-4: classifyImportTransactionQueryResponse covers all 7 SPEC_2 §4.2 bra
 
 test('D2-4: recoverPendingLocalImportFinalizes never clears pending entry on journal unavailable text alone', async () => {
   const tx = 'local-import-tx-journal-unavail';
-  const entry = { transactionId: tx, rollbackToken: { transactionId: tx, token: 't1' } };
+  const entry = {
+    transactionId: tx,
+    rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 } } },
+  };
 
   const scenarios: Array<{
     name: string;
@@ -107,7 +135,13 @@ test('D2-4: recoverPendingLocalImportFinalizes never clears pending entry on jou
       name: 'committed with token',
       queryImpl: async () => ({
         type: 'result', protocolVersion: 1, requestId: 'q', deliveryId: 'd',
-        data: { receipt: { transactionId: tx, status: 'committed', rollbackToken: { transactionId: tx } } },
+        data: {
+          receipt: {
+            transactionId: tx,
+            status: 'committed',
+            rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 } } },
+          },
+        },
       }),
       expectRemoved: false,
     },

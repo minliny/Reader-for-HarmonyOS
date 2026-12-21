@@ -397,9 +397,15 @@ export function classifyImportTransactionQueryResponse(
     if (token === undefined || token === null) {
       return 'committed_without_token';
     }
-    if (typeof token === 'object' && !Array.isArray(token) &&
-      (token as JsonObject)['transactionId'] === expectedTransactionId) {
-      return 'committed_with_token';
+    if (typeof token === 'object' && !Array.isArray(token)) {
+      const envelope = token as JsonObject;
+      const body = envelope['token'];
+      if (envelope['kind'] === 'localBook' &&
+        typeof body === 'object' && body !== null && !Array.isArray(body) &&
+        (body as JsonObject)['transactionId'] === expectedTransactionId &&
+        'journal' in body) {
+        return 'committed_with_token';
+      }
     }
     return 'invalid';
   }
