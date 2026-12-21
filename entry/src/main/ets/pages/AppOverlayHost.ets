@@ -30,8 +30,8 @@ export interface AppWindowOverlayInput {
   readonly webBounds: ArkWebInteractiveBounds | undefined;
   readonly topInset: number;
   readonly route?: ReaderRoute;
-  readonly onWebBack: (handler: (() => boolean) | undefined) => void;
-  readonly onWebInputCaptured: (captured: boolean) => void;
+  readonly onWebBack: (handler: (() => boolean) | undefined, token: string) => void;
+  readonly onWebInputCaptured: (captured: boolean, token: string) => void;
 }
 
 /** Window peers stay above the complete route input and accessibility boundary. */

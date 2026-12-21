@@ -185,10 +185,13 @@ test('W6-H3 Index blocks edge back gestures while route or wide-settings modals 
   assert.match(index, /this\.navigationOwner\.canSwitchSettingsPane\(this\.journeys\.currentReadingRuntime\(\)\)/);
   assert.match(index, /this\.rootTitleBarOverlayPresented\(\)/);
   assert.match(index, /readerOwnedLayoutModals\(\)/);
-  assert.match(index, /private appRouteBackGestureEnabled\(\): boolean \{\s*return this\.presentedReaderDetail\(\) === undefined && this\.journeys\.journeyRecoveryInputAllowed\(\) &&\s*!this\.activeRouteModalPresented\(\)/);
+  assert.match(index, /private appRouteBackGestureDecision\(\): BackGesturePreviewDecision/);
+  assert.match(index, /private appRouteBackGestureEnabled\(\): boolean \{\s*return this\.appRouteBackGestureDecision\(\)\.allowInteractivePreview;/);
   assert.match(index, /backGestureEnabled: this\.journeys\.journeyRecoveryInputAllowed\(\) && !this\.activeRouteModalPresented\(\),/);
   assert.match(index, /route: this\.route,\s*onWebBack:/);
-  assert.match(index, /if \(\(this\.route === 'source' \|\| this\.route === 'sourceTools' \|\|\s*\(this\.route === 'settings' && this\.wideSettingsPane\(\) === 'source'\)\) && this\.sourceBackPreviewBlocked\) return true;/);
+  assert.match(index, /if \(this\.activeSourceBackBlocked\(\)\) return true;/);
+  assert.match(index, /this\.sourceBackPreview\.isBlocked\('sourceTools', id\)/);
+  assert.match(index, /this\.sourceBackPreview\.isBlocked\('source', id\)/);
 });
 
 test('W6-H3 source back preview signal forwards sourceTools modals with route-specific identity checks', () => {
@@ -198,10 +201,12 @@ test('W6-H3 source back preview signal forwards sourceTools modals with route-sp
   assert.ok(start >= 0 && end > start);
   const callback = stack.slice(start, end);
   assert.equal(callback.includes('!showingTools'), false);
-  assert.match(callback, /input\.actions\.sourceIdentity\(generation, input\.scope\.mounting,\s*showingTools \? 'sourceTools' : 'source'\)/);
-  assert.match(callback, /const openingCurrent = generation === \(showingTools \? current\.sourceToolsOpening : current\.sourceOpening\);/);
-  assert.match(callback, /const identityCurrent = showingTools\s*\? input\.presentations\.source\.tools\(identity\) !== undefined\s*: input\.presentations\.source\.isManagementCurrent\(identity\);/);
-  assert.match(callback, /if \(openingCurrent && \(!blocked \|\| identityCurrent\)\) input\.actions\.setSourceBackBlocked\(blocked\);/);
+  assert.equal(callback.includes('!blocked || identityCurrent'), false);
+  assert.match(callback, /const targetRoute: 'source' \| 'sourceTools' = input\.paint === 'sourceTools' \? 'sourceTools' : 'source';/);
+  assert.match(callback, /input\.actions\.sourceIdentity\(generation, input\.scope\.mounting, targetRoute\)/);
+  assert.match(callback, /const openingCurrent = generation === \(targetRoute === 'sourceTools' \? current\.sourceToolsOpening : current\.sourceOpening\);/);
+  assert.match(callback, /const identityCurrent = targetRoute === 'sourceTools'\s*\? input\.presentations\.source\.tools\(identity\) !== undefined\s*: input\.presentations\.source\.isManagementCurrent\(identity\);/);
+  assert.match(callback, /input\.actions\.setSourceBackBlocked\(targetRoute, identity, blocked, openingCurrent, identityCurrent\);/);
 });
 
 test('W7-H2 #13: option groups keep compact content-sized chips and stacked rows within the host width', () => {

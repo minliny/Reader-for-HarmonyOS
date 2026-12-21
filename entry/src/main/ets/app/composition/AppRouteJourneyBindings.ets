@@ -86,6 +86,7 @@ import { ReaderNativeLaunchBridge, type NativeLaunchDispatchPort } from './Reade
 import { ReaderContinuationState, type ReaderContinuationPayload } from '../ReaderContinuationState';
 import {
   ReaderNavigation,
+  TokenBackStack,
   retainedReaderRoute,
   type DirectoryReturnTarget,
   type ReaderNavigationSnapshot,
@@ -178,9 +179,8 @@ export class AppRouteJourneyBindings {
   private catalog?: AppBookshelfCatalog;
   readonly bookRemovalConfirmation: BookRemovalDialogPresentation;
   readonly shelfManagement: BookshelfManagementPresentation;
-  private arkWebBack: (() => boolean) | undefined;
-  private detailMoreBack: (() => boolean) | undefined;
-  private detailMoreBackIdentity: string;
+  private readonly arkWebBackStack: TokenBackStack;
+  private readonly detailMoreBackStack: TokenBackStack;
   readonly jsonImportPresentation: JsonImportPresentation;
   readonly readingEntryActions: ReaderReadingEntryActions;
   readonly rulesPresentation: RulesManagementPresentation;
@@ -243,9 +243,8 @@ export class AppRouteJourneyBindings {
     this.bookRemovalConfirmation = new BookRemovalDialogPresentation();
     this.shelfManagement = new BookshelfManagementPresentation();
     this.shelfGroupPresentation = this.shelfManagement;
-    this.arkWebBack = undefined;
-    this.detailMoreBack = undefined;
-    this.detailMoreBackIdentity = '';
+    this.arkWebBackStack = new TokenBackStack();
+    this.detailMoreBackStack = new TokenBackStack();
     this.jsonImportPresentation = new JsonImportPresentation();
     this.rulesPresentation = new RulesManagementPresentation();
     this.discoverPresentation = new DiscoverScenePresentation();
@@ -550,9 +549,7 @@ export class AppRouteJourneyBindings {
       openCurrentDetailGroup: (identity: string, focusId?: string): Promise<void> =>
         openAppCurrentDetailGroup(this.overlayHost, identity, focusId),
       registerDetailMoreBack: (handler: (() => boolean) | undefined, identity: string): void => {
-        if (handler === undefined && this.detailMoreBackIdentity !== identity) return;
-        this.detailMoreBackIdentity = handler === undefined ? '' : identity;
-        this.detailMoreBack = handler;
+        this.detailMoreBackStack.set(identity, handler);
       },
       openSourceManagement: (): void => this.sourceNavigation.openManagement(),
       refreshBookshelf: (): void => this.shelfRead.refresh(),
@@ -730,14 +727,15 @@ export class AppRouteJourneyBindings {
 
   retireOpening(): void { this.shelfReceiptRetired = true; }
 
-  bindWebBack(handler: (() => boolean) | undefined): void { this.arkWebBack = handler; }
-
-  retireDetailBack(): void {
-    this.detailMoreBack = undefined;
-    this.detailMoreBackIdentity = '';
+  bindWebBack(handler: (() => boolean) | undefined, token: string = 'arkweb-default'): void {
+    this.arkWebBackStack.set(token, handler);
   }
 
-  hasDetailBack(): boolean { return this.detailMoreBack !== undefined; }
+  retireDetailBack(): void {
+    this.detailMoreBackStack.clear();
+  }
+
+  hasDetailBack(): boolean { return this.detailMoreBackStack.hasAny(); }
   navigationSettled(): void { this.readingExitActions.navigationSettled(); }
   refreshDetailDirectoryPosition(): void { this.directoryJourney.refreshDetailPosition(); }
 
@@ -800,6 +798,8 @@ export class AppRouteJourneyBindings {
     this.nativeAlertWindowUnsubscribe = undefined;
     this.documentPickerUnsubscribe?.();
     this.documentPickerUnsubscribe = undefined;
+    this.arkWebBackStack.clear();
+    this.detailMoreBackStack.clear();
     this.nativeLaunchBridge.dispose();
     this.readingExitActions.dispose();
     this.transientFeedback.reset();
@@ -829,11 +829,10 @@ export class AppRouteJourneyBindings {
 
   onBackPress(): boolean {
     if (this.currentReadingRuntime() === undefined) return false;
-    if (this.ports.detailPopping()) return true;
     return this.navigationOwner.dispatchBack({
       wideSettings: this.ports.wideSettings(),
-      nativeSurface: (): boolean => this.arkWebBack?.() === true ||
-        (this.route === 'detail' && this.detailMoreBack?.() === true),
+      nativeSurface: (): boolean => this.arkWebBackStack.consume() ||
+        (this.route === 'detail' && this.detailMoreBackStack.consume()),
       mangaSelection: this.mangaSourceSwitch.selectionVisible ? (): void => this.mangaSourceSwitch.backFromSelection() : undefined,
       bookRemoval: this.bookRemovalConfirmation.isOpen() ? (): void => { this.bookRemovalConfirmation.dismiss(); } : undefined,
       jsonImport: this.jsonImportPresentation.opening !== undefined ? (): void => this.jsonImportPresentation.dismiss() : undefined,
@@ -845,6 +844,7 @@ export class AppRouteJourneyBindings {
       onTemporaryFailure: (error: Error): void => {
         try { hilog.error(DOMAIN, 'Reader', 'Temporary surface Back failed: %{private}s', errorMessageOf(error)); } catch (_) { /* hilog itself failing must not break the temporary-surface Back path. */ }
       },
+      exitAdmission: (): boolean => this.ports.detailPopping(),
       shelfPreparation: this.readingEntryActions.shelfPreparing ? (): void => this.readingExitActions.cancelShelfPreparation() : undefined,
       destination: (target): void => dispatchAppBackDestination({
         wideSettings: (): boolean => this.ports.wideSettings(),

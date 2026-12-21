@@ -62,6 +62,8 @@ interface ReaderRouteBackPreview {
   from: ReaderRouteSurfaceKey;
   fromChrome?: ReaderSecondaryChrome;
   to: ReaderRouteSurfaceKey;
+  toVisitId: number;
+  commitOnly: boolean;
   width: number;
   progress: number;
   requested: boolean;
@@ -108,6 +110,7 @@ export struct ReaderRouteStackSurface {
   @Prop @Watch('onEdgeAvailabilityChanged') reduceMotion: boolean = false;
   @Prop @Watch('onEdgeAvailabilityChanged') viewportWidth: number = 0;
   @Prop @Watch('onEdgeAvailabilityChanged') backGestureEnabled: boolean = false;
+  @Prop @Watch('onEdgeAvailabilityChanged') backGestureCommitOnly: boolean = false;
   @Prop rootTitleBarActions: boolean = false;
   @Prop rootTitleBarSafeTop: number = 0;
   @Prop secondaryChromeSafeTop: number = -1;
@@ -214,13 +217,22 @@ export struct ReaderRouteStackSurface {
     };
   }
 
+  private matchesPreviewTarget(preview: ReaderRouteBackPreview): boolean {
+    if (preview.toVisitId > 0 && this.transitionPlan !== undefined && this.transitionPlan.to.visitId > 0) {
+      return this.transitionPlan.to.visitId === preview.toVisitId;
+    }
+    return this.route === preview.to;
+  }
+
   private onEdgeAvailabilityChanged(): void {
-    if (this.preview?.requested === true && this.route === this.preview.to) {
+    if (this.preview?.requested === true && this.matchesPreviewTarget(this.preview)) {
       this.resolvePreview('commit');
       return;
     }
-    if (this.preview !== undefined && (!this.backGestureEnabled || this.reduceMotion ||
-      this.viewportWidth !== this.preview.width)) this.resolvePreview('cancel');
+    if (this.preview !== undefined && ((!this.backGestureEnabled && !this.backGestureCommitOnly) ||
+      this.reduceMotion || this.viewportWidth !== this.preview.width)) {
+      this.resolvePreview('cancel');
+    }
   }
 
   private scheduleReconcile(): void {
@@ -335,7 +347,7 @@ export struct ReaderRouteStackSurface {
     const preview = this.preview;
     if (preview !== undefined) {
       if (rebaseSettings) this.resolvePreview('cancel');
-      else if (preview.requested && this.route === preview.to) this.resolvePreview('commit');
+      else if (preview.requested && this.matchesPreviewTarget(preview)) this.resolvePreview('commit');
       else if (this.route !== preview.from) this.resolvePreview('cancel');
       return;
     }
@@ -805,24 +817,31 @@ export struct ReaderRouteStackSurface {
   }
 
   private beginPreview(offset: number): void {
-    if (this.readerDetailActive || !this.backGestureEnabled || this.reduceMotion || !this.hasDestination || this.viewportWidth <= 0 ||
+    const commitOnly = this.backGestureCommitOnly || !this.backGestureEnabled;
+    if (this.readerDetailActive || (!this.backGestureEnabled && !this.backGestureCommitOnly) ||
+      this.reduceMotion || !this.hasDestination || this.viewportWidth <= 0 ||
       this.preview !== undefined || this.activeRouteAnimation !== undefined) return;
     const names = this.pathStack.getAllPathName();
     if (names[names.length - 1] !== this.route) return;
     this.setPendingPushLane(undefined);
     const target = names.length < 2 ? this.rootRoute : names[names.length - 2] as ReaderRouteSurfaceKey;
+    const toVisitId = names.length >= 2 && this.destinationVisitIds.length >= names.length - 1
+      ? this.destinationVisitIds[names.length - 2]
+      : (this.transitionPlan?.recovery.restoreVisitId ?? 0);
     const originX = readerTransitionsEnabled() ? readerTransitionActorX(this.getUIContext(),
       readerRouteTransitionLaneId(this.surfaceId, this.route)) : undefined;
     this.preview = { from: this.route, fromChrome: this.destinationChromeAt(names.length - 1),
-      to: target, width: this.viewportWidth, progress: 0, requested: false, originX };
+      to: target, toVisitId, commitOnly, width: this.viewportWidth, progress: 0, requested: false, originX };
     this.updatePreview(offset);
-    this.pathStack.pop(true);
+    // For commit-only states (e.g. shared presentation overwritten), never expose the underlying frame interactively.
+    if (!commitOnly) this.pathStack.pop(true);
   }
 
   private updatePreview(offset: number): void {
     const preview = this.preview;
     if (preview === undefined || preview.requested || preview.result !== undefined) return;
     preview.progress = Math.min(1, Math.max(0, offset / preview.width));
+    if (preview.commitOnly) return;
     const animation = preview.animation;
     if (animation?.interactiveReady === true && !animation.settled) animation.proxy?.updateTransition?.(preview.progress);
   }
@@ -831,6 +850,13 @@ export struct ReaderRouteStackSurface {
     const preview = this.preview;
     if (preview === undefined) return;
     this.updatePreview(offset);
+    if (preview.commitOnly) {
+      this.preview = undefined;
+      if (preview.progress >= READER_ROUTE_EDGE_BACK_COMMIT_FRACTION) {
+        this.onBack();
+      }
+      return;
+    }
     if (preview.progress >= READER_ROUTE_EDGE_BACK_COMMIT_FRACTION) this.requestPreviewBack(preview);
     else this.resolvePreview('cancel');
   }
@@ -846,7 +872,7 @@ export struct ReaderRouteStackSurface {
     if (this.preview !== preview || !this.mounted) return;
     const resolve = (): void => {
       if (this.preview === preview && preview.result === undefined)
-        this.resolvePreview(this.route === preview.to ? 'commit' : 'cancel');
+        this.resolvePreview(this.matchesPreviewTarget(preview) ? 'commit' : 'cancel');
     };
     if (preview.result === undefined) this.armRouteDeadline(PREVIEW_END_TIMEOUT_MS, resolve);
     try {
@@ -860,6 +886,10 @@ export struct ReaderRouteStackSurface {
     const preview = this.preview;
     if (preview === undefined || preview.result !== undefined) return;
     preview.result = result;
+    if (preview.commitOnly) {
+      this.preview = undefined;
+      return;
+    }
     const remaining = (result === 'cancel' ? preview.progress : 1 - preview.progress) * preview.width;
     this.observeRouteMotion(result === 'cancel' ? 'cancel' : 'pop', preview.from, preview.originX, remaining <= 2);
     if (resolveRootDestinationPreviewPresence(result, this.pathStack.size()) === false) {
@@ -1135,7 +1165,7 @@ export struct ReaderRouteStackSurface {
       } else {
         this.standardNavigation();
       }
-      if (this.backGestureEnabled && !this.reduceMotion && this.hasDestination) {
+      if ((this.backGestureEnabled || this.backGestureCommitOnly) && !this.reduceMotion && this.hasDestination) {
         Row()
           .width(EDGE_WIDTH_VP).height('100%')
           .hitTestBehavior(HitTestMode.Transparent)

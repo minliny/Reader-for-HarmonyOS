@@ -51,12 +51,16 @@ import { readerPageAreaLength } from '../ui/layout/ReaderPageShell';
 import { JsonImportPresentation, type JsonImportOpening } from '../app/composition/JsonImportPresentation';
 import {
   ReaderNavigation,
+  SourceBackPreviewState,
+  classifyBackGesturePreview,
   retainedReaderRoute,
+  type BackGesturePreviewDecision,
   type DirectoryReturnTarget,
   type ReaderNavigationSnapshot,
   type ReaderRoute,
   type SettingsSection,
   type ReaderRouteMotionKind,
+  type SourceBackPreviewRoute,
   type TemporaryBackScope,
 } from '../app/navigation/ReaderNavigation';
 import {
@@ -128,6 +132,7 @@ struct Index {
   @State private shelfManagement: BookshelfManagementPresentation = this.journeys.shelfManagement;
 
   @State private sourcePaneBounds: ArkWebInteractiveBounds | undefined = undefined;
+  private readonly arkWebInputCaptureTokens: Set<string> = new Set<string>();
   @State private arkWebCapturesInput: boolean = false;
   @State @Watch('onSearchVisibilityChanged') private route: ReaderRoute = this.navigationOwner.snapshot().route;
   @State private navigationGeneration: number = this.navigationOwner.snapshot().generation;
@@ -163,7 +168,8 @@ struct Index {
     back: (): boolean => this.onBackPress(),
   });
   @State private sourceOpeningGeneration: number = 0;
-  @State private sourceBackPreviewBlocked: boolean = false;
+  private readonly sourceBackPreview: SourceBackPreviewState = new SourceBackPreviewState();
+  @State private sourceBackPreviewRevision: number = 0;
   @State private sourceToolsOpeningGeneration: number = 0;
   @State private discoverOpeningGeneration: number = 0;
   @State private rulesOpeningGeneration: number = 0;
@@ -334,6 +340,21 @@ struct Index {
       this.activeTransitionPlan?.incomingOverlay === true;
   }
 
+  private activeSourceBackBlocked(): boolean {
+    void this.sourceBackPreviewRevision;
+    if (this.route === 'sourceTools') {
+      const id = this.journeys.sourceNavigation.identity(
+        this.sourceToolsOpeningGeneration, this.detailShelfAdmissionMount, 'sourceTools');
+      return this.sourceBackPreview.isBlocked('sourceTools', id);
+    }
+    if (this.route === 'source' || (this.route === 'settings' && this.wideSettingsPane() === 'source')) {
+      const id = this.journeys.sourceNavigation.identity(
+        this.sourceOpeningGeneration, this.detailShelfAdmissionMount, 'source');
+      return this.sourceBackPreview.isBlocked('source', id);
+    }
+    return false;
+  }
+
   private activeRouteModalPresented(): boolean {
     void this.layoutInvariantRevision;
     if (this.rootTitleBarOverlayPresented()) return true;
@@ -342,16 +363,42 @@ struct Index {
       if (layoutModals[index].active || layoutModals[index].intercepts) return true;
     }
     if (!this.navigationOwner.canSwitchSettingsPane(this.journeys.currentReadingRuntime())) return true;
-    if ((this.route === 'source' || this.route === 'sourceTools' ||
-      (this.route === 'settings' && this.wideSettingsPane() === 'source')) && this.sourceBackPreviewBlocked) return true;
+    if (this.activeSourceBackBlocked()) return true;
     if (this.rulesPresentation.snapshot.preview !== undefined) return true;
     return false;
   }
 
-  private appRouteBackGestureEnabled(): boolean {
-    return this.presentedReaderDetail() === undefined && this.journeys.journeyRecoveryInputAllowed() &&
-      !this.activeRouteModalPresented() &&
+  private appRouteBackGestureDecision(): BackGesturePreviewDecision {
+    const blockedByExitOrModal = !this.journeys.journeyRecoveryInputAllowed() ||
+      this.activeRouteModalPresented() ||
+      this.navigationOwner.returns.awaitingBookshelfPreparationExit() ||
+      this.readerDetailScene?.phase === 'pop';
+    const targetVisitExists = this.navigationOwner.hasParentVisit();
+    const libraryCurrent = this.journeys.currentReadingRuntime() !== undefined;
+    const targetRequiresReload = retainedReaderRoute(this.route, this.directoryReturnTarget) !== undefined;
+    const targetReady = this.readingEntry.sessionActive;
+    const sharedPresentationOverwritten = this.navigationOwner.underlyingVisitSharesPresentation();
+    const liveInstanceMatches = this.presentedReaderDetail() === undefined &&
       retainedReaderRoute(this.route, this.directoryReturnTarget) === undefined;
+    return classifyBackGesturePreview({
+      targetVisitExists,
+      libraryCurrent,
+      blockedByExitOrModal,
+      targetRequiresReload,
+      targetReady,
+      sharedPresentationOverwritten,
+      liveInstanceMatches,
+      hasReliableReadonlySnapshot: false,
+    });
+  }
+
+  private appRouteBackGestureEnabled(): boolean {
+    return this.appRouteBackGestureDecision().allowInteractivePreview;
+  }
+
+  private appRouteBackGestureCommitOnly(): boolean {
+    const decision = this.appRouteBackGestureDecision();
+    return !decision.allowInteractivePreview && decision.allowCommit;
   }
 
   private readerDetailBackGestureEnabled(): boolean {
@@ -394,7 +441,10 @@ struct Index {
       this.nativeAlertPresented = ReaderNativeAlertWindow.isPresented();
     });
     this.journeys.mount((): void => {
+      this.arkWebInputCaptureTokens.clear();
       this.arkWebCapturesInput = false;
+      this.sourceBackPreview.clearAll();
+      this.sourceBackPreviewRevision += 1;
       this.detailShelfAdmissionMount += 1;
     });
   }
@@ -495,11 +545,17 @@ struct Index {
         webBounds: this.wideSettingsPane() === 'source' && this.route === 'source' ? this.sourcePaneBounds : undefined,
         topInset: this.overlaySafeTop(),
         route: this.route,
-        onWebBack: (handler: (() => boolean) | undefined): void => { this.journeys.bindWebBack(handler); },
-        onWebInputCaptured: (captured: boolean): void => {
-          if (this.journeys.retired() || this.arkWebCapturesInput === captured) return;
-          this.arkWebCapturesInput = captured;
-          if (!captured) this.journeys.navigationSettled();
+        onWebBack: (handler: (() => boolean) | undefined, token: string): void => {
+          this.journeys.bindWebBack(handler, token);
+        },
+        onWebInputCaptured: (captured: boolean, token: string): void => {
+          if (this.journeys.retired()) return;
+          if (captured) this.arkWebInputCaptureTokens.add(token);
+          else this.arkWebInputCaptureTokens.delete(token);
+          const nextCaptured = this.arkWebInputCaptureTokens.size > 0;
+          if (this.arkWebCapturesInput === nextCaptured) return;
+          this.arkWebCapturesInput = nextCaptured;
+          if (!nextCaptured) this.journeys.navigationSettled();
         },
       });
     }
@@ -527,6 +583,7 @@ struct Index {
           readerDetailActive: this.presentedReaderDetail() !== undefined && this.overlaySceneRoute !== 'downloads',
           readerDetailScene: this.readerDetailScene,
           backGestureEnabled: this.appRouteBackGestureEnabled(),
+          backGestureCommitOnly: this.appRouteBackGestureCommitOnly(),
           rootTitleBarActions: this.rootTitleBarActionKind() !== 'none',
           rootTitleBarSafeTop: this.appContentTopInset(),
           secondaryHeaderAuditActive: retainedReaderRoute(this.route, this.directoryReturnTarget) === undefined,
@@ -1046,7 +1103,12 @@ struct Index {
         rulesIdentity: (generation: number, mounting: number): string => this.journeys.settingsNavigation.rulesIdentity(generation, mounting),
         sourceIdentity: (generation: number, mounting: number, route: 'source' | 'sourceTools'): string =>
           this.journeys.sourceNavigation.identity(generation, mounting, route),
-        setSourceBackBlocked: (blocked: boolean): void => { this.sourceBackPreviewBlocked = blocked; },
+        setSourceBackBlocked: (route: SourceBackPreviewRoute, identity: string, blocked: boolean,
+          openingCurrent: boolean, identityCurrent: boolean): void => {
+          if (this.sourceBackPreview.setBlocked(route, identity, blocked, openingCurrent, identityCurrent)) {
+            this.sourceBackPreviewRevision += 1;
+          }
+        },
         sourceBounds: (bounds: ArkWebInteractiveBounds): void => { this.sourcePaneBounds = bounds; },
         captureSourceSearch: (): (() => void) | undefined => this.journeys.sourceNavigation.importSearchAction(),
         confirmSourceDelete: (options: ReaderNativeAlertOptions, current: () => boolean): void => {

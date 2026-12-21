@@ -82,7 +82,8 @@ export interface AppSecondaryActions {
   readonly openSettingsDestination: (destination: SettingsDestination) => void;
   readonly rulesIdentity: (generation: number, mounting: number) => string;
   readonly sourceIdentity: (generation: number, mounting: number, route: 'source' | 'sourceTools') => string;
-  readonly setSourceBackBlocked: (blocked: boolean) => void;
+  readonly setSourceBackBlocked: (route: 'source' | 'sourceTools', identity: string, blocked: boolean,
+    openingCurrent: boolean, identityCurrent: boolean) => void;
   readonly sourceBounds: (bounds: ArkWebInteractiveBounds) => void;
   readonly captureSourceSearch: () => (() => void) | undefined;
   readonly confirmSourceDelete: (options: ReaderNativeAlertOptions, current: () => boolean) => void;
@@ -330,15 +331,14 @@ function SecondarySourceScene(input: AppSecondaryRouteInput) {
         onBack: (): void => { input.actions.navigateBack(); },
         captureImportSearchAction: input.actions.captureSourceSearch,
         onBackPreviewBlocked: (blocked: boolean): void => {
-          const showingTools = input.paint === 'sourceTools';
-          const identity = input.actions.sourceIdentity(generation, input.scope.mounting,
-            showingTools ? 'sourceTools' : 'source');
+          const targetRoute: 'source' | 'sourceTools' = input.paint === 'sourceTools' ? 'sourceTools' : 'source';
+          const identity = input.actions.sourceIdentity(generation, input.scope.mounting, targetRoute);
           const current = input.actions.current();
-          const openingCurrent = generation === (showingTools ? current.sourceToolsOpening : current.sourceOpening);
-          const identityCurrent = showingTools
+          const openingCurrent = generation === (targetRoute === 'sourceTools' ? current.sourceToolsOpening : current.sourceOpening);
+          const identityCurrent = targetRoute === 'sourceTools'
             ? input.presentations.source.tools(identity) !== undefined
             : input.presentations.source.isManagementCurrent(identity);
-          if (openingCurrent && (!blocked || identityCurrent)) input.actions.setSourceBackBlocked(blocked);
+          input.actions.setSourceBackBlocked(targetRoute, identity, blocked, openingCurrent, identityCurrent);
         },
         onTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string): void => {
           input.actions.registerTemporaryBack('source', generation, input.scope.owner, handler, bridgeIdentity);
