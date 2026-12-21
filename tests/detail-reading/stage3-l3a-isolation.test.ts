@@ -11,6 +11,8 @@ import {
 } from '../helpers/strict-harmony-hooks.ts';
 
 const hooks = registerStrictHarmonyHooks({
+  loadEts: true,
+  stripEtsDecorators: true,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
     '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
@@ -22,6 +24,8 @@ const hooks = registerStrictHarmonyHooks({
 
 const { ReadingPrefetchHost } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingPrefetchHost.ts');
+const { ReadingCommitPresentation } =
+  await import('../../entry/src/main/ets/features/reading/presentation/ReadingCommitPresentation.ets');
 const { registerRuntimeOwnerAccessors } =
   await import('../../entry/src/main/ets/app/ReaderRuntimeIdentity.ts');
 const {
@@ -335,6 +339,124 @@ test('L3A A2-D2: dual-mounted directory windows protect live pages on clear() an
   clearReaderDirectoryBookStatesForRuntime(rtA);
   assert.equal(readerDirectoryViewportAnchor(scope, () => true, scopeA1), undefined);
   assert.equal(readerDirectoryViewportAnchor(scope, () => true, scopeB1)?.nodeId, 'n3');
+});
+
+test('L3A A1-12: ReadingCommitPresentation.retire() passes sessionToken through real production path', async () => {
+  const runtime = {
+    imageResources: createReadingImageResourcesFixture(),
+    readingEntryPreparations: () => ({
+      captureContentValidity: () => () => true,
+      observeDeepReadingPrefetchNetwork: () => () => {},
+      deepReadingPrefetchNetworkAllowed: () => true,
+    }),
+    bookAcquisitions: () => ({
+      observeForegroundReadingWork: () => () => {},
+      hasForegroundReadingWork: () => false,
+    }),
+  } as any;
+
+  let activeOwner: unknown = runtime;
+  registerRuntimeOwnerAccessors(
+    () => activeOwner as object,
+    (owner) => owner === activeOwner,
+  );
+
+  const sharedHost = ReadingPrefetchHost.forRuntime(runtime);
+  const origObserve = sharedHost.observeReading.bind(sharedHost);
+  const origPrefetch = sharedHost.prefetch.bind(sharedHost);
+  const origRetireSession = sharedHost.retireSession.bind(sharedHost);
+  const origRetire = sharedHost.retire.bind(sharedHost);
+  const origRetireDeep = sharedHost.retireDeepReading.bind(sharedHost);
+
+  const observedTokens: unknown[] = [];
+  const prefetchTokens: unknown[] = [];
+  const retiredTokens: unknown[] = [];
+  let runtimeRetireCalls = 0;
+  let globalDeepRetireCalls = 0;
+
+  sharedHost.observeReading = ((session, activity, lease, onShelf, token) => {
+    observedTokens.push(token);
+    return origObserve(session, activity, lease, onShelf, token);
+  }) as typeof sharedHost.observeReading;
+  sharedHost.prefetch = ((session, chapter, lease, mode, canDispatch, token) => {
+    prefetchTokens.push(token);
+    return origPrefetch(session, chapter, lease, mode, canDispatch, token);
+  }) as typeof sharedHost.prefetch;
+  sharedHost.retireSession = ((token) => {
+    retiredTokens.push(token);
+    return origRetireSession(token);
+  }) as typeof sharedHost.retireSession;
+  sharedHost.retire = (() => {
+    runtimeRetireCalls += 1;
+    return origRetire();
+  }) as typeof sharedHost.retire;
+  sharedHost.retireDeepReading = (() => {
+    globalDeepRetireCalls += 1;
+    return origRetireDeep();
+  }) as typeof sharedHost.retireDeepReading;
+
+  const makePresentation = (session: RemoteReadingSession) => {
+    const entry = {
+      book: { sourceId: session.identity.sourceId, bookId: session.identity.bookId, sourceName: 'Src' },
+      session,
+      toc: session.entries.map((e) => ({ index: e.index, title: e.title, navigable: true, downloadState: 'missing' as const })),
+      sessionGeneration: 1,
+      contentKind: 'text' as const,
+      inBookshelf: true,
+      offlineOperationActive: false,
+    };
+    const scene = {
+      owner: runtime,
+      retired: false,
+      navigation: 1,
+      mounting: 1,
+      active: true,
+      readyGeneration: 1,
+    };
+    return new ReadingCommitPresentation({
+      entry: () => entry as any,
+      scene: () => scene as any,
+      ownsRuntime: (o: unknown) => o === runtime,
+      readerSwitchPresentationOwns: () => false,
+      finalize: () => undefined,
+      cleanup: () => {},
+      sourceName: (_id: string, name: string) => name,
+      applyRefreshedSession: () => {},
+      refreshShelf: () => {},
+      notifyFileNavigation: () => {},
+      diagnostic: () => {},
+    });
+  };
+
+  try {
+    const sessionA = makeSession('src-a', 'book-commit-a');
+    const sessionB = makeSession('src-b', 'book-commit-b');
+    const commitA = makePresentation(sessionA);
+    const commitB = makePresentation(sessionB);
+
+    commitA.observeReading('src-a', 'book-commit-a', { chapterIndex: 0, chapterOffset: 0, active: false, playing: false });
+    commitB.observeReading('src-b', 'book-commit-b', { chapterIndex: 0, chapterOffset: 0, active: false, playing: false });
+
+    assert.equal(observedTokens.length, 2);
+    assert.ok(observedTokens[0], 'commitA must pass a sessionToken to observeReading');
+    assert.ok(observedTokens[1], 'commitB must pass a sessionToken to observeReading');
+    assert.notEqual(observedTokens[0], observedTokens[1], 'two sessions must hold distinct sessionTokens');
+
+    // Retiring commitA cancels ONLY commitA's token; never calls runtime retire() or global retireDeepReading().
+    commitA.retire();
+    assert.deepEqual(retiredTokens, [observedTokens[0]]);
+    assert.equal((observedTokens[0] as { isActive: () => boolean }).isActive(), false);
+    assert.equal((observedTokens[1] as { isActive: () => boolean }).isActive(), true);
+    assert.equal(runtimeRetireCalls, 0, 'ReadingCommitPresentation.retire() must never call runtime-level retire()');
+    assert.equal(globalDeepRetireCalls, 0, 'ReadingCommitPresentation.retire() must never call global retireDeepReading()');
+  } finally {
+    sharedHost.observeReading = origObserve;
+    sharedHost.prefetch = origPrefetch;
+    sharedHost.retireSession = origRetireSession;
+    sharedHost.retire = origRetire;
+    sharedHost.retireDeepReading = origRetireDeep;
+    activeOwner = undefined;
+  }
 });
 
 test('L3A D1-B5: navigationBackfillObservers isolate same bookId across sources, runtimes, and multiple subscribers', async () => {

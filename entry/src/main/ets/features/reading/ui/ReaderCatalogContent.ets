@@ -393,7 +393,10 @@ export struct ReaderCatalogContent {
   }
 
   private directoryScrollScope(): ReaderDirectorySurfaceScope {
-    return { runtime: ReaderRuntimeOwner.directoryStateOwner(), surfaceId: this.opening, windowId: this.resolveWindowId() };
+    const runtime = this.navigationPortFactory === undefined
+      ? ReaderRuntimeOwner.current()
+      : ReaderRuntimeOwner.directoryStateOwner();
+    return { runtime, surfaceId: this.opening, windowId: this.resolveWindowId() };
   }
 
   private executeScrollEdge(edge: Edge): void {

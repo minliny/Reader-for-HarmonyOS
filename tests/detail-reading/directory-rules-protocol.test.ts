@@ -137,7 +137,9 @@ test('Real Core directory pages survive same-owner handoff and isolate restarted
     assert.ok(view && view.status === 'ready');
     return view;
   };
-  clearReaderDirectoryBookStatesForRuntime({} as never);
+  const rtInitial = {} as never;
+  clearReaderDirectoryBookStatesForRuntime(rtInitial);
+  let second;
   try {
     const first = await createRealCoreCliRuntime({ dataDirectory });
     const window = new ReaderDirectoryPageWindow();
@@ -179,7 +181,7 @@ test('Real Core directory pages survive same-owner handoff and isolate restarted
     } finally { await first.close(); }
 
     let resetDuringPage = false;
-    const second = await createRealCoreCliRuntime({ dataDirectory, beforeDispatch: (method) => {
+    second = await createRealCoreCliRuntime({ dataDirectory, beforeDispatch: (method) => {
       if (resetDuringPage && method === 'reading.directory.view.page.v2') clearReaderDirectoryBookStatesForRuntime(second as never);
     } });
     try {
@@ -201,7 +203,8 @@ test('Real Core directory pages survive same-owner handoff and isolate restarted
       assert.equal(cachedDirectoryPage(reopened, 256), undefined);
     } finally { await second.close(); }
   } finally {
-    clearReaderDirectoryBookStatesForRuntime(second as never);
+    if (second !== undefined) clearReaderDirectoryBookStatesForRuntime(second as never);
+    clearReaderDirectoryBookStatesForRuntime(rtInitial);
     await rm(dataDirectory, { recursive: true, force: true });
   }
 });

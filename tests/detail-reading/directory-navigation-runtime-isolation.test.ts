@@ -102,15 +102,22 @@ test('ReaderDirectoryNavigationGateway isolates cached view identities per runti
 
 test('clearReaderDirectoryBookStatesForRuntime clears both book fold/anchor state and pendingNavigationBackfill', () => {
   const runtime = makeDirectoryRuntime('rt-clear');
+  const otherRuntime = makeDirectoryRuntime('rt-other');
   clearReaderDirectoryBookStatesForRuntime(runtime);
-  readerDirectoryToggleCollapsed('book-a', 'rev-1', 'n-1');
-  assert.deepEqual(readerDirectoryCollapsedIds('book-a'), ['n-1']);
+  clearReaderDirectoryBookStatesForRuntime(otherRuntime);
+  readerDirectoryToggleCollapsed('book-a', 'rev-1', 'n-1', undefined, runtime);
+  readerDirectoryToggleCollapsed('book-a', 'rev-1', 'n-other', undefined, otherRuntime);
+  assert.deepEqual(readerDirectoryCollapsedIds('book-a', runtime), ['n-1']);
+  assert.deepEqual(readerDirectoryCollapsedIds('book-a', otherRuntime), ['n-other']);
 
   readerDirectoryNoteMissingNavigation('book-a', 'navigationMissingOrStale', false, 'local', runtime);
+  readerDirectoryNoteMissingNavigation('book-a', 'navigationMissingOrStale', false, 'local', otherRuntime);
   clearReaderDirectoryBookStatesForRuntime(runtime);
 
-  assert.deepEqual(readerDirectoryCollapsedIds('book-a'), []);
+  assert.deepEqual(readerDirectoryCollapsedIds('book-a', runtime), []);
+  assert.deepEqual(readerDirectoryCollapsedIds('book-a', otherRuntime), ['n-other']);
   assert.equal(readerDirectoryTakeMissingNavigation('book-a', 'local', runtime), false);
+  assert.equal(readerDirectoryTakeMissingNavigation('book-a', 'local', otherRuntime), true);
 
   let triggered = 0;
   const dispose = readerDirectoryObserveMissingNavigation('book-a', () => {

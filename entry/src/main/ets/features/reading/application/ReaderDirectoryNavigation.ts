@@ -1,3 +1,4 @@
+import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import type { util } from '@kit.ArkTS';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { decodeReaderDirectoryDisplayMetadata } from '../../../common/reading/ReaderDirectoryDisplayMetadata.ts';
@@ -753,12 +754,24 @@ type DirectoryPages = util.LRUCache<string, ReaderDirectoryNavigationNode[]>;
 /** Folds, view proofs and the shared page budget retire at the same activation boundary. */
 class ReaderDirectorySession {
   readonly books: Map<string, ReaderDirectoryBookState> = new Map<string, ReaderDirectoryBookState>();
+  readonly booksByRuntime: WeakMap<ReadingGatewayRuntime, Map<string, ReaderDirectoryBookState>> =
+    new WeakMap<ReadingGatewayRuntime, Map<string, ReaderDirectoryBookState>>();
   readonly anchors: Map<string, ReaderDirectoryViewportAnchor> = new Map<string, ReaderDirectoryViewportAnchor>();
   readonly activePagePrefixes: Map<string, number> = new Map<string, number>();
   byRuntime: WeakMap<ReadingGatewayRuntime, RuntimeDirectoryViews> = new WeakMap();
   pages?: DirectoryPages;
   private nextScope: number = 0;
   private nextSurfaceId: number = 0;
+
+  bookMap(runtime?: ReadingGatewayRuntime, create: boolean = false): Map<string, ReaderDirectoryBookState> | undefined {
+    if (runtime === undefined) return this.books;
+    let map = this.booksByRuntime.get(runtime);
+    if (map === undefined && create) {
+      map = new Map<string, ReaderDirectoryBookState>();
+      this.booksByRuntime.set(runtime, map);
+    }
+    return map;
+  }
 
   allocateSurfaceId(): string {
     this.nextSurfaceId += 1;
@@ -803,6 +816,9 @@ class ReaderDirectorySession {
       for (const key of Array.from(this.anchors.keys())) {
         if (key.startsWith(prefix)) this.anchors.delete(key);
       }
+      for (const key of Array.from(this.activePagePrefixes.keys())) {
+        if (key.startsWith(prefix)) this.activePagePrefixes.delete(key);
+      }
       for (const key of Array.from(scrollIntentObservers.keys())) {
         if (key.startsWith(prefix)) scrollIntentObservers.delete(key);
       }
@@ -810,7 +826,8 @@ class ReaderDirectorySession {
         if (key.startsWith(prefix)) scrollCommandObservers.delete(key);
       }
     }
-    this.books.clear();
+    this.booksByRuntime.delete(runtime);
+    if (isCurrentRuntimeOwner(runtime)) this.books.clear();
   }
 }
 
@@ -846,8 +863,10 @@ export function readerDirectoryPages(create: () => DirectoryPages): DirectoryPag
   return directorySession.pages;
 }
 
-export function readerDirectoryBookState(scope: string, create: boolean = false): ReaderDirectoryBookState | undefined {
-  const books = directorySession.books;
+export function readerDirectoryBookState(scope: string, create: boolean = false,
+  runtime?: ReadingGatewayRuntime): ReaderDirectoryBookState | undefined {
+  const books = directorySession.bookMap(runtime, create);
+  if (books === undefined) return undefined;
   let state = books.get(scope);
   if (state === undefined && !create) return undefined;
   if (state === undefined) state = { ids: new Set<string>() };
@@ -861,7 +880,6 @@ export function clearReaderDirectoryBookStatesForRuntime(runtime: ReadingGateway
   directorySession.clearForRuntime(runtime);
   pendingNavigationBackfillByRuntime.delete(runtime);
   navigationBackfillObservers.delete(runtime);
-  pendingNavigationBackfillByRuntime.delete(DEFAULT_BACKFILL_RUNTIME);
 }
 
 const scrollIntentObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();
@@ -948,12 +966,12 @@ export function readerDirectorySignalScrollCommand(bookId: string,
 }
 
 /** Session-only fold state shared by Quick, Full and detail; never persisted as reading progress. */
-export function readerDirectoryCollapsedIds(bookId: string): string[] {
-  return Array.from(readerDirectoryBookState(bookId)?.ids ?? []);
+export function readerDirectoryCollapsedIds(bookId: string, runtime?: ReadingGatewayRuntime): string[] {
+  return Array.from(readerDirectoryBookState(bookId, false, runtime)?.ids ?? []);
 }
 
-export function readerDirectoryAdmitRevision(bookId: string, revision: string): boolean {
-  const existing = readerDirectoryBookState(bookId, true);
+export function readerDirectoryAdmitRevision(bookId: string, revision: string, runtime?: ReadingGatewayRuntime): boolean {
+  const existing = readerDirectoryBookState(bookId, true, runtime);
   if (existing === undefined) return false;
   const accepted = existing.revision === undefined || existing.revision === revision;
   if (!accepted) { existing.ids.clear(); existing.anchor = undefined; }
@@ -961,10 +979,11 @@ export function readerDirectoryAdmitRevision(bookId: string, revision: string): 
   return accepted;
 }
 
-export function readerDirectoryToggleCollapsed(bookId: string, revision: string, nodeId: string, current?: () => boolean): string[] {
+export function readerDirectoryToggleCollapsed(bookId: string, revision: string, nodeId: string,
+  current?: () => boolean, runtime?: ReadingGatewayRuntime): string[] {
   if (current?.() === false) return [];
-  readerDirectoryAdmitRevision(bookId, revision);
-  const state = readerDirectoryBookState(bookId, true);
+  readerDirectoryAdmitRevision(bookId, revision, runtime);
+  const state = readerDirectoryBookState(bookId, true, runtime);
   if (state === undefined) return [];
   // Use current session state, not a rendered row's possibly stale expanded
   // bit. A second tap before Core answers must undo the first tap.
