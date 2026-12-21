@@ -284,3 +284,68 @@ test('Batch 3A / L1: dispatchBack follows fixed synchronous boolean order', () =
   assert.equal(consumed, true);
   assert.deepEqual(order, ['native', 'overlay', 'local-state', 'exit-admission', 'destination:bookshelf']);
 });
+
+test('Batch 3A / X-P2-4: consumeTemporaryBack snapshots candidates so self-removal does not skip outer leases', () => {
+  const nav = new ReaderNavigation();
+  const owner = fakeOwner('runtime-snapshot');
+  nav.show('source', 'push');
+  const gen = nav.snapshot().generation;
+  const events: string[] = [];
+
+  nav.setTemporaryBack('source', gen, owner, (): boolean => {
+    events.push('outer');
+    return true;
+  }, 'outer-1');
+
+  nav.setTemporaryBack('source', gen, owner, (): boolean => {
+    events.push('middle-removed');
+    return true;
+  }, 'middle-2');
+
+  nav.setTemporaryBack('source', gen, owner, (): boolean => {
+    events.push('top-removes-middle');
+    // Removing an entry at index < i before returning false must not skip 'outer-1' or go out of bounds.
+    nav.setTemporaryBack('source', gen, owner, undefined, 'middle-2');
+    return false;
+  }, 'top-3');
+
+  const consumed = nav.consumeTemporaryBack((o): boolean => o === owner, (): void => {});
+  assert.equal(consumed, true);
+  assert.deepEqual(events, ['top-removes-middle', 'outer']);
+});
+
+test('Batch 3A / L1: shared-presentation commitOnly never previews, and active reader detail blocks both preview and commit', () => {
+  const nav = new ReaderNavigation();
+  nav.show('downloads', 'push');
+  assert.equal(nav.underlyingVisitSharesPresentation(), false);
+
+  // Nested same-route shared presentation: classify as commitOnly (no interactive preview, commit allowed).
+  const sharedDecision = classifyBackGesturePreview({
+    targetVisitExists: true,
+    libraryCurrent: true,
+    blockedByExitOrModal: false,
+    targetRequiresReload: false,
+    targetReady: true,
+    sharedPresentationOverwritten: true,
+    liveInstanceMatches: false,
+    hasReliableReadonlySnapshot: false,
+  });
+  assert.equal(sharedDecision.kind, 'backGestureCommitOnly');
+  assert.equal(sharedDecision.allowInteractivePreview, false);
+  assert.equal(sharedDecision.allowCommit, true);
+
+  // Active reader detail/downloads overlay (blockedByExitOrModal=true) MUST reject both preview and commit-only.
+  const overlayBlocked = classifyBackGesturePreview({
+    targetVisitExists: true,
+    libraryCurrent: true,
+    blockedByExitOrModal: true,
+    targetRequiresReload: false,
+    targetReady: true,
+    sharedPresentationOverwritten: true,
+    liveInstanceMatches: false,
+    hasReliableReadonlySnapshot: false,
+  });
+  assert.equal(overlayBlocked.kind, 'blockedByActiveLayer');
+  assert.equal(overlayBlocked.allowInteractivePreview, false);
+  assert.equal(overlayBlocked.allowCommit, false);
+});

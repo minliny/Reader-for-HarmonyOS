@@ -369,7 +369,8 @@ struct Index {
   }
 
   private appRouteBackGestureDecision(): BackGesturePreviewDecision {
-    const blockedByExitOrModal = !this.journeys.journeyRecoveryInputAllowed() ||
+    const blockedByExitOrModal = this.presentedReaderDetail() !== undefined ||
+      !this.journeys.journeyRecoveryInputAllowed() ||
       this.activeRouteModalPresented() ||
       this.navigationOwner.returns.awaitingBookshelfPreparationExit() ||
       this.readerDetailScene?.phase === 'pop';

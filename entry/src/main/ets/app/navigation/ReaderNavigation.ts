@@ -1299,11 +1299,17 @@ export class ReaderNavigation {
   consumeTemporaryBack(isCurrentOwner: (owner: ReaderRuntimeOwner) => boolean,
     onFailure: (error: Error) => void): boolean {
     const activeVisitId = this.activeVisit().visitId;
+    const candidates: TemporaryBackLease[] = [];
     for (let i = this.temporaryBackLeases.length - 1; i >= 0; i -= 1) {
       const lease = this.temporaryBackLeases[i];
-      if (lease.visitId !== activeVisitId) continue;
+      if (lease.visitId === activeVisitId) candidates.push(lease);
+    }
+    for (let i = 0; i < candidates.length; i += 1) {
+      const lease = candidates[i];
+      const liveIndex = this.temporaryBackLeases.indexOf(lease);
+      if (liveIndex < 0) continue;
       if (!isCurrentOwner(lease.owner)) {
-        this.temporaryBackLeases.splice(i, 1);
+        this.temporaryBackLeases.splice(liveIndex, 1);
         continue;
       }
       try {

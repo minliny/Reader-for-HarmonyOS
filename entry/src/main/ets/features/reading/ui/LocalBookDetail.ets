@@ -667,7 +667,8 @@ export struct LocalBookDetail {
           onRequestClose: (): void => this.closeCoverChangeSheet(),
           onClosed: (): void => this.finishCoverChangeSheet(),
           onOpenUrlDialog: (): void => this.openCoverUrlDialog(),
-        });
+        }).accessibilityLevel(this.coverUrlDialogOpen ? 'no-hide-descendants' : 'auto')
+          .hitTestBehavior(this.coverUrlDialogOpen ? HitTestMode.None : HitTestMode.Default);
         CoverUrlInputDialog({
           visible: this.coverUrlDialogOpen,
           applying: this.coverUrlApplying,

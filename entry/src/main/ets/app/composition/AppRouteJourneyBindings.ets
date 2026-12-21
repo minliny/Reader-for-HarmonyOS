@@ -727,7 +727,7 @@ export class AppRouteJourneyBindings {
 
   retireOpening(): void { this.shelfReceiptRetired = true; }
 
-  bindWebBack(handler: (() => boolean) | undefined, token: string = 'arkweb-default'): void {
+  bindWebBack(handler: (() => boolean) | undefined, token: string): void {
     this.arkWebBackStack.set(token, handler);
   }
 
