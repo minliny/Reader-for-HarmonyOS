@@ -1071,6 +1071,10 @@ export class SyncLibraryBackupCoordinator {
           case 'missing': return { state: 'missingDirectory' };
           case 'corrupt': return { state: 'rejected' };
           case 'tlsError': return { state: 'tlsError', tlsInsecureAllowed: allowInsecureTls };
+          case 'cleanupFailed':
+            return error.message.length > 0 && error.message !== error.reason
+              ? { state: 'cleanupFailed', cleanupFailed: true, cleanupDetail: error.message }
+              : { state: 'cleanupFailed', cleanupFailed: true };
           default: return { state: error.reason };
         }
       }

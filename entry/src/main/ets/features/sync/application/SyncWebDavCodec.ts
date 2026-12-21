@@ -272,6 +272,7 @@ export interface SyncLibraryBackupResult {
   originalVerification?: WebDavBookVerificationMode;
   cleanupFailed?: boolean;
   cleanupFailedCount?: number;
+  cleanupDetail?: string;
   tooLargeScope?: 'meta' | 'total';
   tlsInsecureAllowed?: boolean;
   archives?: SyncLibraryArchiveRow[];

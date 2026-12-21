@@ -359,7 +359,13 @@ export class LocalRecoveryGateway {
 
   async discardCandidate(): Promise<void> {
     this.candidateSha256 = undefined;
-    if (LocalRecoveryGateway.active.get(this.directory)?.busy !== true) await this.unlink(this.candidatePath());
+    if (LocalRecoveryGateway.active.get(this.directory)?.busy === true) return;
+    await this.unlink(this.candidatePath());
+    // When no restore journal owns pending.readerbackup, discard the single-slot
+    // staging package as well; when a restore journal exists, always keep it.
+    if (!(await this.pending())) {
+      await this.unlink(this.packagePath());
+    }
   }
 
   exportPackage(passphrase: string, current: () => boolean): Promise<LocalRecoveryOutcome> {
