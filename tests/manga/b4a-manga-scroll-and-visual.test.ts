@@ -607,3 +607,51 @@ test('X-P1-1: all 4 night themes provide readable selection contrast and ReaderP
     'finishDeferredPointer must suppress turn and release deferred segment while textSelectionActive is true',
   );
 });
+
+test('F2-Manga: banner retry targets visible failing tile, navigateToPage clears stale error, async facts and pinch cancel guard epoch/restore, and short scroll clears explicitContinuousPage', async () => {
+  const surface = await readFile(
+    new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets', import.meta.url),
+    'utf8',
+  );
+  // 1. Banner retry must resolve the visible failing tile instead of blindly passing this.ordinal(this.revision).
+  assert.match(surface, /private retryTargetTile\(\):\s*MangaTileKey/);
+  const bannerStart = surface.indexOf('@Builder private actionErrorBanner()');
+  const bannerEnd = surface.indexOf('build() {', bannerStart);
+  assert.ok(bannerStart >= 0 && bannerEnd > bannerStart);
+  assert.match(
+    surface.slice(bannerStart, bannerEnd),
+    /const target = this\.retryTargetTile\(\);\s*this\.retry\(target\.page, target\.region, code, scope\);/,
+  );
+
+  // 2. navigateToPage clears stale this.error on both non-continuous and continuous branches.
+  const navStart = surface.indexOf('private async navigateToPage(');
+  const navEnd = surface.indexOf('private landingRegion(', navStart);
+  assert.ok(navStart >= 0 && navEnd > navStart);
+  const navBody = surface.slice(navStart, navEnd);
+  assert.equal((navBody.match(/this\.error = '';/g) ?? []).length >= 2, true, 'navigateToPage must clear stale this.error on both branches');
+
+  // 3. ensureUpcomingContinuousFacts and PinchGesture.onActionCancel guard epoch and restore.
+  const factsStart = surface.indexOf('private ensureUpcomingContinuousFacts(');
+  const factsEnd = surface.indexOf('private observeContinuousRange(', factsStart);
+  assert.ok(factsStart >= 0 && factsEnd > factsStart);
+  assert.match(
+    surface.slice(factsStart, factsEnd),
+    /epoch === this\.viewportEpoch && this\.restore === undefined/,
+  );
+  const cancelStart = surface.indexOf('.onActionCancel((): void => {');
+  const cancelEnd = surface.indexOf('PanGesture(', cancelStart);
+  assert.ok(cancelStart >= 0 && cancelEnd > cancelStart);
+  assert.match(
+    surface.slice(cancelStart, cancelEnd),
+    /if \(epoch !== this\.viewportEpoch \|\| this\.restore !== undefined\) return;/,
+  );
+
+  // 4. Short 1..4vp continuous scroll handles manual scroll-back clearing of explicitContinuousPage.
+  const syncStart = surface.indexOf('private syncContinuousScrollTarget(');
+  const syncEnd = surface.indexOf('private syncContinuousActivePage(', syncStart);
+  assert.ok(syncStart >= 0 && syncEnd > syncStart);
+  assert.match(
+    surface.slice(syncStart, syncEnd),
+    /scrolledToStart|yOffset <= 0\.5 && this\.explicitContinuousScrollY > 0\.5 && !this\.readIsAtEnd\(\)/,
+  );
+});

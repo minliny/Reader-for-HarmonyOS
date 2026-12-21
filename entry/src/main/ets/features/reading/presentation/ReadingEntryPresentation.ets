@@ -539,9 +539,15 @@ export class ReadingEntryPresentation {
   }
 
   private publishCommittedChapter(owner: ReaderRuntimeOwner, chapterIndex: number, chapterTitle: string,
-    onChapterChanged: () => void): void {
-    if (chapterIndex !== this.directoryCurrentChapterIndex) onChapterChanged();
-    this.setDirectoryPosition(chapterIndex, chapterTitle);
+    onChapterChanged: () => void, readProgress?: number, chapterProgress?: number): void {
+    const sameChapter = chapterIndex === this.directoryCurrentChapterIndex;
+    if (!sameChapter) onChapterChanged();
+    this.setDirectoryPosition(
+      chapterIndex,
+      chapterTitle,
+      readProgress ?? (sameChapter ? this.directoryReadProgress : -1),
+      chapterProgress ?? (sameChapter ? this.directoryChapterProgress : -1),
+    );
     this.protectReadingChapter(owner, chapterIndex);
     if (this.contentKind === 'manga') this.mangaCommittedRequestGeneration = this.mangaChapterRequestGeneration;
     if (this.book !== undefined) this.onChapterCommitted(this.book, chapterIndex);
@@ -682,16 +688,25 @@ export class ReadingEntryPresentation {
       this.setDirectoryPosition(index, entry?.title ?? '', readProgress, chapterProgress);
     };
     const saved = books?.find((item: ShelfBook): boolean => item.sourceId === sourceId && item.bookId === bookId);
+    const savedChapterIndex = saved?.readingPosition?.chapterIndex ?? saved?.currentChapterIndex;
     const savedReadProgress = typeof saved?.readProgress === 'number' && Number.isFinite(saved.readProgress) && saved.readProgress >= 0
       ? saved.readProgress : -1;
-    const retainedSavedReadProgress = (chapterIndex: number, chapterProgress: number): number =>
-      chapterIndex >= 0 && savedReadProgress >= 0 &&
-        saved?.readingPosition?.chapterIndex === chapterIndex &&
-        !(savedReadProgress === 0 && chapterProgress > 0)
-        ? savedReadProgress : -1;
-    const index = saved?.readingPosition?.chapterIndex ?? saved?.currentChapterIndex;
+    const retainedSavedReadProgress = (chapterIndex: number, chapterProgress: number, chapterOffset?: number): number => {
+      if (chapterIndex < 0 || savedReadProgress < 0 || savedChapterIndex !== chapterIndex) return -1;
+      if (savedReadProgress === 0 && chapterProgress > 0) return -1;
+      // Fresh intra-chapter progress from Core supersedes a shelf snapshot unless the exact position matches.
+      if (Number.isFinite(chapterProgress) && chapterProgress >= 0) {
+        const savedOffset = saved?.readingPosition?.chapterOffset;
+        const sameExactPosition = chapterOffset !== undefined && savedOffset !== undefined &&
+          saved?.readingPosition?.chapterIndex === chapterIndex && savedOffset === chapterOffset;
+        if (!sameExactPosition) return -1;
+      }
+      return savedReadProgress;
+    };
     if (this.directoryCurrentChapterIndex < 0) {
-      publishChapter(index !== undefined && Number.isSafeInteger(index) && index >= 0 ? index : -1, savedReadProgress, -1);
+      const validIndex = savedChapterIndex !== undefined && Number.isSafeInteger(savedChapterIndex) && savedChapterIndex >= 0
+        ? savedChapterIndex : -1;
+      publishChapter(validIndex, validIndex >= 0 ? savedReadProgress : -1, -1);
     } else if (this.directoryReadProgress < 0) {
       const retained = retainedSavedReadProgress(this.directoryCurrentChapterIndex, this.directoryChapterProgress);
       if (retained >= 0) this.directoryReadProgress = retained;
@@ -701,7 +716,7 @@ export class ReadingEntryPresentation {
       .then((restored: DirectoryPositionProjection | undefined): void => {
         if (current() && restored !== undefined && (restored.chapterIndex >= 0 || this.directoryCurrentChapterIndex < 0)) {
           publishChapter(restored.chapterIndex,
-            retainedSavedReadProgress(restored.chapterIndex, restored.chapterProgress),
+            retainedSavedReadProgress(restored.chapterIndex, restored.chapterProgress, restored.chapterOffset),
             restored.chapterIndex >= 0 ? restored.chapterProgress : -1);
         }
       }).catch((): void => { /* Keep the exact shelf projection when the display read is unavailable. */ });

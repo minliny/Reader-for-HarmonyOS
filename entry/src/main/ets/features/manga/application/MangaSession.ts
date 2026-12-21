@@ -511,8 +511,8 @@ export class MangaChapterPreparationCoordinator {
   private readonly gateway: MangaSessionGateway;
   private readonly resources: MangaResourceGateway;
   private readonly lane: AsyncSerialLane = new AsyncSerialLane();
-  private readonly cacheJobs: Map<string, { entry: MangaProtectedChapter; promise: Promise<void> }> =
-    new Map<string, { entry: MangaProtectedChapter; promise: Promise<void> }>();
+  private readonly cacheJobs: Map<string, { entry: MangaProtectedChapter; promise: Promise<void>; cancelled: boolean }> =
+    new Map<string, { entry: MangaProtectedChapter; promise: Promise<void>; cancelled: boolean }>();
   private history: MangaProtectedChapter[] = [];
   private sessionEpoch: number = 0;
   private runtimeEpoch: number | undefined;
@@ -630,7 +630,12 @@ export class MangaChapterPreparationCoordinator {
   networkChanged(): void { this.foregroundRetry?.(); }
   trimOptionalAdjacentPreparation(): void {
     for (const entry of this.history) {
-      if (entry !== this.active) entry.optionalPaused = true;
+      if (entry !== this.active) {
+        entry.optionalPaused = true;
+        this.cacheJobs.forEach((job): void => {
+          if (job.entry === entry) job.cancelled = true;
+        });
+      }
     }
   }
 
@@ -643,9 +648,9 @@ export class MangaChapterPreparationCoordinator {
     const scope = mangaScope(entry.chapter);
     const key = JSON.stringify([scope.sourceId, scope.bookId, scope.chapterUrl, scope.contentVersion, scope.decodeRevision]);
     const existing = this.cacheJobs.get(key);
-    if (existing !== undefined && this.isInWindow(existing.entry)) return existing.promise;
+    if (existing !== undefined && !existing.cancelled && this.isInWindow(existing.entry)) return existing.promise;
     const promise = this.materialize(entry.chapter, entry.total, 'cache', current, modeOf, onComplete);
-    this.cacheJobs.set(key, { entry, promise });
+    this.cacheJobs.set(key, { entry, promise, cancelled: false });
     const clear = (): void => { if (this.cacheJobs.get(key)?.promise === promise) this.cacheJobs.delete(key); };
     void promise.then(clear, clear);
     return promise;

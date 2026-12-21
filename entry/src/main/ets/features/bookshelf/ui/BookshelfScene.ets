@@ -1883,6 +1883,7 @@ export struct BookshelfDetailScene {
   private sourceInBookshelf: boolean = false;
   private mounted: boolean = false;
   private bodyUpdateScheduled: boolean = false;
+  private wasDetailActive: boolean = false;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -1893,6 +1894,7 @@ export struct BookshelfDetailScene {
   aboutToDisappear(): void {
     this.mounted = false;
     this.bodyUpdateScheduled = false;
+    this.wasDetailActive = false;
   }
 
   private detailForeground(): boolean {
@@ -1906,6 +1908,7 @@ export struct BookshelfDetailScene {
   }
 
   private scheduleBodyUpdate(): void {
+    if (!this.detailForeground()) this.wasDetailActive = false;
     if (!this.mounted || this.bodyUpdateScheduled) return;
     this.bodyUpdateScheduled = true;
     void Promise.resolve().then((): void => {
@@ -1918,7 +1921,10 @@ export struct BookshelfDetailScene {
   private updateBody(): void {
     const book = this.entry.book, toc = this.entry.toc;
     // Retirement clears position and TOC before clearing the book.
-    if (!this.detailForeground() || book === undefined) return;
+    if (!this.detailForeground() || book === undefined) {
+      this.wasDetailActive = false;
+      return;
+    }
     const admission = this.detail.admission(book), verdict = this.entry.verdict;
     this.bodyPaint = {
       chapterIndex: book.contentKind === 'manga' ? book.mangaPosition?.chapterIndex ?? -1 : this.entry.directoryCurrentChapterIndex,
@@ -1935,8 +1941,9 @@ export struct BookshelfDetailScene {
       this.bodyToc = toc;
     }
     const key = bookIdentity(book);
-    const projectChapter = this.sourceBook === undefined || bookIdentity(this.sourceBook) !== key;
+    const projectChapter = this.sourceBook === undefined || bookIdentity(this.sourceBook) !== key || !this.wasDetailActive;
     const projectGroup = this.entry.inBookshelf && (projectChapter || !this.sourceInBookshelf);
+    this.wasDetailActive = true;
     this.sourceInBookshelf = this.entry.inBookshelf;
     if (book !== this.sourceBook) {
       this.sourceBook = book;
@@ -1946,7 +1953,10 @@ export struct BookshelfDetailScene {
       const identity = this.identity;
       void Promise.resolve().then((): void => {
         if (!this.mounted) return;
-        if (identity !== this.identity || !this.detailInputCurrent(key)) return;
+        if (identity !== this.identity || !this.detailInputCurrent(key)) {
+          if (this.sourceBook !== undefined && bookIdentity(this.sourceBook) === key) this.wasDetailActive = false;
+          return;
+        }
         if (projectChapter) this.ports?.projectCurrentChapter?.(identity);
         if (projectGroup) this.ports?.projectGroup?.(identity);
       });
@@ -1976,6 +1986,7 @@ export struct BookshelfDetailScene {
     ForEach(['bookshelf-detail'], (_key: string): void => {
       LocalBookDetail({
         book: this.bodyBook!, secondaryChrome: this.secondaryChrome,
+        detailIsTopRoute: this.laneActive && (this.isActiveLane?.() ?? true),
         directoryFocusContext: this.detailBodyActive() ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
         toc: this.bodyToc,
         currentChapterIndex: this.bodyPaint!.chapterIndex,

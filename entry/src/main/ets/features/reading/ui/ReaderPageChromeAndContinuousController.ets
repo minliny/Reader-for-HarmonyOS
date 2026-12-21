@@ -663,6 +663,9 @@ export class ReaderPageChromeAndContinuousController {
     }
     if (chapter !== undefined &&
       this.ctx.shared.chapterWindow.adjacentChapterIndex(chapter.chapterIndex, direction === 'next' ? 1 : -1) === undefined) {
+      if (this.ctx.renderState.published.catalogPending || this.ctx.renderState.session?.entryCatalogLoadFailed === true) {
+        return { kind: 'busy' };
+      }
       return undefined;
     }
     if (this.continuousBoundaryTurnPending) return { kind: 'preparing' };

@@ -731,6 +731,8 @@ export class ReaderChapterSessionController {
     const metrics = ReaderWindowCoordinator.metrics();
     const width = metrics.windowRect.width;
     const height = metrics.windowRect.height;
+    let candidateGateway: ReadingSessionGateway | undefined;
+    let candidateInstalled = false;
     const read: () => ReadingFirstFrameRead = () => {
       const sourceId = this.ctx.route.sourceId();
       const bookId = this.ctx.route.bookId();
@@ -744,6 +746,7 @@ export class ReaderChapterSessionController {
         },
       };
       const gateway = new ReadingSessionGateway(sourceId, bookId, source, this.ctx.shared.replaceRuntime);
+      candidateGateway = gateway;
       let anchorOffset = 0;
       let anchorProgress = 0;
       return {
@@ -766,8 +769,12 @@ export class ReaderChapterSessionController {
         ),
         install: (snapshot: ReadingEntrySnapshot): boolean => {
           if (!isCurrent() || !snapshot.isCurrent() || !snapshot.chapter.bodyVersion || !snapshot.chapter.processingVersion ||
-            !this.admitEntryResume(snapshot)) return false;
+            !this.admitEntryResume(snapshot)) {
+            gateway.releaseProgressOwnerIfIdle();
+            return false;
+          }
           gateway.admitPreparedEntry(snapshot);
+          candidateInstalled = true;
           this.installGateway(gateway, { sourceId, bookId }, lifecycle);
           return true;
         },
@@ -800,17 +807,23 @@ export class ReaderChapterSessionController {
         fail: (error: Error): void => this.onSessionFailure(error, lifecycle),
       };
     };
-    return this.hydration.restoreFirstFrame(lifecycle, {
-      appearanceReady: preferencesReady,
-      settingsReady: preferencesReady,
-      viewportReady: metrics.ready && width > 0 && height > 0,
-      fontReady: (): boolean => this.entryPreferences.fontReady(),
-      sourceSwitchPending: (this.ctx.route.sourceSwitchTransactionId()?.length ?? 0) > 0,
-      supportsPreparedEntry: (): boolean => this.ctx.shared.replaceRuntime.supportsCoreCapability('reading.entry.firstFrame.v1'),
-      screenDirection: settings.screenDirection,
-      width,
-      height,
-    }, read);
+    try {
+      return await this.hydration.restoreFirstFrame(lifecycle, {
+        appearanceReady: preferencesReady,
+        settingsReady: preferencesReady,
+        viewportReady: metrics.ready && width > 0 && height > 0,
+        fontReady: (): boolean => this.entryPreferences.fontReady(),
+        sourceSwitchPending: (this.ctx.route.sourceSwitchTransactionId()?.length ?? 0) > 0,
+        supportsPreparedEntry: (): boolean => this.ctx.shared.replaceRuntime.supportsCoreCapability('reading.entry.firstFrame.v1'),
+        screenDirection: settings.screenDirection,
+        width,
+        height,
+      }, read);
+    } finally {
+      if (!candidateInstalled && candidateGateway !== undefined && candidateGateway !== this.gateway) {
+        candidateGateway.releaseProgressOwnerIfIdle();
+      }
+    }
   }
 
   private installEntryCatalog(entries: LocalReadingTocEntry[], chapter: ReadingSessionChapter,
@@ -877,6 +890,7 @@ export class ReaderChapterSessionController {
             onRemoteSessionReady: (session: RemoteReadingSession): void => this.ctx.route.onRemoteSessionReady(session),
           }, runtime);
           if (current() && opened !== undefined) this.installGateway(opened, { sourceId, bookId }, lc);
+          else opened?.releaseProgressOwnerIfIdle();
         },
         retirePreparedSession: (): void => { this.handoffPendingProgress(); this.closeGateway(); },
       },

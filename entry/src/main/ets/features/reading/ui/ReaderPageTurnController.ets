@@ -535,8 +535,7 @@ export class ReaderPageTurnController {
   }
 
   private canAllowReadyForwardOverReverseSpeculation(direction?: ReaderPageTurnDirection): boolean {
-    return direction === 'next' && this.prepared('next') !== undefined &&
-      this.hasOnlySpeculativeReversePreparation();
+    return direction === 'next' && this.hasOnlySpeculativeReversePreparation();
   }
 
   private interruptSpeculativeReverseForForward(direction: ReaderPageTurnDirection): void {
@@ -1507,6 +1506,7 @@ export class ReaderPageTurnController {
     const chapter = this.ctx.renderState.published.requireCurrentChapter();
     const lastScalar = lastVisibleReadingScalar(chapter.content, readingChapterLayoutMap(chapter));
     if (page.endScalar <= lastScalar) {
+      this.interruptSpeculativeReverseForForward('next');
       this.effects.measurePageAt(chapter, page.endScalar, playbackCurrent);
       return { kind: 'preparing' };
     }
@@ -1518,6 +1518,7 @@ export class ReaderPageTurnController {
       }
       return { kind: 'boundary', edge: 'end' };
     }
+    this.interruptSpeculativeReverseForForward('next');
     this.effects.openNextChapter(nextChapter, origin, autoGeneration);
     return { kind: 'started' };
   }
