@@ -117,6 +117,10 @@ test('auto page and tts quick tabs preserve strip/row heights, dynamic divider s
 
   const playbackBtn = block(refined, /struct ReaderIslandPlaybackControlButton \{/, /export struct ReaderIslandC1PlaybackStrip \{/);
   assert.match(playbackBtn, /return this\.kind === 'toggle' \? 42 : this\.kind === 'stop' \? 28 : READER_ISLAND_PLAYBACK_EDGE_DIAMETER;/);
+  assert.equal(READER_ISLAND_PLAYBACK_EDGE_DIAMETER, 26);
+  const frameForSpacing = readSource('ReaderControlQuickModuleFrame.ets');
+  const rowSpacingFn = block(frameForSpacing, /export function readerIslandRowSpacing\(/, /\n\}\n/);
+  assert.match(rowSpacingFn, /Math\.max\(0, remaining - 2 \* minRowHeightVp\) \/ 4;/);
 
   const autoPage = readSource('ReaderControlAutoPageIslandSection.ets');
   const autoPageRows = block(autoPage, /private islandRows\(\) \{/, /\n  \}\n/);

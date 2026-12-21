@@ -359,11 +359,19 @@ export class LocalRecoveryGateway {
 
   async discardCandidate(): Promise<void> {
     this.candidateSha256 = undefined;
-    if (LocalRecoveryGateway.active.get(this.directory)?.busy === true) return;
+    const directory = this.directory;
+    const state = LocalRecoveryGateway.active.get(directory);
+    if (state?.busy === true) return;
+    if (state?.cleanup !== undefined) {
+      await state.cleanup.catch((): void => {
+        hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway prior cleanup failed before discarding candidate');
+      });
+    }
+    if (LocalRecoveryGateway.active.get(directory)?.busy === true) return;
     await this.unlink(this.candidatePath());
-    // When no restore journal owns pending.readerbackup, discard the single-slot
-    // staging package as well; when a restore journal exists, always keep it.
-    if (!(await this.pending())) {
+    // When no restore journal or quarantined journal owns pending.readerbackup, discard the
+    // single-slot staging package as well; when either exists, always keep it (S-P0-3).
+    if (!(await this.pending()) && !(await this.hasQuarantinedJournal())) {
       await this.unlink(this.packagePath());
     }
   }
@@ -936,6 +944,10 @@ export class LocalRecoveryGateway {
           this.checkCurrent(current);
           await this.saveJournal(journal);
         }
+        // When result === 'alreadyFinalized' and journal.postApplyLiveDb is already saved,
+        // SPEC_2 §5 forbids blindly overwriting it with a newly observed snapshot because
+        // library.resource.restore.status does not expose writeGeneration to exclude unrelated
+        // user writes; physical rollback instead fails closed via physicalRestoreLiveProofStale.
       }
     }
     await authorize?.();

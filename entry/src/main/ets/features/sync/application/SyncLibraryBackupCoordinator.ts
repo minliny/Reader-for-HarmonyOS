@@ -315,7 +315,7 @@ export class SyncLibraryBackupCoordinator {
   async runAutoLibraryBackup(trigger: 'foreground' | 'background', recovery: LocalRecoveryClient,
     current: () => boolean, retryAttemptAt?: number, recordAttempt?: (at: number) => void): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
     const ownerState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner);
-    if (!current() || !this.isOwner() || ownerState.operating || ownerState.staging) {
+    if (!current() || !this.isOwner() || ownerState.operating || ownerState.staging || ownerState.sweeping) {
       return 'skipped';
     }
     ownerState.operating = true;
@@ -901,7 +901,7 @@ export class SyncLibraryBackupCoordinator {
       } finally {
         await this.unlinkDirectoryRecursive(workDir);
       }
-    });
+    }, 'staging');
   }
 
   async listLibraryArchives(current: () => boolean): Promise<SyncLibraryBackupResult> {
@@ -932,7 +932,7 @@ export class SyncLibraryBackupCoordinator {
       } finally {
         await this.unlinkDirectoryRecursive(workDir);
       }
-    });
+    }, 'staging');
   }
 
   cancelLibraryPreview(recovery: LocalRecoveryClient): void {
@@ -1012,7 +1012,7 @@ export class SyncLibraryBackupCoordinator {
   ): Promise<SyncLibraryBackupResult> {
     const usesStaging = operation === 'staging';
     const ownerState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner);
-    if (!current() || ownerState.operating || (usesStaging && ownerState.staging)) {
+    if (!current() || ownerState.operating || ownerState.sweeping || (usesStaging && ownerState.staging)) {
       return { state: 'cancelled' };
     }
     ownerState.operating = true;
@@ -1115,7 +1115,8 @@ export class SyncLibraryBackupCoordinator {
     if (!rootStat.isDirectory()) return 'pending';
     let pending = false;
     for (const identity of await fileIo.listFile(root)) {
-      if (!current() || !this.isOwner() || SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner).staging) {
+      const ownerState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner);
+      if (!current() || !this.isOwner() || ownerState.operating || ownerState.staging) {
         return 'cancelled';
       }
       if (identity === saved.saveOperationId) {
@@ -1140,15 +1141,24 @@ export class SyncLibraryBackupCoordinator {
     current: () => boolean,
   ): Promise<boolean> {
     const ownerState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner);
-    if (!current() || !this.isOwner() || ownerState.operating || ownerState.staging) {
+    const canSweep = (): boolean => current() && this.isOwner() && !ownerState.operating && !ownerState.staging;
+    if (!canSweep()) {
       return false;
     }
-    if (!(await this.libraryLocalStat(directory))?.isDirectory()) return true;
-    for (const name of await fileIo.listFile(directory)) {
+    const dirStat = await this.libraryLocalStat(directory);
+    if (!canSweep()) return false;
+    if (!dirStat?.isDirectory()) return true;
+    const entries = await fileIo.listFile(directory);
+    if (!canSweep()) return false;
+    for (const name of entries) {
+      if (!canSweep()) return false;
       if (!/^work-(?:backup|auto|restore)-\d+$/.test(name)) continue;
       const path = `${directory}/${name}`;
-      if (!(await this.libraryLocalStat(path))?.isDirectory()) continue;
+      const entryStat = await this.libraryLocalStat(path);
+      if (!canSweep()) return false;
+      if (!entryStat?.isDirectory()) continue;
       if (!await this.librarySweepIsCurrent(saved, current)) return false;
+      if (!canSweep()) return false;
       await this.unlinkDirectoryRecursive(path);
     }
     return true;
@@ -1160,7 +1170,7 @@ export class SyncLibraryBackupCoordinator {
     current: () => boolean,
   ): Promise<boolean> {
     const ownerState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner);
-    if (!current() || !this.isOwner() || ownerState.staging) {
+    if (!current() || !this.isOwner() || ownerState.operating || ownerState.staging) {
       return false;
     }
     ownerState.staging = true;
@@ -1170,14 +1180,14 @@ export class SyncLibraryBackupCoordinator {
       for (const name of await fileIo.listFile(directory)) {
         const path = `${directory}/${name}`;
         if (/^work-(?:backup|auto|restore)-\d+$/.test(name) && (await this.libraryLocalStat(path))?.isDirectory()) {
-          if (!await this.librarySweepIsCurrent(saved, current)) return false;
+          if (!await this.librarySweepIsCurrent(saved, current, true)) return false;
           await this.unlinkDirectoryRecursive(path);
           continue;
         }
         if (name !== 'verify.readerbackup' && name !== 'publish.json' && name !== 'retirement.json' &&
           !/^[a-f0-9]{64}\.readerbackup$/.test(name)) continue;
         if (!(await this.libraryLocalStat(path))?.isFile()) continue;
-        if (!await this.librarySweepIsCurrent(saved, current)) return false;
+        if (!await this.librarySweepIsCurrent(saved, current, true)) return false;
         await this.unlinkLibraryFile(path);
       }
       await recoveryWithFile(directory, fileIo.OpenMode.READ_ONLY, (file): Promise<void> => fileIo.fsync(file.fd));
@@ -1187,10 +1197,17 @@ export class SyncLibraryBackupCoordinator {
     }
   }
 
-  private async librarySweepIsCurrent(saved: StoredWebDavState, current: () => boolean): Promise<boolean> {
+  private async librarySweepIsCurrent(
+    saved: StoredWebDavState,
+    current: () => boolean,
+    allowSelfStaging: boolean = false,
+  ): Promise<boolean> {
     await this.credentials.requireConfigSettled();
     const actual = await this.credentials.loadSerializedState();
-    return current() && this.isOwner() && libraryProviderIdentity(actual) === saved.saveOperationId &&
+    const ownerState = SyncLibraryBackupCoordinator.stateFor(this.runtimeOwner);
+    return current() && this.isOwner() && !ownerState.operating &&
+      (allowSelfStaging || !ownerState.staging) &&
+      libraryProviderIdentity(actual) === saved.saveOperationId &&
       actual.savePayloadHash === saved.savePayloadHash;
   }
 

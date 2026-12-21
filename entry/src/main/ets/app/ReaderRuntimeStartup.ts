@@ -8,7 +8,12 @@ import {
   type ReaderCoreStorageProbe,
 } from '@reader/core-harmony';
 import { errorMessageOf } from '../common/ErrorMessage';
-import { verifyLocalBookOriginalReclaimable } from '../common/LocalBookImportContracts';
+import {
+  classifyImportTransactionQueryResponse,
+  verifyLocalBookOriginalReclaimable,
+  type ExpectedImportTransactionIdentity,
+  type ImportTransactionQueryDecision,
+} from '../common/LocalBookImportContracts';
 import {
   isManagedLibraryStorageFormat,
   readerCoreStartupConfig,
@@ -353,64 +358,11 @@ function isLocalBookNotMaterializedError(error: unknown, bookId: string): boolea
   return sourceId === 'local' && detailBookId === bookId && chapterIndex === undefined;
 }
 
-export type ImportTransactionQueryDecision =
-  | 'omitted'
-  | 'committed_with_token'
-  | 'committed_without_token'
-  | 'rolled_back'
-  | 'finalized'
-  | 'invalid'
-  | 'unavailable';
-
-/**
- * Classify `import.transaction.query(transactionId)` per SPEC_2 §4.2 (all 7 branches).
- * Missing/omitted receipt, committed (with or without rollbackToken), malformed/wrong
- * identity, and unavailable errors are all strictly distinct from `finalized`.
- */
-export function classifyImportTransactionQueryResponse(
-  data: JsonObject | undefined,
-  expectedTransactionId: string,
-): ImportTransactionQueryDecision {
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-    return 'invalid';
-  }
-  const receipt = data['receipt'];
-  if (receipt === undefined || receipt === null) {
-    return 'omitted';
-  }
-  if (typeof receipt !== 'object' || Array.isArray(receipt)) {
-    return 'invalid';
-  }
-  const rec = receipt as JsonObject;
-  if (rec['transactionId'] !== expectedTransactionId) {
-    return 'invalid';
-  }
-  const status = rec['status'];
-  if (status === 'finalized') {
-    return 'finalized';
-  }
-  if (status === 'rolledBack') {
-    return 'rolled_back';
-  }
-  if (status === 'committed') {
-    const token = rec['rollbackToken'];
-    if (token === undefined || token === null) {
-      return 'committed_without_token';
-    }
-    if (typeof token === 'object' && !Array.isArray(token)) {
-      const envelope = token as JsonObject;
-      const body = envelope['token'];
-      if (envelope['kind'] === 'localBook' &&
-        typeof body === 'object' && body !== null && !Array.isArray(body) &&
-        (body as JsonObject)['transactionId'] === expectedTransactionId &&
-        'journal' in body) {
-        return 'committed_with_token';
-      }
-    }
-    return 'invalid';
-  }
-  return 'invalid';
-}
+export {
+  classifyImportTransactionQueryResponse,
+  type ExpectedImportTransactionIdentity,
+  type ImportTransactionQueryDecision,
+};
 
 async function queryImportTransactionDecision(
   runtime: ReaderCoreRuntime,

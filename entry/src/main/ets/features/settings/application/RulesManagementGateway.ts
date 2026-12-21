@@ -448,11 +448,9 @@ export class RulesMutationOwner {
       const value = await work(async (method: string, params: JsonObject): Promise<ReaderCoreResultEvent> => {
         if (this.pending !== undefined) throw new Error('一项规则操作只能提交一次');
         const original = await this.prepare(method, params, current);
-        await this.writeDeletedSources(original, false);
         const event = await this.apply(original, current, evidence, onDispatch);
         const receipt = this.receipt(event.data, original);
         if (!receipt.applied) {
-          await this.writeDeletedSources(original, true);
           this.finish('undispatched', rejectionMessage(receipt.data));
           evidence?.rejectedBeforeExecution();
           throw new RulesMutationError(this.state.message, false, true, sourceVersionConflict(receipt.data));
@@ -466,9 +464,22 @@ export class RulesMutationOwner {
         evidence?.confirmed();
       });
       if (!received || this.state.confirmation !== 'confirmed') throw new Error('规则回执尚未核实');
-      if (cleanup !== undefined && !await this.cleanup(cleanup)) return value;
+      if (cleanup !== undefined && !await this.cleanup(cleanup)) {
+        if (this.pending !== undefined) {
+          try { await this.writeDeletedSources(this.pending, false); } catch (_) { /* Keep in-memory pending for retry. */ }
+        }
+        return value;
+      }
       if (this.pending !== undefined) {
-        await this.writeDeletedSources(this.pending, true);
+        try {
+          await this.writeDeletedSources(this.pending, true);
+        } catch (_) {
+          // Core confirmed deletion and cookie cleanup already succeeded; never leave
+          // { confirmation: 'confirmed', blocked: true, canRetryOriginal: false } deadlocking writes.
+          this.persistedRecoveryLoad = undefined;
+          this.finish('confirmed', '书源删除及登录会话清理已完成，清理记录刷新待核对');
+          return value;
+        }
       }
       this.finish('confirmed');
       return value;
@@ -532,11 +543,11 @@ export class RulesMutationOwner {
             await this.retainSupersededJourney(original);
             this.finish('undispatched', '后续规则已写入，原待核对记录已保留');
           } else {
-            this.state.writeStage = 'core';
-            this.state.confirmation = 'unknown';
-            this.state.blocked = true;
-            this.state.canRetryOriginal = false;
-            this.state.message = '后续规则已写入，原书源删除回执缺失，无法自动清理登录会话';
+            const dir = this.cookieDirectory();
+            if (dir !== undefined) {
+              await quarantineCorruptSnapshotFile(dir + '/reader-source-cookie-cleanup-v1.json', dir);
+            }
+            this.finish('undispatched', '后续规则已写入，原书源删除回执缺失，原清理记录已隔离保留');
           }
           return this.snapshot();
         }

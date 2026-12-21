@@ -96,6 +96,71 @@ test('D2-4: classifyImportTransactionQueryResponse covers all 7 SPEC_2 §4.2 bra
     },
   }, tx), 'invalid', 'rollbackToken body missing journal must be rejected');
   assert.equal(classifyImportTransactionQueryResponse({
+    receipt: {
+      transactionId: tx,
+      status: 'committed',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: null } },
+    },
+  }, tx), 'invalid', 'rollbackToken body with journal: null must be rejected');
+  assert.equal(classifyImportTransactionQueryResponse({
+    receipt: {
+      transactionId: tx,
+      status: 'committed',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: undefined } },
+    },
+  }, tx), 'invalid', 'rollbackToken body with journal: undefined must be rejected');
+  assert.equal(classifyImportTransactionQueryResponse({
+    receipt: {
+      transactionId: tx,
+      sourceId: 'remote-src',
+      bookId: 'b1',
+      status: 'committed',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 }, journalSha256: 'abc' } },
+    },
+  }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedJournalSha256: 'abc' }), 'invalid',
+    'non-local sourceId must be rejected');
+  assert.equal(classifyImportTransactionQueryResponse({
+    receipt: {
+      transactionId: tx,
+      sourceId: 'local',
+      bookId: 'b-other',
+      status: 'committed',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 }, journalSha256: 'abc' } },
+    },
+  }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedJournalSha256: 'abc' }), 'invalid',
+    'mismatched bookId must be rejected');
+  assert.equal(classifyImportTransactionQueryResponse({
+    receipt: {
+      transactionId: tx,
+      sourceId: 'local',
+      bookId: 'b1',
+      libraryId: 'lib-other',
+      status: 'finalized',
+    },
+  }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedLibraryId: 'lib-1' }), 'invalid',
+    'mismatched libraryId must be rejected');
+  assert.equal(classifyImportTransactionQueryResponse({
+    receipt: {
+      transactionId: tx,
+      sourceId: 'local',
+      bookId: 'b1',
+      status: 'committed',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 }, journalSha256: 'wrong' } },
+    },
+  }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedJournalSha256: 'abc' }), 'invalid',
+    'mismatched journalSha256 must be rejected');
+  assert.equal(classifyImportTransactionQueryResponse({
+    receipt: {
+      transactionId: tx,
+      sourceId: 'local',
+      bookId: 'b1',
+      libraryId: 'lib-1',
+      status: 'committed',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 }, journalSha256: 'abc' } },
+    },
+  }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedLibraryId: 'lib-1', expectedJournalSha256: 'abc' }),
+    'committed_with_token');
+  assert.equal(classifyImportTransactionQueryResponse({
     receipt: 'not-an-object' as never,
   }, tx), 'invalid');
   assert.equal(classifyImportTransactionQueryResponse(undefined, tx), 'invalid');
@@ -199,16 +264,16 @@ test('D2-4: recoverPendingLocalImportFinalizes never clears pending entry on jou
   }
 });
 
-test('D2-4: parsePendingLocalImportTargets preserves existedBeforeImportUnknown flag', () => {
+test('D2-4: parsePendingLocalImportTargets preserves existedBeforeImportUnknown and transactionId flags', () => {
   const parsed = parsePendingLocalImportTargets(JSON.stringify({
     version: 1,
     targets: [
-      { bookId: 'b1', existedBeforeImport: false, existedBeforeImportUnknown: true },
+      { bookId: 'b1', existedBeforeImport: false, existedBeforeImportUnknown: true, transactionId: 'tx-1' },
       { bookId: 'b2', existedBeforeImport: true },
     ],
   }));
   assert.deepEqual(parsed, [
-    { bookId: 'b1', existedBeforeImport: false, existedBeforeImportUnknown: true },
+    { bookId: 'b1', existedBeforeImport: false, existedBeforeImportUnknown: true, transactionId: 'tx-1' },
     { bookId: 'b2', existedBeforeImport: true },
   ]);
 });

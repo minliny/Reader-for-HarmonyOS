@@ -148,3 +148,49 @@ test('S07: SyncLibraryBackupCoordinator preserves cleanupFailed detail message',
   assert.equal(result.cleanupFailed, true);
   assert.equal(result.cleanupDetail, detail);
 });
+
+test('S-P0-3: discardCandidate preserves pending.readerbackup when restore.json.corrupt-* exists', async (t) => {
+  const dirCorrupt = await mkdtemp(join(tmpdir(), 'sp03-corrupt-journal-'));
+  t.after(() => rm(dirCorrupt, { recursive: true, force: true }));
+
+  const gw = new LocalRecoveryGateway(undefined, { filesDir: dirCorrupt } as never);
+  const recDir = (gw as unknown as { directory: string }).directory;
+  await mkdir(recDir, { recursive: true });
+  const cand = join(recDir, 'candidate.readerbackup');
+  const pkg = join(recDir, 'pending.readerbackup');
+  const corrupt = join(recDir, 'restore.json.corrupt-12345');
+  await writeFile(cand, 'cand', 'utf8');
+  await writeFile(pkg, 'pkg', 'utf8');
+  await writeFile(corrupt, '{bad json', 'utf8');
+
+  await gw.discardCandidate();
+  assert.equal(existsSync(cand), false, 'candidate must be removed');
+  assert.equal(existsSync(pkg), true, 'pending.readerbackup MUST be preserved when restore.json.corrupt-* exists');
+  assert.equal(existsSync(corrupt), true, 'quarantined journal must remain intact');
+});
+
+test('D2-5.1: runLibraryOperation and runAutoLibraryBackup refuse to start while sweeping is active', async () => {
+  const owner = { live: true, getUIAbilityContext: () => ({ filesDir: '/tmp', getApplicationContext: () => ({}) }) };
+  let loadCalls = 0;
+  const credentials = {
+    async requireConfigSettled() {},
+    async loadSerializedState() {
+      loadCalls += 1;
+      return { saveOperationId: '11111111-1111-1111-1111-111111111111', savePayloadHash: 'a'.repeat(64) };
+    },
+  };
+  const coordinator = new SyncLibraryBackupCoordinator(owner as never, credentials as never);
+  const state = (SyncLibraryBackupCoordinator as unknown as {
+    stateFor: (o: unknown) => { operating: boolean; staging: boolean; sweeping: boolean };
+  }).stateFor(owner);
+  state.sweeping = true;
+  try {
+    const listResult = await coordinator.listLibraryArchives(() => true);
+    assert.equal(listResult.state, 'cancelled');
+    const autoResult = await coordinator.runAutoLibraryBackup('foreground', {} as never, () => true);
+    assert.equal(autoResult, 'skipped');
+    assert.equal(loadCalls, 0, 'sweeping must block operation entry before touching credentials');
+  } finally {
+    state.sweeping = false;
+  }
+});

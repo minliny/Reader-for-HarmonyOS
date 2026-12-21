@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -113,12 +113,86 @@ test('D2-3.1: superseded persisted source.delete with missing exact receipt must
 
   assert.equal(clearedCookies, 0, 'cookies must never be wiped when deletion receipt is missing');
   assert.equal(applyCalls, 0);
-  assert.equal(snap.blocked, true);
+  assert.equal(snap.blocked, false, 'superseded cookie-only record must not brick future writes');
   assert.equal(snap.canRetryOriginal, false);
-  assert.equal(snap.confirmation, 'unknown');
-  assert.equal(snap.writeStage, 'core');
+  assert.equal(snap.confirmation, 'undispatched');
   assert.match(snap.message, /删除回执缺失/);
-  assert.ok(readFileSync(env.cookiePath, 'utf8').includes(opId), 'persisted proof must stay intact');
+  const quarantined = readdirSync(env.filesDir).filter((name) => name.startsWith(`${COOKIE_FILE}.corrupt-`));
+  assert.equal(quarantined.length, 1, 'persisted proof must be quarantined for inspection');
+  assert.ok(readFileSync(join(env.filesDir, quarantined[0]), 'utf8').includes(opId), 'quarantined proof must retain opId');
+});
+
+test('D2-3.1: RulesMutationOwner.run() never writes cookie intent before apply and does not deadlock if post-cleanup clear fails', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'd231-run-'));
+  const filesDir = join(root, 'host-files');
+  mkdirSync(filesDir, { recursive: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const cookiePath = join(filesDir, COOKIE_FILE);
+  let sawCookieBeforeApply = false;
+  let seq = 0;
+  const runtime = {
+    _alive: true,
+    getUIAbilityContext: () => ({ filesDir }),
+    supportsCoreCapability: (cap: string) =>
+      cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.source-management.v1',
+    async request(method: string, params: Record<string, unknown>) {
+      if (method === 'rules.mutation.query') {
+        return {
+          type: 'result', protocolVersion: 1, requestId: 'q', deliveryId: 'd',
+          data: {
+            head: seq === 0 ? null : { operationId: `prev/${seq}`, sequence: seq, payloadFingerprint: FINGERPRINT },
+            receipt: null,
+          },
+        };
+      }
+      if (method === 'rules.mutation.apply') {
+        sawCookieBeforeApply = existsSync(cookiePath);
+        seq = params['sequence'] as number;
+        return {
+          type: 'result', protocolVersion: 1, requestId: 'a', deliveryId: 'd',
+          data: {
+            binding: {
+              operationId: params['operationId'],
+              sequence: seq,
+              payloadFingerprint: FINGERPRINT,
+            },
+            method: 'source.delete',
+            ackFingerprint: FINGERPRINT,
+            outcome: 'applied',
+            data: { deleted: 1 },
+          },
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+
+  const owner = RulesMutationOwner.forRuntime(runtime as never);
+  let cleanupRan = false;
+  const result = await owner.run(
+    '删除书源',
+    () => true,
+    async (request, confirmed) => {
+      const ev = await request('source.delete', { sourceIds: [SOURCE_ID] });
+      confirmed();
+      return ev.data;
+    },
+    undefined,
+    async () => {
+      cleanupRan = true;
+      // Inject post-cleanup proof clear failure by replacing the cookie path with a directory.
+      mkdirSync(cookiePath, { recursive: true });
+      return true;
+    },
+  );
+  assert.equal(sawCookieBeforeApply, false, 'must NOT write cookie cleanup intent before rules.mutation.apply');
+  assert.equal(cleanupRan, true);
+  assert.equal(result['deleted'], 1);
+  const snap = owner.snapshot();
+  assert.equal(snap.confirmation, 'confirmed');
+  assert.equal(snap.blocked, false, 'post-cleanup proof clear failure must never permanently deadlock writes');
+  assert.equal(snap.canRetryOriginal, false);
 });
 
 test('D2-3.1: empty receipt in flight keeps original proof without wiping cookies; rejected clears proof without wiping', async (t) => {

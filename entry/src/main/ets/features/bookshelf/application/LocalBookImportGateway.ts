@@ -5,10 +5,10 @@ import fileIo from '@ohos.file.fs';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import {
-  BOOKSHELF_DROP_FILE_LIMIT, clearLocalBookRematerializeFailureMessage, extractLocalBookSha256,
-  LOCAL_REMATERIALIZE_MIGRATION_MESSAGE, localBookRematerializeFailureMessage, LocalBookSelectionFailure,
-  localImportFailure, recordLocalBookRematerializeFailureMessage, verifyLocalBookOriginalReclaimable,
-  type LocalImportBatch, type LocalImportItem,
+  BOOKSHELF_DROP_FILE_LIMIT, classifyImportTransactionQueryResponse, clearLocalBookRematerializeFailureMessage,
+  extractLocalBookSha256, LOCAL_REMATERIALIZE_MIGRATION_MESSAGE, localBookRematerializeFailureMessage,
+  LocalBookSelectionFailure, localImportFailure, recordLocalBookRematerializeFailureMessage,
+  verifyLocalBookOriginalReclaimable, type LocalImportBatch, type LocalImportItem,
 } from '../../../common/LocalBookImportContracts';
 import { readerCoreRequestTimeoutMs } from '../../../app/ReaderCoreRequestTimeout';
 import type { LocalBookAssetCommit, LocalBookPreparation } from '../../../app/ReaderHostRegistry';
@@ -22,6 +22,7 @@ export interface PendingLocalImportTarget {
   bookId: string;
   existedBeforeImport: boolean;
   existedBeforeImportUnknown?: boolean;
+  transactionId?: string;
 }
 
 const DOMAIN = 0x5244;
@@ -69,8 +70,13 @@ interface RetainedBookRecovery {
   task: Promise<boolean>;
 }
 
+interface OwnerImportState {
+  rematerializeInFlight: Map<string, RetainedBookRecovery>;
+  pendingRollbackTokens: Map<string, JsonObject>;
+}
+
 export class LocalBookImportGateway {
-  private static readonly rematerializeInFlight = new WeakMap<ReaderRuntimeOwner, Map<string, RetainedBookRecovery>>();
+  private static readonly ownerStates = new WeakMap<ReaderRuntimeOwner, OwnerImportState>();
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly bookshelf: ReaderCoreGateway;
   private transactionSequence: number = 0;
@@ -78,6 +84,32 @@ export class LocalBookImportGateway {
   constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
     this.runtimeOwner = runtimeOwner;
     this.bookshelf = new ReaderCoreGateway(runtimeOwner);
+  }
+
+  private ownerState(): OwnerImportState {
+    let state = LocalBookImportGateway.ownerStates.get(this.runtimeOwner);
+    if (state === undefined) {
+      state = {
+        rematerializeInFlight: new Map<string, RetainedBookRecovery>(),
+        pendingRollbackTokens: new Map<string, JsonObject>(),
+      };
+      LocalBookImportGateway.ownerStates.set(this.runtimeOwner, state);
+      const current = state;
+      registerLibraryActivationCacheReset((): void => {
+        current.rematerializeInFlight.clear();
+        current.pendingRollbackTokens.clear();
+      }, this.runtimeOwner);
+    }
+    return state;
+  }
+
+  private rollbackTokenMap(): Map<string, JsonObject> {
+    return this.ownerState().pendingRollbackTokens;
+  }
+
+  allocateTransactionId(bookId: string): string {
+    this.transactionSequence += 1;
+    return `local-import-${Date.now()}-${this.transactionSequence}-${bookId}`;
   }
 
   async selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
@@ -129,19 +161,27 @@ export class LocalBookImportGateway {
   }
 
   importPreparedSelections(selections: LocalBookPreparation[], onDispatched?: () => void,
-    preserveExisting: boolean = false, onProgress?: (completed: number, total: number) => void): Promise<LocalImportBatch> {
+    preserveExisting: boolean = false, onProgress?: (completed: number, total: number) => void,
+    onTransactionId?: (bookId: string, transactionId: string) => void | Promise<void>): Promise<LocalImportBatch> {
     return readerForegroundWork(this.runtimeOwner).trackLocal(async (): Promise<LocalImportBatch> => {
       if (selections.length === 0) {
         return { state: 'cancelled', imported: 0, failed: 0, items: [] };
       }
       const items: LocalImportItem[] = [];
       let imported = 0;
+      let reservedFinalizeCount = 0;
       const total = selections.length;
       onProgress?.(0, total);
       for (const selection of selections) {
-        const item = await this.importPreparedSelection(selection, onDispatched, preserveExisting);
+        const item = await this.importPreparedSelection(
+          selection, onDispatched, preserveExisting, onTransactionId, reservedFinalizeCount);
         items.push(item);
-        if (item.state === 'success') imported += 1;
+        if (item.state === 'success') {
+          imported += 1;
+          if (item.cleanupDeferred === true) reservedFinalizeCount += 1;
+        } else if (item.failure?.code === 'recoveryPending') {
+          reservedFinalizeCount += 1;
+        }
         onProgress?.(items.length, total);
       }
       return { state: 'completed', imported, failed: items.length - imported, items };
@@ -149,7 +189,9 @@ export class LocalBookImportGateway {
   }
 
   private async importPreparedSelection(selection: LocalBookPreparation, onDispatched: (() => void) | undefined,
-    preserveExisting: boolean): Promise<LocalImportItem> {
+    preserveExisting: boolean,
+    onTransactionId?: (bookId: string, transactionId: string) => void | Promise<void>,
+    reservedFinalizeCount: number = 0): Promise<LocalImportItem> {
     if (selection.state === 'failed') {
       return { fileName: selection.fileName, state: 'failed', failure: selection.failure ?? localImportFailure('read') };
     }
@@ -159,6 +201,7 @@ export class LocalBookImportGateway {
     let persistenceStarted = false;
     let commitStarted = false;
     let shelfAddStarted = false;
+    let transactionId: string | undefined = undefined;
     try {
       const input = selection.input;
       if (preserveExisting && await this.readableOriginal(input.bookId)) {
@@ -167,10 +210,15 @@ export class LocalBookImportGateway {
         return { fileName: input.fileName, state: 'success', disposition: 'existing' };
       }
       const parsed = await this.parse(input.bookId, input.stagedPath, input.fileName);
-      await this.runtimeOwner.localBooks.assertLocalBookImportReady?.(input);
+      await this.runtimeOwner.localBooks.assertLocalBookImportReady?.(input, reservedFinalizeCount);
+      transactionId = this.allocateTransactionId(input.bookId);
+      // Persist transactionId before dispatching import.persist (SPEC_2 §4.2).
+      if (onTransactionId !== undefined) {
+        await onTransactionId(input.bookId, transactionId);
+      }
       persistenceStarted = true;
       onDispatched?.();
-      const persisted = await this.persist(input.bookId, parsed);
+      const persisted = await this.persist(input.bookId, parsed, undefined, transactionId);
       rollbackToken = this.requiredObject(persisted.data, 'rollbackToken');
       const shelfParams = this.shelfAddParams(persisted);
       commitStarted = true;
@@ -178,9 +226,13 @@ export class LocalBookImportGateway {
       shelfAddStarted = true;
       // Reuse the existing full composite-key ACK decoder.
       const added = await this.bookshelf.upsertBook(shelfParams);
+      const finalized = await this.finalizeCommittedImport(rollbackToken);
+      if (finalized && transactionId !== undefined) {
+        this.rollbackTokenMap().delete(transactionId);
+      }
       return { fileName: input.fileName, state: 'success',
         disposition: added.created === undefined ? undefined : added.created ? 'created' : 'existing',
-        cleanupDeferred: !await this.finalizeCommittedImport(rollbackToken) || undefined };
+        cleanupDeferred: !finalized || undefined };
     } catch (error) {
       const message = errorMessageOf(error);
       // Lost admission, commit or add replies leave the source bytes and journal owned by Core recovery.
@@ -188,11 +240,16 @@ export class LocalBookImportGateway {
       let recoveryPending = commitUnresolved ||
         (((persistenceStarted && rollbackToken === undefined) || shelfAddStarted) &&
           !this.isDeterministicCoreRejection(error));
+      if (recoveryPending && rollbackToken !== undefined && transactionId !== undefined) {
+        // Retain rollbackToken in owner-scoped memory so reconcilePendingImportDetailed can settle it.
+        this.rollbackTokenMap().set(transactionId, rollbackToken);
+      }
       if (recoveryPending && assetCommit === undefined) {
         this.runtimeOwner.localBooks.releaseActiveLocalBookStage(selection.input);
       } else if (!recoveryPending) {
         try {
           if (rollbackToken !== undefined) await this.runtimeOwner.request('import.rollback', { rollbackToken });
+          if (transactionId !== undefined) this.rollbackTokenMap().delete(transactionId);
           if (assetCommit === undefined) await this.runtimeOwner.localBooks.discardLocalBookInput(selection.input);
           else {
             const committedBookId = assetCommit.bookId;
@@ -240,11 +297,15 @@ export class LocalBookImportGateway {
     for (const target of targets) {
       const bookId = target.bookId.trim();
       if (bookId.length > 0 && !byId.has(bookId)) {
-        byId.set(bookId, {
+        const entry: PendingLocalImportTarget = {
           bookId,
           existedBeforeImport: target.existedBeforeImport,
-          ...(target.existedBeforeImportUnknown === true ? { existedBeforeImportUnknown: true } : {}),
-        });
+        };
+        if (target.existedBeforeImportUnknown === true) entry.existedBeforeImportUnknown = true;
+        if (typeof target.transactionId === 'string' && target.transactionId.length > 0) {
+          entry.transactionId = target.transactionId;
+        }
+        byId.set(bookId, entry);
       }
     }
     if (byId.size === 0) return { confirmation: 'unknown', unresolvedTargets: [] };
@@ -254,15 +315,83 @@ export class LocalBookImportGateway {
     const unresolved: PendingLocalImportTarget[] = [];
     for (const target of byId.values()) {
       if (current !== undefined && !current()) return { confirmation: 'unknown', unresolvedTargets: Array.from(byId.values()) };
+      if (target.transactionId !== undefined) {
+        let queryData: JsonObject | undefined;
+        try {
+          const queryResult = await this.requestImport('import.transaction.query',
+            { transactionId: target.transactionId }, current);
+          queryData = queryResult.data;
+        } catch (_) {
+          unresolved.push(target);
+          continue;
+        }
+        const decision = classifyImportTransactionQueryResponse(queryData, target.transactionId, {
+          expectedSourceId: 'local',
+          expectedBookId: target.bookId,
+        });
+        if (decision === 'rolled_back') {
+          this.rollbackTokenMap().delete(target.transactionId);
+          absentCount += 1;
+          absentTargets.push(target);
+          continue;
+        }
+        if (decision === 'committed_with_token') {
+          const receiptObj = queryData?.['receipt'] as JsonObject | undefined;
+          const tokenObj = (receiptObj?.['rollbackToken'] as JsonObject | undefined) ??
+            this.rollbackTokenMap().get(target.transactionId);
+          const status = await this.inspectLocalBookReadability(target.bookId);
+          if (status === 'readable' && !target.existedBeforeImport && target.existedBeforeImportUnknown !== true) {
+            if (tokenObj !== undefined) {
+              try {
+                await this.requestImport('import.finalize', { rollbackToken: tokenObj }, current);
+                this.rollbackTokenMap().delete(target.transactionId);
+                confirmedCount += 1;
+                continue;
+              } catch (_) {
+                unresolved.push(target);
+                continue;
+              }
+            }
+          } else if (status === 'absent' && tokenObj !== undefined) {
+            try {
+              await this.requestImport('import.rollback', { rollbackToken: tokenObj }, current);
+              this.rollbackTokenMap().delete(target.transactionId);
+              absentCount += 1;
+              absentTargets.push(target);
+              continue;
+            } catch (_) {
+              unresolved.push(target);
+              continue;
+            }
+          }
+          unresolved.push(target);
+          continue;
+        }
+        if (decision === 'finalized') {
+          const status = await this.inspectLocalBookReadability(target.bookId);
+          // SPEC_2 §4.2 #5: re-importing an already-shelved book cannot be confirmed from shelf existence alone.
+          if (status === 'readable' && !target.existedBeforeImport && target.existedBeforeImportUnknown !== true) {
+            this.rollbackTokenMap().delete(target.transactionId);
+            confirmedCount += 1;
+          } else {
+            unresolved.push(target);
+          }
+          continue;
+        }
+        // omitted, committed_without_token, invalid, unavailable -> remain unresolved.
+        unresolved.push(target);
+        continue;
+      }
       const status = await this.inspectLocalBookReadability(target.bookId);
       if (status === 'io_error' || (status === 'unreadable' && (!target.existedBeforeImport || target.existedBeforeImportUnknown === true))) {
         unresolved.push(target);
         continue;
       }
-      if (status === 'readable' && target.existedBeforeImportUnknown !== true) {
-        // R31: settling readable targets (including existedBeforeImport) and narrowing
-        // mixed batches avoids permanent `canMutate() === false` bookshelf deadlocks.
+      if (status === 'readable' && !target.existedBeforeImport && target.existedBeforeImportUnknown !== true) {
         confirmedCount += 1;
+      } else if (status === 'readable' && target.existedBeforeImport) {
+        // SPEC_2 §4.2 #5: never confirm a re-import solely because the book already existed on shelf.
+        unresolved.push(target);
       } else {
         absentCount += 1;
         if (status === 'absent') {
@@ -372,7 +501,7 @@ export class LocalBookImportGateway {
     try { await this.runtimeOwner.enqueuePendingLocalImportFinalize(rollbackToken); }
     catch (error) {
       hilog.error(DOMAIN, 'Reader', 'Local import finalize recovery queue unavailable');
-      if (originalLibrary !== undefined) throw error;
+      throw error;
     }
     return false;
   }
@@ -391,10 +520,11 @@ export class LocalBookImportGateway {
       throw new Error('local_book_not_readable: incomplete content');
     return result.data;
   }
-  private persist(bookId: string, parsed: JsonObject, canDispatch?: () => boolean): Promise<ReaderCoreResultEvent> {
-    this.transactionSequence += 1;
+  private persist(bookId: string, parsed: JsonObject, canDispatch?: () => boolean,
+    transactionId?: string): Promise<ReaderCoreResultEvent> {
+    const txId = transactionId ?? this.allocateTransactionId(bookId);
     return this.requestImport('import.persist', {
-      transactionId: `local-import-${Date.now()}-${this.transactionSequence}-${bookId}`, parsed,
+      transactionId: txId, parsed,
     }, canDispatch);
   }
 
@@ -434,16 +564,9 @@ export class LocalBookImportGateway {
     const normalized = bookId.trim();
     const activation = this.runtimeOwner.currentLibraryActivationChecker();
     if (normalized.length === 0 || !activation() || !this.runtimeOwner.admitsDirectoryState()) return Promise.resolve(false);
-    let ownerMap = LocalBookImportGateway.rematerializeInFlight.get(this.runtimeOwner);
-    if (ownerMap === undefined) {
-      ownerMap = new Map<string, RetainedBookRecovery>();
-      LocalBookImportGateway.rematerializeInFlight.set(this.runtimeOwner, ownerMap);
-      const pending = ownerMap;
-      registerLibraryActivationCacheReset((): void => pending.clear(), this.runtimeOwner);
-    }
-    const active = ownerMap.get(normalized);
+    const currentMap = this.ownerState().rematerializeInFlight;
+    const active = currentMap.get(normalized);
     if (active?.activation()) return active.task;
-    const currentMap = ownerMap;
     const current = (): boolean => activation() && this.runtimeOwner.admitsDirectoryState() &&
       currentMap.get(normalized)?.activation === activation;
     const task = Promise.resolve().then((): Promise<boolean> =>
@@ -477,8 +600,14 @@ export class LocalBookImportGateway {
     return this.runtimeOwner.trackLibraryOperation(Promise.resolve().then(async (): Promise<boolean> => {
       if (!current()) return false;
       try {
+        // Check shelf ownership before parsing to avoid resurrecting a removed book (D2-4.3).
+        const shelfBeforeParse = await this.bookshelf.loadShelfBook('local', bookId, current);
+        if (!current() || shelfBeforeParse === undefined) return false;
         const parsed = await this.parse(bookId, filePath, fileName, current);
         if (!current()) return false;
+        // Re-check shelf ownership immediately before persist to guard against concurrent removal (D2-4.3).
+        const shelfBeforePersist = await this.bookshelf.loadShelfBook('local', bookId, current);
+        if (!current() || shelfBeforePersist === undefined) return false;
         const persisted = await this.persist(bookId, parsed, current);
         // Once committed, only the original library may consume the cleanup token, even during teardown.
         const token = this.requiredObject(persisted.data, 'rollbackToken');
