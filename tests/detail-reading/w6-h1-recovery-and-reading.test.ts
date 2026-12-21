@@ -86,7 +86,7 @@ const hooksA = registerStrictHarmonyHooks({
       'export function firstReaderParagraphStart() { return 0; }',
     './ReaderUIFrameCallback':
       'export class ReaderUIFrameCallback { constructor(cb) { this.cb = cb; } }',
-    '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } }',
+    '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } createSessionToken() { return {}; } retireSession() {} }',
     '../application/ReadingPlatformBridge':
       'export class ReaderTtsCredentialStore { static instance = { load: async () => undefined, save: async () => {} }; }',
     '../application/ReaderTtsPreferenceHost': 'export class ReaderTtsPreferenceHost {}',

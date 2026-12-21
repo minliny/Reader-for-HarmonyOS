@@ -14,8 +14,8 @@ test('a missing navigation reported before the first frame shares the armed back
   try {
     backfill.arm({ key: 'session-a', bookId: 'backfill-a', format: 'txt', runtime,
       current: () => true, postFrame: action => frames.push(action) });
-    const first = readerDirectoryNoteMissingNavigation('backfill-a', 'navigationMissingOrStale');
-    const second = readerDirectoryNoteMissingNavigation('backfill-a', 'navigationMissingOrStale');
+    const first = readerDirectoryNoteMissingNavigation('backfill-a', 'navigationMissingOrStale', false, 'local', runtime);
+    const second = readerDirectoryNoteMissingNavigation('backfill-a', 'navigationMissingOrStale', false, 'local', runtime);
     assert.ok(first);
     assert.equal(first, second);
     let completed = false;
@@ -34,7 +34,7 @@ test('retiring a reading session resolves the pre-frame observation it had admit
   const runtime = { supportsCoreCapability: () => false } as unknown as ReadingGatewayRuntime;
   backfill.arm({ key: 'session-b', bookId: 'backfill-b', format: 'txt', runtime,
     current: () => true, postFrame: () => {} });
-  const pending = readerDirectoryNoteMissingNavigation('backfill-b', 'navigationMissingOrStale');
+  const pending = readerDirectoryNoteMissingNavigation('backfill-b', 'navigationMissingOrStale', false, 'local', runtime);
   backfill.retire();
   assert.ok(pending);
   assert.deepEqual(await pending, { status: 'unavailable' });

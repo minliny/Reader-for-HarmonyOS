@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
-  clearReaderDirectoryBookStates,
+  clearReaderDirectoryBookStatesForRuntime,
   openReaderDirectoryNavigation,
   readerDirectoryCollapsedIds,
   readerDirectoryScopeKey,
@@ -18,7 +18,7 @@ test('M4-5 (A2-D4): failed locateCurrent reopen does not mutate shared collapsed
   const sourceId = 'src-m45-fail';
   const bookId = 'book-m45-fail';
   const scopeKey = readerDirectoryScopeKey(sourceId, bookId);
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime({} as never);
   // Admit revision and fold 'vol-1'.
   let callCount = 0;
   const gateway: ReaderDirectoryNavigationPort = {
@@ -61,7 +61,7 @@ test('M4-5 (A2-D4): successful locateCurrent reopen publishes expanded ancestor 
   const sourceId = 'src-m45-ok';
   const bookId = 'book-m45-ok';
   const scopeKey = readerDirectoryScopeKey(sourceId, bookId);
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime({} as never);
   const seenCollapsed: string[][] = [];
   const gateway: ReaderDirectoryNavigationPort = {
     open: async (query: ReaderDirectoryNavigationQuery) => {

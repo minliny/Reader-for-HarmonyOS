@@ -21,7 +21,7 @@ import {
 import { readerMotionValueDurationMs } from '../../../ui/foundation/ReaderMotionDurationPolicy';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
-import { ReadingPrefetchHost, type ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
+import { ReadingPrefetchHost, type ReadingPrefetchActivity, type ReadingPrefetchSessionToken } from '../application/ReadingPrefetchHost';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import type { ReadingSurfacePageFragment } from './ReadingSurface';
 import {
@@ -127,6 +127,7 @@ export class ReaderPlaybackAndControlController {
   private readonly refreshTtsWindowPolicy: () => void;
   readonly sourceSwitchReveal: ReaderSourceSwitchReveal = new ReaderSourceSwitchReveal();
   readonly prefetchHost: ReadingPrefetchHost;
+  private prefetchSessionToken: ReadingPrefetchSessionToken;
 
   private ttsBinding: ReaderTtsRuntimeBinding | undefined = undefined;
   private ttsConfigHostValue: ReaderTtsConfigurationHost | undefined = undefined;
@@ -155,6 +156,7 @@ export class ReaderPlaybackAndControlController {
     this.rearmScreenAwake = rearmScreenAwake;
     this.refreshTtsWindowPolicy = refreshTtsWindowPolicy;
     this.prefetchHost = ReadingPrefetchHost.forRuntime(ctx.shared.replaceRuntime);
+    this.prefetchSessionToken = this.prefetchHost.createSessionToken();
   }
 
   // ---- Control Presentation, Search & Replace ----
@@ -1477,7 +1479,7 @@ export class ReaderPlaybackAndControlController {
   dispose(): void {
     this.pendingChapterControlClose = undefined;
     this.observePrefetchActivity(false, false, true);
-    this.prefetchHost.retire();
+    this.prefetchHost.retireSession(this.prefetchSessionToken);
     this.ctx.shared.autoPage.reset();
     this.resetQuickSearch();
     this.invalidateSpeechFollow();

@@ -67,7 +67,7 @@ const realHooks = registerStrictHarmonyHooks({
   },
 });
 const {
-  clearReaderDirectoryBookStates,
+  clearReaderDirectoryBookStatesForRuntime,
   readerDirectoryScopeKey,
   readerDirectoryQuerySignature,
 } = await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts');
@@ -203,7 +203,7 @@ test('[RED-PROBE][NEW-A2-D7] adoptView with real sameDirectoryView must apply lo
 });
 
 test('[GREEN-CONTROL] page cache isolates 5 projections and ignores late pages from superseded views', () => {
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime({} as never);
   const views = [
     makeView({ viewId: 'rev-1:1', querySignature: readerDirectoryQuerySignature('') }),
     makeView({ viewId: 'rev-1:2', querySignature: readerDirectoryQuerySignature('a') }),
@@ -225,11 +225,11 @@ test('[GREEN-CONTROL] page cache isolates 5 projections and ignores late pages f
   }
   const staleCheck = cachedDirectoryPage(makeView({ viewId: 'rev-1:99' }), 0);
   assert.equal(staleCheck, undefined);
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime({} as never);
 });
 
 test('[GREEN-CONTROL] TEST-0B-2: real loadPage handles multi-page offsets (0 / 256 / nextOffset) through real page cache', async () => {
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime({} as never);
   const view = makeView({ viewId: 'rev-mp:1', visibleTotal: 300 });
   const admitted: Array<{ offset: number; count: number; nextOffset?: number }> = [];
   const requestedOffsets: number[] = [];
@@ -272,11 +272,11 @@ test('[GREEN-CONTROL] TEST-0B-2: real loadPage handles multi-page offsets (0 / 2
       { offset: DIRECTORY_PAGE_SIZE, count: 44, nextOffset: undefined },
     ],
   );
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime({} as never);
 });
 
 test('[GREEN-CONTROL] TEST-0B-2: async late old page is rejected after adoptView advances treeGeneration', async () => {
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime({} as never);
   const oldView = makeView({ viewId: 'rev-old:1', visibleTotal: 300 });
   const newView = makeView({ viewId: 'rev-new:2', querySignature: readerDirectoryQuerySignature('next'), visibleTotal: 300 });
   const oldPageGate = Promise.withResolvers<{
@@ -319,7 +319,7 @@ test('[GREEN-CONTROL] TEST-0B-2: async late old page is rejected after adoptView
   assert.deepEqual(admitted, [], 'late page from superseded view must not be admitted');
   assert.deepEqual(failedOffsets, [], 'superseded generation must exit cleanly without marking new view failed');
   assert.equal(cachedDirectoryPage(newView, DIRECTORY_PAGE_SIZE), undefined, 'late old page must not pollute new view cache');
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime({} as never);
 });
 
 test('[GREEN-CONTROL] TEST-0B-2: premature positionInitialCurrent while layoutReady is false defers scroll and keeps pending plan', () => {
