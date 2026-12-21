@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookshelfState, ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
-import type { BookshelfOperationSnapshot } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfFlowGateway';
+import type { BookshelfFilter, BookshelfOperationSnapshot, BookshelfRemovalTarget } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfFlowGateway';
 import type { BookshelfMutationScope } from '../../entry/src/main/ets/features/bookshelf/presentation/BookshelfPresentations.ets';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
@@ -31,7 +31,7 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
-const { BookshelfMutationPresentation } =
+const { BookshelfMutationPresentation, BookRemovalDialogPresentation } =
   await import('../../entry/src/main/ets/features/bookshelf/presentation/BookshelfPresentations.ets');
 const { EMPTY_BOOKSHELF_OPERATION_SNAPSHOT } =
   await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfFlowGateway');
@@ -40,10 +40,14 @@ const { ReaderLibraryJourney } = await import('../../entry/src/main/ets/app/comp
 hooks.deregister();
 
 const FIRST: ShelfBook = { sourceId: 'src-a', bookId: 'book-1', title: '测试书一', author: '作者', addedAt: 1 };
+const LOCAL: ShelfBook = { ...FIRST, sourceId: 'local', title: '本地测试书' };
+const UNSELECTED: ShelfBook = { ...FIRST, bookId: 'book-2', title: '未选择的书' };
+const removalKey = (book: ShelfBook): string => `${book.sourceId}\u0000${book.bookId}`;
 
 function makeScopeAndHost(options: {
   initialSnapshot?: BookshelfOperationSnapshot;
   removeOutcome?: () => unknown;
+  books?: ShelfBook[];
 }) {
   let currentSnapshot = options.initialSnapshot ?? { ...EMPTY_BOOKSHELF_OPERATION_SNAPSHOT };
   let activeRoute: 'bookshelfMultiSelect' | 'bookshelf' | 'detail' = 'bookshelfMultiSelect';
@@ -52,7 +56,12 @@ function makeScopeAndHost(options: {
   let confirmCalls = 0;
   let applyCalls = 0;
   let importCalls = 0;
-  let pendingConfirm: (() => void) | undefined;
+  let inBookshelf = true;
+  let matches = true;
+  let filter: BookshelfFilter = { readingState: 'all', sourceKind: 'all' };
+  const dialog = new BookRemovalDialogPresentation();
+  const removals: { targets: BookshelfRemovalTarget[]; batch: boolean; filter: BookshelfFilter }[] = [];
+  const verifiedFilters: BookshelfFilter[] = [];
   const feedbacks: string[] = [];
   const owner = { __current: true, currentLibraryActivationChecker: () => () => true };
   const fakeOperation = {
@@ -62,12 +71,16 @@ function makeScopeAndHost(options: {
     },
     current: () => currentSnapshot,
     isObservedBy: () => true,
-    remove: async () => options.removeOutcome?.(),
+    remove: async (targets: BookshelfRemovalTarget[], batch: boolean, requestedFilter: BookshelfFilter) => {
+      removals.push({ targets, batch, filter: requestedFilter });
+      return options.removeOutcome?.();
+    },
     canMutate: () => !currentSnapshot.busy && !currentSnapshot.reconcileBusy,
     importFiles: async () => { importCalls += 1; },
   };
   const host = { operations: () => fakeOperation };
-  const shelfState: BookshelfState = { books: [FIRST], total: 1, offset: 0, unfilteredTotal: 1 };
+  const books = options.books ?? [FIRST];
+  const shelfState: BookshelfState = { books, total: books.length, offset: 0, unfilteredTotal: books.length };
   const scope: Partial<BookshelfMutationScope> = {
     host: () => host as never,
     instance: () => 1,
@@ -77,12 +90,12 @@ function makeScopeAndHost(options: {
     retired: () => false,
     route: () => activeRoute,
     generation: () => 1,
-    filter: () => ({ readingState: 'all', sourceKind: 'all' }),
+    filter: () => filter,
     pickerInputAllowed: () => true,
-    detailBook: () => FIRST as never,
+    detailBook: () => books[0] as never,
     detailBlocked: () => false,
     detailRemovalSwitchPending: () => false,
-    inBookshelf: () => true,
+    inBookshelf: () => inBookshelf,
     showFailure: (_title, message) => { feedbacks.push(message); },
     invalidate: () => {},
     refreshShelf: () => {},
@@ -91,16 +104,20 @@ function makeScopeAndHost(options: {
     readSelection: async () => shelfState,
     shelfProjection: () => ({
       value: { shelf: shelfState },
-      filter: { readingState: 'all', sourceKind: 'all' },
+      filter,
       generation: 1,
       revision: 1,
-      books: [FIRST],
+      books,
     }) as never,
     readingActive: () => false,
-    selectionMatches: async () => true,
-    confirmRemoval: (_message: string, action: () => void) => {
+    selectionMatches: async (_selection, _admitted, requestedFilter) => {
+      assert.ok(requestedFilter);
+      verifiedFilters.push(requestedFilter);
+      return matches;
+    },
+    confirmRemoval: (message: string, action: () => void) => {
       confirmCalls += 1;
-      pendingConfirm = action;
+      dialog.open(message, () => true, action);
     },
     leaveSelection: () => {},
     finishSelection: () => { finishSelectionCalls += 1; },
@@ -120,21 +137,115 @@ function makeScopeAndHost(options: {
     setRoute(next: 'bookshelfMultiSelect' | 'bookshelf' | 'detail') {
       activeRoute = next;
     },
+    setFilter(next: BookshelfFilter) { filter = next; },
+    setMembership(next: boolean) { inBookshelf = next; },
+    setSelectionMatches(next: boolean) { matches = next; },
+    dialog,
+    removals,
+    verifiedFilters,
     get finishSelectionCalls() { return finishSelectionCalls; },
     get confirmCalls() { return confirmCalls; },
     get applyCalls() { return applyCalls; },
     get importCalls() { return importCalls; },
     get feedbacks() { return feedbacks; },
     async runConfirmedRemoval() {
-      assert.ok(pendingConfirm, 'expected confirmRemoval callback');
-      const fn = pendingConfirm;
-      pendingConfirm = undefined;
-      fn();
+      assert.ok(dialog.opening, 'expected removal confirmation');
+      dialog.confirm(dialog.opening.id);
       // flush async verifyRemoval
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
     },
   };
 }
+
+function assertLocalConsequences(message: string): void {
+  assert.match(message, /(?:删除|清除).*解析内容.*阅读进度.*编辑.*离线任务/);
+  assert.match(message, /系统.*原始文件.*保留/);
+}
+
+function assertOnlineConsequences(message: string): void {
+  assert.match(message, /书源.*阅读进度.*已缓存正文.*保留/);
+  assert.doesNotMatch(message, /已有缓存|全部缓存|所有缓存/);
+}
+
+for (const { name, selection, local, online } of [
+  { name: 'online only', selection: [FIRST], local: false, online: true },
+  { name: 'local only', selection: [LOCAL], local: true, online: false },
+  { name: 'mixed online and local', selection: [FIRST, LOCAL], local: true, online: true },
+]) {
+  test(`multi-select removal describes ${name} before dispatching exactly the confirmed targets`, async () => {
+    const h = makeScopeAndHost({ books: [FIRST, LOCAL, UNSELECTED] });
+    h.presentation.openSelection(undefined, []);
+    await Promise.resolve();
+    h.presentation.requestSelectionRemoval(h.presentation.selection.identity, selection.map(removalKey));
+
+    const opening = h.dialog.opening;
+    assert.ok(opening);
+    assert.match(opening.message, new RegExp(`${selection.length} 本书`));
+    if (local) assertLocalConsequences(opening.message);
+    else assert.doesNotMatch(opening.message, /原始文件|本地书/);
+    if (online) assertOnlineConsequences(opening.message);
+    else assert.doesNotMatch(opening.message, /书源|在线书/);
+    assert.deepEqual(h.removals, [], 'confirmation is shown before removal');
+
+    assert.equal(h.dialog.dismiss(opening.id), true);
+    h.dialog.confirm(opening.id);
+    assert.deepEqual(h.removals, [], 'a dismissed confirmation cannot dispatch');
+    h.presentation.requestSelectionRemoval(h.presentation.selection.identity, selection.map(removalKey));
+    await h.runConfirmedRemoval();
+    assert.deepEqual(h.removals, [{
+      targets: selection.map(({ sourceId, bookId }) => ({ sourceId, bookId })),
+      batch: true,
+      filter: { readingState: 'all', sourceKind: 'all' },
+    }]);
+  });
+}
+
+test('multi-select rechecks the captured filter and shelf revision before removing a selected book', async () => {
+  const localFilter: BookshelfFilter = { readingState: 'all', sourceKind: 'local' };
+  const h = makeScopeAndHost({ books: [FIRST, LOCAL] });
+  h.setFilter(localFilter);
+  h.presentation.openSelection(undefined, []);
+  await Promise.resolve();
+  h.presentation.requestSelectionRemoval(h.presentation.selection.identity, [removalKey(LOCAL)]);
+  h.setFilter({ readingState: 'all', sourceKind: 'online' });
+  await h.runConfirmedRemoval();
+  assert.deepEqual(h.verifiedFilters, []);
+  assert.deepEqual(h.removals, []);
+
+  h.setFilter(localFilter);
+  h.presentation.requestSelectionRemoval(h.presentation.selection.identity, [removalKey(LOCAL)]);
+  h.setSelectionMatches(false);
+  await h.runConfirmedRemoval();
+  assert.deepEqual(h.verifiedFilters, [localFilter]);
+  assert.deepEqual(h.removals, []);
+  assert.match(h.feedbacks.at(-1) ?? '', /书架已变化/);
+});
+
+for (const { name, book, assertConsequences } of [
+  { name: 'local app-data cleanup', book: LOCAL, assertConsequences: assertLocalConsequences },
+  { name: 'online source, progress and chapter text retention', book: FIRST, assertConsequences: assertOnlineConsequences },
+]) {
+  test(`single-book and detail removal disclose ${name}`, () => {
+    const single = makeScopeAndHost({ books: [book] });
+    single.setRoute('bookshelf');
+    single.presentation.requestSingleRemoval(book);
+    assertConsequences(single.dialog.opening?.message ?? '');
+
+    const detail = makeScopeAndHost({ books: [book] });
+    detail.setRoute('detail');
+    detail.presentation.request(detail.presentation.identity());
+    assertConsequences(detail.dialog.opening?.message ?? '');
+  });
+}
+
+test('detail confirmation cannot reuse the online add-book admission after the book leaves the shelf', async () => {
+  const h = makeScopeAndHost({});
+  h.setRoute('detail');
+  h.presentation.request(h.presentation.identity());
+  h.setMembership(false);
+  await h.runConfirmedRemoval();
+  assert.deepEqual(h.removals, []);
+});
 
 test('batch removal does not finish multi-select on undispatched or unknown outcomes', async () => {
   let confirmation: 'undispatched' | 'unknown' | 'confirmed' = 'undispatched';

@@ -188,3 +188,17 @@ test('R5-FB10: fileSelection slot reserves wrapped subtitle, two badge rows, and
   assert.ok(layoutFor('fileSelection', 1.6, 800).phaseSlotHeight >= 258);
   assert.ok(layoutFor('fileSelection', 2, 800).phaseSlotHeight >= 289);
 });
+
+for (const height of [340, 320, 318, 300]) {
+  test(`2.0x import at ${height}vp lets the host scroll the full dialog`, () => {
+    for (const phase of PHASES) {
+      const layout = layoutFor(phase, 2, height, { messageVisible: true, recoveryVisible: true });
+      const naturalBody = layout.phaseSlotHeight + layout.messageSlotHeight + layout.recoverySlotHeight +
+        2 * BOOKSHELF_IMPORT_BODY_GAP;
+      assert.ok(layout.outerHeight > height, `${phase} must offer scroll travel in the host`);
+      assert.equal(layout.bodyViewportHeight, naturalBody, `${phase} must keep its content in the host scroll flow`);
+      assert.equal(layout.bodyScrollable, false, `${phase} must leave the scroll to the host`);
+      assert.equal(layout.scrollWholeDialog, true);
+    }
+  });
+}

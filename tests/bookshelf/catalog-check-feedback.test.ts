@@ -4,6 +4,7 @@ import type { ReaderTransientToastState } from '../../entry/src/main/ets/ui/feed
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   READING_COMMON_SPECIFIERS,
+  STRICT_BASIC_SERVICES_DEVICE_STUB,
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   registerStrictHarmonyHooks,
@@ -17,8 +18,11 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
-    '@kit.BasicServicesKit': 'export const pasteboard = {}; export default {};',
     '@kit.ArkUI': 'export class FrameCallback {}',
+    '@kit.BasicServicesKit': `${STRICT_BASIC_SERVICES_DEVICE_STUB}
+      export const pasteboard = new Proxy({}, {
+        get() { throw new Error('Bookshelf catalog and desktop shortcut cases do not use the system clipboard'); }
+      });`,
   },
   suffixes: {
     '/ReaderHeaderMetrics': 'export const APP_FLOATING_HEADER_BAR_HEIGHT = 56; export const APP_FLOATING_HEADER_TOP_GAP = 8;',
@@ -1149,4 +1153,50 @@ test('9. Finding 2: readbackCutoff blocks pre-check and mid-check stale refreshe
   assert.equal(h.catalogOwner.snapshot().readbackFailed, false);
   assert.equal(h.catalogOwner.snapshot().facts?.canRetry, false);
   assert.equal(h.transientToasts.length, toastsAtFail2);
+});
+
+test('R6-1.3 BookshelfFlowGateway.loadAll excludes hidden groups when membershipOnly is false', async () => {
+  const { BookshelfFlowGateway } = await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfFlowGateway.ts');
+  const rows = [
+    { sourceId: 'local', bookId: 'a', title: 'A', author: 'Auth', group: '公开组', addedAt: 1, sortIndex: 0 },
+    { sourceId: 'local', bookId: 'b', title: 'B', author: 'Auth', group: '受控组', addedAt: 2, sortIndex: 1 },
+    { sourceId: 'local', bookId: 'c', title: 'C', author: 'Auth', group: '', addedAt: 3, sortIndex: 2 },
+  ];
+  const seenMembershipFlags: unknown[] = [];
+  const owner = {
+    request: async (_cmd: string, params?: Record<string, unknown>) => {
+      seenMembershipFlags.push(params?.membershipOnly);
+      return {
+        data: {
+          books: rows,
+          total: rows.length,
+          offset: 0,
+          unfilteredTotal: rows.length,
+          unfilteredOnlineTotal: 0,
+          projectionRevision: 'rev-1',
+          changed: false,
+        },
+      };
+    },
+  };
+  const filtered = await new BookshelfFlowGateway(owner as never, {
+    readingState: 'all',
+    sourceKind: 'all',
+    contentKind: 'all',
+    group: 'all',
+    hiddenGroups: ['受控组'],
+  }).loadAll(() => true, false);
+  assert.deepEqual(filtered?.books.map(b => b.bookId), ['a', 'c']);
+  assert.equal(filtered?.total, 2);
+
+  const membership = await new BookshelfFlowGateway(owner as never, {
+    readingState: 'all',
+    sourceKind: 'all',
+    contentKind: 'all',
+    group: 'all',
+    hiddenGroups: ['受控组'],
+  }).loadAll(() => true, true);
+  assert.deepEqual(membership?.books.map(b => b.bookId), ['a', 'b', 'c']);
+  assert.equal(membership?.total, 3);
+  assert.deepEqual(seenMembershipFlags, [false, true]);
 });

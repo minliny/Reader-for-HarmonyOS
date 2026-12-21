@@ -40,8 +40,8 @@ interface BookRemovalDisclosureTarget {
   title?: string;
 }
 
-const LOCAL_BOOK_CLEARED_FACTS = '应用内解析内容、阅读进度/历史、缓存章节、离线任务、正文编辑与恢复位置档案';
-const ONLINE_BOOK_RETAINED_FACTS = '书源、阅读进度和已有缓存将保留，可再次通过搜索加入书架。';
+const LOCAL_BOOK_CLEARED_FACTS = '应用内解析内容、阅读进度/历史、缓存章节、正文编辑、离线任务与恢复位置档案';
+const ONLINE_BOOK_RETAINED_FACTS = '书源、阅读进度和已缓存正文将保留，可再次通过搜索加入书架。';
 
 // Matches Core remove_bookshelf_rows + purge_local_book_materialization and Host releaseLocalBookAsset.
 function bookRemovalConfirmationMessage(targets: BookRemovalDisclosureTarget[]): string {
@@ -53,12 +53,12 @@ function bookRemovalConfirmationMessage(targets: BookRemovalDisclosureTarget[]):
   const onlineCount = totalCount - localCount;
   const singleTitle = totalCount === 1 ? (targets[0].title ?? '').trim() : '';
   if (onlineCount === 0) {
-    const subject = singleTitle.length > 0 ? `移除“${singleTitle}”？` : `将选中的 ${localCount} 本本地书移出书架？`;
+    const subject = singleTitle.length > 0 ? `移除“${singleTitle}”（1 本书）？` : `将选中的 ${localCount} 本本地书移出书架？`;
     const qualifier = totalCount === 1 ? '' : '这些书籍的';
     return `${subject}将同时清除${qualifier}${LOCAL_BOOK_CLEARED_FACTS}，如需继续阅读请重新导入。系统原始文件将保留。`;
   }
   if (localCount === 0) {
-    const subject = singleTitle.length > 0 ? `移除“${singleTitle}”？` : `将选中的 ${onlineCount} 本在线书移出书架？`;
+    const subject = singleTitle.length > 0 ? `移除“${singleTitle}”（1 本书）？` : `将选中的 ${onlineCount} 本在线书移出书架？`;
     return `${subject}${ONLINE_BOOK_RETAINED_FACTS}`;
   }
   return `将选中的 ${totalCount} 本书移出书架（本地 ${localCount} 本、在线 ${onlineCount} 本）：\n` +
@@ -779,12 +779,14 @@ export class BookshelfMutationPresentation {
     if (this.verifyingSingle || this.selectionVerifying) return '正在核对书架，请稍候。';
     return '当前无法移除书籍，请稍后重试。';
   }
-  private confirmRemoval(message: string, source: BookshelfState, filter: BookshelfFilter,
+  private confirmRemoval(prompt: string, source: BookshelfState, filter: BookshelfFilter,
     books: ShelfBook[], current: () => boolean, batch: boolean): void {
-    this.scope.confirmRemoval(message, (): void => { void this.verifyRemoval(source, filter, books, current, batch); });
+    const targets = books.map((book: ShelfBook): BookshelfRemovalTarget => ({ sourceId: book.sourceId, bookId: book.bookId }));
+    this.scope.confirmRemoval(prompt,
+      (): void => { void this.verifyRemoval(source, filter, targets, current, batch); });
   }
   private async verifyRemoval(source: BookshelfState, filter: BookshelfFilter,
-    books: ShelfBook[], current: () => boolean, batch: boolean): Promise<void> {
+    targets: BookshelfRemovalTarget[], current: () => boolean, batch: boolean): Promise<void> {
     if (!current() || !this.available()) return;
     if (batch) this.selectionVerifying = true;
     else this.verifyingSingle = true;
@@ -802,8 +804,7 @@ export class BookshelfMutationPresentation {
       else this.scope.refreshShelf();
       return;
     }
-    const result = await this.operation?.remove(books.map((book: ShelfBook): BookshelfRemovalTarget =>
-      ({ sourceId: book.sourceId, bookId: book.bookId })), batch, this.scope.filter(), current);
+    const result = await this.operation?.remove(targets, batch, filter, current);
     if (!current() || result === undefined) return;
     if (result.shelf !== undefined) { this.scope.invalidate(); this.scope.apply(result.shelf); }
     if (batch && result.receipt.receipt.confirmation === 'confirmed') this.scope.finishSelection();
@@ -1004,7 +1005,7 @@ export class BookshelfMutationPresentation {
     if (this.scope.inBookshelf()) {
       if (!this.admitDetailRemoval(identity, book)) return;
       this.scope.confirmRemoval(bookRemovalConfirmationMessage([book]), (): void => {
-        if (!this.isCurrent(identity)) return;
+        if (!this.isCurrent(identity) || !this.scope.inBookshelf()) return;
         if (!this.canMutate(book)) {
           this.scope.showFailure('未能移除书籍', this.unavailableRemovalMessage());
           return;

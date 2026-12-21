@@ -67,6 +67,7 @@ export interface BookshelfImportDialogLayout {
   readonly listMaxHeight: number;
   readonly outerHeight: number;
   readonly bodyScrollable: boolean;
+  readonly scrollWholeDialog: boolean;
   readonly closeSlotReserved: boolean;
   readonly actionsReserved: boolean;
 }
@@ -190,7 +191,8 @@ function fileSelectionSlotHeight(scale: number): number {
  * are always reserved, and all four phases share one fixed phase slot so
  * switching phases cannot resize the card. Message and recovery regions only
  * take space when they have content; when the card would exceed the viewport
- * the body budget is clamped and the body scrolls instead of overflowing. */
+ * the body scrolls while it has room for a touch target. Below that budget
+ * the existing dialog host scrolls the complete surface. */
 export function resolveBookshelfImportDialogLayout(input: BookshelfImportDialogLayoutInput): BookshelfImportDialogLayout {
   const phase = input.phase;
   const scale = readerReadableFontScale(input.fontScale);
@@ -220,9 +222,11 @@ export function resolveBookshelfImportDialogLayout(input: BookshelfImportDialogL
   const chrome = 2 * frame.padding + frame.headerGap + headerSlotHeight +
     frame.bodyActionsGap + actionsSlotHeight + 2 * frame.border;
   const availableBodyHeight = Math.max(0, Math.floor(viewportHeight - chrome));
-  const bodySlotHeight = Math.min(naturalBodyHeight, availableBodyHeight);
-  const bodyViewportHeight = bodySlotHeight + (phase === 'fileSelection' ? 0 : extraActionHeight);
-  const outerHeight = Math.min(viewportHeight, chrome + bodySlotHeight);
+  const scrollWholeDialog = availableBodyHeight < finitePositive(frame.actionHeight, 44);
+  const bodySlotHeight = scrollWholeDialog ? naturalBodyHeight : Math.min(naturalBodyHeight, availableBodyHeight);
+  const reclaimedActionHeight = phase === 'fileSelection' ? 0 : extraActionHeight;
+  const bodyViewportHeight = bodySlotHeight + (scrollWholeDialog ? 0 : reclaimedActionHeight);
+  const outerHeight = chrome + bodyViewportHeight - reclaimedActionHeight;
   const listMaxHeight = Math.max(0, phaseSlotHeight - resultSummaryHeight - BOOKSHELF_IMPORT_RESULT_GAP);
   return {
     phase,
@@ -237,7 +241,8 @@ export function resolveBookshelfImportDialogLayout(input: BookshelfImportDialogL
     bodyViewportHeight,
     listMaxHeight,
     outerHeight,
-    bodyScrollable: naturalBodyHeight > bodyViewportHeight,
+    bodyScrollable: !scrollWholeDialog && naturalBodyHeight > bodyViewportHeight,
+    scrollWholeDialog,
     closeSlotReserved: true,
     actionsReserved: true,
   };

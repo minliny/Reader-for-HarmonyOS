@@ -185,10 +185,9 @@ export class BookshelfFlowGateway {
     if (this.usesHiddenGroupExclusion()) {
       const all = await this.loadAll(current ?? ((): boolean => true), false);
       if (all === undefined) throw new Error('BOOKSHELF_PROJECTION_CHANGED');
-      const visible = this.excludeHiddenGroups(all.books);
       return {
-        books: visible.slice(0, BOOKSHELF_PAGE_SIZE),
-        total: visible.length,
+        books: all.books.slice(0, BOOKSHELF_PAGE_SIZE),
+        total: all.total,
         offset: 0,
         unfilteredOnlineTotal: all.unfilteredOnlineTotal,
         unfilteredTotal: all.unfilteredTotal,
@@ -210,13 +209,12 @@ export class BookshelfFlowGateway {
     if (this.usesHiddenGroupExclusion()) {
       const all = await this.loadAll(current, false);
       if (all === undefined) return undefined;
-      const visible = this.excludeHiddenGroups(all.books);
-      const idx = visible.findIndex((row: ShelfBook): boolean => row.sourceId === anchor.sourceId && row.bookId === anchor.bookId);
+      const idx = all.books.findIndex((row: ShelfBook): boolean => row.sourceId === anchor.sourceId && row.bookId === anchor.bookId);
       const targetOffset = idx >= 0 ? Math.floor(idx / BOOKSHELF_PAGE_SIZE) * BOOKSHELF_PAGE_SIZE :
-        Math.max(0, Math.min(fallbackOffset, Math.max(0, visible.length - BOOKSHELF_PAGE_SIZE)));
+        Math.max(0, Math.min(fallbackOffset, Math.max(0, all.total - BOOKSHELF_PAGE_SIZE)));
       return {
-        books: visible.slice(targetOffset, targetOffset + BOOKSHELF_PAGE_SIZE),
-        total: visible.length,
+        books: all.books.slice(targetOffset, targetOffset + BOOKSHELF_PAGE_SIZE),
+        total: all.total,
         offset: targetOffset,
         unfilteredOnlineTotal: all.unfilteredOnlineTotal,
         unfilteredTotal: all.unfilteredTotal,
@@ -255,7 +253,13 @@ export class BookshelfFlowGateway {
             page.projectionRevision !== snapshot.projectionRevision) throw new Error('BOOKSHELF_PAGE_INCONSISTENT');
           snapshot = { books: snapshot.books.concat(page.books), total: page.total, unfilteredOnlineTotal: page.unfilteredOnlineTotal, unfilteredTotal: page.unfilteredTotal, projectionRevision: page.projectionRevision };
         }
-        if (snapshot.books.length >= snapshot.total) return snapshot;
+        if (snapshot.books.length >= snapshot.total) {
+          if (!membershipOnly && this.usesHiddenGroupExclusion()) {
+            const visible = this.excludeHiddenGroups(snapshot.books);
+            return { ...snapshot, books: visible, total: visible.length };
+          }
+          return snapshot;
+        }
         await new Promise<void>((resolve): void => { setTimeout(resolve, 0); });
       }
     }
@@ -271,15 +275,14 @@ export class BookshelfFlowGateway {
       const all = await this.loadAll(current, false);
       if (!current() || all === undefined) return undefined;
       if (all.projectionRevision !== revision) return this.load(current);
-      const visible = this.excludeHiddenGroups(all.books);
-      if (visible.length !== shelf.total) return this.load(current);
+      if (all.total !== shelf.total) return this.load(current);
       const offset = previous ? Math.max(0, start - BOOKSHELF_PAGE_SIZE) : start + shelf.books.length;
-      const slice = visible.slice(offset, offset + BOOKSHELF_PAGE_SIZE);
+      const slice = all.books.slice(offset, offset + BOOKSHELF_PAGE_SIZE);
       if (slice.length === 0) return undefined;
       const combined = previous ? slice.concat(shelf.books) : shelf.books.concat(slice);
       const limit = 3 * BOOKSHELF_PAGE_SIZE;
       const drop = Math.ceil(Math.max(0, combined.length - limit) / BOOKSHELF_PAGE_SIZE) * BOOKSHELF_PAGE_SIZE;
-      const window: BookshelfState = { books: previous ? combined.slice(0, limit) : combined.slice(drop), total: visible.length,
+      const window: BookshelfState = { books: previous ? combined.slice(0, limit) : combined.slice(drop), total: all.total,
         offset: previous ? offset : start + drop, unfilteredOnlineTotal: all.unfilteredOnlineTotal,
         unfilteredTotal: all.unfilteredTotal, projectionRevision: revision };
       return this.classify(window, state.continueReading);

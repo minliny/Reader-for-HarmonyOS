@@ -26,6 +26,7 @@ const shim = new Map([
   ['../../../app/ReaderThemeHost', 'export class ReaderThemeHost {}'],
   ['./LocalBookImportGateway', `export class LocalBookImportGateway {
     async selectLocalBookUris(current) { return globalThis.__r5Fb3ImportHooks?.select?.(current) ?? []; }
+    async stageSelectedLocalBookBatch(uris, current, _onPrepared) { return globalThis.__r5Fb3ImportHooks?.drop?.(uris, current) ?? []; }
     async selectLocalBookInputs(current) { return globalThis.__r5Fb3ImportHooks?.select?.(current) ?? []; }
     async prepareDroppedBookInputs(uris, current) { return globalThis.__r5Fb3ImportHooks?.drop?.(uris, current) ?? []; }
     async releaseUnusedSelections(selections) { globalThis.__r5Fb3ImportHooks?.release?.(selections); }

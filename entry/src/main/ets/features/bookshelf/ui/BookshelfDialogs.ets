@@ -950,119 +950,128 @@ struct BookshelfImportDialogCard {
   }
 
   @Builder
-  private message() {
-    Scroll() {
-      Column({ space: BOOKSHELF_IMPORT_BODY_GAP }) {
-        Column() {
-          ForEach([this.renderedPhase], (phase: LocalImportDialogState): void => {
-          Column({ space: BOOKSHELF_IMPORT_RESULT_GAP }) {
-            if (phase === 'pickerOpening' || phase === 'importing') {
-              ReaderPageState({ variant: 'inline', padded: false, loading: true,
-                message: formatBookshelfImportProgressMessage(phase, this.currentProgress()) });
-            } else if (phase === 'result' && this.currentBatch() !== undefined) {
-              Text(summarizeLocalImportBatch(this.currentBatch()!).summaryText)
-                .fontFamily(TYPE_FILE_IMPORT_PROGRESS.fontFamily)
-                .fontWeight(FontWeight.Medium)
-                .fontSize(TYPE_FILE_IMPORT_PROGRESS.fontSizeFp)
-                .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_PROGRESS.lineHeightFp, TYPE_FILE_IMPORT_PROGRESS.fontSizeFp))
-                .fontColor(readerAppColor('TOK_INK', this.scheme));
-              if (this.currentBatch()!.items.length > 0) {
-                List({ space: TOK_SPACE_SM }) {
-                  LazyForEach(this.results, (row: IndexedListRow<LocalImportItem>): void => {
-                    ListItem() { this.resultItem(row.value); }
-                  }, (row: IndexedListRow<LocalImportItem>): string => this.results.renderKey(row));
-                }.width('100%').constraintSize({ maxHeight: this.importLayout().listMaxHeight })
-                  .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
-              }
-            } else {
-              Button({ type: ButtonType.Normal, stateEffect: false }) {
-                Column({ space: TOK_SPACE_SM }) {
-                  Stack({ alignContent: Alignment.Center }) {
-                    ReaderSymbolIcon({
-                      symbol: readerUiSymbol('import'),
-                      iconSize: 20,
-                      iconColor: readerAppColor('TOK_GREEN', this.scheme),
-                    });
-                  }
-                  .width(44).height(44).borderRadius(22)
-                  .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
-                  .accessibilityLevel('no');
-                  Column({ space: 2 }) {
-                    Text('从系统文件中选择')
-                      .fontFamily(TYPE_FILE_IMPORT_LABEL.fontFamily)
-                      .fontWeight(TYPE_FILE_IMPORT_LABEL.fontWeight)
-                      .fontSize(TYPE_FILE_IMPORT_LABEL.fontSizeFp)
-                      .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_LABEL.lineHeightFp, TYPE_FILE_IMPORT_LABEL.fontSizeFp))
-                      .fontColor(readerAppColor('TOK_INK', this.scheme));
-                    Text(resolveLocalImportFormatHint())
-                      .fontFamily(TYPE_FILE_IMPORT_HINT.fontFamily)
-                      .fontWeight(TYPE_FILE_IMPORT_HINT.fontWeight)
-                      .fontSize(TYPE_FILE_IMPORT_HINT.fontSizeFp)
-                      .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_HINT.lineHeightFp, TYPE_FILE_IMPORT_HINT.fontSizeFp))
-                      .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-                  }.width('100%').alignItems(HorizontalAlign.Center);
-                  Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center,
-                    space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
-                    ForEach(resolveLocalImportFormatBadges(), (badge: LocalImportFormatBadge): void => {
-                      this.formatBadge(badge.label, badge.supported);
-                    }, (badge: LocalImportFormatBadge): string => badge.suffix);
-                  }.width('100%');
+  private messageContent() {
+    Column({ space: BOOKSHELF_IMPORT_BODY_GAP }) {
+      Column() {
+        ForEach([this.renderedPhase], (phase: LocalImportDialogState): void => {
+        Column({ space: BOOKSHELF_IMPORT_RESULT_GAP }) {
+          if (phase === 'pickerOpening' || phase === 'importing') {
+            ReaderPageState({ variant: 'inline', padded: false, loading: true,
+              message: formatBookshelfImportProgressMessage(phase, this.currentProgress()) });
+          } else if (phase === 'result' && this.currentBatch() !== undefined) {
+            Text(summarizeLocalImportBatch(this.currentBatch()!).summaryText)
+              .fontFamily(TYPE_FILE_IMPORT_PROGRESS.fontFamily)
+              .fontWeight(FontWeight.Medium)
+              .fontSize(TYPE_FILE_IMPORT_PROGRESS.fontSizeFp)
+              .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_PROGRESS.lineHeightFp, TYPE_FILE_IMPORT_PROGRESS.fontSizeFp))
+              .fontColor(readerAppColor('TOK_INK', this.scheme));
+            if (this.currentBatch()!.items.length > 0) {
+              List({ space: TOK_SPACE_SM }) {
+                LazyForEach(this.results, (row: IndexedListRow<LocalImportItem>): void => {
+                  ListItem() { this.resultItem(row.value); }
+                }, (row: IndexedListRow<LocalImportItem>): string => this.results.renderKey(row));
+              }.width('100%').constraintSize({ maxHeight: this.importLayout().listMaxHeight })
+                .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
+            }
+          } else {
+            Button({ type: ButtonType.Normal, stateEffect: false }) {
+              Column({ space: TOK_SPACE_SM }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  ReaderSymbolIcon({
+                    symbol: readerUiSymbol('import'),
+                    iconSize: 20,
+                    iconColor: readerAppColor('TOK_GREEN', this.scheme),
+                  });
                 }
-                .width('100%')
-                .padding(18)
-                .justifyContent(FlexAlign.Center)
-                .alignItems(HorizontalAlign.Center)
-                .accessibilityLevel('no-hide-descendants');
+                .width(44).height(44).borderRadius(22)
+                .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
+                .accessibilityLevel('no');
+                Column({ space: 2 }) {
+                  Text('从系统文件中选择')
+                    .fontFamily(TYPE_FILE_IMPORT_LABEL.fontFamily)
+                    .fontWeight(TYPE_FILE_IMPORT_LABEL.fontWeight)
+                    .fontSize(TYPE_FILE_IMPORT_LABEL.fontSizeFp)
+                    .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_LABEL.lineHeightFp, TYPE_FILE_IMPORT_LABEL.fontSizeFp))
+                    .fontColor(readerAppColor('TOK_INK', this.scheme));
+                  Text(resolveLocalImportFormatHint())
+                    .fontFamily(TYPE_FILE_IMPORT_HINT.fontFamily)
+                    .fontWeight(TYPE_FILE_IMPORT_HINT.fontWeight)
+                    .fontSize(TYPE_FILE_IMPORT_HINT.fontSizeFp)
+                    .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_HINT.lineHeightFp, TYPE_FILE_IMPORT_HINT.fontSizeFp))
+                    .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+                }.width('100%').alignItems(HorizontalAlign.Center);
+                Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center,
+                  space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+                  ForEach(resolveLocalImportFormatBadges(), (badge: LocalImportFormatBadge): void => {
+                    this.formatBadge(badge.label, badge.supported);
+                  }, (badge: LocalImportFormatBadge): string => badge.suffix);
+                }.width('100%');
               }
               .width('100%')
-              .padding(0)
-              .backgroundColor(Color.Transparent)
-              .border({ width: 2, color: readerAppColor('TOK_LINE_STRONG', this.scheme), style: BorderStyle.Dashed })
-              .borderRadius(16)
-              .attributeModifier(new ReaderActionAccessibility(
-                '从系统文件中选择',
-                this.canDropSelect(),
-                false,
-                true,
-                new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 16, 16,
-                  this.canDropSelect(), this.pressed, false),
-                'nativeButton',
-              ))
-              .scale(readerPressScale(this.pressed, this.reduceMotion))
-              .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
-              .animation(readerPressAnimation(this.reduceMotion))
-              .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'select', this.canDropSelect()); })
-              .onClick((): void => {
-                if (this.canDropSelect()) {
-                  void this.presentation.selectImport(this.identity, this.navigation, (): boolean => this.mounted && this.foreground &&
-                    this.presentation.snapshot.importIdentity === this.identity);
-                }
-              });
+              .padding(18)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+              .accessibilityLevel('no-hide-descendants');
             }
-          }.width('100%').alignItems(HorizontalAlign.Start).transition(this.phaseTransition());
-        }, (phase: LocalImportDialogState): string => phase);
-      }.width('100%').alignItems(HorizontalAlign.Start)
-        .constraintSize({ minHeight: this.importLayout().phaseSlotHeight });
-        if (this.visibleImportMessage() !== '') {
-          Column() {
-            ReaderPageState({ variant: 'inline', padded: false,
-              message: this.visibleImportMessage() });
-          }.width('100%').justifyContent(FlexAlign.Center)
-            .constraintSize({ minHeight: this.importLayout().messageSlotHeight });
-        }
-        if (this.presentation.importRecovery().visible) {
-          Column() {
-            ReaderRecoveryNotice({ view: this.presentation.importRecovery(), actionLabel: '核对导入',
-              onReconcile: (generation: number): void => { void this.presentation.reconcile(generation, this.identity, this.navigation); } });
-          }.width('100%').justifyContent(FlexAlign.Center)
-            .constraintSize({ minHeight: this.importLayout().recoverySlotHeight });
-        }
-      }.width('100%').alignItems(HorizontalAlign.Start);
+            .width('100%')
+            .padding(0)
+            .backgroundColor(Color.Transparent)
+            .border({ width: 2, color: readerAppColor('TOK_LINE_STRONG', this.scheme), style: BorderStyle.Dashed })
+            .borderRadius(16)
+            .attributeModifier(new ReaderActionAccessibility(
+              '从系统文件中选择',
+              this.canDropSelect(),
+              false,
+              true,
+              new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 16, 16,
+                this.canDropSelect(), this.pressed, false),
+              'nativeButton',
+            ))
+            .scale(readerPressScale(this.pressed, this.reduceMotion))
+            .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
+            .animation(readerPressAnimation(this.reduceMotion))
+            .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'select', this.canDropSelect()); })
+            .onClick((): void => {
+              if (this.canDropSelect()) {
+                void this.presentation.selectImport(this.identity, this.navigation, (): boolean => this.mounted && this.foreground &&
+                  this.presentation.snapshot.importIdentity === this.identity);
+              }
+            });
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start).transition(this.phaseTransition());
+      }, (phase: LocalImportDialogState): string => phase);
+    }.width('100%').alignItems(HorizontalAlign.Start)
+      .constraintSize({ minHeight: this.importLayout().phaseSlotHeight });
+      if (this.visibleImportMessage() !== '') {
+        Column() {
+          ReaderPageState({ variant: 'inline', padded: false,
+            message: this.visibleImportMessage() });
+        }.width('100%').justifyContent(FlexAlign.Center)
+          .constraintSize({ minHeight: this.importLayout().messageSlotHeight });
+      }
+      if (this.presentation.importRecovery().visible) {
+        Column() {
+          ReaderRecoveryNotice({ view: this.presentation.importRecovery(), actionLabel: '核对导入',
+            onReconcile: (generation: number): void => { void this.presentation.reconcile(generation, this.identity, this.navigation); } });
+        }.width('100%').justifyContent(FlexAlign.Center)
+          .constraintSize({ minHeight: this.importLayout().recoverySlotHeight });
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start);
+  }
+
+  @Builder
+  private message() {
+    if (this.importLayout().scrollWholeDialog) {
+      this.messageContent();
+    } else {
+      Scroll() {
+        this.messageContent();
+      }
+      .width('100%')
+      .height(this.importLayout().bodyViewportHeight)
+      .scrollBar(BarState.Auto)
+      .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
     }
-    .width('100%')
-    .height(this.importLayout().bodyViewportHeight)
-    .scrollBar(BarState.Auto)
-    .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
   }
 
   build() {

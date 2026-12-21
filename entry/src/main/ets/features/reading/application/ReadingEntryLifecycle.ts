@@ -173,6 +173,17 @@ interface CatalogUpdate {
 /** One finite entry owner for catalog/body admission and optional freshness.
  * Core/coordinator retain canonical storage/acquisition; the mounted reader
  * and page retain navigation, physical lifecycle, native dialogs and layout. */
+interface ReadingDetailCoverRequest {
+  readonly key: string;
+}
+
+interface ReadingDetailDecodedCover {
+  readonly assetKey: string;
+  readonly imageUrl: string;
+  readonly fileUri: string;
+  readonly transferId: string;
+}
+
 export class ReadingEntryHost {
   private static readonly hosts: WeakMap<ReaderRuntimeOwner, ReadingEntryHost> = new WeakMap();
   private readonly runtime: ReaderRuntimeOwner;
@@ -201,9 +212,8 @@ export class ReadingEntryHost {
   private displayCoverUrl: string | undefined;
   private bypassedPrimaryCoverUrl: string | undefined;
   private fallbackCoverUrl: string | undefined;
-  private decodedCoverTransferId: string | undefined;
-  private decodedCoverUrl: string | undefined;
-  private coverResolveKey: string | undefined;
+  private decodedCover: ReadingDetailDecodedCover | undefined;
+  private coverRequest: ReadingDetailCoverRequest | undefined;
   private sourceActionUnregister: (() => void) | undefined;
   private directoryProjectionStarted: boolean = false;
 
@@ -964,14 +974,16 @@ export class ReadingEntryHost {
     const previous = this.state.book;
     const sameDisplayIdentity = this.lease !== undefined && previous !== undefined && previous.sourceId === book.sourceId &&
       previous.bookId === book.bookId && (previous.contentKind ?? 'text') === (book.contentKind ?? 'text');
-    const inheritedCover = sameDisplayIdentity ? bookCoverDisplayUrl(book.displayCoverUrl) ?? bookCoverDisplayUrl(previous?.displayCoverUrl) : undefined;
-    const explicitCover = bookCoverDisplayUrl(displayCoverUrl);
+    if (!sameDisplayIdentity) this.releaseDecodedCover();
+    const inheritedCover = sameDisplayIdentity ?
+      this.coverSourceUrl(book.displayCoverUrl) ?? this.coverSourceUrl(previous?.displayCoverUrl) : undefined;
+    const explicitCover = this.coverSourceUrl(displayCoverUrl);
     const primaryCover = bookCoverDisplayUrl(book.coverUrl);
     this.fallbackCoverUrl = explicitCover !== undefined && explicitCover !== primaryCover ? explicitCover : undefined;
     this.bypassedPrimaryCoverUrl = this.fallbackCoverUrl !== undefined ? primaryCover : undefined;
     this.displayCoverUrl = undefined;
-    if (!sameDisplayIdentity) this.releaseDecodedCover();
-    const displayedBook = this.displayDetail(book, false, bookCoverDisplayUrl(displayCoverUrl) ?? bookCoverDisplayUrl(book.coverUrl) ?? inheritedCover);
+    this.coverRequest = undefined;
+    const displayedBook = this.displayDetail(book, false, explicitCover ?? primaryCover ?? inheritedCover);
     const scope = this.state.scopeId + 1;
     this.lease = lease;
     this.probeGeneration += 1;
@@ -1204,7 +1216,7 @@ export class ReadingEntryHost {
       receipt.effectiveCoverUrl,
       receipt.effectiveCoverSourceId,
     );
-    this.releaseDecodedCover();
+    this.coverRequest = undefined;
     this.displayCoverUrl = undefined;
     this.fallbackCoverUrl = undefined;
     this.bypassedPrimaryCoverUrl = undefined;
@@ -1217,6 +1229,13 @@ export class ReadingEntryHost {
       effectiveCoverSourceId: nextEffective.effectiveCoverSourceId,
     };
     const displayed = this.displayDetail(updated, false, nextEffective.effectiveCoverUrl);
+    if (this.decodedCover !== undefined && (
+      isDefaultCoverUrl(receipt.customCoverUrl) ||
+      this.coverAssetKey(updated, bookCoverDisplayUrl(nextEffective.effectiveCoverUrl), nextEffective.effectiveCoverSourceId) !==
+        this.decodedCover.assetKey
+    )) {
+      this.releaseDecodedCover();
+    }
     const nextSession = this.state.session !== undefined && this.sameBook(this.state.session, updated)
       ? this.withCustomCover(this.state.session, receipt.customCoverUrl, receipt.customCoverSourceId, nextCoverUrl)
       : this.state.session;
@@ -1278,60 +1297,75 @@ export class ReadingEntryHost {
     };
   }
 
-  private coverKeyFor(book: ReadingBookDetail, imageUrl: string | undefined, coverSourceId: string | undefined): string | undefined {
-    if (coverSourceId === undefined || coverSourceId === LOCAL_SOURCE_ID) return undefined;
-    const version = coverSourceId === book.sourceId ? (book.sourceVersion ?? '') : '';
-    return imageUrl !== undefined && /^https?:\/\//i.test(imageUrl)
-      ? `${coverSourceId}\0${book.bookId}\0${imageUrl}\0${version}`
-      : undefined;
+  private coverSourceUrl(displayUrl: string | undefined): string | undefined {
+    const url = bookCoverDisplayUrl(displayUrl);
+    const current = this.decodedCover;
+    return current !== undefined && url === current.fileUri ? current.imageUrl : url;
+  }
+
+  private coverAssetKey(book: ReadingBookDetail, imageUrl: string | undefined, coverSourceId: string | undefined): string | undefined {
+    if (coverSourceId === undefined || coverSourceId === LOCAL_SOURCE_ID || imageUrl === undefined || !/^https?:\/\//i.test(imageUrl)) {
+      return undefined;
+    }
+    return `${book.sourceId}\0${book.bookId}\0${coverSourceId}\0${imageUrl}`;
+  }
+
+  private releaseCoverTransfer(transferId: string): void {
+    void this.runtime.coverDecodeGateway?.release(transferId).catch((error: Object): void => {
+      hilog.warn(0x5244, 'Reader', 'Reading entry cover release failed: %{private}s', errorMessageOf(error));
+    });
   }
 
   private releaseDecodedCover(): void {
-    const transferId = this.decodedCoverTransferId;
-    this.decodedCoverTransferId = undefined;
-    this.decodedCoverUrl = undefined;
-    this.coverResolveKey = undefined;
-    if (transferId !== undefined && this.runtime.coverDecodeGateway !== undefined) {
-      void this.runtime.coverDecodeGateway.release(transferId).catch((error: Object): void => {
-        hilog.warn(0x5244, 'Reader', 'Reading entry cover release failed: %{private}s', errorMessageOf(error));
-      });
-    }
+    const previous = this.decodedCover;
+    this.decodedCover = undefined;
+    this.coverRequest = undefined;
+    if (previous !== undefined) this.releaseCoverTransfer(previous.transferId);
   }
 
   private resolveRemoteDisplayCover(book: ReadingBookDetail | undefined, scope: number, lease: ReadingEntryLease): void {
-    if (book === undefined) return;
+    if (book === undefined || isDefaultCoverUrl(book.customCoverUrl)) {
+      this.releaseDecodedCover();
+      return;
+    }
     const effective = resolveEffectiveCover(
       book.sourceId, book.coverUrl, book.customCoverUrl, book.customCoverSourceId,
       book.effectiveCoverUrl, book.effectiveCoverSourceId,
     );
-    const hasCustomCover = book.customCoverUrl !== undefined;
-    const imageUrl = hasCustomCover
-      ? bookCoverDisplayUrl(effective.effectiveCoverUrl)
-      : (bookCoverDisplayUrl(book.displayCoverUrl) ?? bookCoverDisplayUrl(effective.effectiveCoverUrl));
+    const decoded = this.decodedCover;
+    const admittedImage = this.coverSourceUrl(book.displayCoverUrl);
+    const effectiveUrl = bookCoverDisplayUrl(effective.effectiveCoverUrl);
+    const imageUrl = book.customCoverUrl !== undefined ? effectiveUrl : (admittedImage ?? effectiveUrl);
     const coverSourceId = effective.effectiveCoverSourceId;
-    const key = this.coverKeyFor(book, imageUrl, coverSourceId);
-    if (imageUrl === undefined || coverSourceId === undefined || key === undefined || key === this.coverResolveKey) return;
-    const gateway = this.runtime.coverDecodeGateway;
-    if (gateway === undefined || this.runtime.supportsCoreCapability?.('cover.decode.transfer.v1') !== true) return;
-    const previousKey = this.coverResolveKey;
-    const sameAsset = previousKey !== undefined &&
-      previousKey.startsWith(`${coverSourceId}\0${book.bookId}\0${imageUrl}\0`);
-    this.coverResolveKey = key;
-    if (!sameAsset) this.decodedCoverUrl = undefined;
-    void this.decodeRemoteDisplayCover(book, imageUrl, coverSourceId, key, scope, lease);
+    const assetKey = this.coverAssetKey(book, imageUrl, coverSourceId);
+    if (decoded !== undefined && assetKey !== decoded.assetKey) this.releaseDecodedCover();
+    if (imageUrl === undefined || coverSourceId === undefined || assetKey === undefined) {
+      this.coverRequest = undefined;
+      return;
+    }
+    if (this.runtime.coverDecodeGateway === undefined || this.runtime.supportsCoreCapability?.('cover.decode.transfer.v1') !== true) return;
+    const sameOriginSource = coverSourceId === book.sourceId;
+    const sourceVersion = sameOriginSource ? book.sourceVersion : undefined;
+    const baseUrl = sameOriginSource ? book.sourcePageUrl : undefined;
+    const key = `${assetKey}\0${sourceVersion ?? ''}\0${baseUrl ?? ''}`;
+    if (key === this.coverRequest?.key) return;
+    const request: ReadingDetailCoverRequest = { key };
+    this.coverRequest = request;
+    void this.decodeRemoteDisplayCover(book, imageUrl, coverSourceId, assetKey, request, scope, lease);
   }
 
   private async decodeRemoteDisplayCover(
     book: ReadingBookDetail,
     imageUrl: string,
     coverSourceId: string,
-    key: string,
+    assetKey: string,
+    request: ReadingDetailCoverRequest,
     scope: number,
     lease: ReadingEntryLease,
   ): Promise<void> {
     const gateway = this.runtime.coverDecodeGateway;
     if (gateway === undefined) return;
-    const current = (): boolean => this.isCurrent(scope, lease) && this.coverResolveKey === key;
+    const current = (): boolean => this.isCurrent(scope, lease) && this.coverRequest === request;
     const sameOriginSource = coverSourceId === book.sourceId;
     try {
       const result: CoverResolveResult = await gateway.resolveCover({
@@ -1341,52 +1375,31 @@ export class ReadingEntryHost {
         bookId: book.bookId,
         expectedSourceVersion: sameOriginSource ? book.sourceVersion : undefined,
       }, current);
-      if (result.kind !== 'decoded') {
-        if (current() && (this.decodedCoverUrl !== undefined || this.decodedCoverTransferId !== undefined)) {
-          const previous = this.decodedCoverTransferId;
-          this.decodedCoverTransferId = undefined;
-          this.decodedCoverUrl = undefined;
-          this.displayCoverUrl = imageUrl;
-          if (previous !== undefined) {
-            void gateway.release(previous).catch((error: Object): void => {
-              hilog.warn(0x5244, 'Reader', 'Reading entry previous cover release failed: %{private}s', errorMessageOf(error));
-            });
-          }
-          if (this.state.book !== undefined) {
-            this.state = {
-              ...this.state,
-              book: this.state.book.displayCoverUrl === imageUrl
-                ? this.state.book
-                : { ...this.state.book, displayCoverUrl: imageUrl },
-            };
-            this.publish(scope, lease);
-          }
-        }
-        return;
-      }
       if (!current() || this.state.book === undefined) {
-        await gateway.release(result.transferId);
+        if (result.kind === 'decoded') this.releaseCoverTransfer(result.transferId);
         return;
       }
-      const previous = this.decodedCoverTransferId;
-      this.decodedCoverTransferId = result.transferId;
-      this.decodedCoverUrl = result.fileUri;
-      this.displayCoverUrl = result.fileUri;
-      if (previous !== undefined && previous !== result.transferId) {
-        void gateway.release(previous).catch((error: Object): void => {
-          hilog.warn(0x5244, 'Reader', 'Reading entry previous cover release failed: %{private}s', errorMessageOf(error));
-        });
-      }
-      this.state = {
-        ...this.state,
-        book: this.state.book.displayCoverUrl === result.fileUri
-          ? this.state.book
-          : { ...this.state.book, displayCoverUrl: result.fileUri },
-      };
-      this.publish(scope, lease);
+      this.publishDecodedCover(result.kind === 'decoded' ?
+        { assetKey, imageUrl, fileUri: result.fileUri, transferId: result.transferId } : undefined, imageUrl, scope, lease);
     } catch (error) {
+      if (current() && this.decodedCover !== undefined) this.publishDecodedCover(undefined, imageUrl, scope, lease);
       hilog.warn(0x5244, 'Reader', 'Reading entry cover decode failed: %{private}s', errorMessageOf(error));
     }
+  }
+
+  private publishDecodedCover(decoded: ReadingDetailDecodedCover | undefined, imageUrl: string,
+    scope: number, lease: ReadingEntryLease): void {
+    const book = this.state.book;
+    if (book === undefined) return;
+    const previous = this.decodedCover;
+    this.decodedCover = decoded;
+    const next = decoded?.fileUri ?? imageUrl;
+    this.displayCoverUrl = next;
+    if (book.displayCoverUrl !== next) {
+      this.state = { ...this.state, book: { ...book, displayCoverUrl: next } };
+      this.publish(scope, lease);
+    }
+    if (previous !== undefined && previous.transferId !== decoded?.transferId) this.releaseCoverTransfer(previous.transferId);
   }
 
   private setVerdict(verdict: RemoteContentVerdict, scope: number, lease: ReadingEntryLease): void {
@@ -1489,11 +1502,11 @@ export class ReadingEntryHost {
     const bookCover = bookCoverDisplayUrl(effective.effectiveCoverUrl) ?? bookCoverDisplayUrl(book.coverUrl);
     const bypassed = retain && this.bypassedPrimaryCoverUrl !== undefined && bookCover === this.bypassedPrimaryCoverUrl;
     const candidate = bookCoverDisplayUrl(book.customCoverUrl) ?? bookCoverDisplayUrl(preferred) ?? (bypassed ? this.fallbackCoverUrl : bookCover);
-    const decoded = this.decodedCoverUrl !== undefined &&
-      this.coverKeyFor(book, candidate, effective.effectiveCoverSourceId) === this.coverResolveKey
-      ? this.decodedCoverUrl
-      : undefined;
-    this.displayCoverUrl = decoded ?? candidate ?? (retain ? this.displayCoverUrl : undefined);
+    const decoded = this.decodedCover;
+    const sameDecodedAsset = decoded !== undefined &&
+      this.coverAssetKey(book, candidate, effective.effectiveCoverSourceId) === decoded.assetKey;
+    const retained = retain && this.displayCoverUrl !== decoded?.fileUri ? this.displayCoverUrl : undefined;
+    this.displayCoverUrl = sameDecodedAsset ? decoded.fileUri : (candidate ?? retained);
     return book.displayCoverUrl === this.displayCoverUrl ? book : { ...book, displayCoverUrl: this.displayCoverUrl };
   }
 
