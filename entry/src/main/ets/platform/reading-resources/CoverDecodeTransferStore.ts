@@ -100,7 +100,7 @@ export class CoverDecodeTransferStore {
     try {
       await ensureDirectory(directory);
       await this.writeAtomic(path, temporary, bytes, current);
-      if (!current()) {
+      if (!current() || this.directory !== directory) {
         await unlinkIfPresent(path).catch((): void => { /* Cancelled cover bytes are disposable. */ });
         throw new Error('COVER_DECODE_CANCELLED');
       }

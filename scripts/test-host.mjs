@@ -73,6 +73,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/bookshelf/recovery-rollback-b1a.test.ts',
   'tests/bookshelf/portable-backup-behavior.test.ts',
   'tests/bookshelf/system-migration-topology-receipts.test.ts',
+  'tests/bookshelf/wave-a-original-protection.test.ts',
   'tests/bookshelf/wb01-clear-management-batch-real-core.test.ts',
   'tests/delivery/real-core-cli-session.test.ts',
   WAVE_0_HOST_TRIAGE_TEST,

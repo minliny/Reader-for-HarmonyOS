@@ -172,7 +172,11 @@ function makeOwner(
   assets: InstanceType<typeof ReaderHostLocalBookAssets>,
   requestFn: (method: string, params?: JsonObject, options?: RequestOptions) => Promise<{ data: JsonObject }>,
   options: {
-    releaseLocalBookAsset?: (bookId: string, originalLibrary?: () => boolean) => Promise<void>;
+    releaseLocalBookAsset?: (
+      bookId: string,
+      originalLibrary?: () => boolean,
+      beforeUnlink?: () => Promise<boolean>,
+    ) => Promise<void>;
     enqueuePendingLocalImportFinalize?: (token: JsonObject) => Promise<void>;
   } = {},
 ) {
@@ -187,7 +191,11 @@ function makeOwner(
       request: (method: string, params: JsonObject = {}, reqOptions?: RequestOptions) =>
         requestFn(method, params, reqOptions),
     }),
-    releaseLocalBookAsset: options.releaseLocalBookAsset ?? ((bookId: string) => assets.releaseLocalBookAsset(bookId)),
+    releaseLocalBookAsset: options.releaseLocalBookAsset ?? ((
+      bookId: string,
+      _originalLibrary?: () => boolean,
+      beforeUnlink?: () => Promise<boolean>,
+    ) => assets.releaseLocalBookAsset(bookId, beforeUnlink)),
     enqueuePendingLocalImportFinalize: options.enqueuePendingLocalImportFinalize ??
       ((token: JsonObject) => assets.enqueuePendingLocalImportFinalize(token)),
     observeLiveDatabaseProof: async () => undefined,

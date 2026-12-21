@@ -1068,3 +1068,22 @@ test('D2-2.3 CoverDecodeTransferStore.cleanupOrphans avoids restart filename col
   assert.equal(remaining.includes('cover-61.bin'), true);
   (globalThis as Record<string, unknown>).__coverIsolationFsHooks = undefined;
 });
+
+test('1C rework: CoverChangeSession.dispose invokes ports.dispose to release activation listener', () => {
+  let disposeCalls = 0;
+  const session = new CoverChangeSession(
+    { sourceId: 's1', bookId: 'b1', title: 'T', author: 'A', contentKind: 'text' },
+    {
+      discover: async () => ({ candidates: [], failedSources: 0, totalSources: 0 }),
+      commit: async () => { throw new Error('unexpected'); },
+      listEnabledSources: async () => [],
+      resolveCandidateCover: async () => ({ state: 'failed' }),
+      releaseDecodedCover: () => {},
+      onCoverUpdated: () => {},
+      dispose: () => { disposeCalls += 1; },
+    },
+    () => {},
+  );
+  session.dispose();
+  assert.equal(disposeCalls, 1, 'CoverChangeSession.dispose must invoke ports.dispose');
+});

@@ -157,6 +157,7 @@ function makeController(options: {
       },
       shared: {
         chapterWindow: window,
+        replaceRuntime: { currentLibraryActivationChecker: () => () => true },
         exitProgress: { resetExitDelivery() {} },
         directoryOps: {
           selection: { ticket: undefined, recover() {}, reset() {} },

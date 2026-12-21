@@ -77,7 +77,7 @@ export interface ReaderLocalBookHost {
   retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined>;
   discardLocalBookInput(input: LocalBookInput): Promise<void>;
   releaseActiveLocalBookStage(input: LocalBookInput): void;
-  rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void>;
+  rollbackLocalBookAsset(commit: LocalBookAssetCommit, beforeUnlink?: () => Promise<boolean>): Promise<void>;
 }
 
 /** Source login and sanitized transport diagnostics only. */

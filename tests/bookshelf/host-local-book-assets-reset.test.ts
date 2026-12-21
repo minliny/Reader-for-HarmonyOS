@@ -174,3 +174,94 @@ test('library activation reset cleans idle static maps without touching active s
   assert.equal(internals.stagingReservations.has(dir), false);
   assert.ok((internals.stageSequences.get(stageDir) ?? 0) > (seqAfterStage1 ?? 0));
 });
+
+test('1A-1a rework: scan-skipped active stage must not block discardLocalBookInput, while released stage is retained', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-host-assets-split-'));
+  t.after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+  const sourceFile = path.join(dir, 'split.txt');
+  const content = 'Active stage vs explicitly released stage isolation.';
+  await writeFile(sourceFile, content, 'utf8');
+  const assets = new ReaderHostLocalBookAssets({ filesDir: dir } as never, undefined, undefined, undefined, () => true, {});
+  const prep = await assets.prepareSystemLocalBookInput(`file://${sourceFile}`);
+  assert.equal(prep.state, 'ready');
+  if (prep.state !== 'ready') return;
+
+  // Background scan observes the active stage and returns false (unsettled),
+  // but must NOT mark it as Core-released so discardLocalBookInput still unlinks it.
+  const scanClean = await assets.reconcileAbandonedStagesWithCore(async () => false);
+  assert.equal(scanClean, false);
+  await assets.discardLocalBookInput(prep.input);
+  const { existsSync } = await import('node:fs');
+  assert.equal(existsSync(prep.input.stagedPath), false, 'scan-skipped active stage must be unlinked on discardLocalBookInput');
+
+  // By contrast, an explicitly released stage MUST survive discardLocalBookInput.
+  const prep2 = await assets.prepareSystemLocalBookInput(`file://${sourceFile}`);
+  assert.equal(prep2.state, 'ready');
+  if (prep2.state !== 'ready') return;
+  assets.releaseActiveLocalBookStage(prep2.input);
+  await assets.discardLocalBookInput(prep2.input);
+  assert.equal(existsSync(prep2.input.stagedPath), true, 'explicitly released stage must be retained for Core recovery');
+});
+
+test('1A-1a rework: rollbackLocalBookAsset honors beforeUnlink inside lane.serial', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-host-assets-rollback-'));
+  t.after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+  const sourceFile = path.join(dir, 'shared.txt');
+  const content = 'Shared local book original protected from rollback bypass.';
+  await writeFile(sourceFile, content, 'utf8');
+  const assets = new ReaderHostLocalBookAssets({ filesDir: dir } as never, undefined, undefined, undefined, () => true, {});
+  const prep = await assets.prepareSystemLocalBookInput(`file://${sourceFile}`);
+  assert.equal(prep.state, 'ready');
+  if (prep.state !== 'ready') return;
+  const commit = await assets.commitLocalBookInput(prep.input);
+  assert.equal(commit.created, true);
+
+  let verifyRan = false;
+  await assets.rollbackLocalBookAsset(commit, async () => {
+    verifyRan = true;
+    return false;
+  });
+  const { existsSync } = await import('node:fs');
+  assert.equal(verifyRan, true, 'rollbackLocalBookAsset must execute reclaim verification');
+  assert.equal(existsSync(commit.path), true, 'shared original must stay intact when beforeUnlink returns false');
+
+  await assets.rollbackLocalBookAsset(commit, async () => true);
+  assert.equal(existsSync(commit.path), false, 'unreferenced original must be unlinked when beforeUnlink returns true');
+});
+
+test('1A-1a rework: commitLocalBookInput and reconcileAbandonedStagesWithCore atomically replace corrupted durable original', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-host-assets-corrupt-'));
+  t.after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+  const sourceFile = path.join(dir, 'book.txt');
+  const content = 'Good verified local book bytes for atomic corruption repair.';
+  const hash = sha256Hex(content);
+  await writeFile(sourceFile, content, 'utf8');
+  const assets = new ReaderHostLocalBookAssets({ filesDir: dir } as never, undefined, undefined, undefined, () => true, {});
+  const assetDir = path.join(dir, 'reader-import', 'books');
+  const finalPath = path.join(assetDir, `${hash}.source`);
+  await mkdir(assetDir, { recursive: true });
+  await writeFile(finalPath, 'CORRUPTED-BYTES', 'utf8');
+
+  const prep = await assets.prepareSystemLocalBookInput(`file://${sourceFile}`);
+  assert.equal(prep.state, 'ready');
+  if (prep.state !== 'ready') return;
+  const commit = await assets.commitLocalBookInput(prep.input);
+  assert.equal(commit.created, true);
+  const { readFile } = await import('node:fs/promises');
+  assert.equal(await readFile(finalPath, 'utf8'), content, 'commitLocalBookInput must replace corrupted durable copy');
+
+  // Re-corrupt and verify reconcileAbandonedStagesWithCore also replaces atomically.
+  await writeFile(finalPath, 'CORRUPTED-AGAIN', 'utf8');
+  const stageDir = path.join(dir, 'reader-import', 'staging');
+  await mkdir(stageDir, { recursive: true });
+  await writeFile(path.join(stageDir, `999-1-${hash}.source`), content, 'utf8');
+  const clean = await assets.reconcileAbandonedStagesWithCore(async () => true);
+  assert.equal(clean, true);
+  assert.equal(await readFile(finalPath, 'utf8'), content, 'reconcileAbandonedStagesWithCore must replace corrupted durable copy');
+});

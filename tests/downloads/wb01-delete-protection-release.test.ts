@@ -290,14 +290,13 @@ test('X-P1-10-F3: notifyMangaBookChanged aborts in-flight manga/text work and Re
       coordinator: mangaCoordinator,
     });
     clearMarked = true;
-    await unprotectedHost.clearBook({
+    const clearPromise = unprotectedHost.clearBook({
       session: session as never, current: () => true, currentEntries: () => session.entries as never, emitEntries: () => {},
     });
+    await Promise.resolve();
     assert.equal(mangaOwnsChapter?.(), false, 'manga ownsChapter must return false immediately');
-    assert.equal(mangaCoordinator.job(mangaBook.sourceId, mangaBook.bookId), undefined);
-
     mangaRelease.resolve();
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await clearPromise;
     assert.equal(mangaCoordinator.job(mangaBook.sourceId, mangaBook.bookId), undefined);
     assert.deepEqual(savedAfterClear, [], 'evicted manga coroutine must not persist queue after clearBook');
     assert.equal(persisted.has('ms1:mb1'), false);

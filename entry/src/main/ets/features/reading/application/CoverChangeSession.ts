@@ -67,6 +67,7 @@ export interface CoverChangeScenePorts {
     onProblem: (message: string) => void,
   ) => Promise<void>;
   retireClipboardPaste?: () => void;
+  dispose?: () => void;
 }
 
 export interface CoverChangeBookIdentity {
@@ -357,6 +358,7 @@ export class CoverChangeSession {
     });
     this.cardStates.clear();
     this.visibleKeys.clear();
+    this.ports.dispose?.();
   }
 
   private async runDiscovery(

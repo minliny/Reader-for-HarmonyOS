@@ -258,8 +258,10 @@ export interface ReadingDownloadAcceptance {
 }
 
 export interface ReadingDownloadClearFence {
+  readonly ready?: Promise<void>;
   commit(): Promise<void>;
   rollback(): void;
+  markUnknown?(): Promise<void>;
 }
 
 export interface ReadingDownloadCoordinatorPort {

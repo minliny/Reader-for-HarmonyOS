@@ -190,7 +190,24 @@ export class LocalBookImportGateway {
         try {
           if (rollbackToken !== undefined) await this.runtimeOwner.request('import.rollback', { rollbackToken });
           if (assetCommit === undefined) await this.runtimeOwner.localBooks.discardLocalBookInput(selection.input);
-          else await this.runtimeOwner.localBooks.rollbackLocalBookAsset(assetCommit);
+          else {
+            const committedBookId = assetCommit.bookId;
+            await this.runtimeOwner.localBooks.rollbackLocalBookAsset(assetCommit, async (): Promise<boolean> => {
+              const verdict = await verifyLocalBookOriginalReclaimable(
+                this.runtimeOwner,
+                committedBookId,
+                undefined,
+                { timeoutMs: readerCoreRequestTimeoutMs('local_book.original.reclaim.verify') },
+              );
+              if (!verdict.reclaimable) {
+                if (verdict.reason === 'blocked_by_references' || verdict.reason === 'not_reclaimable') {
+                  return false;
+                }
+                throw new Error(`LOCAL_BOOK_RECLAIM_VERIFY_UNAVAILABLE:${verdict.reason}`);
+              }
+              return true;
+            });
+          }
         } catch (rollbackError) {
           hilog.warn(DOMAIN, 'Reader', 'Local import rollback failed: %{private}s', errorMessageOf(rollbackError));
           recoveryPending = true;
@@ -258,32 +275,41 @@ export class LocalBookImportGateway {
   }
 
   private async reclaimUnreferencedLocalBookOriginal(bookId: string, current?: () => boolean): Promise<void> {
-    const verdict = await verifyLocalBookOriginalReclaimable(
-      this.runtimeOwner,
-      bookId,
-      undefined,
-      {
-        timeoutMs: readerCoreRequestTimeoutMs('local_book.original.reclaim.verify'),
-        canDispatch: current,
-        shouldCancel: current === undefined ? undefined : (): boolean => !current(),
-      },
-    );
-    if (!verdict.reclaimable) {
-      hilog.info(
-        DOMAIN,
-        'ReaderImport',
-        'Retaining un-shelved local original (fail-closed): reason=%{public}s blockers=%{public}d',
-        verdict.reason,
-        verdict.blockerCount,
-      );
-      return;
-    }
     if (extractLocalBookSha256(bookId) === undefined) return;
     if (current !== undefined && !current()) return;
-    const owner = this.runtimeOwner as { releaseLocalBookAsset?: (id: string) => Promise<void> };
+    const owner = this.runtimeOwner as {
+      releaseLocalBookAsset?: (
+        id: string,
+        originalLibrary?: () => boolean,
+        beforeUnlink?: () => Promise<boolean>,
+      ) => Promise<void>;
+    };
     if (typeof owner.releaseLocalBookAsset !== 'function') return;
     try {
-      await owner.releaseLocalBookAsset(bookId);
+      await owner.releaseLocalBookAsset(bookId, undefined, async (): Promise<boolean> => {
+        const verdict = await verifyLocalBookOriginalReclaimable(
+          this.runtimeOwner,
+          bookId,
+          undefined,
+          {
+            timeoutMs: readerCoreRequestTimeoutMs('local_book.original.reclaim.verify'),
+            canDispatch: current,
+            shouldCancel: current === undefined ? undefined : (): boolean => !current(),
+          },
+        );
+        if (!verdict.reclaimable) {
+          hilog.info(
+            DOMAIN,
+            'ReaderImport',
+            'Retaining un-shelved local original (fail-closed): reason=%{public}s blockers=%{public}d',
+            verdict.reason,
+            verdict.blockerCount,
+          );
+          return false;
+        }
+        if (current !== undefined && !current()) return false;
+        return true;
+      });
     } catch (error) {
       const errorName = error instanceof Error ? error.name : 'unknown';
       hilog.warn(DOMAIN, 'ReaderImport', 'Deferred un-shelved local original unlink after reclaim verify: %{public}s', errorName);

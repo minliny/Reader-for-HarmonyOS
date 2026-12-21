@@ -173,7 +173,7 @@ const hooks = registerStrictHarmonyHooks({
               return { bookId: input.bookId };
             },
             retainedLocalBookSourcePath: (bookId, current) => assets.retainedLocalBookSourcePath(bookId, current),
-            releaseLocalBookAsset: (bookId) => assets.releaseLocalBookAsset(bookId),
+            releaseLocalBookAsset: (bookId, beforeUnlink) => assets.releaseLocalBookAsset(bookId, beforeUnlink),
             setCoreStageReconciler: (reconcile) => assets.setCoreStageReconciler(reconcile),
           };
         }

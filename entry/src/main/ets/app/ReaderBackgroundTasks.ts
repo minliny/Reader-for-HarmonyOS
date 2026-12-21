@@ -17,6 +17,7 @@ import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import type { ReaderRuntimeDownloadsBridge } from './ReaderRuntimeDownloadsBridge';
 import { recoverPendingLocalImportFinalizes } from './ReaderRuntimeStartup';
+import { MangaImageTransferHost } from '../platform/reading-resources/MangaImagePlatform';
 
 const LOG_DOMAIN = 0x5244;
 
@@ -118,6 +119,17 @@ export class ReaderBackgroundTasks {
       }, 'Bundled source supply interrupted');
     }
     this.schedule((): Promise<void> => recoverImports(activation), 'Import finalize cleanup deferred');
+    const coverStore = MangaImageTransferHost.instance.coverStore;
+    if (coverStore.isConfigured()) {
+      this.schedule(async (): Promise<void> => {
+        const result = await coverStore.cleanupOrphans((): boolean => !current());
+        if (result.failed > 0 && current()) {
+          hilog.warn(LOG_DOMAIN, 'Reader',
+            'Cover decode orphan cleanup retained %{public}d failed entries (removed=%{public}d, retained=%{public}d)',
+            result.failed, result.removed, result.retained);
+        }
+      }, 'Cover decode orphan cleanup deferred');
+    }
     if (!ports.fixtures.hasPublicFixture()) {
       this.schedule(async (): Promise<void> => {
         await ports.downloads.recoverAfterStartup(ports.ready, (error: Error): void => {

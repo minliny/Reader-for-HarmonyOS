@@ -62,7 +62,9 @@ function makeOwner(filesDir: string, cli: Awaited<ReturnType<typeof createRealCo
     isLibraryReplacementInProgress: () => false,
     supportsCoreCapability: () => true,
     trackLibraryOperation: () => {},
-    releaseLocalBookAsset: overrides.releaseAsset ?? (async () => {}),
+    releaseLocalBookAsset: overrides.releaseAsset ?? (async (_bookId: string, _orig?: () => boolean, beforeUnlink?: () => Promise<boolean>) => {
+      if (beforeUnlink !== undefined && !(await beforeUnlink())) return;
+    }),
     request: overrides.request ?? cli.request,
   } as unknown as ReaderRuntimeOwner;
 }

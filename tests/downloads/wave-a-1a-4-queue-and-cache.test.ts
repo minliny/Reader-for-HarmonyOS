@@ -228,6 +228,7 @@ test('X-P1-10: ReadingOfflineHost.clearBook fences active coordinator work befor
         ownsChapter = current;
         prefetchStarted.resolve();
         await releasePrefetch.promise;
+        order.push(`prefetch:exited:owns=${String(current())}`);
         return { completedChapters: 1, failedChapters: 0 };
       },
       [0, 1].map((index) => ({ index, url: `https://example.test/ch${index}` })),
@@ -269,21 +270,26 @@ test('X-P1-10: ReadingOfflineHost.clearBook fences active coordinator work befor
     coordinator,
   });
 
-  await host.clearBook({
+  const clearPromise = host.clearBook({
     session,
     current: () => true,
     currentEntries: () => session.entries as LocalReadingTocEntry[],
     emitEntries: () => {},
   });
+  // Allow microtasks for fence to engage and wait on item.busy before releasing prefetch.
+  await Promise.resolve();
+  assert.equal(ownsChapter?.(), false, 'clearBook must fence active downloader (owns=false) immediately');
+  assert.deepEqual(order, [], 'gateway.clearBook must wait for in-flight item.busy to exit');
+  releasePrefetch.resolve();
+  await clearPromise;
 
   assert.deepEqual(
     order,
-    ['gateway:clearBook:owns=false:job=true', 'queue:remove'],
-    'clearBook must fence active downloader (owns=false) before gateway.clearBook runs and remove persisted queue only after confirm',
+    ['prefetch:exited:owns=false', 'gateway:clearBook:owns=false:job=true', 'queue:remove'],
+    'clearBook must wait for fenced downloader exit before gateway.clearBook runs and remove persisted queue only after confirm',
   );
   assert.equal(coordinator.job(book.sourceId, book.bookId), undefined, 'job must be retired after confirmed clearBook');
   assert.equal(persisted.has(`${book.sourceId}:${book.bookId}`), false, 'persisted queue must be removed after confirmed clearBook');
-  releasePrefetch.resolve();
 });
 
 test('X-P1-10: SharedDownloadCoordinator.close waits for real queue write/delete, preserves failure, and re-checks disk', async () => {
@@ -348,7 +354,8 @@ test('X-P1-10: SharedDownloadCoordinator.close waits for real queue write/delete
     () => { closeResolved = true; },
     (err: unknown) => { closeResolved = true; return err; },
   );
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  // Flush pending microtasks to assert close() has not resolved while the queue write is blocked.
+  await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(closeResolved, false, 'close() must wait for in-flight queue write to settle');
 
   releaseSave.resolve();
@@ -356,7 +363,7 @@ test('X-P1-10: SharedDownloadCoordinator.close waits for real queue write/delete
   const closeError = await closePromise;
   assert.ok(closeError instanceof Error, `close() must preserve queue write failure, got ${String(closeError)}`);
   assert.match(closeError.message, /QUEUE_DISK_WRITE_FAILED/);
-  assert.ok(diskRechecksAfterFailure >= 1, 'must re-check disk via loadPendingQueueEntry after write failure');
+  assert.equal(diskRechecksAfterFailure, 0, 'must not perform dead no-op loadPendingQueueEntry recheck after write failure');
 });
 
 test('X-P1-10: failed queue delete in notifyMangaBookChanged preserves error and re-checks disk; cold restore does not replay withdrawn or drop retained', async (t) => {
@@ -439,7 +446,7 @@ test('X-P1-10: failed queue delete in notifyMangaBookChanged preserves error and
     () => coordinator.notifyMangaBookChanged(book, 'deleteDownloads', undefined, { removedVersions: 1, protectedVersions: 0 }),
     /QUEUE_DISK_REMOVE_FAILED/,
   );
-  assert.ok(loadRechecks >= 1, 'failed remove must re-check disk');
+  assert.equal(loadRechecks, 0, 'must not perform dead no-op loadPendingQueueEntry recheck after failed remove');
   assert.equal(persisted.has(`${book.sourceId}:${book.bookId}`), true, 'failed remove leaves entry visible on disk');
 
   // Cold restart with read error must NOT wipe persisted queue or pretend empty.
@@ -994,7 +1001,8 @@ test('P2-4: close() drains in-flight producers that started before resetLibraryS
   flushRegisteredLibraryCaches(undefined, runtime);
   let closeDone = false;
   const closePromise = coordinator.close().then(() => { closeDone = true; });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  // Flush pending microtasks to assert close() has not resolved while the pre-reset producer is blocked.
+  await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(closeDone, false, 'close() must wait for pre-reset in-flight producer');
   releasePrefetch.resolve();
   await closePromise;
@@ -1073,8 +1081,8 @@ test('X-P1-10 fenceBookClear rollback Timing A: run() exits before rollback() mu
   const fence = coordinator.fenceBookClear(book);
   const beforeReleaseCalls = prefetchCalls;
   releaseFirst.resolve();
-  // Let run() unwind and clear item.busy BEFORE rollback() executes.
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  // Deterministically wait for run() to unwind and clear item.busy BEFORE rollback() executes.
+  await fence.ready;
   const statusBeforeRollback = coordinator.job(book.sourceId, book.bookId)?.status;
   assert.equal(beforeReleaseCalls, 1);
 
@@ -1168,9 +1176,9 @@ test('X-P1-10 fenceBookClear rollback Timing B: rollback() before run() unwinds 
   const fence = coordinator.fenceBookClear(book);
   // Roll back FIRST while the fenced run() is still blocked inside prefetch.
   fence.rollback();
-  // Then let the interrupted prefetch throw.
+  // Then let the interrupted prefetch throw and deterministically wait for the fenced run() to settle.
   releaseFirst.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  await fence.ready;
 
   assert.equal(clearCalls.length, 0, 'Timing B must not call clearPersistedQueue when fenced run() unwinds');
   assert.equal(persisted.has(`${book.sourceId}:${book.bookId}`), true, 'Timing B must preserve persisted queue');
@@ -1182,4 +1190,81 @@ test('X-P1-10 fenceBookClear rollback Timing B: rollback() before run() unwinds 
   releaseRetry.resolve();
   await secondCompleted.promise;
   assert.ok(prefetchCalls >= 3, 'Timing B must resume draining chapters 0 and 1 after fenced run() exits');
+});
+
+test('1A-4 rework: fenceBookClear blocks submitBook when item is undefined until rollback()', async (t) => {
+  const book = makeBook('ms-fnull', 'mb-fnull', 'manga', 1003);
+  const runtime = createDownloadRuntimePortFixture({
+    getUIAbilityContext: () => ({ filesDir: '' }),
+    bookAcquisitions: () => ({ currentSourceVersion: async () => 'src-v1', request: async () => makeResult(1, {}) }),
+    request: async (method: string) => {
+      if (method === 'cache.book.status') {
+        return makeResult(1, {
+          sourceId: book.sourceId, bookId: book.bookId, tocAvailable: true, catalogVersion: 'cat-v1', sourceVersion: 'src-v1',
+          chapters: [{ chapterIndex: 0, title: 'Ch 0', url: 'https://example.test/ch0', state: 'missing' }] as unknown as JsonObject[],
+        });
+      }
+      return makeResult(2, { head: null, receipt: null, canResumeOriginal: false });
+    },
+  }, {
+    downloads: { getDownloadStorageGateway: () => undefined, waitForDownloadStorageIdle: async () => {} },
+    readingDownloadServices: () => makeDownloadServices(
+      async () => ({ completedChapters: 1, failedChapters: 0 }),
+      [{ index: 0, url: 'https://example.test/ch0' }],
+    ) as never,
+  });
+  readerForegroundWork(runtime).setForeground(true);
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true, async () => [book]);
+  t.after(() => coordinator.close());
+
+  const fence = coordinator.fenceBookClear(book);
+  await fence.ready;
+  await assert.rejects(
+    () => coordinator.submitBook(book, [0], undefined, { expectedCatalogVersion: 'cat-v1' }),
+    /清理/,
+  );
+  fence.rollback();
+  const accepted = await coordinator.submitBook(book, [0], undefined, { expectedCatalogVersion: 'cat-v1' });
+  assert.equal(accepted.accepted, true);
+});
+
+test('1A-4 rework: fenceBookClear.markUnknown settles active downloading job to terminal failed', async (t) => {
+  const book = makeBook('ms-funk', 'mb-funk', 'manga', 1004);
+  const firstEntered = Promise.withResolvers<void>();
+  const releaseFirst = Promise.withResolvers<void>();
+  const runtime = createDownloadRuntimePortFixture({
+    getUIAbilityContext: () => ({ filesDir: '' }),
+    bookAcquisitions: () => ({ currentSourceVersion: async () => 'src-v1', request: async () => makeResult(1, {}) }),
+    request: async (method: string) => {
+      if (method === 'cache.book.status') {
+        return makeResult(1, {
+          sourceId: book.sourceId, bookId: book.bookId, tocAvailable: true, catalogVersion: 'cat-v1', sourceVersion: 'src-v1',
+          chapters: [{ chapterIndex: 0, title: 'Ch 0', url: 'https://example.test/ch0', state: 'missing' }] as unknown as JsonObject[],
+        });
+      }
+      return makeResult(2, { head: null, receipt: null, canResumeOriginal: false });
+    },
+  }, {
+    downloads: { getDownloadStorageGateway: () => undefined, waitForDownloadStorageIdle: async () => {} },
+    readingDownloadServices: () => makeDownloadServices(
+      async () => {
+        firstEntered.resolve();
+        await releaseFirst.promise;
+        throw new Error('INTERRUPTED_BY_CLEAR');
+      },
+      [{ index: 0, url: 'https://example.test/ch0' }],
+    ) as never,
+  });
+  readerForegroundWork(runtime).setForeground(true);
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true, async () => [book]);
+  t.after(() => coordinator.close());
+
+  await coordinator.submitBook(book, [0], undefined, { expectedCatalogVersion: 'cat-v1' });
+  await firstEntered.promise;
+  const fence = coordinator.fenceBookClear(book);
+  releaseFirst.resolve();
+  await fence.markUnknown();
+  const job = coordinator.job(book.sourceId, book.bookId);
+  assert.equal(job?.status, 'failed', 'unknown clear outcome must not leave job stuck in downloading');
+  assert.match(job?.error ?? '', /核对/);
 });

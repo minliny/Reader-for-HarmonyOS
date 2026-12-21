@@ -698,6 +698,10 @@ function buildCoverChangeScenePorts(host: DetailScenePortHost): CoverChangeScene
       (problem: ReaderClipboardPasteProblem): void => onProblem(readerClipboardPasteMessage(problem)),
     ),
     retireClipboardPaste: (): void => draftPaste.retire(),
+    dispose: (): void => {
+      trackedActivation?.dispose();
+      trackedActivation = undefined;
+    },
   };
 }
 

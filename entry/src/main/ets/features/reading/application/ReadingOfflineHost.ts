@@ -475,6 +475,7 @@ export class ReadingOfflineHost {
           await this.notifyCoordinatorBookCleared(captured);
           queueRevokedBeforeClear = true;
         }
+        if (clearFence?.ready !== undefined) await clearFence.ready;
         if (!current()) throw new Error('操作已取消');
         await this.dependencies.gateway.clearBook(captured, current, evidence);
         if (clearFence !== undefined) await clearFence.commit();
@@ -505,8 +506,13 @@ export class ReadingOfflineHost {
             }
           } else if (evidence.confirmation() === 'undispatched') {
             clearFence.rollback();
+          } else if (clearFence.markUnknown !== undefined) {
+            try {
+              await clearFence.markUnknown();
+            } catch (settleError) {
+              console.warn('ReadingOfflineHost clearBook unknown fence settle failed', settleError);
+            }
           }
-          // When confirmation === 'unknown', keep active work fenced and persisted queue intact until reconciled.
         } else if (queueRevokedBeforeClear && evidence.confirmation() !== 'confirmed') {
           reportedError = new Error(`${reportedError.message}；下载队列已撤销，请核对或重新选择章节`);
         }

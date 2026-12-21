@@ -723,13 +723,17 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.appearanceStore;
   }
 
-  async releaseLocalBookAsset(bookId: string, originalLibrary?: () => boolean): Promise<void> {
+  async releaseLocalBookAsset(
+    bookId: string,
+    originalLibrary?: () => boolean,
+    beforeUnlink?: () => Promise<boolean>,
+  ): Promise<void> {
     // A tracked removal with an exact Core receipt may finish while its Runtime drains.
     const current = originalLibrary === undefined
       ? ReaderRuntimeOwner.isCurrent(this) && this.acceptsReadyWork() && this.activationScope.isCurrent()
       : this.libraryOperations !== undefined && this.runtime !== undefined && originalLibrary();
     if (!current) throw new Error('BOOKSHELF_REMOVAL_CLEANUP_RETIRED');
-    return this.trackLibraryOperation(this.hostRegistry.localBooks.releaseLocalBookAsset(bookId));
+    return this.trackLibraryOperation(this.hostRegistry.localBooks.releaseLocalBookAsset(bookId, beforeUnlink));
   }
 
   trackLibraryOperation<T>(task: Promise<T>, finishShelfRemoval?: () => Promise<void>): Promise<T> {
