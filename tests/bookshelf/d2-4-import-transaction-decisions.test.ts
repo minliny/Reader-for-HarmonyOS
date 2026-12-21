@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_CORE_NAPI_HOST_STUB,
   STRICT_EMPTY_RCP_STUB,
   STRICT_HILOG_STUB,
+  STRICT_IMAGEKIT_STUB,
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   createRealCoreHarmonyIndexResolver,
@@ -14,7 +16,7 @@ const hooks = registerStrictHarmonyHooks({
   resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
   specifiers: {
     '@ohos.hilog': STRICT_HILOG_STUB,
-    '@ohos.file.fs': 'export default {};',
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
     '@ohos.file.statvfs': 'export default { async getFreeSize() { return 512 * 1024 * 1024; } };',
     '@ohos.security.cryptoFramework': 'export default { createMd() { throw new Error("unused"); } };',
     '@ohos.file.fileuri': 'export default { FileUri: class { constructor(uri) { this.name = uri; } } };',
@@ -25,7 +27,7 @@ const hooks = registerStrictHarmonyHooks({
     '@kit.RemoteCommunicationKit': STRICT_EMPTY_RCP_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
-    '@kit.ImageKit': 'export const image = {};',
+    '@kit.ImageKit': STRICT_IMAGEKIT_STUB,
   },
   suffixes: {
     '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent() { return true; } }',
