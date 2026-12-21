@@ -336,13 +336,74 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
       if (opened.navigationRevision !== identity.structureRevision) throw new Error('directory structure changed');
       opened.identity = identity;
       const views = owner.identities;
+      views.delete(opened.viewId);
       views.set(opened.viewId, identity);
-      if (views.size > 4) views.delete(views.keys().next().value as string);
+      while (views.size > 4) views.delete(views.keys().next().value as string);
+    }
+    if (opened.status === 'ready') {
+      this.rememberOpenQuery(opened.viewId, {
+        query: { ...query },
+        expectedIdentity: opened.identity,
+        expectedRevision: opened.navigationRevision,
+        expectedQuerySignature: opened.querySignature,
+        expectedVisibleTotal: opened.visibleTotal,
+      });
     }
     return opened;
   }
 
+  private readonly savedQueries: Map<string, {
+    query: ReaderDirectoryNavigationQuery;
+    expectedIdentity?: ReaderDirectoryIdentity;
+    expectedRevision: string;
+    expectedQuerySignature?: string;
+    expectedVisibleTotal: number;
+  }> = new Map();
+
+  private rememberOpenQuery(viewId: string, entry: {
+    query: ReaderDirectoryNavigationQuery;
+    expectedIdentity?: ReaderDirectoryIdentity;
+    expectedRevision: string;
+    expectedQuerySignature?: string;
+    expectedVisibleTotal: number;
+  }): void {
+    this.savedQueries.delete(viewId);
+    this.savedQueries.set(viewId, entry);
+    while (this.savedQueries.size > 16) {
+      this.savedQueries.delete(this.savedQueries.keys().next().value as string);
+    }
+  }
+
   async page(bookId: string, viewId: string, offset: number, isCurrent?: () => boolean): Promise<ReaderDirectoryNavigationPage> {
+    try {
+      return await this.fetchPageOnce(bookId, viewId, offset, isCurrent);
+    } catch (error) {
+      if (!isReaderDirectoryViewStale(error)) throw error;
+      const saved = this.savedQueries.get(viewId);
+      if (saved === undefined || saved.query.bookId !== bookId) throw error;
+      if (isCurrent !== undefined && !isCurrent()) throw new Error('directory request was superseded');
+      // Core keeps a strict FIFO=4 window. Transparently reopen once after eviction and
+      // revalidate target identity, structure revision, query signature, and total count.
+      const reopened = await this.open(saved.query, isCurrent);
+      if (reopened.status !== 'ready') throw error;
+      if (reopened.navigationRevision !== saved.expectedRevision ||
+        reopened.querySignature !== saved.expectedQuerySignature ||
+        reopened.visibleTotal !== saved.expectedVisibleTotal) {
+        throw new Error('directory structure changed');
+      }
+      if (saved.expectedIdentity !== undefined && reopened.identity !== undefined) {
+        if (reopened.identity.sourceId !== saved.expectedIdentity.sourceId ||
+          reopened.identity.bookId !== saved.expectedIdentity.bookId ||
+          reopened.identity.catalogRevision !== saved.expectedIdentity.catalogRevision ||
+          reopened.identity.structureRevision !== saved.expectedIdentity.structureRevision) {
+          throw new Error('directory structure changed');
+        }
+      }
+      return this.fetchPageOnce(bookId, reopened.viewId, offset, isCurrent);
+    }
+  }
+
+  private async fetchPageOnce(bookId: string, viewId: string, offset: number, isCurrent?: () => boolean): Promise<ReaderDirectoryNavigationPage> {
     const options: RequestOptions = isCurrent === undefined ? {} : { shouldCancel: (): boolean => !isCurrent() };
     const owner = directorySession.byRuntime.get(this.runtime);
     const identity = this.viewIdentity(bookId, viewId);

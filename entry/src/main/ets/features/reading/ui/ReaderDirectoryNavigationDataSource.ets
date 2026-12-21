@@ -84,8 +84,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     const cached = this.pages.get(offset);
     if (cached === undefined) this.admittedPages.delete(offset);
     if (this.admittedPages.has(offset) && cached !== undefined || this.pending.has(offset) || this.failedOffsets.has(offset)) return;
-    this.pending.add(offset);
-    this.load(offset);
+    this.requestPageLoad(offset);
   }
 
   private notifyCoreChanged(index: number): void {
@@ -229,14 +228,20 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     this.notifyReload();
   }
 
+  private requestPageLoad(offset: number): void {
+    if (this.pending.has(offset) || this.failedOffsets.has(offset)) return;
+    this.pending.add(offset);
+    this.load(offset);
+  }
+
   admit(offset: number, page: ReaderDirectoryNavigationPage): void {
     if (this.view === undefined || page.viewId !== this.view.viewId || page.visibleTotal !== this.view.visibleTotal) return;
-    this.pending.delete(offset);
     if (page.nodes.length === 0) {
       const cached = this.pages.get(offset);
-      if (cached === undefined) { this.load(offset); return; }
+      if (cached === undefined) { this.requestPageLoad(offset); return; }
       page = { viewId: page.viewId, visibleTotal: page.visibleTotal, nextOffset: page.nextOffset, nodes: cached };
     }
+    this.pending.delete(offset);
     const previousPage = this.admittedPages.has(offset) ? this.pages.get(offset) : undefined;
     for (const old of previousPage ?? []) this.itemsById.delete(old.nodeId);
     if (page.nodes.length > 0) this.pages.put(offset, page.nodes);
