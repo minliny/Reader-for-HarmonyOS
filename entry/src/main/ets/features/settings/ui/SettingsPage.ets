@@ -322,9 +322,17 @@ export struct SettingsPage {
   }
   private popSubpage(): boolean {
     if (this.subpage === 'root' || this.saving) return false;
+    if (this.subpage === 'webdav') {
+      this.webdavBusyOpening += 1;
+      this.webdavBusy = false;
+    }
     this.subpage = this.subpage === 'license' ? 'licenses' : 'root';
     this.syncSubrouteMotion(this.route());
     return true;
+  }
+  private updateWebDavBusy(opening: number | undefined, busy: boolean, abortable?: boolean): void {
+    if (!this.current() || this.subpage !== 'webdav' || opening !== this.webdavBusyOpening) return;
+    this.webdavBusy = busy && abortable !== true;
   }
   private syncSubrouteMotion(next: ReaderRouteSurfaceKey): void {
     const root = this.embeddedWide ? this.rootRoute() : 'settings-home';
@@ -446,15 +454,19 @@ export struct SettingsPage {
 
   @Builder private scene(route: ReaderRouteSurfaceKey, secondaryChrome: ReaderSecondaryChrome | undefined) {
     if (route === 'settings-webdav-config') {
-      ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(), embeddedWide: this.embeddedWide,
+      ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(),
+        opening: this.webdavBusyOpening,
+        embeddedWide: this.embeddedWide,
         headerTopSafeInset: this.headerTopSafeInset, secondaryChrome, editingHost: this.editing, onBack: (): void => this.back(),
-        onBusy: (busy: boolean, abortable?: boolean): void => {
-          const opening = this.webdavBusyOpening;
-          if (!this.current() || this.subpage !== 'webdav' || opening !== this.webdavBusyOpening) return;
-          this.webdavBusy = busy && abortable !== true;
+        onBusy: (busy: boolean, abortable?: boolean, opening?: number): void => {
+          this.updateWebDavBusy(opening, busy, abortable);
         },
         onSaved: (): void => {
-          if (this.current() && this.subpage === 'webdav') { this.configRevision += 1; this.popSubpage(); this.notice('WebDAV 配置已保存'); }
+          if (this.current() && this.subpage === 'webdav') {
+            this.configRevision += 1;
+            this.popSubpage();
+            this.notice('WebDAV 配置已保存');
+          }
         } });
     } else if (route === 'settings-license') {
       SettingsLicensePage({ document: this.license, opening: this.licenseOpening, secondaryChrome,
@@ -700,6 +712,8 @@ export struct SettingsPage {
       isInputAllowed: (): boolean => this.current() && this.subpage === 'root' && !this.localBusy && !this.saving,
       onOpenConfig: (): void => {
         if (this.current() && !this.localBusy && !this.remoteBusy) {
+          this.webdavBusyOpening += 1;
+          this.webdavBusy = false;
           this.subpage = 'webdav';
           this.syncSubrouteMotion(this.route());
         }

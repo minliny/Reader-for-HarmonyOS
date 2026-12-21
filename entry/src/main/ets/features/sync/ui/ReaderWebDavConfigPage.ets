@@ -26,13 +26,15 @@ interface TestConnectionRaceResult {
 @Component
 export struct ReaderWebDavConfigPage {
   @Prop current: boolean = false;
+  @Prop opening: number = 0;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   editingHost: ReaderEditingVisibility | undefined;
   onBack: () => void = (): void => {};
   onSaved: () => void = (): void => {};
-  onBusy: (busy: boolean, abortable?: boolean) => void = (_busy: boolean, _abortable?: boolean): void => {};
+  onBusy: (busy: boolean, abortable?: boolean, opening?: number) => void =
+    (_busy: boolean, _abortable?: boolean, _opening?: number): void => {};
   @State private busy: boolean = false;
   @State private busyAbortable: boolean = false;
   private busyOwned: boolean = false;
@@ -45,7 +47,7 @@ export struct ReaderWebDavConfigPage {
     this.busyAbortable = false;
     this.busyOwned = false;
     if (shouldRelease) {
-      this.onBusy(false, false);
+      this.onBusy(false, false, this.opening);
     }
   }
 
@@ -66,7 +68,7 @@ export struct ReaderWebDavConfigPage {
           this.busy = busy;
           this.busyAbortable = abortable === true;
           this.busyOwned = busy;
-          this.onBusy(busy, abortable);
+          this.onBusy(busy, abortable, this.opening);
         },
         onSaved: (): void => { if (this.current) this.onSaved(); } });
     }

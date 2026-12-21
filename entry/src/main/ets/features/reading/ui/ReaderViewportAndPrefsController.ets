@@ -750,8 +750,8 @@ export class ReaderViewportAndPrefsController {
       launchRenderWorkBlocked: this.ctx.renderState.overlay.launchRenderWorkBlocked(),
       windowControlsPresented: controlsPresented,
     });
-    if (this.ctx.route.windowChromeActive()) {
-      setReaderTopInfoSuppressed(statusBarTemporarilyVisible, this);
+    if (this.ctx.route.windowChromeActive() && statusBarTemporarilyVisible) {
+      setReaderTopInfoSuppressed(true, this);
     } else {
       releaseReaderTopInfoSuppressed(this);
     }

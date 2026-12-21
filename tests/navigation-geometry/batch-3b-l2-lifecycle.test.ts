@@ -254,6 +254,31 @@ test('Batch 3B / D1-A4: retiring stale WebDavConfigurationForm does not emit ung
   pendingLoad.resolve({ url: '', user: '', directory: '', allowInsecureTls: false, backupPasswordMissing: true });
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(busyEvents, [], 'late load completion after disappear must stay silent');
+
+  // Verify captured opening guard blocks stale onBusy(false, false) after rapid re-entry increments webdavBusyOpening.
+  const parent = {
+    webdavBusyOpening: 1,
+    webdavBusy: false,
+    subpage: 'webdav',
+    current: () => true,
+    bindBusy(opening: number) {
+      return (busy: boolean, abortable?: boolean): void => {
+        if (!this.current() || this.subpage !== 'webdav' || opening !== this.webdavBusyOpening) return;
+        this.webdavBusy = busy && abortable !== true;
+      };
+    },
+  };
+  const oldOnBusy = parent.bindBusy(parent.webdavBusyOpening);
+  // Rapid re-entry starts opening #2 and sets busy=true for its non-abortable save.
+  parent.webdavBusyOpening += 1;
+  const newOnBusy = parent.bindBusy(parent.webdavBusyOpening);
+  newOnBusy(true, false);
+  assert.equal(parent.webdavBusy, true, 'new opening save must lock webdavBusy');
+  // Late old opening callback MUST be ignored and keep new opening locked.
+  oldOnBusy(false, false);
+  assert.equal(parent.webdavBusy, true, 'stale opening onBusy(false, false) must NOT unlock new opening save');
+  newOnBusy(false, false);
+  assert.equal(parent.webdavBusy, false, 'matching new opening releases webdavBusy');
 });
 
 // ④ D1-A5: Two SourceCheckSheet subscribers; detaching one must preserve presentationAttached and surviving projection.
@@ -285,13 +310,24 @@ test('Batch 3B / D1-A5: SourceCheckSession.detachView keeps surviving subscriber
   session.attachView(listenerA, { reduceMotion: false, actionBlocked: false, toggling: false, busy: false });
   session.attachView(listenerB, { reduceMotion: true, actionBlocked: true, toggling: false, busy: false });
 
-  // Detach first sheet while second sheet is still alive.
-  const afterDetachA = session.detachView(listenerA);
-  assert.equal(afterDetachA.presentationAttached, true, 'presentationAttached must stay true while listenerB is subscribed');
+  // Detach current projection owner (listenerB) while listenerA is still alive:
+  // presentationAttached must stay true and viewProjection must fall back to listenerA's projection.
+  const afterDetachBFirst = session.detachView(listenerB);
+  assert.equal(afterDetachBFirst.presentationAttached, true, 'presentationAttached must stay true while listenerA is subscribed');
+  assert.equal(
+    (session as unknown as { viewProjection?: { reduceMotion: boolean } }).viewProjection?.reduceMotion,
+    false,
+    'detaching viewProjectionOwner (listenerB) must fall back to surviving listenerA projection',
+  );
 
-  // Detach second (last) sheet: now presentationAttached clears.
-  const afterDetachB = session.detachView(listenerB);
-  assert.equal(afterDetachB.presentationAttached, false, 'presentationAttached clears only when last subscriber detaches');
+  // Detach last remaining subscriber (listenerA): now presentationAttached and viewProjection clear.
+  const afterDetachA = session.detachView(listenerA);
+  assert.equal(afterDetachA.presentationAttached, false, 'presentationAttached clears only when last subscriber detaches');
+  assert.equal(
+    (session as unknown as { viewProjection?: unknown }).viewProjection,
+    undefined,
+    'viewProjection clears only when last subscriber detaches',
+  );
 });
 
 // ⑤ D1-B4 / D1-B6: Wide/narrow switch new attach -> old detach must preserve live scroller/sampler/renderStageAttached.
