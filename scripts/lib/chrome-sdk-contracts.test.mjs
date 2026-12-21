@@ -1187,19 +1187,19 @@ test('detail quality uses two independently sized bottom TabBars and other modes
   assert.equal(modifier(tabs, 'clip')[0].kind, ts.SyntaxKind.FalseKeyword);
   assert.equal(modifier(tabs, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
   assert.equal(modifier(tabs, 'accessibilityLevel')[0].text, 'no-hide-descendants');
-  assert.equal(modifier(tabs, 'barHeight')[0].getText(), 'DETAIL_ACTION_HEIGHT_VP');
+  assert.equal(modifier(tabs, 'barHeight')[0].getText(), 'this.resolvedHeight()');
   const [region] = modifier(tabs, 'responseRegion');
   assert.equal(property(region, 'x').getText(), 'NATIVE_FLOATING_SHADOW_BLEED_X');
   assert.equal(property(region, 'y').getText(), 'NATIVE_FLOATING_SHADOW_BLEED_TOP');
   assert.equal(property(region, 'width').getText(), 'this.surfaceWidth');
-  assert.equal(property(region, 'height').getText(), 'DETAIL_ACTION_HEIGHT_VP');
+  assert.equal(property(region, 'height').getText(), 'this.resolvedHeight()');
   const slot = component(tabs.body, 'TabContent');
   assert.equal(modifier(slot, 'tabBar')[0].text, '');
   expectCall(one(stack.body.statements.slice(-1), 'foreground action over glass').expression, 'content', 'this');
   const [paint] = modifier(tabs, 'attributeModifier');
   assert.ok(ts.isNewExpression(paint));
   assert.equal(paint.expression.getText(), 'DetailGlassPaint');
-  assert.deepEqual(paint.arguments.map(node => node.getText()), ['this.surfaceWidth', 'this.scheme', 'this.onFailure']);
+  assert.deepEqual(paint.arguments.map(node => node.getText()), ['this.surfaceWidth', 'this.resolvedHeight()', 'this.scheme', 'this.onFailure']);
   const apply = method(file, 'applyNormalAttribute', 'DetailGlassPaint');
   const [guard, solid, notify] = apply.statements;
   assert.ok(ts.isTryStatement(guard) && guard.catchClause);
@@ -1214,7 +1214,7 @@ test('detail quality uses two independently sized bottom TabBars and other modes
   const origin = one(descendants(solid, node => ts.isCallExpression(node) &&
     node.expression.getText() === 'instance.position'), 'remove TabBar shadow bleed on failure');
   assert.equal(modifier(origin, 'width')[0].getText(), 'this.surfaceWidth');
-  assert.equal(modifier(origin, 'height')[0].getText(), 'DETAIL_ACTION_HEIGHT_VP');
+  assert.equal(modifier(origin, 'height')[0].getText(), 'this.surfaceHeight');
   assert.equal(expectCall(modifier(origin, 'backgroundColor')[0], 'readerAppColor')[0].text, 'TOK_SURFACE_SOLID');
   expectCall(notify.expression, 'onFailure', 'this');
   const material = property(style, 'systemMaterial');
@@ -1793,7 +1793,7 @@ test('manga fit changes and back-to-reset-zoom refresh the existing visible tile
   const call = (scope, name) => one(descendants(scope, node => ts.isCallExpression(node) &&
     node.expression.getText() === `this.${name}`), name);
   const fit = method(file, 'applyMangaPreferencesView');
-  const fitChanged = one(descendants(fit, node => ts.isIfStatement(node) && node.expression.getText() === 'fitChanged'),
+  const fitChanged = one(descendants(fit, node => ts.isIfStatement(node) && node.expression.getText() === 'directionChanged || fitChanged'),
     'effective fit changed');
   call(fitChanged.thenStatement, 'clampPan');
   call(fitChanged.thenStatement, 'refreshTileResolution');
@@ -2275,7 +2275,7 @@ test('SourceCheckSheet, StatusBadge, and SourceJourneySurface sheets uphold SDK 
   assert.equal(property(subPaused.arguments[0], 'text').text, '已停用');
 });
 
-test('directory and source vertical scroll containers unify on scrollBar(BarState.Off) and ReaderBottomSheet removes 390vp phone cap', () => {
+test('directory and source vertical scroll containers bound BarState.Auto to audited lists and ReaderBottomSheet removes 390vp phone cap', () => {
   const scrollFiles = [
     'features/reading/ui/ReaderCatalogContent.ets',
     'features/reading/ui/ReaderDirectoryNavigationSurface.ets',
@@ -2290,14 +2290,29 @@ test('directory and source vertical scroll containers unify on scrollBar(BarStat
   const loginTree = parse('entry/src/main/ets/features/source/ui/SourceLoginOverlay.ets');
   assert.equal(descendants(loginTree, node => ts.isIdentifier(node) && node.text === 'ReaderDialogSurface').length >= 1, true);
   assert.equal(descendants(loginTree, node => ts.isCallExpression(node) && node.expression.getText() === 'List').length, 0);
+  // Audited BarState.Auto containers enabled for long directories and IME-constrained filter/check sheets
+  // (f4eba3d92 X-P1-5/X-P1-11, 56c054e09, 09c3e6fef; see tests/detail-reading/b4c-fonts-directory-ime-tts-static.test.ts:48,89).
+  // All other containers in these files stay BarState.Off; BarState.On and custom scrollbar overrides remain banned.
+  const expectedAutoScrollBars = new Map([
+    ['features/reading/ui/ReaderDirectoryNavigationSurface.ets', 1],
+    ['ui/patterns/ReaderDirectoryList.ets', 1],
+    ['features/source/ui/SourceJourneySurface.ets', 2],
+    ['features/source/ui/SourceCheckSheet.ets', 1],
+  ]);
   for (const rel of scrollFiles) {
     const tree = parse(`entry/src/main/ets/${rel}`);
     const scrollBarCalls = descendants(tree, node => ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'scrollBar');
-    assert.ok(scrollBarCalls.some(call => call.arguments[0]?.getText() === 'BarState.Off'),
-      `${rel} must set .scrollBar(BarState.Off)`);
-    assert.equal(scrollBarCalls.some(call => call.arguments[0]?.getText() === 'BarState.Auto'), false,
-      `${rel} must not use BarState.Auto`);
+    const autoCount = scrollBarCalls.filter(call => call.arguments[0]?.getText() === 'BarState.Auto').length;
+    const expectedAuto = expectedAutoScrollBars.get(rel) ?? 0;
+    assert.equal(autoCount, expectedAuto,
+      `${rel} must contain exactly ${expectedAuto} BarState.Auto scrollBar call(s)`);
+    if (rel !== 'ui/patterns/ReaderDirectoryList.ets') {
+      assert.ok(scrollBarCalls.some(call => call.arguments[0]?.getText() === 'BarState.Off'),
+        `${rel} must set .scrollBar(BarState.Off)`);
+    }
+    assert.equal(scrollBarCalls.some(call => call.arguments[0]?.getText() === 'BarState.On'), false,
+      `${rel} must not use BarState.On`);
     assert.equal(descendants(tree, node => ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
       ['scrollBarWidth', 'scrollBarColor'].includes(node.expression.name.text)).length, 0,
@@ -3069,7 +3084,7 @@ test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height a
     'Book count Text must stay mounted instead of unmounting during loading');
 });
 
-test('P1-B #4 SourceJourneySurface keeps catalog footer, veil, blur, and 92vp end offset inside catalog layer and shields under-layer input during pop', () => {
+test('P1-B #4 SourceJourneySurface keeps catalog footer, veil, blur, and dock-gated end offset inside catalog layer and shields under-layer input during pop', () => {
   const chromeFile = 'features/source/ui/SourceJourneyPageChrome.ets';
   const chromeTree = parse(`entry/src/main/ets/${chromeFile}`);
   const chromeDecl = ownerDeclaration(chromeTree, 'SourceJourneyPageChrome');
@@ -3097,8 +3112,8 @@ test('P1-B #4 SourceJourneySurface keeps catalog footer, veil, blur, and 92vp en
 
   const catalogBody = method(journeyFile, 'catalog');
   const catalogList = component(catalogBody, 'List');
-  assert.equal(modifier(catalogList, 'contentEndOffset')[0].getText(), '92',
-    'catalog List must always preserve 92vp contentEndOffset inside the catalog layer');
+  assert.equal(modifier(catalogList, 'contentEndOffset')[0].getText(), 'this.catalogDockVisible() ? 92 : 16',
+    'catalog List must preserve 92vp contentEndOffset while dock is visible and collapse to 16vp when hidden');
   const blurArg = modifier(catalogList, 'attributeModifier')[0];
   assert.ok(ts.isNewExpression(blurArg) && blurArg.expression.getText() === 'ReaderTopBlurModifier',
     'catalog List must own ReaderTopBlurModifier for bottom blur');

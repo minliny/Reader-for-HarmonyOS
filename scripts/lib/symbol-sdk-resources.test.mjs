@@ -408,9 +408,11 @@ test('WebDAV preview actions observe confirmation through cancellation of the cu
   const method = name => panel.find(node => ts.isMethodDeclaration(node) && propName(node) === name).body;
   const buttons = nodesIn(method('body')).filter(node => callName(node) === 'ReaderButton');
   const actions = buttons.map(button => property(button.arguments[0], 'onAction').body);
-  assert.deepEqual(actions.map(action => textOf(action.expression)), ['this.cancelPreview', 'this.confirm']);
-  assert.equal(literal(actions[1].arguments[0]), 'apply');
-  for (const button of buttons) {
+  assert.deepEqual(actions.map(action => textOf(action.expression)), ['this.cancelActiveOperation', 'this.cancelPreview', 'this.confirm']);
+  assert.equal(literal(actions[2].arguments[0]), 'apply');
+  const cancelEnabled = property(buttons[0].arguments[0], 'actionEnabled');
+  assert.ok(ts.isCallExpression(cancelEnabled) && textOf(cancelEnabled.expression) === 'this.admitted', position(buttons[0]));
+  for (const button of buttons.slice(1)) {
     const enabled = property(button.arguments[0], 'actionEnabled');
     assert.ok(ts.isCallExpression(enabled) && textOf(enabled.expression) === 'this.canAct', position(button));
   }
@@ -418,7 +420,7 @@ test('WebDAV preview actions observe confirmation through cancellation of the cu
     node.operator === ts.SyntaxKind.ExclamationToken && textOf(node.operand) === 'this.confirmation'));
   const decorators = ts.getDecorators(panel.find(node => ts.isPropertyDeclaration(node) && propName(node) === 'confirmation'));
   assert.ok(decorators?.some(item => nameOf(item.expression) === 'State'),
-    'Closing a dialog must invalidate both buttons even when the preview stays busy');
+    'Closing a dialog must invalidate both preview buttons even when the preview stays busy');
   assert.ok(decorators.some(item => callName(item.expression) === 'Watch' && literal(item.expression.arguments[0]) === 'reportBusy'));
 
   const confirmation = nodesIn(method('confirm'));

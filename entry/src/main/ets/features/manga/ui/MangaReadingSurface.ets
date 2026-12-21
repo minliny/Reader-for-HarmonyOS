@@ -73,6 +73,7 @@ import {
   resolveMangaBoundaryTurnDirection,
   resolveMangaContinuousActivePage,
   resolveMangaRetryTargetTile,
+  resolveVisibleMangaFailedTiles,
   shouldClearMangaExplicitContinuousPage,
   resolveMangaContinuousAnchorY,
   resolveMangaContinuousRelayoutRange,
@@ -169,7 +170,7 @@ struct MangaTileItem {
   @Link fit: boolean;
   @Link viewportWidth: number;
   @Link viewportHeight: number;
-  @Link failedTileKey: string;
+  @Link failedTileKeys: string[];
   readTileUri: (page: number, region: number, revision: number) => string = (): string => '';
   readTileError: (page: number, region: number, revision: number) => string = (): string => '';
   requiresLogin: (code: string) => boolean = (): boolean => false;
@@ -201,7 +202,7 @@ struct MangaTileItem {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      if (this.readTileUri(this.page, this.region, this.revision).length > 0 && this.failedTileKey !== this.tileKey()) {
+      if (this.readTileUri(this.page, this.region, this.revision).length > 0 && !this.failedTileKeys.includes(this.tileKey())) {
         ForEach([this.readTileUri(this.page, this.region, this.revision)], (uri: string): void => {
           Image(uri)
             .width(this.computedSize().width)
@@ -320,7 +321,7 @@ export struct MangaReadingSurface {
   @State private downloadActions: MangaDownloadAction[] = [];
   @State private downloadLoading: boolean = false;
   @State private downloadError: string = '';
-  @State private failedTileKey: string = '';
+  @State private failedTileKeys: string[] = [];
   @State private zoom: number = 1;
   @State private panX: number = 0;
   @State private viewportEpoch: number = 0;
@@ -701,7 +702,7 @@ export struct MangaReadingSurface {
     this.painted = undefined;
     this.paintedRegions.clear();
     this.activeTiles.clear();
-    this.failedTileKey = '';
+    this.failedTileKeys = [];
     this.firstVisibleRowIndex = 0;
     this.lastVisibleRowIndex = 0;
     this.firstVisiblePage = page;
@@ -1085,9 +1086,14 @@ export struct MangaReadingSurface {
     if (last >= first) this.observeRegion(first, last);
   }
 
-  private retryTargetTile(): MangaTileKey {
+  private activeTileKeyList(): string[] {
     const activeTileKeys: string[] = [];
     this.activeTiles.forEach((key: string): void => { activeTileKeys.push(key); });
+    return activeTileKeys;
+  }
+
+  private retryTargetTile(): MangaTileKey {
+    const activeTileKeys = this.activeTileKeyList();
     const visibleRowKeys: MangaTileKey[] = [];
     if (this.usesContinuousFlow() && this.continuousRows.length > 0) {
       const first = Math.max(0, Math.min(this.continuousRows.length - 1, this.firstVisibleRowIndex));
@@ -1101,7 +1107,7 @@ export struct MangaReadingSurface {
       displayedOrdinal: this.ordinal(this.revision),
       firstVisiblePage: this.firstVisiblePage,
       lastVisiblePage: this.lastVisiblePage,
-      failedTileKey: this.failedTileKey,
+      failedTileKeys: this.failedTileKeys,
       activeTileKeys,
       preferredTile: this.preferredActiveTile(),
       visibleRowKeys,
@@ -1651,7 +1657,7 @@ export struct MangaReadingSurface {
   private tileError(page: number, region: number, revision: number): string {
     const controllerError = this.controller?.tile(page, region)?.error ||
       this.controller?.visiblePages().find(row => row.ordinal === page)?.error || '';
-    return controllerError || (this.failedTileKey === this.tileKeyOf(page, region) ? 'MANGA_TILE_FAILED' : '');
+    return controllerError || (this.failedTileKeys.includes(this.tileKeyOf(page, region)) ? 'MANGA_TILE_FAILED' : '');
   }
   private requiresLogin(code: string): boolean {
     const upper = code.toUpperCase();
@@ -1701,12 +1707,24 @@ export struct MangaReadingSurface {
         await this.open();
         return;
       }
-      if (!this.hasViewportGeometry(this.revision)) await this.controller?.retry(page);
-      else await this.controller?.retryTile(page, region, this.failedTileKey === this.tileKeyOf(page, region));
+      const key = this.tileKeyOf(page, region);
+      const isPageRetry = !this.hasViewportGeometry(this.revision);
+      if (isPageRetry) await this.controller?.retry(page);
+      else await this.controller?.retryTile(page, region, this.failedTileKeys.includes(key));
       if (this.current()) {
-        if (this.failedTileKey === this.tileKeyOf(page, region)) this.failedTileKey = '';
+        this.failedTileKeys = isPageRetry
+          ? []
+          : this.failedTileKeys.filter((value: string): boolean => value !== key);
         this.error = '';
-        if (!this.hasViewportGeometry(this.revision) || this.actionError === code || this.failedTileKey.length === 0) {
+        const hasVisibleFailedTile = resolveVisibleMangaFailedTiles({
+          continuous: this.usesContinuousFlow(),
+          displayedOrdinal: this.ordinal(this.revision),
+          firstVisiblePage: this.firstVisiblePage,
+          lastVisiblePage: this.lastVisiblePage,
+          failedTileKeys: this.failedTileKeys,
+          activeTileKeys: this.activeTileKeyList(),
+        }).length > 0;
+        if (isPageRetry || !hasVisibleFailedTile) {
           this.actionError = '';
           this.actionErrorScope = 'tile';
         }
@@ -1741,9 +1759,12 @@ export struct MangaReadingSurface {
         void this.retireAdjacent(pending, true, 'MANGA_TILE_FAILED');
         return;
       }
-      this.paintedRegions.delete(this.tileKeyOf(page, region));
+      const key = this.tileKeyOf(page, region);
+      this.paintedRegions.delete(key);
       if (this.painted?.page === page && this.painted?.region === region) this.painted = undefined;
-      this.failedTileKey = this.tileKeyOf(page, region);
+      if (!this.failedTileKeys.includes(key)) {
+        this.failedTileKeys = this.failedTileKeys.concat([key]);
+      }
     }
   }
 
@@ -1942,7 +1963,7 @@ export struct MangaReadingSurface {
               fit: $fit,
               viewportWidth: $viewportWidth,
               viewportHeight: $viewportHeight,
-              failedTileKey: $failedTileKey,
+              failedTileKeys: $failedTileKeys,
               readTileUri: (page: number, tileRegion: number, revision: number): string => this.tileUri(page, tileRegion, revision),
               readTileError: (page: number, tileRegion: number, revision: number): string => this.tileError(page, tileRegion, revision),
               requiresLogin: (code: string): boolean => this.requiresLogin(code),
@@ -1969,7 +1990,7 @@ export struct MangaReadingSurface {
               fit: $fit,
               viewportWidth: $viewportWidth,
               viewportHeight: $viewportHeight,
-              failedTileKey: $failedTileKey,
+              failedTileKeys: $failedTileKeys,
               readTileUri: (page: number, tileRegion: number, revision: number): string => this.tileUri(page, tileRegion, revision),
               readTileError: (page: number, tileRegion: number, revision: number): string => this.tileError(page, tileRegion, revision),
               requiresLogin: (code: string): boolean => this.requiresLogin(code),
@@ -3365,7 +3386,9 @@ export struct MangaReadingSurface {
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
           .borderRadius(Math.ceil(this.recoveryButtonHeight() / 2))
           .fontSize(13).fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme))
-          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+          .mangaPress(this.buttonMotion('replacement-directory'))
+          .attributeModifier(this.buttonFeedback('replacement-directory', readerAppColor('TOK_SURFACE_FIELD', this.scheme),
+            Math.ceil(this.recoveryButtonHeight() / 2)))
           .onClick((): void => {
             this.cancelPendingReplacement();
             this.directory = true;
@@ -3377,7 +3400,9 @@ export struct MangaReadingSurface {
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
           .borderRadius(Math.ceil(this.recoveryButtonHeight() / 2))
           .fontSize(13).fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme))
-          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+          .mangaPress(this.buttonMotion('replacement-cancel'))
+          .attributeModifier(this.buttonFeedback('replacement-cancel', readerAppColor('TOK_SURFACE_FIELD', this.scheme),
+            Math.ceil(this.recoveryButtonHeight() / 2)))
           .onClick((): void => {
             this.cancelPendingReplacement();
           });
@@ -3389,7 +3414,9 @@ export struct MangaReadingSurface {
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
             .borderRadius(12)
             .fontSize(13.5).fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme))
-            .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+            .mangaPress(this.buttonMotion(`replacement-page-${page.ordinal}`, !this.busy))
+            .attributeModifier(this.buttonFeedback(`replacement-page-${page.ordinal}`, readerAppColor('TOK_SURFACE_FIELD', this.scheme),
+              12, !this.busy))
             .enabled(!this.busy)
             .onClick((): void => {
               this.replacementTargetSheet = false;

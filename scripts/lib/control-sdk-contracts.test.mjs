@@ -2858,11 +2858,11 @@ test('R5-FB9/10/11/12: detail cover stability, rules return fallback, manga mult
   const surfaceStruct = findNodes(mangaTree, node =>
     node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'MangaReadingSurface')[0];
   assert.ok(findNodes(tileStruct, node =>
-    ts.isPropertyDeclaration(node) && node.name.getText() === 'failedRegions' &&
-    node.type?.getText() === 'number[]').length === 1);
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'failedTileKeys' &&
+    node.type?.getText() === 'string[]').length === 1);
   assert.ok(findNodes(surfaceStruct, node =>
-    ts.isPropertyDeclaration(node) && node.name.getText() === 'failedRegions' &&
-    node.type?.getText() === 'number[]').length === 1);
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'failedTileKeys' &&
+    node.type?.getText() === 'string[]').length === 1);
 
   const tileErrorRet = findNodes(method(surfaceStruct, 'tileError'), ts.isReturnStatement)[0];
   assert.ok(tileErrorRet && ts.isBinaryExpression(tileErrorRet.expression) &&
