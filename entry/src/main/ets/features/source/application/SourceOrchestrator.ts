@@ -1,6 +1,7 @@
+import { SOURCE_VERSION_DRIFT_USER_MESSAGE } from '../../../common/SourceContracts';
 import { ReaderCoreRequestError, type JsonObject } from '@reader/core-harmony';
 import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
-import { RulesManagementGateway, type ManagedRuleSubscription, type RuleSourceSubscriptionPreview, type RuleSourceChange, type RuleSubscriptionDraft, type RulesMutationSnapshot } from '../../settings/application/RulesManagementGateway';
+import { RulesManagementGateway, RulesMutationError, type ManagedRuleSubscription, type RuleSourceSubscriptionPreview, type RuleSourceChange, type RuleSubscriptionDraft, type RulesMutationSnapshot } from '../../settings/application/RulesManagementGateway';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
@@ -64,6 +65,7 @@ export interface SourceToggleBatchResult {
   readonly updatedVersions?: Record<string, string>;
   readonly failedCount: number;
   readonly blocked: boolean;
+  readonly diagnosticCode?: string;
   readonly errorMessage?: string;
 }
 
@@ -257,7 +259,6 @@ interface PendingGroupedImport {
 }
 
 const SOURCE_VERSION_DRIFT_CODE = 'SOURCE_VERSION_DRIFT';
-const SOURCE_VERSION_DRIFT_USER_MESSAGE = '书源版本已变化或尚未同步，本次操作未写入。请重新读取列表核对最新状态后重试';
 
 // Host admissions use a serial lane. A source toggle accepted by a page
 // retains its library and version even when that page closes.
@@ -507,7 +508,7 @@ export class SourceOrchestrator {
     return undefined;
   }
 
-  private invalidateStaleReadsOnConfirmedWrite(invalidateCatalog: boolean, keepToggleRefresh: boolean = false): void {
+  private invalidateStaleSourceReads(invalidateCatalog: boolean, keepToggleRefresh: boolean = false): void {
     ++this.readGeneration;
     if (invalidateCatalog) {
       ++this.catalogGeneration;
@@ -678,7 +679,7 @@ export class SourceOrchestrator {
     updatedVersions: Record<string, string>,
   ): void {
     if (updatedIds.length === 0) return;
-    this.invalidateStaleReadsOnConfirmedWrite(false, true);
+    this.invalidateStaleSourceReads(false, true);
     const singleId = updatedIds.length === 1 ? updatedIds[0] : undefined;
     const idSet = singleId === undefined ? new Set<string>(updatedIds) : undefined;
     let changed = false;
@@ -696,6 +697,7 @@ export class SourceOrchestrator {
   }
 
   private isSourceVersionDriftError(error: unknown): boolean {
+    if (error instanceof RulesMutationError) return error.sourceVersionConflict;
     if (errorMessageOf(error) === SOURCE_VERSION_DRIFT_CODE) return true;
     return error instanceof ReaderCoreRequestError &&
       error.event.error.details?.['reason'] === 'sourceVersionConflict';
@@ -703,11 +705,6 @@ export class SourceOrchestrator {
 
   private formatUserMutationError(error: unknown): string {
     return this.isSourceVersionDriftError(error) ? SOURCE_VERSION_DRIFT_USER_MESSAGE : errorMessageOf(error);
-  }
-
-  private formatToggleError(error: unknown): string {
-    if (this.isSourceVersionDriftError(error)) return SOURCE_VERSION_DRIFT_CODE;
-    return errorMessageOf(error);
   }
 
   async setEnabled(identity: string, sourceIds: string[], enabled: boolean,
@@ -746,7 +743,7 @@ export class SourceOrchestrator {
           } else if (this.lease === undefined) {
             this.applyConfirmedSourceToggle(batch, enabled, updatedVersions);
           } else {
-            this.invalidateStaleReadsOnConfirmedWrite(false, true);
+            this.invalidateStaleSourceReads(false, true);
             this.scheduleSourceRefresh(this.lease.identity);
           }
         };
@@ -806,14 +803,10 @@ export class SourceOrchestrator {
         const sameLibrary = writeCurrent();
         const blocked = sameLibrary && this.gateway.originalMutationSnapshot()?.blocked === true;
         const isVersionDrift = sameLibrary && this.isSourceVersionDriftError(error);
-        const baseMessage = sameLibrary ? this.formatToggleError(error) : libraryChanged;
-        const userBaseMessage = isVersionDrift ? SOURCE_VERSION_DRIFT_USER_MESSAGE : baseMessage;
+        const baseMessage = sameLibrary ? this.formatUserMutationError(error) : libraryChanged;
         const message = sameLibrary && updatedIds.length > 0 && uniqueIds.length > MAX_SOURCE_UPDATE_BATCH_ITEMS
           ? `已更新 ${updatedIds.length} 个书源，其余批次失败：${baseMessage}`
           : baseMessage;
-        const userMessage = sameLibrary && updatedIds.length > 0 && uniqueIds.length > MAX_SOURCE_UPDATE_BATCH_ITEMS
-          ? `已更新 ${updatedIds.length} 个书源，其余批次失败：${userBaseMessage}`
-          : userBaseMessage;
         if (!sameLibrary && current()) {
           const actionRevision = this.explicitActionRevision;
           await this.owner.libraryReplacementSettled();
@@ -824,8 +817,9 @@ export class SourceOrchestrator {
         } else if (sameLibrary && (this.lease === undefined || current())) {
           if (!this.shouldPreserveBlockedRecoveryWarning(blocked)) {
             const autoClearDrift = isVersionDrift && !blocked && updatedIds.length === 0;
+            if (isVersionDrift && !blocked) this.invalidateStaleSourceReads(false);
             if (autoClearDrift) this.listNeedsRefresh = true;
-            this.publishUserStatus(blocked ? 'warning' : 'error', userMessage, blocked,
+            this.publishUserStatus(blocked ? 'warning' : 'error', message, blocked,
               autoClearDrift ? { sourceVersionDrift: true } : undefined);
           }
           if (current() && updatedIds.length > 0) {
@@ -842,6 +836,7 @@ export class SourceOrchestrator {
           failedCount: Math.max(1, uniqueIds.length - updatedIds.length),
           blocked,
           errorMessage: message,
+          diagnosticCode: isVersionDrift ? SOURCE_VERSION_DRIFT_CODE : undefined,
         };
         if (Object.keys(updatedVersions).length > 0) {
           return { ...failureResult, updatedVersions };
@@ -868,7 +863,7 @@ export class SourceOrchestrator {
   }
 
   private applyConfirmedSourceDeletion(deletedIds: readonly string[], deletedCount: number, isActive: boolean): void {
-    this.invalidateStaleReadsOnConfirmedWrite(true);
+    this.invalidateStaleSourceReads(true);
     if (deletedCount <= 0) return;
     if (deletedCount === deletedIds.length) {
       const removed = new Set<string>(deletedIds);
@@ -943,7 +938,7 @@ export class SourceOrchestrator {
     data: SourceGroupMutateData,
     name: string | undefined,
   ): void {
-    this.invalidateStaleReadsOnConfirmedWrite(true);
+    this.invalidateStaleSourceReads(true);
     let nextGroups: SourceGroupRecord[] = previousCatalog.groups.slice();
     let nextMemberships: SourceGroupMembership[] = previousCatalog.memberships.slice();
     let nextSources: BookSource[] = this.snapshot.sources;
@@ -1236,7 +1231,7 @@ export class SourceOrchestrator {
     outcome: SourceGroupedImportOutcome,
     isActive: boolean,
   ): void {
-    this.invalidateStaleReadsOnConfirmedWrite(true);
+    this.invalidateStaleSourceReads(true);
     const rows: SourceGroupedImportRow[] = outcome.results.length > 0
       ? outcome.results.filter((row: SourceGroupedImportRow): boolean => row.status === 'imported')
       : outcome.sourceIds.map((sourceId: string, idx: number): SourceGroupedImportRow => ({
@@ -1302,7 +1297,7 @@ export class SourceOrchestrator {
   }
 
   private applyConfirmedDocumentImport(text: string, summary: SourceImportSummary, isActive: boolean): void {
-    this.invalidateStaleReadsOnConfirmedWrite(true);
+    this.invalidateStaleSourceReads(true);
     if (summary.sourceIds.length === 0) return;
     const rawByUrl = new Map<string, JsonObject>();
     try {
@@ -1504,7 +1499,7 @@ export class SourceOrchestrator {
   }
 
   private applyConfirmedSourceEdit(sourceId: string, draft: string, isActive: boolean): void {
-    this.invalidateStaleReadsOnConfirmedWrite(false);
+    this.invalidateStaleSourceReads(false);
     let payload: JsonObject | undefined;
     try {
       const parsed = JSON.parse(draft) as unknown;
@@ -1630,7 +1625,7 @@ export class SourceOrchestrator {
           /* Report clearing failure does not undo an accepted login. */
         });
         if (!active()) return undefined;
-        this.invalidateStaleReadsOnConfirmedWrite(false);
+        this.invalidateStaleSourceReads(false);
         const actionRevision = ++this.explicitActionRevision;
         this.listReadError = undefined;
         this.status = { kind: 'success', message: '登录请求已完成' };
@@ -1973,7 +1968,7 @@ export class SourceOrchestrator {
     isActive: boolean,
   ): void {
     if (appliedIds.length === 0) return;
-    this.invalidateStaleReadsOnConfirmedWrite(true);
+    this.invalidateStaleSourceReads(true);
     const conflictById = new Map<string, SourceSubscriptionConflict>();
     for (const conflict of conflicts) {
       conflictById.set(conflict.sourceId, conflict);
@@ -2212,10 +2207,17 @@ export class SourceOrchestrator {
           return receipt;
         }
         if (intent !== undefined) {
-          this.listReadError = undefined;
-          this.publish('idle', '');
-          await this.reload(identity);
-          await this.refreshCatalog(identity);
+          const rejection = after?.confirmation === 'undispatched' && after.operationId === intent.operationId
+            ? after.message : undefined;
+          if (this.explicitActionRevision === actionRevision) {
+            this.invalidateStaleSourceReads(false);
+            this.listReadError = undefined;
+            if (rejection) this.publish('error', rejection);
+            else this.publish('idle', '');
+          } else this.publishSnapshot();
+          this.pendingCatalogRefresh = true;
+          await this.reload(identity, actionRevision, { confirmedMessage: rejection });
+          if (!current()) return;
         } else {
           if (this.status.recoveryWarning === true && this.explicitActionRevision === actionRevision) this.publish('idle', '');
           else this.publishSnapshot();
@@ -2332,7 +2334,10 @@ export class SourceOrchestrator {
             this.publishSnapshot();
           } else if (!this.shouldPreserveBlockedRecoveryWarning(blocked)) {
             const isVersionDrift = this.isSourceVersionDriftError(error);
-            if (isVersionDrift && !blocked) this.listNeedsRefresh = true;
+            if (isVersionDrift && !blocked) {
+              this.invalidateStaleSourceReads(false);
+              this.listNeedsRefresh = true;
+            }
             this.publishUserStatus(blocked ? 'warning' : 'error', this.formatUserMutationError(error), blocked,
               isVersionDrift && !blocked ? { sourceVersionDrift: true } : undefined);
           }

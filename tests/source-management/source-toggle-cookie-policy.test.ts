@@ -568,6 +568,14 @@ test('real Core source.update rejects stale expectedSourceVersion with 0 mutatio
     const replay = await activeCli.request('rules.mutation.apply', mutationEnvelope);
     assert.equal(replay.data['outcome'], 'applied');
     assert.deepEqual(replay.data['data'], first.data['data']);
+
+    // The production exact-write path returns a rejected receipt inside a successful transport envelope.
+    const exact = new SourceGateway({ ...runtime, supportsCoreCapability: (capability: string) =>
+      ['rules.mutation.exact.v1', 'rules.mutation.source-management.v1'].includes(capability) } as never);
+    await assert.rejects(exact.updateSource(sourceId, { enabled: true, expectedSourceVersion: initialVersion }, () => true),
+      { coreRejected: true, writeUncertain: false, sourceVersionConflict: true, message: /书源版本.*重新读取/ });
+    const confirmed = (await activeCli.request('source.list', { sourceId, includeBookSource: false })).data['sources'] as Array<Record<string, unknown>>;
+    assert.equal(confirmed[0]['enabled'], false);
   } finally {
     await cli?.close();
     rmSync(root, { recursive: true, force: true });

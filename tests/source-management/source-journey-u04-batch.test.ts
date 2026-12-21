@@ -161,7 +161,8 @@ test('buildSourceGroupMutationRequest attaches catalog revision, list revision, 
         async listRuleSubscriptions() { return []; }
         async mutateSourceGroup() { globalThis.__u04BatchMutateCalls(); throw new Error('must not dispatch on drift'); }
       }`,
-      '/RulesManagementGateway': `export class RulesManagementGateway {
+      '/RulesManagementGateway': `export class RulesMutationError extends Error {}
+  export class RulesManagementGateway {
         constructor() {}
         observeWrites() {}
         mutationSnapshot() { return { blocked: false, busy: false, generation: 0, label: '', message: '' }; }

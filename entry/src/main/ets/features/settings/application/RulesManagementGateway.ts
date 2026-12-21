@@ -1,3 +1,4 @@
+import { SOURCE_VERSION_DRIFT_USER_MESSAGE } from '../../../common/SourceContracts';
 import util from '@ohos.util';
 import fileIo from '@ohos.file.fs';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -96,10 +97,12 @@ export interface RulesMutationSnapshot {
 export class RulesMutationError extends Error {
   readonly writeUncertain: boolean;
   readonly coreRejected: boolean;
-  constructor(message: string, writeUncertain: boolean, coreRejected: boolean = false) {
+  readonly sourceVersionConflict: boolean;
+  constructor(message: string, writeUncertain: boolean, coreRejected: boolean = false, sourceVersionConflict: boolean = false) {
     super(message);
     this.writeUncertain = writeUncertain;
     this.coreRejected = coreRejected;
+    this.sourceVersionConflict = coreRejected && !writeUncertain && sourceVersionConflict;
   }
 }
 
@@ -124,7 +127,14 @@ function field<T extends string | number | boolean>(data: JsonObject, key: strin
 }
 function fingerprint(value: unknown): boolean { return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value); }
 function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+function sourceVersionConflict(data: JsonObject): boolean {
+  const error = data['error'] as JsonObject | undefined;
+  const details = error?.['details'] as JsonObject | undefined;
+  return details?.['reason'] === 'sourceVersionConflict';
+}
+
 function rejectionMessage(data: JsonObject): string {
+  if (sourceVersionConflict(data)) return SOURCE_VERSION_DRIFT_USER_MESSAGE;
   if (data['status'] === 'unavailable') return `目录规则未应用：${String(data['reason'] ?? '')}`;
   return typeof (data['error'] as JsonObject | undefined)?.['message'] === 'string' ?
     (data['error'] as JsonObject)['message'] as string : '规则修改未执行';
@@ -445,7 +455,7 @@ export class RulesMutationOwner {
           await this.writeDeletedSources(original, true);
           this.finish('undispatched', rejectionMessage(receipt.data));
           evidence?.rejectedBeforeExecution();
-          throw new RulesMutationError(this.state.message, false, true);
+          throw new RulesMutationError(this.state.message, false, true, sourceVersionConflict(receipt.data));
         }
         received = true;
         return { type: event.type, protocolVersion: event.protocolVersion, requestId: event.requestId,
@@ -786,8 +796,8 @@ export class RulesMutationOwner {
       this.pending = undefined;
     }
     this.state.message = errorMessage(error);
-    const coreRejected = error instanceof RulesMutationError && error.coreRejected && this.state.confirmation !== 'unknown';
-    return new RulesMutationError(this.state.message, this.state.confirmation === 'unknown', coreRejected);
+    if (error instanceof RulesMutationError && error.coreRejected && this.state.confirmation !== 'unknown') return error;
+    return new RulesMutationError(this.state.message, this.state.confirmation === 'unknown');
   }
 }
 

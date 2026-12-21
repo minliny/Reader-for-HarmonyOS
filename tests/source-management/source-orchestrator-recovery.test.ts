@@ -34,7 +34,8 @@ const shim = new Map([
   ['../../../app/diagnostics/ReaderUIVerificationProbe', `export const ReaderUIVerificationProbe = {
     enabled() { return false; }, emit() {},
   };`],
-  ['../../settings/application/RulesManagementGateway', `export class RulesManagementGateway {
+  ['../../settings/application/RulesManagementGateway', `export class RulesMutationError extends Error {}
+  export class RulesManagementGateway {
     constructor(owner) { this.owner = owner; }
     async hasPendingPersistedRecovery() { return globalThis.__sourceOrchTest.loadPersisted(); }
     mutationSnapshot() { return globalThis.__sourceOrchTest.snapshot(); }
@@ -1074,7 +1075,9 @@ test('setEnabled uses atomic source.update.batch for multi-source toggles, dedup
       const driftedUndo = await guardedHost.setEnabled('guarded-toggle', ['src-1'], true, true, { 'src-1': 'stale-v' });
       assert.equal(driftedUndo.failedCount, 1);
       assert.deepEqual(driftedUndo.updatedIds, []);
-      assert.equal(driftedUndo.errorMessage, 'SOURCE_VERSION_DRIFT');
+      assert.equal(driftedUndo.diagnosticCode, 'SOURCE_VERSION_DRIFT');
+      assert.match(driftedUndo.errorMessage ?? '', /重新读取/);
+      assert.doesNotMatch(driftedUndo.errorMessage ?? '', /SOURCE_VERSION_DRIFT/);
     } finally {
       guardedHost.detach('guarded-toggle');
     }
@@ -1650,7 +1653,9 @@ test('P1-G: setEnabled updates confirmed enabled/version immediately, preserves 
     const drift = await host.setEnabled('p1g-toggle', ['src-1'], true, false, { 'src-1': 'v1' });
     assert.equal(drift.failedCount, 1);
     assert.deepEqual(drift.updatedIds, []);
-    assert.equal(drift.errorMessage, 'SOURCE_VERSION_DRIFT');
+    assert.equal(drift.diagnosticCode, 'SOURCE_VERSION_DRIFT');
+    assert.match(drift.errorMessage ?? '', /重新读取/);
+    assert.doesNotMatch(drift.errorMessage ?? '', /SOURCE_VERSION_DRIFT/);
     assert.equal(updateCalls, updatesBeforeRetry);
 
     // 4. Omitting expectedSourceVersions still carries snapshot sourceVersion to Core.
@@ -3441,7 +3446,9 @@ test('Charter §3 6-point batch eligibility rejects drifted scope/version across
     });
     assert.equal(toggleCalls, 0);
     assert.deepEqual(driftedBatch.updatedIds, []);
-    assert.equal(driftedBatch.errorMessage, 'SOURCE_VERSION_DRIFT');
+    assert.equal(driftedBatch.diagnosticCode, 'SOURCE_VERSION_DRIFT');
+    assert.match(driftedBatch.errorMessage ?? '', /重新读取/);
+    assert.doesNotMatch(driftedBatch.errorMessage ?? '', /SOURCE_VERSION_DRIFT/);
 
     // Confirm valid batch toggle produces receipt versions, and stale undo is rejected while confirmed undo succeeds.
     const staleVersionForA = 'a'.repeat(64);
@@ -3450,7 +3457,9 @@ test('Charter §3 6-point batch eligibility rejects drifted scope/version across
     assert.equal(okToggle.updatedVersions?.['src-a'], 'c'.repeat(64));
     const staleUndo = await host.setEnabled('charter-6pt', ['src-a'], true, true, { 'src-a': staleVersionForA });
     assert.equal(toggleCalls, 1);
-    assert.equal(staleUndo.errorMessage, 'SOURCE_VERSION_DRIFT');
+    assert.equal(staleUndo.diagnosticCode, 'SOURCE_VERSION_DRIFT');
+    assert.match(staleUndo.errorMessage ?? '', /重新读取/);
+    assert.doesNotMatch(staleUndo.errorMessage ?? '', /SOURCE_VERSION_DRIFT/);
     const validUndo = await host.setEnabled('charter-6pt', ['src-a'], true, true, okToggle.updatedVersions);
     assert.equal(toggleCalls, 2);
     assert.equal(validUndo.updatedVersions?.['src-a'], 'd'.repeat(64));
@@ -3888,7 +3897,9 @@ test('Spec Fit Review: pendingBaseline drift guards, applySubscription validatio
     // Stale expectedSourceVersions on setEnabled and stale conflict overwrite on applySubscription MUST reject with 0 writes!
     const staleToggle = await host.setEnabled('spec-fit-1', [s1.sourceId], false, true, { [s1.sourceId]: 'sha-sf1-v1' });
     assert.equal(updateWrites, 0);
-    assert.equal(staleToggle.errorMessage, 'SOURCE_VERSION_DRIFT');
+    assert.equal(staleToggle.diagnosticCode, 'SOURCE_VERSION_DRIFT');
+    assert.match(staleToggle.errorMessage ?? '', /重新读取/);
+    assert.doesNotMatch(staleToggle.errorMessage ?? '', /SOURCE_VERSION_DRIFT/);
 
     const staleConflictApply = await host.applySubscription('spec-fit-1', review, [s1.sourceId]);
     assert.equal(staleConflictApply, 'failed');
@@ -4920,7 +4931,9 @@ test('R6-16 SOURCE_VERSION_DRIFT exposes actionable user status, enables list re
 
     const res = await host.setEnabled('r6-16-reopen', ['s-drift'], false, false);
     assert.equal(toggleCalls, 0);
-    assert.equal(res.errorMessage, 'SOURCE_VERSION_DRIFT');
+    assert.equal(res.diagnosticCode, 'SOURCE_VERSION_DRIFT');
+    assert.match(res.errorMessage ?? '', /重新读取/);
+    assert.doesNotMatch(res.errorMessage ?? '', /SOURCE_VERSION_DRIFT/);
     assert.equal(host.current().listReadFailed, true);
     assert.equal(host.current().statusKind, 'error');
     assert.doesNotMatch(host.current().statusMessage, /SOURCE_VERSION_DRIFT/);
@@ -4973,7 +4986,9 @@ test('R6-16 partial multi-chunk SOURCE_VERSION_DRIFT preserves partial failure m
     assert.equal(batchCalls, 2);
     assert.equal(res.updatedIds.length, 5000);
     assert.equal(res.failedCount, 1);
-    assert.match(res.errorMessage ?? '', /已更新 5000 个书源.*SOURCE_VERSION_DRIFT/);
+    assert.equal(res.diagnosticCode, 'SOURCE_VERSION_DRIFT');
+    assert.match(res.errorMessage ?? '', /已更新 5000 个书源.*重新读取/);
+    assert.doesNotMatch(res.errorMessage ?? '', /SOURCE_VERSION_DRIFT/);
     assert.equal(host.current().statusKind, 'error');
     assert.match(host.current().statusMessage, /已更新 5000 个书源，其余批次失败/);
     assert.doesNotMatch(host.current().statusMessage, /SOURCE_VERSION_DRIFT/);

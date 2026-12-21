@@ -26,7 +26,7 @@ hooks.deregister();
 
 type PausedStage = 'apply' | 'readback';
 type Interruption = 'stay' | 'back' | 'reopen' | 'replacement' | 'replacement while visible' |
-  'version change' | 'version change after reopen' | 'unknown ACK';
+  'version change' | 'visible version change' | 'lost rejection' | 'lost rejection with failed read' | 'lost rejection with failed catalog' | 'version change after reopen' | 'unknown ACK';
 type Mutation = { method: string; params: { sourceId: string; enabled: boolean; expectedSourceVersion?: string } };
 type Binding = { operationId: string; sequence: number; payloadFingerprint: string };
 
@@ -37,6 +37,7 @@ async function exercise(t: TestContext, stage: PausedStage, interruption: Interr
   const oldRead = Promise.withResolvers<void>();
   const restore = Promise.withResolvers<void>();
   const dispatched: string[] = [];
+  const lostRejection = interruption.startsWith('lost rejection');
   const exportedDocuments: unknown[] = [];
   const queriedOperationIds: unknown[] = [];
   const activation = new ReaderLibraryActivationScope();
@@ -65,6 +66,7 @@ async function exercise(t: TestContext, stage: PausedStage, interruption: Interr
       if (options?.canDispatch?.() === false) throw new BookRequestNotDispatchedError('request not dispatched');
       switch (method) {
         case 'source.list': {
+          if (interruption === 'lost rejection with failed read' && dispatched.includes('b')) throw new Error('列表暂不可用');
           const sources = structuredClone(backing);
           if (holdReadback) {
             holdReadback = false;
@@ -78,6 +80,7 @@ async function exercise(t: TestContext, stage: PausedStage, interruption: Interr
           return { data: { sources } };
         }
         case 'source.group.catalog':
+          if (interruption === 'lost rejection with failed catalog' && dispatched.includes('b')) throw new Error('分组暂不可用');
           return { data: { version: 1, revision: 0, groups: [], memberships: [] } };
         case 'source.export': {
           const selected = params.sourceIds;
@@ -100,14 +103,23 @@ async function exercise(t: TestContext, stage: PausedStage, interruption: Interr
             reached.resolve();
             await release.promise;
           }
+          if (sourceId === 'b' && interruption === 'visible version change') {
+            holdOldRead = true;
+            void currentHost().reload(identity());
+            await flush();
+            assert.equal(holdOldRead, false);
+          }
           const accepted = expectedSourceVersion === undefined || row.sourceVersion === expectedSourceVersion;
           if (accepted) Object.assign(row, { enabled, sourceVersion: 'v2' });
           head = { operationId, sequence, payloadFingerprint: 'a'.repeat(64) };
           lastReceipt = {
             binding: head, method: mutation.method, ackFingerprint: 'b'.repeat(64),
             outcome: accepted ? 'applied' : 'rejected',
-            data: accepted ? { source: { ...row } } : { error: { message: '书源规则已变化，请刷新列表后重试' } },
+            data: accepted ? { source: { ...row } } : {
+              error: { message: 'source update rejected', details: { reason: 'sourceVersionConflict' } },
+            },
           };
+          if (sourceId === 'b' && lostRejection) throw new Error('original ACK dropped');
           if (sourceId === 'a' && interruption === 'unknown ACK') throw new Error('test transport dropped the original ACK');
           holdReadback = sourceId === 'a' && stage === 'readback';
           return { data: lastReceipt };
@@ -167,14 +179,14 @@ async function exercise(t: TestContext, stage: PausedStage, interruption: Interr
       await flush();
       assert.deepEqual(dispatched, ['a'], 'accepted B must wait for A');
 
-      const remainsVisible = interruption === 'stay' || interruption === 'replacement while visible';
+      const remainsVisible = lostRejection || interruption === 'stay' || interruption === 'visible version change' || interruption === 'replacement while visible';
       if (!remainsVisible) back();
       const publicationsAtExit = publications.length;
       if (interruption === 'replacement') {
         activation.rotate();
         flushRegisteredLibraryCaches(undefined, owner);
       }
-      if (interruption === 'version change') backing[1].sourceVersion = 'edited';
+      if (lostRejection || interruption === 'version change' || interruption === 'visible version change') backing[1].sourceVersion = 'edited';
       const finishReplacement = interruption === 'replacement while visible' ? activation.holdForRestore() : undefined;
       if (interruption === 'reopen') {
         holdOldRead = true;
@@ -201,13 +213,56 @@ async function exercise(t: TestContext, stage: PausedStage, interruption: Interr
       if (interruption === 'version change after reopen') {
         assert.deepEqual(dispatched, ['a', 'b']);
         assert.equal(resultB.failedCount, 1);
-        assert.match(resultB.errorMessage ?? '', /书源规则已变化/);
+        assert.equal(resultB.diagnosticCode, 'SOURCE_VERSION_DRIFT');
+        assert.match(resultB.errorMessage ?? '', /书源版本.*重新读取/);
         assert.equal(presentation.snapshot().management.statusMessage, '已导出 1 个书源',
           'B failure belongs to the originating view and must preserve the successor export result');
         t.mock.timers.runAll();
         await flush();
         assert.equal(presentation.snapshot().management.statusMessage, '已导出 1 个书源');
         assert.deepEqual(currentHost().current().sources.map(source => source.enabled), [false, true, true]);
+        return;
+      }
+      if (lostRejection) {
+        const original = host.current().original;
+        assert.ok(original?.blocked);
+        await host.loadOriginal(identity(), false, original.operationId, original.generation, () => true);
+        await flush();
+        const live = host.current();
+        const { projectSourceRecoveryNotice } = await import(
+          '../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts');
+        const notice = projectSourceRecoveryNotice(live);
+        assert.equal(live.original?.confirmation, 'undispatched');
+        assert.equal(notice.blocked, false);
+        assert.deepEqual(dispatched, ['a', 'b']);
+        assert.match(notice.pageMessage, /书源版本.*未写入/);
+        assert.doesNotMatch(notice.pageMessage, /SOURCE_VERSION_DRIFT/);
+        if (interruption === 'lost rejection with failed read') {
+          assert.equal(live.listReadFailed, true);
+          assert.match(notice.pageMessage, /列表暂不可用/);
+        } else {
+          assert.equal(live.sources[1].sourceVersion, 'edited');
+          if (interruption === 'lost rejection with failed catalog') {
+            assert.equal(live.listReadFailed, true);
+            assert.match(notice.pageMessage, /分组暂不可用/);
+          }
+        }
+        return;
+      }
+      if (interruption === 'visible version change') {
+        oldRead.resolve();
+        await flush();
+        assert.deepEqual(dispatched, ['a', 'b']);
+        assert.equal(resultB.failedCount, 1);
+        assert.equal(resultB.diagnosticCode, 'SOURCE_VERSION_DRIFT');
+        assert.match(resultB.errorMessage ?? '', /书源版本.*重新读取/);
+        assert.equal(currentHost().current().statusMessage, resultB.errorMessage);
+        assert.equal(currentHost().current().listReadFailed, true);
+        assert.equal(backing[1].enabled, true, 'the rejected toggle did not write');
+        await host.reload(identity());
+        assert.equal(currentHost().current().listReadFailed, false);
+        assert.equal(currentHost().current().sources[1].sourceVersion, 'edited');
+        assert.deepEqual(dispatched, ['a', 'b'], 'reload must not replay a rejected operation');
         return;
       }
       if (interruption === 'stay') back();
@@ -272,6 +327,12 @@ for (const interruption of ['replacement', 'version change', 'unknown ACK'] as c
 }
 test('a visible page offers read-only recovery when the accepted toggle loses its library', { timeout: 3000 },
   t => exercise(t, 'apply', 'replacement while visible'));
+for (const failure of ['lost rejection', 'lost rejection with failed read', 'lost rejection with failed catalog'] as const) {
+  test('user checking the original source receipt sees the rejection: ' + failure, { timeout: 3000 },
+    t => exercise(t, 'apply', failure));
+}
+test('a visible page handles a structured Core version rejection and reloads without replay', { timeout: 3000 },
+  t => exercise(t, 'apply', 'visible version change'));
 test('a rejected toggle from the previous page preserves a newer export and refresh', { timeout: 3000 },
   t => exercise(t, 'apply', 'version change after reopen'));
 
@@ -315,7 +376,9 @@ test('R6-1.5 setEnabled rejects unversioned source toggles with SOURCE_VERSION_D
     const res = await host.setEnabled('r6-1-5', ['b'], false, false);
     assert.equal(dispatched.length, 0, 'unversioned source toggle must never dispatch');
     assert.equal(res.failedCount, 1);
-    assert.equal(res.errorMessage, 'SOURCE_VERSION_DRIFT');
+    assert.equal(res.diagnosticCode, 'SOURCE_VERSION_DRIFT');
+    assert.match(res.errorMessage ?? '', /重新读取/);
+    assert.doesNotMatch(res.errorMessage ?? '', /SOURCE_VERSION_DRIFT/);
   } finally {
     host.detach('r6-1-5');
   }

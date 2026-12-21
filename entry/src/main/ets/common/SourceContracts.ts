@@ -8,6 +8,8 @@ import type {
 
 export type { SourceLoginField, SourceLoginInspection, SourceLoginSubmission };
 
+export const SOURCE_VERSION_DRIFT_USER_MESSAGE = '书源版本已变化或尚未同步，本次操作未写入。请重新读取列表核对最新状态后重试';
+
 export type BookSource = {
   sourceId: string;
   name: string;
