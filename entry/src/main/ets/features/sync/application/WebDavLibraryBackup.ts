@@ -43,6 +43,7 @@ export type WebDavLibraryBackupFailure = 'authentication' | 'readOnly' | 'missin
 export interface WebDavArchiveMetaProbe {
   status: 'ok' | 'missing' | 'unreadable';
   fileName: string;
+  etag?: string;
   libraryId?: string;
   writerInstanceId?: string;
   backupKind?: 'auto' | 'manual';
@@ -677,6 +678,7 @@ export class WebDavLibraryBackup {
       return {
         status: 'ok',
         fileName,
+        etag: remote.etag,
         libraryId: admittedIdentity(meta.libraryId) ? meta.libraryId : undefined,
         writerInstanceId: admittedIdentity(meta.writerInstanceId) ? meta.writerInstanceId : undefined,
         backupKind: meta.backupKind === 'auto' || meta.backupKind === 'manual' ? meta.backupKind : undefined,
@@ -774,25 +776,40 @@ export class WebDavLibraryBackup {
     }
   }
 
-  /** Delete an older metadata archive from `backups/` without touching shared `books/`. */
-  async deleteBackupArchive(fileName: string): Promise<void> {
+  /** Delete an older metadata archive from `backups/` without touching shared `books/`.
+   *  When `expectedEtag` is supplied (from `readArchiveMeta`), bind DELETE directly to that
+   *  verified version with no second GET so a concurrent replacement triggers HTTP 412. */
+  async deleteBackupArchive(fileName: string, expectedEtag?: string): Promise<void> {
     if (!isWebDavBackupFileName(fileName)) throw new WebDavLibraryBackupError('cleanupFailed');
     const archives = await this.listArchives();
     const target = archives.find((row: WebDavArchiveRow): boolean => row.fileName === fileName);
     if (target === undefined) throw new WebDavLibraryBackupError('missing');
     if (!target.canDelete) throw new WebDavLibraryBackupError('conflict');
-    const current = await this.getBinary(`${BACKUPS_DIR}/${target.fileName}`, WEBDAV_META_ARCHIVE_MAX_BYTES);
-    if (current === undefined) return;
-    if (current.etag === undefined) throw new WebDavLibraryBackupError('conflict');
-    const headers: JsonObject = { 'If-Match': current.etag };
+    let matchEtag: string | undefined;
+    if (expectedEtag !== undefined) {
+      matchEtag = strongEtag({ etag: expectedEtag });
+      if (matchEtag === undefined) throw new WebDavLibraryBackupError('conflict');
+    } else {
+      const current = await this.getBinary(`${BACKUPS_DIR}/${target.fileName}`, WEBDAV_META_ARCHIVE_MAX_BYTES);
+      if (current === undefined) return;
+      matchEtag = current.etag;
+      if (matchEtag === undefined) throw new WebDavLibraryBackupError('conflict');
+    }
+    const headers: JsonObject = { 'If-Match': matchEtag };
     const deleted = await this.request({
       url: `${this.collection}/${BACKUPS_DIR}/${target.fileName}`,
       method: 'DELETE',
       headers,
     }, MAX_BOOK_MANIFEST_BYTES);
+    if (deleted.status === 412) throw new WebDavLibraryBackupError('conflict');
     if (deleted.status === 405 || deleted.status === 501) throw new WebDavLibraryBackupError('readOnly');
-    if (await this.getBinary(`${BACKUPS_DIR}/${target.fileName}`, WEBDAV_META_ARCHIVE_MAX_BYTES) !== undefined) {
+    if (deleted.status !== 200 && deleted.status !== 204 && deleted.status !== 404) {
       throw new WebDavLibraryBackupError('cleanupFailed');
+    }
+    if (expectedEtag === undefined) {
+      if (await this.getBinary(`${BACKUPS_DIR}/${target.fileName}`, WEBDAV_META_ARCHIVE_MAX_BYTES) !== undefined) {
+        throw new WebDavLibraryBackupError('cleanupFailed');
+      }
     }
   }
 

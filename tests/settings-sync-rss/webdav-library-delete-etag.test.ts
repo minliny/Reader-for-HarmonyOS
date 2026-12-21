@@ -11,6 +11,10 @@ interface DeleteCall {
 
 const remoteFiles = new Map<string, Uint8Array>();
 const remoteEtags = new Map<string, string>();
+const replacementsAtDelete = new Map<string, { bytes: Uint8Array; etag: string }>();
+const replacementsAtPropfind = new Map<string, { bytes: Uint8Array; etag: string }>();
+const recreateAfterDelete = new Map<string, { bytes: Uint8Array; etag: string }>();
+const injectedReplacements: string[] = [];
 const requests: DeleteCall[] = [];
 
 const shim = new Map([
@@ -41,6 +45,12 @@ const shim = new Map([
         const key = url.pathname;
         state.requests.push({ method, path: key, headers: { ...(descriptor.headers ?? {}) } });
         if (method === 'PROPFIND') {
+          for (const [targetPath, replacement] of [...state.replacementsAtPropfind.entries()]) {
+            state.remoteFiles.set(targetPath, replacement.bytes);
+            state.remoteEtags.set(targetPath, replacement.etag);
+            state.replacementsAtPropfind.delete(targetPath);
+            state.injectedReplacements.push(targetPath);
+          }
           const hrefs = [...state.remoteFiles.keys()]
             .filter(path => path.startsWith(key) && !path.slice(key.length).includes('/'))
             .map(href => ({ href }));
@@ -56,7 +66,23 @@ const shim = new Map([
           return { status: 200, bytes, headers, finalUrl: descriptor.url };
         }
         if (method === 'DELETE') {
+          const replacement = state.replacementsAtDelete.get(key);
+          if (replacement !== undefined) {
+            state.remoteFiles.set(key, replacement.bytes);
+            state.remoteEtags.set(key, replacement.etag);
+            state.replacementsAtDelete.delete(key);
+          }
+          const ifMatch = descriptor.headers?.['If-Match'];
+          if (ifMatch !== undefined && ifMatch !== state.remoteEtags.get(key)) {
+            return { status: 412, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+          }
           state.remoteFiles.delete(key);
+          const recreated = state.recreateAfterDelete.get(key);
+          if (recreated !== undefined) {
+            state.remoteFiles.set(key, recreated.bytes);
+            state.remoteEtags.set(key, recreated.etag);
+            state.recreateAfterDelete.delete(key);
+          }
           return { status: 204, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
         }
         return { status: 500, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
@@ -68,6 +94,10 @@ const shim = new Map([
 (globalThis as Record<string, unknown>).__webdavDeleteEtag = {
   remoteFiles,
   remoteEtags,
+  replacementsAtDelete,
+  replacementsAtPropfind,
+  recreateAfterDelete,
+  injectedReplacements,
   requests,
 };
 
@@ -106,6 +136,10 @@ const newerArchive = 'reader-backup-2026-12-08_10-00-00_250Z.zip';
 function seedArchives(): void {
   remoteFiles.clear();
   remoteEtags.clear();
+  replacementsAtDelete.clear();
+  replacementsAtPropfind.clear();
+  recreateAfterDelete.clear();
+  injectedReplacements.length = 0;
   requests.length = 0;
   const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2]);
   remoteFiles.set(`/ReaderBackup/backups/${newerArchive}`, zipBytes);
@@ -147,4 +181,97 @@ test('N09 WebDavLibraryBackup sends conditional DELETE with If-Match when strong
   assert.equal(deletes[0].headers['If-Match'], '"etag-1"');
   assert.equal(remoteFiles.has(`/ReaderBackup/backups/${olderTarget}`), false);
   assert.ok(remoteFiles.has(`/ReaderBackup/backups/${newerArchive}`), 'other archives remain untouched');
+});
+
+test('N09 WebDavLibraryBackup surfaces a failed delete precondition and keeps the replacement', async () => {
+  seedArchives();
+  const target = `/ReaderBackup/backups/${olderTarget}`;
+  const unrelated = `/ReaderBackup/backups/${newerArchive}`;
+  const unrelatedBytes = remoteFiles.get(unrelated);
+  const replacementBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 9, 8]);
+  remoteEtags.set(target, '"original"');
+  replacementsAtDelete.set(target, { bytes: replacementBytes, etag: '"replacement"' });
+  const backup = createBackup();
+
+  await assert.rejects(
+    () => backup.deleteBackupArchive(olderTarget),
+    (error: unknown) => error instanceof Error && (error as { reason?: string }).reason === 'conflict',
+  );
+  const deletes = requests.filter(call => call.method === 'DELETE');
+  assert.deepEqual(deletes.map(call => [call.path, call.headers['If-Match']]), [[target, '"original"']]);
+  assert.deepEqual(remoteFiles.get(target), replacementBytes);
+  assert.deepEqual(remoteFiles.get(unrelated), unrelatedBytes);
+});
+
+test('R6-B: deleteBackupArchive with verified expectedEtag skips second GET and returns conflict when replaced between probe and delete', async () => {
+  seedArchives();
+  const target = `/ReaderBackup/backups/${olderTarget}`;
+  const replacementBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 7, 7]);
+  remoteEtags.set(target, '"replaced-by-other-library"');
+  remoteFiles.set(target, replacementBytes);
+  const backup = createBackup();
+  requests.length = 0;
+
+  await assert.rejects(
+    () => backup.deleteBackupArchive(olderTarget, '"verified-owner-etag"'),
+    (error: unknown) => error instanceof Error && (error as { reason?: string }).reason === 'conflict',
+  );
+  assert.equal(requests.filter(call => call.method === 'GET').length, 0, 'expectedEtag must bind DELETE without a second GET');
+  assert.deepEqual(
+    requests.filter(call => call.method === 'DELETE').map(call => [call.path, call.headers['If-Match']]),
+    [[target, '"verified-owner-etag"']],
+  );
+  assert.deepEqual(remoteFiles.get(target), replacementBytes);
+
+  requests.length = 0;
+  await assert.rejects(
+    () => backup.deleteBackupArchive(olderTarget, 'W/"weak-etag"'),
+    (error: unknown) => error instanceof Error && (error as { reason?: string }).reason === 'conflict',
+  );
+  assert.equal(requests.filter(call => call.method === 'DELETE').length, 0);
+});
+
+test('R6-41/B: concurrent replacement during shared PROPFIND re-list preserves replacement bytes and fails 412 with original ETag', async () => {
+  seedArchives();
+  const target = `/ReaderBackup/backups/${olderTarget}`;
+  const replacementBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 6, 5, 4]);
+  remoteEtags.set(target, '"original-owner-etag"');
+  replacementsAtPropfind.set(target, { bytes: replacementBytes, etag: '"new-writer-etag"' });
+  const backup = createBackup();
+  requests.length = 0;
+
+  await assert.rejects(
+    () => backup.deleteBackupArchive(olderTarget, '"original-owner-etag"'),
+    (error: unknown) => error instanceof Error && (error as { reason?: string }).reason === 'conflict',
+  );
+  assert.deepEqual(injectedReplacements, [target], 'PROPFIND replacement injection must actually fire');
+  assert.equal(requests.filter(call => call.method === 'PROPFIND').length, 1);
+  assert.equal(requests.filter(call => call.method === 'GET').length, 0, 'must not re-GET after verified owner ETag');
+  assert.deepEqual(
+    requests.filter(call => call.method === 'DELETE').map(call => [call.path, call.headers['If-Match']]),
+    [[target, '"original-owner-etag"']],
+  );
+  assert.deepEqual(remoteFiles.get(target), replacementBytes);
+  assert.equal(remoteEtags.get(target), '"new-writer-etag"');
+  assert.ok(remoteFiles.has(`/ReaderBackup/backups/${newerArchive}`), 'unrelated newer archive must remain untouched');
+});
+
+test('R6-41/B: successful conditional DELETE with expectedEtag skips post-DELETE GET even if recreated afterwards', async () => {
+  seedArchives();
+  const target = `/ReaderBackup/backups/${olderTarget}`;
+  const recreatedBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 3, 2, 1]);
+  remoteEtags.set(target, '"verified-owner-etag"');
+  recreateAfterDelete.set(target, { bytes: recreatedBytes, etag: '"post-delete-writer"' });
+  const backup = createBackup();
+  requests.length = 0;
+
+  await backup.deleteBackupArchive(olderTarget, '"verified-owner-etag"');
+  assert.equal(requests.filter(call => call.method === 'GET').length, 0,
+    'expectedEtag must skip both pre-DELETE and post-DELETE GETs');
+  assert.deepEqual(
+    requests.filter(call => call.method === 'DELETE').map(call => [call.path, call.headers['If-Match']]),
+    [[target, '"verified-owner-etag"']],
+  );
+  assert.deepEqual(remoteFiles.get(target), recreatedBytes);
+  assert.ok(remoteFiles.has(`/ReaderBackup/backups/${newerArchive}`));
 });

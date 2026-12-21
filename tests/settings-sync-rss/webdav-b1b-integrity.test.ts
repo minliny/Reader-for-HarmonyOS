@@ -38,6 +38,8 @@ interface B1bRemoteState {
   getError?: (pathname: string) => Error | undefined;
   getStatus?: (pathname: string) => number | undefined;
   propfindError?: (pathname: string) => Error | undefined;
+  onPropfind?: (pathname: string) => void;
+  deleteIfMatch?: Array<{ path: string; ifMatch: unknown }>;
   lastModified?: Map<string, string>;
   extraChildren?: (pathname: string) => unknown[];
 }
@@ -152,6 +154,7 @@ const hooks = registerStrictHarmonyHooks({
             if (method === 'PROPFIND') {
               const err = state.propfindError?.(pathname);
               if (err) throw err;
+              state.onPropfind?.(pathname);
               const extra = state.extraChildren?.(pathname) ?? [];
               const children = [
                 ...[...state.files.keys()]
@@ -215,6 +218,7 @@ const hooks = registerStrictHarmonyHooks({
             }
             if (method === 'DELETE') {
               state.deletePaths.push(pathname);
+              state.deleteIfMatch?.push({ path: pathname, ifMatch: descriptor.headers?.['If-Match'] });
               const override = state.deleteStatus?.(pathname);
               if (override !== undefined) {
                 return { status: override, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
@@ -445,6 +449,141 @@ test('S03: shared directory retention protects library A, other writers, manual 
   assert.equal(refused.state, 'conflict');
   assert.equal(remote.deletePaths.length, 0);
   assert.ok(remote.files.has(`/ReaderBackup/backups/${libAName}`));
+});
+
+test('S03b (R6-41/B): pruneArchives and removeLibraryArchive refuse missing/weak ETags and preserve concurrent replacements on 412', async (t) => {
+  resetStrictHarmonyPreferences();
+  resetRemote();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-b1b-s03b-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    remote.onPropfind = undefined;
+    remote.deleteIfMatch = undefined;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const owner = makeOwner(filesDir, 'lib-b', 'writer-b-1');
+  await setWebDavAutoBackupFrequency(owner.appContext, 'onBackground');
+  await setWebDavIncludeOriginals(owner.appContext, false);
+  const seed = (fileName: string, doc: Record<string, unknown>, etag?: string) => {
+    const key = `/ReaderBackup/backups/${fileName}`;
+    const bytes = encodeSyntheticZip({
+      format: 'reader.webdav.meta',
+      version: 4,
+      packageSha256: 'c'.repeat(64),
+      includeOriginals: false,
+      originalArchives: [],
+      content: 'pkg',
+      ...doc,
+    });
+    remote.files.set(key, bytes);
+    if (etag !== undefined) remote.etags.set(key, etag);
+    else remote.etags.delete(key);
+    return bytes;
+  };
+
+  // Seed 10 owned auto backups: #1 missing ETag, #2 weak ETag, #3..#10 strong ETags.
+  const b1Name = 'reader-backup-2026-12-02_00-01-00Z.zip';
+  const b2Name = 'reader-backup-2026-12-02_00-02-00Z.zip';
+  const b3Name = 'reader-backup-2026-12-02_00-03-00Z.zip';
+  seed(b1Name, { libraryId: 'lib-b', writerInstanceId: 'writer-b-1', backupKind: 'auto' });
+  seed(b2Name, { libraryId: 'lib-b', writerInstanceId: 'writer-b-1', backupKind: 'auto' }, 'W/"weak-b2"');
+  for (let i = 3; i <= 10; i += 1) {
+    seed(`reader-backup-2026-12-02_00-${String(i).padStart(2, '0')}-00Z.zip`,
+      { libraryId: 'lib-b', writerInstanceId: 'writer-b-1', backupKind: 'auto' }, `"b-${i}"`);
+  }
+
+  const coordinator = new SyncLibraryBackupCoordinator(owner as never, makeCredentials() as never);
+  const capture = (label: string) => ({
+    captureForWebDav: async () => ({
+      kind: 'captured',
+      libraryId: 'lib-b',
+      packageSha256: sha256(Buffer.from(label)),
+      businessSha256: sha256(Buffer.from(`biz-${label}`)),
+      content: label,
+      books: [],
+    }),
+  });
+
+  // Auto prune #1: B11 enters -> oldest owned target is B1 (missing ETag): must refuse DELETE and keep B1..B10 intact.
+  const runMissing = await coordinator.runAutoLibraryBackup('background', capture('pkg-11') as never, () => true);
+  assert.equal(runMissing, 'exported');
+  assert.equal(remote.deletePaths.length, 0);
+  assert.ok(remote.files.has(`/ReaderBackup/backups/${b1Name}`), 'missing ETag archive must be preserved');
+  assert.ok(remote.files.has(`/ReaderBackup/backups/${b2Name}`), 'weak ETag archive must be preserved');
+  assert.ok(remote.files.has(`/ReaderBackup/backups/${b3Name}`), 'newer owned archive must not be deleted');
+  assert.equal(((await coordinator.libraryBackupConfiguration()) as { cleanupFailedCount?: number }).cleanupFailedCount, 1);
+
+  // Manual removeLibraryArchive on B1 (missing ETag) and B2 (weak ETag): refuse with conflict and 0 DELETE.
+  const manualMissing = await coordinator.removeLibraryArchive(
+    { fileName: b1Name, canDelete: true, providerIdentity: defaultCredState().saveOperationId },
+    () => true,
+  );
+  const manualWeak = await coordinator.removeLibraryArchive(
+    { fileName: b2Name, canDelete: true, providerIdentity: defaultCredState().saveOperationId },
+    () => true,
+  );
+  assert.equal(manualMissing.state, 'conflict');
+  assert.equal(manualWeak.state, 'conflict');
+  assert.equal(remote.deletePaths.length, 0);
+
+  // Swap B3 during the PROPFIND inside deleteBackupArchive (after readArchiveMeta verified owner + strong ETag):
+  // Manual delete must send original ETag, return conflict, skip second GET, and preserve replacement bytes.
+  const b3Key = `/ReaderBackup/backups/${b3Name}`;
+  const replacementB3 = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 9, 9, 9]);
+  let swappedManual = false;
+  remote.deleteIfMatch = [];
+  remote.getPaths.length = 0;
+  remote.onPropfind = (pathname: string) => {
+    if (pathname === '/ReaderBackup/backups/' && !swappedManual) {
+      swappedManual = true;
+      remote.files.set(b3Key, replacementB3);
+      remote.etags.set(b3Key, '"b3-replaced"');
+    }
+  };
+  const manualConflict = await coordinator.removeLibraryArchive(
+    { fileName: b3Name, canDelete: true, providerIdentity: defaultCredState().saveOperationId },
+    () => true,
+  );
+  assert.equal(swappedManual, true, 'manual PROPFIND replacement must fire');
+  assert.equal(manualConflict.state, 'conflict');
+  assert.equal(remote.getPaths.filter((p) => p === b3Key).length, 1, 'must not re-GET after readArchiveMeta');
+  assert.deepEqual(remote.deleteIfMatch, [{ path: b3Key, ifMatch: '"b-3"' }]);
+  assert.deepEqual(remote.files.get(b3Key), replacementB3);
+
+  // Auto prune concurrent swap on B3: reset directory to strictly 10 owned strong archives (B3..B12).
+  remote.files.clear();
+  remote.etags.clear();
+  seed(b3Name, { libraryId: 'lib-b', writerInstanceId: 'writer-b-1', backupKind: 'auto' }, '"b3-auto-owner"');
+  for (let i = 4; i <= 12; i += 1) {
+    seed(`reader-backup-2026-12-02_00-${String(i).padStart(2, '0')}-00Z.zip`,
+      { libraryId: 'lib-b', writerInstanceId: 'writer-b-1', backupKind: 'auto' }, `"b-${i}"`);
+  }
+  const autoReplacementB3 = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 7, 6, 5]);
+  remote.deletePaths.length = 0;
+  remote.deleteIfMatch = [];
+  remote.getPaths.length = 0;
+  let swappedAuto = false;
+  remote.onPropfind = (pathname: string) => {
+    if (pathname === '/ReaderBackup/backups/' && !swappedAuto && remote.getPaths.includes(b3Key)) {
+      swappedAuto = true;
+      remote.files.set(b3Key, autoReplacementB3);
+      remote.etags.set(b3Key, '"b3-auto-replaced"');
+    }
+  };
+  await setWebDavAutoBackupFrequency(owner.appContext, 'daily');
+  const prefs = (await import('../helpers/strict-harmony-preferences-stub.ts')).persistedPreferenceMap(
+    filesDir, 'reader_webdav_auto_backup_v1',
+  );
+  prefs.set('last_attempt_at', Date.now() - 2 * 24 * 3600 * 1000);
+  prefs.set('last_success_at', Date.now() - 2 * 24 * 3600 * 1000);
+  const runConflict = await coordinator.runAutoLibraryBackup('foreground', capture('pkg-13') as never, () => true);
+  assert.equal(runConflict, 'exported');
+  assert.equal(swappedAuto, true, 'auto-prune PROPFIND replacement must fire');
+  assert.equal(remote.getPaths.filter((p) => p === b3Key).length, 1, 'auto-prune must not re-GET after probe');
+  assert.deepEqual(remote.deleteIfMatch, [{ path: b3Key, ifMatch: '"b3-auto-owner"' }]);
+  assert.deepEqual(remote.files.get(b3Key), autoReplacementB3);
+  assert.equal(((await coordinator.libraryBackupConfiguration()) as { cleanupFailedCount?: number }).cleanupFailedCount, 1);
 });
 
 test('S04: missing or unreadable remote recovery point forces re-upload and only refreshes lastSuccessAt after confirmation', async (t) => {

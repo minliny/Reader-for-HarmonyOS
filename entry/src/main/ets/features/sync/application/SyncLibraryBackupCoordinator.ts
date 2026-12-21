@@ -747,6 +747,7 @@ export class SyncLibraryBackupCoordinator {
       const rows = await transport.listArchives();
       if (rows.length <= WEBDAV_AUTO_BACKUP_RETENTION_LIMIT) return 0;
       const entries: WebDavAutoBackupRetentionEntry[] = [];
+      const etagByFileName = new Map<string, string>();
       for (const row of rows) {
         if (!current()) return failedCount;
         try {
@@ -757,6 +758,9 @@ export class SyncLibraryBackupCoordinator {
             hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup retention protected unreadable archive: %{private}s',
               row.fileName);
             continue;
+          }
+          if (probe.etag !== undefined && probe.etag.length > 0) {
+            etagByFileName.set(row.fileName, probe.etag);
           }
           entries.push({
             fileName: row.fileName,
@@ -772,8 +776,14 @@ export class SyncLibraryBackupCoordinator {
       }
       for (const name of selectWebDavAutoBackupPruneTargets(entries, owner, WEBDAV_AUTO_BACKUP_RETENTION_LIMIT)) {
         if (!current()) return failedCount;
+        const verifiedEtag = etagByFileName.get(name);
+        if (verifiedEtag === undefined) {
+          failedCount += 1;
+          hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup retention refused delete without verified strong ETag: %{private}s', name);
+          continue;
+        }
         try {
-          await transport.deleteBackupArchive(name);
+          await transport.deleteBackupArchive(name, verifiedEtag);
         } catch (error) {
           failedCount += 1;
           hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup retention delete failed: %{private}s',
@@ -915,8 +925,9 @@ export class SyncLibraryBackupCoordinator {
         const identity = await this.runtimeOwner.readLibraryBackupIdentity();
         if (identity?.libraryId === undefined || identity.libraryId.length === 0) return { state: 'conflict' };
         const probe = await provider.transport.readArchiveMeta(row.fileName, workDir);
-        if (probe.status !== 'ok' || probe.libraryId !== identity.libraryId) return { state: 'conflict' };
-        await provider.transport.deleteBackupArchive(row.fileName);
+        if (probe.status !== 'ok' || probe.libraryId !== identity.libraryId ||
+          probe.etag === undefined || probe.etag.length === 0) return { state: 'conflict' };
+        await provider.transport.deleteBackupArchive(row.fileName, probe.etag);
         return { state: 'retirementCompleted' };
       } finally {
         await this.unlinkDirectoryRecursive(workDir);
