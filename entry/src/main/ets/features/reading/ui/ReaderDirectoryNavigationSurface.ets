@@ -23,6 +23,7 @@ import {
   backfillRetainedReaderDirectoryNavigation,
   isReaderDirectoryTargetRetryable,
   isReaderDirectoryViewStale,
+  withReaderDirectoryViewId,
   openReaderDirectoryNavigation,
   readerDirectoryNoteMissingNavigation,
   readerDirectoryObserveScrollCommand,
@@ -1065,7 +1066,7 @@ export struct ReaderDirectoryNavigationSurface {
             this.dataSource.failed(offset);
             return;
           }
-          activeView = { ...view, viewId: page.viewId };
+          activeView = withReaderDirectoryViewId(view, page.viewId);
           this.view = activeView;
           this.dataSource.rebindViewId(view.viewId, page.viewId);
         }

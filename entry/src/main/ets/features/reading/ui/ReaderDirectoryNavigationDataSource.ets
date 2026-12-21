@@ -12,6 +12,9 @@ import { mangaDirectoryDownloadStatusText, mangaDirectoryDownloadStatusWidth } f
 import { MANGA_DIRECTORY_VISUAL } from '../../../ui/patterns/MangaDirectoryVisual';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { ReaderBaseDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import {
+  withReaderDirectoryViewId,
+} from '../application/ReaderDirectoryNavigation';
 import type {
   ReaderDirectoryNavigationNode,
   ReaderDirectoryNavigationPage,
@@ -234,7 +237,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
   rebindViewId(previousViewId: string, nextViewId: string): boolean {
     if (this.view === undefined || this.view.viewId !== previousViewId) return false;
     if (previousViewId === nextViewId) return true;
-    const rebound: ReaderDirectoryNavigationReady = { ...this.view, viewId: nextViewId };
+    const rebound: ReaderDirectoryNavigationReady = withReaderDirectoryViewId(this.view, nextViewId);
     this.view = rebound;
     this.pages.bind(rebound);
     return true;

@@ -41,6 +41,33 @@ export interface ReaderDirectoryNavigationReady {
   startAtCatalogTop?: boolean;
 }
 
+export function withReaderDirectoryViewId(
+  view: ReaderDirectoryNavigationReady,
+  viewId: string,
+): ReaderDirectoryNavigationReady {
+  return {
+    status: view.status,
+    identity: view.identity,
+    runtimeScope: view.runtimeScope,
+    scopeKey: view.scopeKey,
+    querySignature: view.querySignature,
+    viewId,
+    navigationRevision: view.navigationRevision,
+    visibleTotal: view.visibleTotal,
+    currentVisibleIndex: view.currentVisibleIndex,
+    currentAncestorNodeId: view.currentAncestorNodeId,
+    anchorVisibleIndex: view.anchorVisibleIndex,
+    nodes: view.nodes,
+    nextOffset: view.nextOffset,
+    preparedPages: view.preparedPages,
+    locateCurrent: view.locateCurrent,
+    currentDisplayInset: view.currentDisplayInset,
+    currentDisplaySmooth: view.currentDisplaySmooth,
+    currentDisplayCentered: view.currentDisplayCentered,
+    startAtCatalogTop: view.startAtCatalogTop,
+  };
+}
+
 export interface ReaderDirectoryNavigationUnavailable {
   status: 'unavailable';
   reason: string;
