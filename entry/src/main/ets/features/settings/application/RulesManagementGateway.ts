@@ -531,15 +531,12 @@ export class RulesMutationOwner {
             await this.writeDeletedSources(original, true);
             await this.retainSupersededJourney(original);
             this.finish('undispatched', '后续规则已写入，原待核对记录已保留');
-          } else if (mayRetry && cleanup !== undefined &&
-            await this.cleanup((): Promise<boolean> => cleanup(delta.method, delta.params))) {
-            await this.writeDeletedSources(original, true);
-            this.finish('confirmed', '');
           } else {
-            this.state.writeStage = 'cleanup';
+            this.state.writeStage = 'core';
+            this.state.confirmation = 'unknown';
             this.state.blocked = true;
-            this.state.canRetryOriginal = true;
-            this.state.message = '后续规则已写入，原书源登录会话清理尚未确认，请继续清理';
+            this.state.canRetryOriginal = false;
+            this.state.message = '后续规则已写入，原书源删除回执缺失，无法自动清理登录会话';
           }
           return this.snapshot();
         }
