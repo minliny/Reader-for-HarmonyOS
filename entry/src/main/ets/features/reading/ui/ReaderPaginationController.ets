@@ -307,6 +307,9 @@ export class ReaderPaginationController {
     this.published.currentPage = page;
     this.published.currentChapter = chapter;
     this.published.publishedSelectionToken = selectionToken;
+    if (!this.ctx.renderState.continuousActive()) {
+      this.published.continuousProjection.clear();
+    }
     this.syncPublishedState();
     this.published.renderedBookId = this.ctx.route.bookId();
     this.published.renderedChapterIndex = chapter.chapterIndex;
