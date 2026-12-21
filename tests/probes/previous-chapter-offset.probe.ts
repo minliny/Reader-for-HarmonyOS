@@ -264,7 +264,7 @@ test('[GREEN-CONTROL] real previousChapter() during page-turn settlement is resc
     requestedProgress?: number;
   };
   assert.equal(deferred.chapterIndex, 0);
-  assert.equal(deferred.chapterOffset, 0, 'openChapterByIndex L991 still folds undefined into contextOffset=0 before deferral');
+  assert.equal(deferred.chapterOffset, undefined, 'openChapterByIndex preserves undefined offset on deferral (NEW-A1-15)');
   assert.equal(deferred.requestedProgress, 1);
 
   // Settlement finishes: replay via applyDeferredChapterSelection -> directory selection path.

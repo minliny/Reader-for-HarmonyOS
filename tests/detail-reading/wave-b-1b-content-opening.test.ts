@@ -65,9 +65,10 @@ const { ReaderPaginationController } =
   await import('../../entry/src/main/ets/features/reading/ui/ReaderPaginationController.ets');
 hooks.deregister();
 
-test('A1-2: reloadCurrentChapter passes bodyVersion scope + refreshContent (deferring cleanly via openChapterByIndex during settlement)', () => {
+test('A1-2: reloadCurrentChapter defers during settlement via deferReplaceReload and re-samples scope after settlement', () => {
   let scopedCall: unknown[] | undefined;
   let openCall: unknown[] | undefined;
+  let deferredReloads = 0;
 
   const ctrl = Object.create(ReaderChapterSessionController.prototype) as Record<string, unknown>;
   ctrl.mountedState = true;
@@ -75,6 +76,9 @@ test('A1-2: reloadCurrentChapter passes bodyVersion scope + refreshContent (defe
   ctrl.activeChapterIndex = () => 3;
   ctrl.currentAnchorScalar = () => 420;
   ctrl.openChapterByIndex = (...args: unknown[]) => { openCall = args; };
+  ctrl.effects = {
+    deferReplaceReload: () => { deferredReloads += 1; },
+  };
   ctrl.ctx = {
     renderState: {
       pageTurn: { pageTurnSettlementActive: true },
@@ -98,24 +102,31 @@ test('A1-2: reloadCurrentChapter passes bodyVersion scope + refreshContent (defe
   };
 
   (ctrl as { reloadCurrentChapter: (r: string) => void }).reloadCurrentChapter('conversion');
+  assert.equal(deferredReloads, 1);
+  assert.equal(openCall, undefined);
+
+  // After settlement finishes, re-sample current chapter/offset and open with scope + refreshContent.
+  const rs = ctrl.ctx as {
+    renderState: {
+      pageTurn: { pageTurnSettlementActive: boolean };
+      published: { currentChapter: { chapterIndex: number } };
+    };
+  };
+  rs.renderState.pageTurn.pageTurnSettlementActive = false;
+  rs.renderState.published.currentChapter.chapterIndex = 4;
+  ctrl.activeChapterIndex = () => 4;
+  ctrl.currentAnchorScalar = () => 18;
+  (ctrl as { reloadCurrentChapter: (r: string) => void }).reloadCurrentChapter('conversion');
   assert.deepEqual(scopedCall?.[0], {
     sourceId: 's1',
     bookId: 'b1',
-    chapterIndex: 3,
+    chapterIndex: 4,
     bodyVersion: 'body-v2',
     processingVersion: 'proc-v1',
   });
-  assert.deepEqual(scopedCall?.[3], { token: 'proof-1' });
-  assert.equal(openCall?.[0], 3);
-  assert.equal(openCall?.[1], 420);
+  assert.equal(openCall?.[0], 4);
+  assert.equal(openCall?.[1], 18);
   assert.equal(openCall?.[2], 'conversion');
-  assert.equal(openCall?.[6], true);
-
-  (ctrl.ctx as { renderState: { pageTurn: { pageTurnSettlementActive: boolean } } }).renderState.pageTurn.pageTurnSettlementActive = false;
-  (ctrl as { reloadCurrentChapter: (r: string) => void }).reloadCurrentChapter('replace');
-  assert.equal(openCall?.[0], 3);
-  assert.equal(openCall?.[1], 420);
-  assert.equal(openCall?.[2], 'replace');
   assert.equal(openCall?.[6], true);
 });
 

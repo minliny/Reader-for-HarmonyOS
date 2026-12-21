@@ -78,7 +78,13 @@ class PresentedProgressIntent {
 
 interface RuntimeProgressOwners {
   acceptingNew: boolean;
+  activationGeneration: number;
   readonly books: Map<string, ReadingSessionProgressOwner>;
+}
+
+interface ConfirmedRevisionTransition {
+  readonly fromRevision: string;
+  readonly toRevision: string;
 }
 
 const owners: WeakMap<ReadingGatewayRuntime, RuntimeProgressOwners> = new WeakMap();
@@ -86,8 +92,15 @@ const owners: WeakMap<ReadingGatewayRuntime, RuntimeProgressOwners> = new WeakMa
 function runtimeProgressOwners(runtime: ReadingGatewayRuntime): RuntimeProgressOwners {
   let progress = owners.get(runtime);
   if (progress === undefined) {
-    progress = { acceptingNew: true, books: new Map() };
-    owners.set(runtime, progress);
+    const created: RuntimeProgressOwners = { acceptingNew: true, activationGeneration: 0, books: new Map() };
+    owners.set(runtime, created);
+    registerLibraryActivationCacheReset((): void => {
+      created.activationGeneration += 1;
+      const snapshot = Array.from(created.books.values());
+      created.books.clear();
+      for (const owner of snapshot) owner.retire();
+    }, runtime);
+    progress = created;
   }
   return progress;
 }
@@ -97,7 +110,7 @@ export class ReadingSessionProgressOwner {
   private readonly runtime: ReadingGatewayRuntime;
   private readonly identity: RemoteReadingIdentity;
   private readonly position: ReadingPositionGateway;
-  private unregister: () => void;
+  private readonly activationGeneration: number;
   private registered: boolean = true;
   private readonly serialize: (operation: () => Promise<void>) => Promise<void>;
   private retired: boolean = false;
@@ -108,6 +121,7 @@ export class ReadingSessionProgressOwner {
   private serialBoundaries: number = 0;
   private backgroundTimer: number = -1;
   private backgroundAttempts: number = 0;
+  private lastConfirmedTransition: ConfirmedRevisionTransition | undefined = undefined;
 
   constructor(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,
     serialize?: (operation: () => Promise<void>) => Promise<void>) {
@@ -115,8 +129,7 @@ export class ReadingSessionProgressOwner {
     this.identity = { sourceId, bookId };
     this.position = new ReadingPositionGateway(runtime);
     this.serialize = serialize ?? ((operation: () => Promise<void>): Promise<void> => this.position.runSerial(operation));
-    this.unregister = registerLibraryActivationCacheReset((): void => this.retire(), runtime);
-    this.activationSubscribed = true;
+    this.activationGeneration = runtimeProgressOwners(runtime).activationGeneration;
   }
 
   freezeAdmission(): void {
@@ -132,10 +145,6 @@ export class ReadingSessionProgressOwner {
     this.tail = undefined;
     this.clearBackgroundTimer();
     this.releaseRegistry();
-    if (this.activationSubscribed) {
-      this.unregister();
-      this.activationSubscribed = false;
-    }
   }
 
   private isIdle(): boolean {
@@ -143,14 +152,10 @@ export class ReadingSessionProgressOwner {
       this.serialBoundaries === 0 && this.backgroundTimer === -1;
   }
 
-  private activationSubscribed: boolean = false;
-
   private releaseRegistry(): void {
     const key = JSON.stringify([this.identity.sourceId, this.identity.bookId]);
     const books = owners.get(this.runtime)?.books;
     if (books?.get(key) === this) books.delete(key);
-    // Keep the activation reset subscription alive across idle unload so a
-    // library switch still retires this owner and prevents post-switch re-registration.
     this.registered = false;
   }
 
@@ -163,7 +168,7 @@ export class ReadingSessionProgressOwner {
   private ensureRegistered(): void {
     if (this.retired || this.registered) return;
     const progress = runtimeProgressOwners(this.runtime);
-    if (!progress.acceptingNew) {
+    if (!progress.acceptingNew || this.activationGeneration !== progress.activationGeneration) {
       this.retire();
       return;
     }
@@ -174,10 +179,6 @@ export class ReadingSessionProgressOwner {
       return;
     }
     if (existing === undefined) progress.books.set(key, this);
-    if (!this.activationSubscribed) {
-      this.unregister = registerLibraryActivationCacheReset((): void => this.retire(), this.runtime);
-      this.activationSubscribed = true;
-    }
     this.registered = true;
   }
 
@@ -234,7 +235,7 @@ export class ReadingSessionProgressOwner {
       if (intent === undefined) continue;
       // An unseen playback destination still needs its live owner to dispatch.
       // An existing dispatch keeps its receipt and retry identity.
-      if (intent.transferOnHandoff) intent.admitted = (): boolean => true;
+      if (intent.transferOnHandoff && intent.admitted()) intent.admitted = (): boolean => true;
       intent.background = intent.transferOnHandoff || intent.dispatched;
     }
     this.backgroundAttempts = 0;
@@ -310,6 +311,12 @@ export class ReadingSessionProgressOwner {
           continue;
         }
         confirmed = progress;
+        if (intent.request?.expectedProgressRevision && progress.progressRevision) {
+          this.lastConfirmedTransition = {
+            fromRevision: intent.request.expectedProgressRevision,
+            toRevision: progress.progressRevision,
+          };
+        }
         const tail = this.tail;
         if (tail !== undefined && tail.baseline?.progressRevision !== undefined &&
           tail.baseline.progressRevision === intent.request?.expectedProgressRevision && progress.progressRevision &&
@@ -436,7 +443,12 @@ export class ReadingSessionProgressOwner {
       throw new Error('READING_RETAINED_PROGRESS_CHANGED');
     }
     if (intent.baseline !== undefined && (current.kind !== intent.baseline.kind || revision !== intent.baseline.progressRevision)) {
-      throw new Error('READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT');
+      const matchesOwnTransition = this.lastConfirmedTransition !== undefined &&
+        intent.baseline.progressRevision === this.lastConfirmedTransition.fromRevision &&
+        revision === this.lastConfirmedTransition.toRevision;
+      if (!matchesOwnTransition) {
+        throw new Error('READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT');
+      }
     }
     const request: ReadingPositionSaveRequest = {
       identity: this.identity, chapterTitle: intent.title, anchor, layout: intent.layout,

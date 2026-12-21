@@ -118,17 +118,7 @@ export class ReaderProgressProducerHost {
       if (this.pendingReceipt.sourceId !== intent.sourceId || this.pendingReceipt.bookId !== intent.bookId) {
         this.pendingReceipt = undefined;
       } else {
-        try {
-          await this.reconcileContinuous(intent, (): boolean => current() && intent.isCurrent());
-        } catch (error) {
-          if (error instanceof Error && error.message === 'READING_CONTINUOUS_PROGRESS_FOREIGN') {
-            // Decouple old unresolved receipt conflict from new chapter/position sampling;
-            // the new write still carries Core CAS revision checks.
-            this.pendingReceipt = undefined;
-          } else {
-            throw error;
-          }
-        }
+        await this.reconcileContinuous(intent, (): boolean => current() && intent.isCurrent());
         if (!current() || !intent.isCurrent()) return;
       }
     }
@@ -186,7 +176,20 @@ export class ReaderProgressProducerHost {
     if (match.kind === 'unavailable' || match.stored === undefined) {
       throw new Error('READING_CONTINUOUS_PROGRESS_UNKNOWN');
     }
-    if (match.kind === 'foreign') throw new Error('READING_CONTINUOUS_PROGRESS_FOREIGN');
+    if (match.kind === 'foreign') {
+      const committed = intent.committed();
+      const matchesOwnCommit = committed !== undefined &&
+        (committed.sourceId === undefined || committed.sourceId === intent.sourceId) &&
+        committed.bookId === intent.bookId &&
+        match.stored.bookId === intent.bookId &&
+        match.stored.chapterIndex === committed.chapterIndex &&
+        match.stored.chapterOffset === committed.chapterOffset &&
+        match.stored.updatedAt === committed.updatedAt &&
+        match.stored.locationRevision === committed.locationRevision;
+      if (!matchesOwnCommit) throw new Error('READING_CONTINUOUS_PROGRESS_FOREIGN');
+      this.pendingReceipt = undefined;
+      return false;
+    }
     this.pendingReceipt = undefined;
     if (match.kind === 'target') intent.publish(match.stored);
     return match.kind === 'target';

@@ -1722,14 +1722,6 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       undefined, transferOnHandoff);
   }
 
-  private lastHandoffConflict: Error | undefined = undefined;
-
-  takeLastHandoffConflict(): Error | undefined {
-    const conflict = this.lastHandoffConflict;
-    this.lastHandoffConflict = undefined;
-    return conflict;
-  }
-
   handoffPresentedProgress(bookId: string, chapterTitle: string | undefined,
     anchor: LocalReadingAnchor, layout: LocalReadingLayout,
     baseline?: LocalReadingProgressState,
@@ -1744,8 +1736,6 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
         const err = error instanceof Error ? error : new Error(String(error));
         if (onFailure !== undefined) {
           onFailure(err);
-        } else if (err.message === 'READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT') {
-          this.lastHandoffConflict = err;
         } else {
           console.warn(`progress handoff failed: ${diagnosticCodeOf(errorMessageOf(err))}`);
         }

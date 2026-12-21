@@ -101,6 +101,7 @@ export interface ReaderChapterEffects {
   readonly onBookmarkDirectoryChanged: () => void;
   readonly deferRequestedChapter: () => void;
   readonly deferChapterSelection: (selection: ReaderDeferredChapterSelection) => void;
+  readonly deferReplaceReload?: () => void;
   readonly cancelTurnPreparationRetry: () => void;
   readonly deferExit: (pending: boolean) => void;
   readonly releaseTurnRecoveryInput: () => void;
@@ -352,8 +353,7 @@ export class ReaderChapterSessionController {
     this.effects.invalidateChapterTurn(
       request.ttsOwner !== undefined || request.playbackRequest?.owner === 'speech' || !request.stopTts,
     );
-    const requestedOffset = request.requestedProgress !== undefined && !request.requireChapterStart &&
-      request.chapterOffset === 0 ? undefined : request.chapterOffset;
+    const requestedOffset = request.chapterOffset;
     void this.loadAndPresentChapter(
       request.chapterIndex,
       requestedOffset,
@@ -751,6 +751,10 @@ export class ReaderChapterSessionController {
 
   reloadCurrentChapter(reason: string): void {
     if (!this.mountedState || this.exitingState) return;
+    if (this.ctx.renderState.pageTurn.pageTurnSettlementActive && this.effects.deferReplaceReload !== undefined) {
+      this.effects.deferReplaceReload();
+      return;
+    }
     const chapterIndex = Math.max(0, this.activeChapterIndex());
     const anchorOffset = this.currentAnchorScalar();
     const current = this.ctx.renderState.published.currentChapter;
@@ -1034,7 +1038,7 @@ export class ReaderChapterSessionController {
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
       const deferred = new ReaderDeferredChapterSelection(
         chapterIndex,
-        contextOffset,
+        offset,
         contextOffset <= 0 && requestedProgress === undefined,
         source !== 'tts',
         requestedProgress,
@@ -1065,9 +1069,7 @@ export class ReaderChapterSessionController {
     const playback = selection.playbackRequest;
     if (playback !== undefined) {
       if (playback.current()) {
-        const offset = selection.requestedProgress !== undefined && !selection.requireChapterStart &&
-          selection.chapterOffset === 0 ? undefined : selection.chapterOffset;
-        this.openChapterByIndex(selection.chapterIndex, offset,
+        this.openChapterByIndex(selection.chapterIndex, selection.chapterOffset,
           playback.owner === 'speech' ? 'tts' : 'autoTimer', playback.automaticGeneration, selection.requestedProgress);
       }
       return;
@@ -1075,7 +1077,7 @@ export class ReaderChapterSessionController {
     if (selection.stopTts) this.ctx.renderState.published.suppressInitialUnverifiedPersist = false;
     this.ctx.shared.directoryOps.selectAnchor(
       selection.chapterIndex,
-      selection.chapterOffset,
+      selection.chapterOffset ?? 0,
       selection.requireChapterStart,
       selection.stopTts,
       selection.requestedProgress,
@@ -1280,8 +1282,14 @@ export class ReaderChapterSessionController {
           if (initialOpening && loadSource === 'local' && isLocalBookUnmaterializedError(err)) throw err;
           if (err instanceof ChapterPayDeclinedError) {
             this.ctx.shared.directoryOps.selection.reset();
-            if (!this.restoreDisplayedChapterSelection(this.ctx.route.chapterSelectionToken())) {
-              if (this.ctx.renderState.published.currentChapter === undefined) this.requestExit();
+            if (this.restoreDisplayedChapterSelection(this.ctx.route.chapterSelectionToken())) {
+              this.effects.resumePaging();
+              if (playback !== undefined && playback.request.automaticGeneration !== undefined) {
+                this.ctx.shared.autoPage.retryTurn(playback.request.automaticGeneration);
+              }
+              this.effects.drainTurnPreparation();
+            } else if (this.ctx.renderState.published.currentChapter === undefined) {
+              this.requestExit();
             }
             return;
           }
@@ -1518,10 +1526,6 @@ export class ReaderChapterSessionController {
 
   handoffPendingProgress(): void {
     this.gateway?.handoffPendingProgress();
-    const conflict = this.gateway?.takeLastHandoffConflict();
-    if (conflict !== undefined) {
-      hilog.warn(0x5244, 'Reader', 'Progress handoff conflict: %{private}s', errorMessageOf(conflict));
-    }
   }
 
   // ---- Exit & error recovery ----
