@@ -208,6 +208,15 @@ export function matchingTransitions(reports, afterSequence, expected) {
     (expected.route === undefined || expected.route === row.route));
 }
 
+export function firstChapterAdvanceProblem(reports, fromChapterIndex) {
+  if (fromChapterIndex === undefined) return '';
+  const frames = reports[0]?.frames;
+  const shows = (frame, index) => frame?.nodes?.some(node =>
+    node.visible === true && node.bodyVisible === true && node.chapterIndex === index);
+  if (shows(frames?.[0], fromChapterIndex) && shows(frames?.at(-1), fromChapterIndex + 1)) return '';
+  return '首次自动切章未从指定章节推进到下一章正文';
+}
+
 export function transitionReceiptProblem(receipt, requiredRules, motion) {
   if (receipt.status !== 'measured' || !Array.isArray(receipt.missing) || receipt.missing.length ||
     !Array.isArray(receipt.violations) || receipt.violations.length) return '原生逐帧回执存在违规或缺失';

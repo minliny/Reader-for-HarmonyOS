@@ -1198,17 +1198,46 @@ export const journeys = {
       route: 'reading', all: [tts, previous, stop], requiredRules: ['R14'], features: ['tts-transport'],
     });
     await ui.tap('退回上一句，核对下一句可用', previous, { route: 'reading', all: [tts, next, stop] });
-    await revealTts(moreTtsButton, '更多设置');
-    await ui.tap('再次打开朗读更多设置以定位逐句滑块', moreTtsButton, {
-      route: 'reading', all: [ttsDetails], modalOpen: true,
+    // Pause before measuring. With two short sentences a live chapter can finish while the VM exports its tree.
+    const paused = { ...toggle, selected: 'false' };
+    await ui.tap('暂停朗读以固定当前章节和逐句位置', { ...toggle, selected: 'true' }, {
+      route: 'reading', all: [tts, paused, stop, { ...text('已暂停'), within: tts }],
     });
+    const title = ui.value(controlTitle(/测试编号 \d+$/u));
+    const chapter = /测试编号 (\d+)$/u.exec(title ?? '');
+    if (!chapter) ui.block('暂停朗读后没有可识别的章节编号');
     const seek = { ...enabled('reader-control-tts-seek-slider'), type: 'Slider', within: ttsDetails };
-    await reveal(ui, seek, ttsDetails, '朗读播放区', 'up', { avoid: { type: 'Slider', within: ttsDetails } });
-    if (!ui.has(seek)) ui.block('当前章未暴露可操作的逐句定位滑块，无法在有限窗口内触发自动跨章');
-    await ui.slideTo('跳至最后一句，等待真实朗读跨章且正文不闪烁', seek, 1, {
-      route: 'reading', all: [ttsDetails], transition: chapterAdvance('reader-chapter-local'), filmstrip: true,
+    const openSeek = async () => {
+      await revealTts(moreTtsButton, '更多设置');
+      await ui.tap('从暂停状态打开逐句定位', moreTtsButton, {
+        route: 'reading', all: [ttsDetails], modalOpen: true,
+      });
+      await reveal(ui, seek, ttsDetails, '朗读播放区', ['down', 'up'], { avoid: { type: 'Slider', within: ttsDetails } });
+      if (!ui.has(seek)) ui.block('当前章未暴露可操作的逐句定位滑块');
+    };
+    const position = last => ({
+      route: 'reading', modalOpen: true, screenCapture: true,
+      all: [ttsDetails, { ...seek, text: last ? /^1(?:\.0+)?$/u : /^0(?:\.0+)?$/u },
+        { ...text(last ? '朗读进度位置 · 2 / 2' : '朗读进度位置 · 1 / 2'), within: ttsDetails }],
     });
+    await openSeek();
+    for (const last of [false, true]) {
+      const label = last ? '末句' : '首句';
+      await ui.slideTo(`暂停状态定位到${label}并核对滑块和段落`, seek, last ? 1 : 0, position(last));
+      // Slider and label share seekPreview. Rebuild the module before accepting either endpoint.
+      await closeDetails(true);
+      if (!ui.has(controlTitle(title))) throw Error('定位过程中朗读章节发生变化');
+      await openSeek();
+      await ui.wait(`重开更多设置确认${label}位置已生效`, position(last));
+    }
     await closeDetails(true);
+    if (!ui.has(controlTitle(title))) throw Error('恢复朗读前章节发生变化');
+    await ui.tap('从暂停的末句继续朗读并验证实际跨到下一章', paused, {
+      ...steadyReader(mode), all: [...steadyReader(mode).all, ...capsuleState('朗读', true)],
+      none: [tts], transition: [launch('tts'),
+        { ...chapterAdvance('reader-chapter-local'), fromChapterIndex: Number(chapter[1]) - 1 }], filmstrip: true,
+    });
+    await returnFromPlaybackCapsule(ui, mode, 'tts', '朗读', stop);
     await ui.tap('停止朗读，核对启用态返回不可用', stop, {
       route: 'reading', all: [toggle, stopDisabled], none: [stop],
       requiredRules: ['R14'], features: ['tts-transport'], screenCapture: true,

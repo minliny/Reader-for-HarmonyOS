@@ -123,3 +123,15 @@ test('observedLayoutFeaturesProblem witnesses transient inline features and reje
   assert.match(observedLayoutFeaturesProblem([{ ...settled, violations: [{ rule: 'R14', nodeId: inline.id }], features: [inline] }],
     ['source-switch-detail-inline']), /存在违规或缺失/);
 });
+
+test('the first automatic turn must leave the paused chapter and visibly reach its immediate successor', async () => {
+  const { firstChapterAdvanceProblem } = await import('./vm-journey-evidence.mjs');
+  const frame = (chapterIndex, bodyVisible = true) => ({ nodes: [{ chapterIndex, visible: true, bodyVisible }] });
+  const turn = (from, to) => ({ frames: [frame(from), frame(to)] });
+  assert.equal(firstChapterAdvanceProblem([turn(4, 5), turn(5, 6)], 4), '');
+  assert.equal(firstChapterAdvanceProblem([turn(4, 5)], undefined), '');
+  for (const reports of [[turn(4, 4)], [turn(4, 6)], [turn(3, 4), turn(4, 5)],
+    [{ frames: [frame(4), frame(5, false)] }], [{ frames: [frame(4), frame(5), frame(4)] }]]) {
+    assert.match(firstChapterAdvanceProblem(reports, 4), /下一章/);
+  }
+});

@@ -1296,17 +1296,29 @@ for (const [journey, name] of [['J9', 'tts'], ['J10', 'autoPage']]) {
   });
 }
 
-test('J9 returns from both settings visits with the quick list still scrolled to its last row', async () => {
+async function runPausedSeek(disconnected = false) {
   let atEnd = false;
   let details = false;
   let visits = 0;
   let restores = 0;
   const actions = [];
+  const positions = [];
+  let paused = false;
+  let committed = 1;
+  const readbacks = [];
   const ui = {
     profile: {}, environment: () => ({ fontScale: 2 }),
-    observedReadingMode() {}, note() {}, slideTo() {}, audition: () => true,
+    observedReadingMode() {}, note() {},
+    slideTo(_step, target, fraction, outcome) {
+      if (target.id !== 'reader-control-tts-seek-slider') return;
+      assert.ok(paused, 'an already playing last sentence can advance before the seek');
+      assert.ok(outcome.all.some(t => t.text === '朗读进度位置 · ' + (fraction === 0 ? 1 : 2) + ' / 2'));
+      assert.ok(outcome.all.some(t => t.id === target.id && t.text.test(fraction === 0 ? '0.000000' : '1.000000')));
+      positions.push(fraction);
+      if (!disconnected) committed = fraction;
+    }, audition: () => true,
     checkFixedControls: () => () => {},
-    value: () => '1.00×',
+    value: target => target.within?.id === 'reader-control-motion-topbar' ? '第五章 测试编号 05' : '1.00×',
     has: target => target.type !== 'List' && !(target.text instanceof RegExp) &&
       !(target.label === '15 分钟' && details),
     layoutFrame(...targets) {
@@ -1331,24 +1343,48 @@ test('J9 returns from both settings visits with the quick list still scrolled to
       assert.equal(outcome.none[0].id, 'reader-control-module-tts-details');
     },
     wait(_step, outcome) {
+      if (visits >= 2 && atEnd) {
+        const slider = outcome.all.find(t => t.id === 'reader-control-tts-seek-slider');
+        assert.ok(slider.text.test(committed.toFixed(6)), 'stale seek position after reopening');
+        assert.ok(outcome.all.some(t => t.text === '朗读进度位置 · ' + (committed + 1) + ' / 2'));
+        readbacks.push(committed);
+        return;
+      }
       if (!visits) return;
       assert.equal(atEnd, false);
       assert.ok(outcome.all.some(t => t.id === 'reader-control-tts-transport-stop' &&
-        t.enabled === String(visits === 2)));
+        t.enabled === String(visits >= 2)));
       restores++;
     },
-    tap(_step, target) {
+    tap(_step, target, outcome) {
       if (target.id === 'reader-control-tts-more-button') {
         assert.equal(atEnd, true);
         details = visits === 0;
       }
       if (/^reader-control-tts-transport-(toggle|stop)$/.test(target.id)) {
         assert.equal(atEnd, false);
-        actions.push(target.id);
+        if (target.selected === 'true') paused = true;
+        if (target.selected === 'false') {
+          assert.ok(paused);
+          assert.ok(outcome.transition.some(t => t.kind === 'chapter' && t.fromChapterIndex === 4));
+          paused = false;
+        }
+        actions.push(target.selected ?? target.id);
       }
     },
   };
   await journeys.J9(ui);
-  assert.equal(restores, 2);
-  assert.deepEqual(actions, ['reader-control-tts-transport-toggle', 'reader-control-tts-transport-stop']);
+  return { actions, positions, readbacks, restores };
+}
+
+test('J9 rejects a disconnected seek that previews the first sentence but retains the last', async () => {
+  await assert.rejects(runPausedSeek(true), /stale seek position after reopening/);
+});
+
+test('J9 rereads both positions and returns from each settings visit with the quick list scrolled', async () => {
+  const { actions, positions, readbacks, restores } = await runPausedSeek();
+  assert.deepEqual(positions, [0, 1]);
+  assert.deepEqual(readbacks, [0, 1]);
+  assert.equal(restores, 4);
+  assert.deepEqual(actions, ['reader-control-tts-transport-toggle', 'true', 'false', 'reader-control-tts-transport-stop']);
 });

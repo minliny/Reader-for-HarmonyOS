@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { applyVmJourneyProfile, journeySupportedDimensions, journeys, sourceSwitchJourneys } from './lib/vm-journey-cases.mjs';
 import { auditDumpLayout, treesStructurallyStable } from './lib/layout-size-budget-audit.mjs';
 import { renderVisualReview } from './lib/vm-visual-review.mjs';
-import { filterProfilesForJourney, isCleanMeasuredLayoutReport, journeyFocusWindow, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions,
+import { firstChapterAdvanceProblem, filterProfilesForJourney, isCleanMeasuredLayoutReport, journeyFocusWindow, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions,
   nativeInputMethodVisible, observedLayoutFeaturesProblem, records, shareReports, sizeBudgetReceiptProblem,
   supportedVmDimensions, transitionReceiptProblem, transitionReports, transitionWatermark, verticalSwipeLane,
   ttsAuditionReports, vmJourneyMatrix } from './lib/vm-journey-evidence.mjs';
@@ -377,6 +377,10 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
           for (const expected of expectations) {
             const matches = matchingTransitions(transition.reports, priorTransition, expected);
             if (!matches.length) waitingForTransition = true;
+            if (matches.length && matches[0].frames?.length === matches[0].frameCount) {
+              const chapterProblem = firstChapterAdvanceProblem(matches, expected.fromChapterIndex);
+              if (chapterProblem) problems.push(chapterProblem);
+            }
             for (const matched of matches) {
               step.transition.push(matched);
               const problem = transitionReceiptProblem(matched, expected.rules ?? [], motion);
