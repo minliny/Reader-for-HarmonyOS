@@ -179,11 +179,18 @@ test('M4-6 (A2-D3): DataSource admit() registers pending before refetching evict
       nodes: [],
     };
     ds.replace(view);
-    // Simulate two concurrent evicted admits for offset 256 (empty nodes, not in cache)
+    // Simulate two concurrent evicted admits for offset 256 (empty nodes, not in cache):
+    // First admit releases pending and retries once; second admit sees bounded retry already consumed and marks failed.
     const emptyPage = { viewId: 'v1', visibleTotal: 512, nodes: [] };
     ds.admit(256, emptyPage);
     ds.admit(256, emptyPage);
-    assert.deepEqual(loads, [256], 'evicted admit() must register pending and dispatch load(256) exactly once');
+    assert.deepEqual(loads, [256], 'empty uncached admit() must clear pending, retry once, and fail on repeated empty');
+
+    // Rebinding to a transparently reopened viewId lets admit() accept nodes from the new viewId.
+    const rebound = ds.rebindViewId('v1', 'v2');
+    assert.equal(rebound, true);
+    ds.admit(0, { viewId: 'v2', visibleTotal: 512, nodes: makeNumericNodes(0, 2) });
+    assert.equal(ds.loadedNode(0)?.nodeId, 'ch-0', 'admit() must accept nodes from rebound reopened viewId');
   } finally {
     dsHooks.deregister();
   }

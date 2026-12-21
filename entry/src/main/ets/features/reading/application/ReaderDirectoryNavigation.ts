@@ -295,6 +295,14 @@ interface RuntimeDirectoryViews {
   identities: Map<string, ReaderDirectoryIdentity>;
 }
 
+interface SavedDirectoryOpenQuery {
+  query: ReaderDirectoryNavigationQuery;
+  expectedIdentity?: ReaderDirectoryIdentity;
+  expectedRevision: string;
+  expectedQuerySignature?: string;
+  expectedVisibleTotal: number;
+}
+
 export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigationPort {
   private readonly runtime: ReadingGatewayRuntime;
   constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
@@ -352,21 +360,9 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
     return opened;
   }
 
-  private readonly savedQueries: Map<string, {
-    query: ReaderDirectoryNavigationQuery;
-    expectedIdentity?: ReaderDirectoryIdentity;
-    expectedRevision: string;
-    expectedQuerySignature?: string;
-    expectedVisibleTotal: number;
-  }> = new Map();
+  private readonly savedQueries: Map<string, SavedDirectoryOpenQuery> = new Map();
 
-  private rememberOpenQuery(viewId: string, entry: {
-    query: ReaderDirectoryNavigationQuery;
-    expectedIdentity?: ReaderDirectoryIdentity;
-    expectedRevision: string;
-    expectedQuerySignature?: string;
-    expectedVisibleTotal: number;
-  }): void {
+  private rememberOpenQuery(viewId: string, entry: SavedDirectoryOpenQuery): void {
     this.savedQueries.delete(viewId);
     this.savedQueries.set(viewId, entry);
     while (this.savedQueries.size > 16) {
@@ -792,7 +788,7 @@ export async function openReaderDirectoryNavigation(gateway: ReaderDirectoryNavi
     // Stage ancestor expansion in a cloned set and publish only after the final
     // target view is admitted, so a failed or cancelled reopen never mutates shared folds.
     const sharedState = query.collapsedNodeIds === undefined ? readerDirectoryBookState(stateKey) : undefined;
-    const expandedIds = new Set<string>(collapsedNodeIds);
+    const expandedIds = new Set<string>(activeCollapsedIds);
     let expandedAny = false;
     for (let depth = 0; depth < 33 && opened.currentAncestorNodeId !== undefined; depth += 1) {
       if (!expandedIds.delete(opened.currentAncestorNodeId)) break;

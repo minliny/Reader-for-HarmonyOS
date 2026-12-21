@@ -321,14 +321,25 @@ export struct ReaderDirectoryNavigationSurface {
     this.open();
   }
 
+  private hasPendingLocate(): boolean {
+    return this.locate && this.locateTicket !== this.consumedLocateTicket;
+  }
+
+  private consumeLocate(): void {
+    this.consumedLocateTicket = this.locateTicket;
+    this.locate = false;
+  }
+
   private onQueryChanged(): void {
+    // User typing cancels any in-flight locate so the new query is never discarded.
+    if (this.hasPendingLocate()) this.consumeLocate();
     this.relayout();
     this.onViewInputsChanged();
   }
 
   private onViewInputsChanged(): void {
     if (!this.mounted || this.flat) return;
-    const debounce = this.previousQuery !== this.query && this.previousSort === this.ascending && !this.locate;
+    const debounce = this.previousQuery !== this.query && this.previousSort === this.ascending && !this.hasPendingLocate();
     this.previousQuery = this.query;
     this.previousSort = this.ascending;
     this.retriedStale = false;
@@ -405,10 +416,11 @@ export struct ReaderDirectoryNavigationSurface {
 
   private async read(gateway: ReaderDirectoryNavigationPort, bookId: string, sourceId: string,
     current: () => boolean, retry: boolean): Promise<ReaderDirectoryReadResult | undefined> {
-    const query = this.locate ? '' : this.query;
+    const locateActive = this.hasPendingLocate();
+    const query = locateActive ? '' : this.query;
     const filter = JSON.stringify([query.trim(), this.ascending]);
-    const startAtCatalogTop = shouldStartDirectoryFilterAtTop(this.mangaFullCatalog, this.locate, query, this.consumedFilter, filter);
-    const locate = this.locate || this.mangaQuickDisplay && this.view === undefined && this.currentChapterIndex >= 0 && query.trim() === '';
+    const startAtCatalogTop = shouldStartDirectoryFilterAtTop(this.mangaFullCatalog, locateActive, query, this.consumedFilter, filter);
+    const locate = locateActive || this.mangaQuickDisplay && this.view === undefined && this.currentChapterIndex >= 0 && query.trim() === '';
     const anchor = locate || startAtCatalogTop ? undefined : readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent);
     const inputs: ReaderDirectoryNavigationQuery = { sourceId, bookId, query, descending: !this.ascending,
       chapterIndex: this.currentChapterIndex < 0 ? undefined : this.currentChapterIndex,
@@ -458,9 +470,9 @@ export struct ReaderDirectoryNavigationSurface {
     }
     opened.startAtCatalogTop = startAtCatalogTop;
     if (this.mangaDisplay) {
-      opened.currentDisplayInset = this.locate ? 12 : this.mangaCurrentOpenInset;
-      opened.currentDisplaySmooth = this.locate;
-      opened.currentDisplayCentered = this.locate && this.mangaFullCatalog;
+      opened.currentDisplayInset = locateActive ? 12 : this.mangaCurrentOpenInset;
+      opened.currentDisplaySmooth = locateActive;
+      opened.currentDisplayCentered = locateActive && this.mangaFullCatalog;
     }
     return { view: opened, filter };
   }
@@ -486,9 +498,7 @@ export struct ReaderDirectoryNavigationSurface {
       this.pending = false;
       const rulesWerePending = this.rulesPending;
       this.rulesPending = false;
-      this.locate = false;
-    this.locateTicket = 0;
-    this.consumedLocateTicket = 0;
+      this.consumeLocate();
       this.retriedStale = false;
       if (result === undefined) {
         this.flat = true;
@@ -520,10 +530,7 @@ export struct ReaderDirectoryNavigationSurface {
   private onInvalidated(stale: boolean): void {
     if (stale && !this.retriedStale) { this.retriedStale = true; this.open(true); return; }
     // One-shot locateTicket: always clear sticky locate on failure/cancel so later searches are not poisoned.
-    if (this.locate) {
-      this.consumedLocateTicket = this.locateTicket;
-      this.locate = false;
-    }
+    if (this.hasPendingLocate()) this.consumeLocate();
     this.pending = false;
     this.failed = true;
     const generation = this.generation;
@@ -1046,13 +1053,27 @@ export struct ReaderDirectoryNavigationSurface {
       try {
         const page = cachedDirectoryPage(view, offset) ?? await gateway.page(bookId, view.viewId, offset, current);
         if (!current()) return;
-        if (page.viewId !== view.viewId || page.visibleTotal !== view.visibleTotal) {
+        if (page.visibleTotal !== view.visibleTotal) {
           this.dataSource.failed(offset);
-        } else if (!this.pageMayPublish(offset)) {
-          cacheReaderDirectoryNavigationPage(view, offset, page);
+          return;
+        }
+        let activeView = view;
+        if (page.viewId !== view.viewId) {
+          // Gateway.page() transparently reopened an evicted FIFO=4 view after revalidating
+          // identity, structureRevision, querySignature, and visibleTotal.
+          if (this.view?.viewId !== view.viewId || page.nodes.length === 0) {
+            this.dataSource.failed(offset);
+            return;
+          }
+          activeView = { ...view, viewId: page.viewId };
+          this.view = activeView;
+          this.dataSource.rebindViewId(view.viewId, page.viewId);
+        }
+        if (!this.pageMayPublish(offset)) {
+          cacheReaderDirectoryNavigationPage(activeView, offset, page);
           this.dataSource.failed(offset);
         } else if (!this.treeInteractive() || this.mangaDragging) {
-          this.pendingPages.push({ offset, page: cacheReaderDirectoryNavigationPage(view, offset, page) });
+          this.pendingPages.push({ offset, page: cacheReaderDirectoryNavigationPage(activeView, offset, page) });
         } else if (this.mangaDisplay) {
           this.admitMangaPages([{ offset, page }]);
         } else {

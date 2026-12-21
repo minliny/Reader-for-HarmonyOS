@@ -231,6 +231,14 @@ struct MangaTileItem {
   }
 }
 
+interface MangaPendingFactsRange {
+  controller: MangaSessionController;
+  startPage: number;
+  count: number;
+  generation: number;
+  epoch: number;
+}
+
 @Component
 export struct MangaReadingSurface {
   settingsGateway: ReaderSettingsGateway | undefined = undefined;
@@ -378,13 +386,7 @@ export struct MangaReadingSurface {
   private pendingContinuousSavePage: number | undefined = undefined;
   private knownGeometryCount: number = 0;
   private ensuringFactsController: MangaSessionController | undefined = undefined;
-  private pendingFactsRange: {
-    controller: MangaSessionController;
-    startPage: number;
-    count: number;
-    generation: number;
-    epoch: number;
-  } | undefined = undefined;
+  private pendingFactsRange: MangaPendingFactsRange | undefined = undefined;
   private failedTileIdentities: Map<string, string> = new Map<string, string>();
 
   aboutToAppear(): void {
@@ -1657,7 +1659,13 @@ export struct MangaReadingSurface {
       }
       await this.controller?.close();
       if (this.current()) this.onBack();
-    } catch (_error) {
+    } catch (error) {
+      hilog.warn(
+        0x5244,
+        'Reader',
+        'Manga exit close failed: %{private}s',
+        error instanceof Error ? error.message : String(error),
+      );
       if (this.current()) this.onExitCancelled();
     } finally {
       this.exiting = false;

@@ -57,6 +57,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
   private view: ReaderDirectoryNavigationReady | undefined = undefined;
   private pages: ReaderDirectoryPageWindow = new ReaderDirectoryPageWindow();
   private pending: Set<number> = new Set<number>();
+  private emptyAdmitRetries: Set<number> = new Set<number>();
   private failedOffsets: Set<number> = new Set<number>();
   /** Cache ownership and native publication are separate during motion. */
   private admittedPages: Set<number> = new Set<number>();
@@ -180,6 +181,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     this.view = undefined;
     this.pages.clear();
     this.pending.clear();
+    this.emptyAdmitRetries.clear();
     this.failedOffsets.clear();
     this.itemsById.clear();
     this.admittedPages.clear();
@@ -197,6 +199,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     this.view = view;
     this.pages.bind(view);
     this.pending.clear();
+    this.emptyAdmitRetries.clear();
     this.failedOffsets.clear();
     if (view.nodes.length > 0) this.pages.put(0, view.nodes);
     for (const prepared of view.preparedPages ?? []) {
@@ -228,6 +231,15 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     this.notifyReload();
   }
 
+  rebindViewId(previousViewId: string, nextViewId: string): boolean {
+    if (this.view === undefined || this.view.viewId !== previousViewId) return false;
+    if (previousViewId === nextViewId) return true;
+    const rebound: ReaderDirectoryNavigationReady = { ...this.view, viewId: nextViewId };
+    this.view = rebound;
+    this.pages.bind(rebound);
+    return true;
+  }
+
   private requestPageLoad(offset: number): void {
     if (this.pending.has(offset) || this.failedOffsets.has(offset)) return;
     this.pending.add(offset);
@@ -238,9 +250,19 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     if (this.view === undefined || page.viewId !== this.view.viewId || page.visibleTotal !== this.view.visibleTotal) return;
     if (page.nodes.length === 0) {
       const cached = this.pages.get(offset);
-      if (cached === undefined) { this.requestPageLoad(offset); return; }
+      if (cached === undefined) {
+        this.pending.delete(offset);
+        if (this.emptyAdmitRetries.has(offset)) {
+          this.failed(offset);
+          return;
+        }
+        this.emptyAdmitRetries.add(offset);
+        this.requestPageLoad(offset);
+        return;
+      }
       page = { viewId: page.viewId, visibleTotal: page.visibleTotal, nextOffset: page.nextOffset, nodes: cached };
     }
+    this.emptyAdmitRetries.delete(offset);
     this.pending.delete(offset);
     const previousPage = this.admittedPages.has(offset) ? this.pages.get(offset) : undefined;
     for (const old of previousPage ?? []) this.itemsById.delete(old.nodeId);
