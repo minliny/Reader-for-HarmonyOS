@@ -3,12 +3,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { ReaderSettingsSnapshot } from '../../entry/src/main/ets/common/reading/ReaderSettingsState.ts';
+import { createDefaultReaderSettingsSnapshot, type ReaderSettingsSnapshot } from '../../entry/src/main/ets/common/reading/ReaderSettingsState.ts';
+import { resolveMangaScaledContentSize } from '../../entry/src/main/ets/features/manga/presentation/MangaControlPolicy.ts';
 import {
   MangaReadingPreferencesCoordinator,
   coordinateMangaBackgroundSelection,
   mangaPreferencesFromSettings,
   readConfirmedGatewaySettings,
+  type MangaReadingPreferencesView,
 } from '../../entry/src/main/ets/features/manga/presentation/MangaPreferencesSyncPolicy.ts';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
@@ -64,6 +66,162 @@ const { ReaderAppearanceStore, ReaderAppearanceSaveUnconfirmedError } =
 const { createDefaultReaderAppearanceSnapshot } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderAppearanceState.ts');
 hooks.deregister();
+
+test('the mounted manga receives its confirmed image fit when a settings retry outlives chapter opening', async () => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
+  const dir = mkdtempSync(join(tmpdir(), 'reader-manga-late-fit-'));
+  const retryStarted = Promise.withResolvers<void>();
+  const loadPersisted = Promise.withResolvers<string>();
+  let reads = 0;
+  let writes = 0;
+  (globalThis as Record<string, unknown>).__strictPrefsTest = {
+    storeOverride: () => ({
+      get: async () => {
+        reads += 1;
+        if (reads === 1) throw new Error('settings temporarily unavailable');
+        retryStarted.resolve();
+        return loadPersisted.promise;
+      },
+      put: async () => { writes += 1; },
+    }),
+  };
+
+  try {
+    const runtime = new FakeMangaRuntimeOwner(dir);
+    const gateway = new ReaderSettingsGateway(runtime as never);
+    assert.equal(await gateway.waitForMangaSettings(() => true), true, 'the shell can mount after the initial read fails');
+    assert.equal(gateway.current(), undefined);
+
+    const coordinator = new MangaReadingPreferencesCoordinator();
+    const confirmed = () => readConfirmedGatewaySettings(gateway.writeFacts(), gateway.current());
+    const bounds = () => resolveMangaScaledContentSize(400, 1600, 320, 640, coordinator.currentView().fit, 1);
+    const painted: MangaReadingPreferencesView[] = [];
+    const hydration = coordinator.syncWhenReady(gateway, () => true, () => 'width', view => painted.push(view));
+    await retryStarted.promise;
+    coordinator.syncFromGateway(confirmed(), 'width');
+    assert.deepEqual(bounds(), { width: 320, height: 1280 }, 'opening and its final sync see only provisional defaults');
+
+    loadPersisted.resolve(JSON.stringify({ ...createDefaultReaderSettingsSnapshot(), mangaFit: 'contain' }));
+    await hydration;
+
+    assert.equal(reads, 2);
+    assert.equal(writes, 0);
+    assert.equal(confirmed()?.mangaFit, 'contain', 'the real gateway read reached the confirmed snapshot');
+    assert.equal(coordinator.currentView().fitMode, 'contain', 'the same mounted book must use the confirmed choice');
+    assert.deepEqual(painted.map(view => view.fitMode), ['contain'], 'readback publishes directly to the mounted view once');
+    assert.deepEqual(bounds(), { width: 160, height: 640 }, 'full-image fit must be applied without a window callback');
+  } finally {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    ReaderThemeHost.detach();
+    ReaderSettingsGateway.clearForContext({ filesDir: dir } as never);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a settings read retired by book replacement or remount never republishes into the newer manga view', async () => {
+  for (const retirement of ['book', 'mount'] as const) {
+    resetStrictHarmonyPreferences();
+    ReaderThemeHost.detach();
+    const dir = mkdtempSync(join(tmpdir(), 'reader-manga-retired-fit-'));
+    const readStarted = Promise.withResolvers<void>();
+    const loadPersisted = Promise.withResolvers<string>();
+    (globalThis as Record<string, unknown>).__strictPrefsTest = {
+      storeOverride: () => ({
+        get: async () => { readStarted.resolve(); return loadPersisted.promise; },
+      }),
+    };
+
+    try {
+      const runtime = new FakeMangaRuntimeOwner(dir);
+      const gateway = new ReaderSettingsGateway(runtime as never);
+      const coordinator = new MangaReadingPreferencesCoordinator();
+      let currentBook = 'comic-a';
+      const painted: MangaReadingPreferencesView[] = [];
+      const current = () => currentBook === 'comic-a';
+      const oldOwner = coordinator.captureOwner(current);
+      const hydration = coordinator.syncWhenReady(gateway, current, () => 'width', view => painted.push(view));
+      await readStarted.promise;
+
+      if (retirement === 'book') currentBook = 'comic-b';
+      else coordinator.reset();
+      const next = coordinator.beginWrite({ horizontal: false, fitMode: 'width', fit: false, showPageNumbers: true });
+      loadPersisted.resolve(JSON.stringify({ ...createDefaultReaderSettingsSnapshot(), mangaFit: 'contain' }));
+      await hydration;
+
+      assert.equal(oldOwner(), false, retirement);
+      assert.equal(gateway.current()?.mangaFit, 'contain', retirement);
+      assert.deepEqual(painted, [], retirement);
+      assert.equal(coordinator.currentView().fitMode, 'width', retirement);
+      assert.equal(coordinator.succeedWrite(next, undefined), undefined);
+      coordinator.reset();
+      await coordinator.syncWhenReady(gateway, () => true, () => 'width', view => painted.push(view));
+      assert.deepEqual(painted.map(view => view.fitMode), ['contain'], 'the reopened view may use the same durable snapshot');
+    } finally {
+      delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+      ReaderThemeHost.detach();
+      ReaderSettingsGateway.clearForContext({ filesDir: dir } as never);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('an explicit fit survives late confirmed loading while its save is pending and rolls back after a rejected flush', async () => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
+  const dir = mkdtempSync(join(tmpdir(), 'reader-manga-pending-fit-'));
+  const readStarted = Promise.withResolvers<void>();
+  const loadPersisted = Promise.withResolvers<string>();
+  const flushStarted = Promise.withResolvers<void>();
+  const failFlush = Promise.withResolvers<void>();
+  const stored = JSON.stringify({ ...createDefaultReaderSettingsSnapshot(), mangaFit: 'contain' });
+  (globalThis as Record<string, unknown>).__strictPrefsTest = {
+    storeOverride: () => ({
+      get: async () => {
+        readStarted.resolve();
+        return loadPersisted.promise;
+      },
+      put: async () => {},
+      flush: async () => {
+        flushStarted.resolve();
+        await failFlush.promise;
+      },
+    }),
+  };
+
+  try {
+    const runtime = new FakeMangaRuntimeOwner(dir);
+    const gateway = new ReaderSettingsGateway(runtime as never);
+    const coordinator = new MangaReadingPreferencesCoordinator();
+    const painted: MangaReadingPreferencesView[] = [];
+    const hydration = coordinator.syncWhenReady(gateway, () => true, () => 'width', view => painted.push(view));
+    await readStarted.promise;
+    const current = coordinator.captureOwner(() => true);
+    const ticket = coordinator.beginWrite({ horizontal: false, fitMode: 'width', fit: false, showPageNumbers: true });
+    const save = gateway.updateMangaPreferences({ mangaFit: 'width' }, current);
+    const rejected = assert.rejects(save, /simulated flush failure/);
+    loadPersisted.resolve(stored);
+    await Promise.all([hydration, flushStarted.promise]);
+
+    assert.equal(gateway.writeFacts().pendingReconciliation, true);
+    assert.equal(coordinator.currentView().fitMode, 'width');
+    assert.deepEqual(painted, [], 'late hydration must not have covered the explicit selection');
+    failFlush.reject(new Error('simulated flush failure'));
+    await rejected;
+
+    const confirmed = readConfirmedGatewaySettings(gateway.writeFacts(), gateway.current());
+    assert.equal(confirmed?.mangaFit, 'contain');
+    const rollback = coordinator.failWrite(ticket, confirmed, 'width');
+    assert.equal(rollback?.fitMode, 'contain');
+    assert.deepEqual(resolveMangaScaledContentSize(400, 1600, 320, 640, rollback?.fit ?? false, 1),
+      { width: 160, height: 640 });
+  } finally {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    ReaderThemeHost.detach();
+    ReaderSettingsGateway.clearForContext({ filesDir: dir } as never);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('MangaReadingPreferencesCoordinator synchronizes confirmed gateway updates, resists failed optimistic accepted overwrite on syncWindow/open, and guards against superseded writes', async () => {
   resetStrictHarmonyPreferences();

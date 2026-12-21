@@ -166,5 +166,6 @@ test('MangaReadingSurface threads structured error details into login and unavai
   assert.match(surface, /this\.notifyAdjacentSwitchFailure\(mangaErrorCodeOf\(error\)\)/);
   assert.match(surface, /actionLabel: this\.requiresLogin\(this\.readTileError\(this\.page, this\.region, this\.revision\)\) \? '登录书源' :/);
   assert.match(surface, /if \(this\.retryActionLabel\(this\.actionError\)\.length > 0\) \{/);
+  assert.match(surface, /\.enabled\(!this\.busy && !this\.tileActionDisabled\(this\.actionError\)\)/);
   assert.match(surface, /actionLabel: this\.retryActionLabel\(this\.error \|\| this\.tileError\(this\.ordinal\(this\.revision\), 0, this\.revision\)\)/);
 });

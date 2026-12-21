@@ -102,7 +102,6 @@ import { publishMangaPresentationRevision } from '../presentation/MangaSourceSwi
 import {
   MangaReadingPreferencesCoordinator,
   coordinateMangaBackgroundSelection,
-  mangaPreferencesFromSettings,
   readConfirmedGatewaySettings,
   type MangaReadingPreferencesView,
 } from '../presentation/MangaPreferencesSyncPolicy';
@@ -379,20 +378,19 @@ export struct MangaReadingSurface {
     this.mounted = true;
     this.windowPolicyOwner = new ReaderWindowPolicyOwner((): boolean =>
       this.mounted && this.isReaderIdentityCurrent() && this.foreground && this.windowChromeActive);
-    const appearGeneration = this.generation;
-    const confirmed = this.readConfirmedSettingsSnapshot();
-    const initial = mangaPreferencesFromSettings(confirmed);
-    this.prefsCoordinator.syncFromGateway(confirmed);
-    this.applyMangaPreferencesView(initial);
-    void this.settingsGateway?.waitForMangaSettings((): boolean => this.current(appearGeneration))
-      .then((ready: boolean): void => {
-        if (ready && this.current(appearGeneration)) {
-          this.syncMangaSettingsFromGateway();
-        }
-      })
-      .catch((error: Error): void => {
+    this.prefsCoordinator.syncFromGateway(this.readConfirmedSettingsSnapshot());
+    this.applyMangaPreferencesView(this.prefsCoordinator.currentView());
+    const gateway = this.settingsGateway;
+    if (gateway !== undefined) {
+      void this.prefsCoordinator.syncWhenReady(
+        gateway,
+        this.preferenceSurfaceOwner(gateway),
+        (): 'width' | 'contain' | undefined => this.controller?.displayHints()?.fit,
+        (view: MangaReadingPreferencesView): void => this.applyMangaPreferencesView(view),
+      ).catch((error: Error): void => {
         hilog.warn(0x5244, 'Reader', 'Manga settings sync warning: %{private}s', error.message);
       });
+    }
     this.withdraw = this.onExitRequestHandler((intent?: 'navigation'): void => { void this.exit(intent); });
     this.syncWindow();
     void this.open();
@@ -2296,6 +2294,13 @@ export struct MangaReadingSurface {
     }
   }
 
+  private preferenceSurfaceOwner(gateway: ReaderSettingsGateway | undefined): () => boolean {
+    const sourceId = this.sourceId;
+    const bookId = this.bookId;
+    return (): boolean => this.mounted && this.settingsGateway === gateway && this.sourceId === sourceId &&
+      this.bookId === bookId && this.isReaderIdentityCurrent();
+  }
+
   private syncMangaSettingsFromGateway(): void {
     const synced = this.prefsCoordinator.syncFromGateway(
       this.readConfirmedSettingsSnapshot(),
@@ -2312,7 +2317,8 @@ export struct MangaReadingSurface {
   ): Promise<void> {
     if (!this.canAct()) return;
     this.rearmScreenAwake();
-    const generation = this.generation;
+    const gateway = this.settingsGateway;
+    const current = this.prefsCoordinator.captureOwner(this.preferenceSurfaceOwner(gateway));
     const nextFitMode = nextPartial.fitMode ?? this.fitMode;
     const nextView: MangaReadingPreferencesView = {
       horizontal: nextPartial.horizontal ?? this.horizontal,
@@ -2322,14 +2328,13 @@ export struct MangaReadingSurface {
     };
     const ticket = this.prefsCoordinator.beginWrite(nextView);
     this.applyMangaPreferencesView(nextView);
-    const gateway = this.settingsGateway;
     if (gateway === undefined) {
       this.prefsCoordinator.succeedWrite(ticket, undefined);
       return;
     }
     try {
-      await gateway.updateMangaPreferences(patch, (): boolean => this.current(generation));
-      if (this.current(generation)) {
+      await gateway.updateMangaPreferences(patch, current);
+      if (current()) {
         const settled = this.prefsCoordinator.succeedWrite(
           ticket,
           this.readConfirmedSettingsSnapshot(),
@@ -2339,7 +2344,7 @@ export struct MangaReadingSurface {
       }
     } catch (error) {
       const message = errorMessageOf(error);
-      if (!this.current(generation)) {
+      if (!current()) {
         return;
       }
       const rollback = this.prefsCoordinator.failWrite(

@@ -20,6 +20,12 @@ export interface MangaSettingsWriteFactsSnapshot {
   readonly saved?: ReaderSettingsSnapshot;
 }
 
+interface MangaSettingsReadbackGateway {
+  waitForMangaSettings(current: () => boolean): Promise<boolean>;
+  writeFacts(): MangaSettingsWriteFactsSnapshot;
+  current(): ReaderSettingsSnapshot | undefined;
+}
+
 export interface MangaBackgroundSelectionCoordination<TRollback = void> {
   readonly previousScheme?: 'day' | 'night';
   readonly targetScheme: 'day' | 'night';
@@ -107,12 +113,32 @@ export class MangaReadingPreferencesCoordinator {
   private confirmed: MangaReadingPreferencesView = mangaPreferencesFromSettings(undefined);
   private writeGeneration: number = 0;
   private pendingWrites: number = 0;
+  private viewGeneration: number = 0;
 
   currentView(): MangaReadingPreferencesView {
     return this.view;
   }
 
+  captureOwner(isCurrent: () => boolean): () => boolean {
+    const viewGeneration = this.viewGeneration;
+    return (): boolean => viewGeneration === this.viewGeneration && isCurrent();
+  }
+
+  async syncWhenReady(
+    gateway: MangaSettingsReadbackGateway,
+    isCurrent: () => boolean,
+    displayHintsFit: () => 'width' | 'contain' | undefined,
+    present: (view: MangaReadingPreferencesView) => void,
+  ): Promise<void> {
+    const current = this.captureOwner(isCurrent);
+    if (!await gateway.waitForMangaSettings(current) || !current()) return;
+    const snapshot = readConfirmedGatewaySettings(gateway.writeFacts(), gateway.current());
+    const synced = this.syncFromGateway(snapshot, displayHintsFit());
+    if (synced !== undefined) present(synced);
+  }
+
   reset(): void {
+    this.viewGeneration += 1;
     this.writeGeneration += 1;
     this.pendingWrites = 0;
     this.view = mangaPreferencesFromSettings(undefined);
