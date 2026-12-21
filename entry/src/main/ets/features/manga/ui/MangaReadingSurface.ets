@@ -359,6 +359,7 @@ export struct MangaReadingSurface {
   private anchorRestoreGeneration: number = 0;
   private boundaryDirection: number = 0;
   private boundaryDistance: number = 0;
+  private boundaryDistanceY: number = 0;
   private adjacent: MangaAdjacentPaint | undefined;
   private committedChapter: string = '';
   private readonly activeTiles: Set<string> = new Set<string>();
@@ -547,9 +548,24 @@ export struct MangaReadingSurface {
       this.replacementTargetSheet || this.opening || this.error.length > 0 || this.windowChromeOverlayActive;
   }
 
+  private resetGesture(_reason: string): void {
+    this.pinching = false;
+    this.panActive = false;
+    this.sawPinch = false;
+    this.panMoved = false;
+    this.boundaryDirection = 0;
+    this.boundaryDistance = 0;
+    this.boundaryDistanceY = 0;
+    this.resetBoundaryPull(false);
+  }
+
   private syncWindow(): void {
-    if (!this.foreground || this.interactionBlocked) this.activePress = undefined;
+    if (!this.foreground || this.interactionBlocked || !this.windowChromeActive) {
+      this.activePress = undefined;
+      this.resetGesture('inactive');
+    }
     if (!this.current()) {
+      this.resetGesture('disposed');
       this.screenAwake.release();
       this.releaseCatalogChrome();
       this.releaseBrightness();
@@ -1683,6 +1699,7 @@ export struct MangaReadingSurface {
     }
     this.more = false;
     this.directory = true;
+    this.resetGesture('directory');
     this.query = '';
     this.sliderPreviewPage = -1;
     this.syncWindow();
@@ -1779,6 +1796,7 @@ export struct MangaReadingSurface {
     if (!this.canAct()) return;
     const generation = ++this.downloadGeneration;
     this.downloadChapter = chapter; this.downloads = true; this.downloadLoading = true; this.downloadError = '';
+    this.resetGesture('downloads');
     this.syncWindow();
     try {
       const actions = await this.onLoadDownloadActions(chapter);
@@ -1844,6 +1862,7 @@ export struct MangaReadingSurface {
     this.panActive = true;
     this.sawPinch = this.pinching;
     this.boundaryDistance = 0;
+    this.boundaryDistanceY = 0;
     this.resetBoundaryPull(false);
     if (this.sawPinch) {
       this.panMoved = true;
@@ -1892,6 +1911,7 @@ export struct MangaReadingSurface {
       return;
     }
     this.boundaryDistance = this.horizontal ? event.offsetX : event.offsetY;
+    this.boundaryDistanceY = event.offsetY;
     const effectivePage = resolveMangaBoundaryPageIndex({
       continuous: this.usesContinuousFlow(),
       ordinal: this.ordinal(this.revision),
@@ -1921,12 +1941,15 @@ export struct MangaReadingSurface {
 
   private handlePagePanEnd(noGeometry: boolean): void {
     const distance = this.boundaryDistance;
+    const distanceY = this.boundaryDistanceY;
     const bDir = this.boundaryDirection;
     const abortedByPinch = this.pinching || this.sawPinch;
     this.panActive = false;
     if (!this.pinching) this.sawPinch = false;
     if (this.panMoved || abortedByPinch) this.lastGestureDragEndMs = Date.now();
     this.panMoved = false;
+    this.boundaryDistance = 0;
+    this.boundaryDistanceY = 0;
     if (this.zoom <= 1) this.resetZoom();
     else this.clampPan(this.panX);
     if (abortedByPinch || this.zoom > 1 || !this.canAct()) {
@@ -1941,15 +1964,17 @@ export struct MangaReadingSurface {
       isPullDown: !this.horizontal && (bDir < 0 || distance > 0),
     });
     const totalPages = this.count(this.revision);
-    let turnDir = resolveMangaBoundaryTurnDirection({
-      horizontal: this.horizontal,
-      boundaryDirection: bDir,
-      distance,
-      pageIndex,
-      totalPages,
-      zoom: this.zoom,
-      viewportHeight: this.viewportHeight,
-    });
+    let turnDir = this.horizontal && Math.abs(distance) <= Math.abs(distanceY)
+      ? 0
+      : resolveMangaBoundaryTurnDirection({
+        horizontal: this.horizontal,
+        boundaryDirection: bDir,
+        distance,
+        pageIndex,
+        totalPages,
+        zoom: this.zoom,
+        viewportHeight: this.viewportHeight,
+      });
     // A failed/no-geometry page has no scrollable extent: allow swiping forward
     // past the bad page or backward on page > 0 without allowing pull-down previous chapter.
     const verticalThreshold = resolveMangaBoundaryPullThreshold(this.viewportHeight);
@@ -2049,6 +2074,7 @@ export struct MangaReadingSurface {
       .translate({ y: this.boundaryPullOffsetVp })
       .onScrollIndex((first: number, last: number): void => {
         if (epoch !== this.viewportEpoch) return;
+        if (this.pinching || this.zoom > 1) return;
         if (this.usesContinuousFlow()) this.observeContinuousRange(first, last);
         else this.observeRegion(first, last);
       })

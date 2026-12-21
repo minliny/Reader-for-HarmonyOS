@@ -146,6 +146,10 @@ export function resolveMangaBoundaryPullOffset(
   return -readerPaperPullOffset(Math.abs(distance));
 }
 
+export function isMangaHorizontalDominantSwipe(offsetX: number, offsetY: number): boolean {
+  return Number.isFinite(offsetX) && Number.isFinite(offsetY) && Math.abs(offsetX) > Math.abs(offsetY);
+}
+
 /**
  * Resolves whether releasing a PanGesture turns page/chapter (`-1`, `0`, or `1`).
  * Vertical pull-down at `pageIndex <= 0` (previous chapter) is strictly prohibited.
