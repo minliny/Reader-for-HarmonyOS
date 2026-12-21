@@ -579,13 +579,12 @@ export function updateMangaGridProjection(
   const samePages = resident.length === state.layoutPageRefs.size &&
     resident.every((page: ReaderDirectoryLoadedPage): boolean => state.layoutPageRefs.get(page.offset) === page.nodes);
   if (signature === state.layoutSignature && samePages) return;
-  if (state.knownGroupViewId !== viewId || state.knownGroupGeneration !== generation ||
-    state.knownGroupVisibleTotal !== visibleTotal) {
+  if (state.knownGroupGeneration !== generation || state.knownGroupVisibleTotal !== visibleTotal) {
     state.knownGroupStarts.clear();
-    state.knownGroupViewId = viewId;
     state.knownGroupGeneration = generation;
     state.knownGroupVisibleTotal = visibleTotal;
   }
+  state.knownGroupViewId = viewId;
   state.layoutSignature = signature;
   state.projectionRevision += 1;
   state.gridSpans.clear();

@@ -155,8 +155,9 @@ test('M4-6 (A2-D3): DataSource admit() registers pending before refetching evict
       const parsed = new URL(url);
       if (!parsed.pathname.endsWith('/ReaderDirectoryNavigationDataSource.ets')) return undefined;
       const raw = readFileSync(fileURLToPath(parsed), 'utf8');
-      const cut = raw.indexOf('@Component');
-      const source = cut > 0 ? raw.slice(0, cut) : raw;
+      const cutStart = raw.indexOf('@Component');
+      const cutEnd = raw.indexOf('export interface MangaGridProjectionState');
+      const source = cutStart > 0 && cutEnd > cutStart ? raw.slice(0, cutStart) + raw.slice(cutEnd) : raw;
       return {
         format: 'module',
         source: stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: parsed.href }),
@@ -165,7 +166,7 @@ test('M4-6 (A2-D3): DataSource admit() registers pending before refetching evict
     },
   });
   try {
-    const mod = await import('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationDataSource.ets');
+    const mod = await import('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationDataSource.ets?grid=1');
     const loads: number[] = [];
     const ds = new mod.ReaderDirectoryNavigationDataSource((offset: number) => {
       loads.push(offset);
@@ -287,4 +288,108 @@ test('M4-6: volume header at index 0 + 300 numeric chapters keeps item 256 at co
   assert.equal(page1Rows[0].nodes.length, 1, 'item 256 must stay in column 3 (1 trailing cell) after page 0 eviction');
   assert.equal(page1Rows[1].startIndex, 257);
   assert.equal(page1Rows[1].nodes.length, 4, 'next row at index 257 must be a full 4-column row');
+});
+
+test('M4-6: updateMangaGridProjection preserves knownGroupStarts when viewId changes via transparent rebindViewId', async () => {
+  const dsHooks = registerStrictHarmonyHooks({
+    specifiers: {
+      '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
+      '../../../ui/foundation/ReaderPressFeedback': 'export class ReaderPressFeedback {}',
+      '../../../ui/foundation/ReaderPressMotion': 'export const readerPressOpacity = () => 1; export const readerPressScale = () => 1; export const readerAnimatePress = () => {}; export class ReaderDelayedRowPress {}',
+      '../../../ui/feedback/ReaderPageState': 'export function ReaderPageState() {}',
+      '../../../ui/foundation/ReaderAppColors': 'export const readerAppColor = () => "";',
+      '../../../ui/foundation/ReaderFontFamilies': 'export const READER_FONT_NOTO_SANS_SC_UI_REGULAR = "";',
+      '../../../ui/foundation/ReaderKeyedListDiffArkUI': 'export class ReaderBaseDataSource { notifyReload() {} notifyDataReload() {} notifyDiff() {} notifyDataChange() {} notifyDataAdd() {} notifyDataDelete() {} }',
+    },
+    load(url) {
+      const parsed = new URL(url);
+      if (!parsed.pathname.endsWith('/ReaderDirectoryNavigationDataSource.ets')) return undefined;
+      const raw = readFileSync(fileURLToPath(parsed), 'utf8');
+      const cutStart = raw.indexOf('@Component');
+      const cutEnd = raw.indexOf('export interface MangaGridProjectionState');
+      const source = cutStart > 0 && cutEnd > cutStart ? raw.slice(0, cutStart) + raw.slice(cutEnd) : raw;
+      return {
+        format: 'module',
+        source: stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: parsed.href }),
+        shortCircuit: true,
+      };
+    },
+  });
+  try {
+    const mod = await import('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationDataSource.ets?grid=1');
+    const state = mod.createMangaGridProjectionState();
+    const volumeHeader: ReaderDirectoryNavigationNode = {
+      nodeId: 'vol-0',
+      title: '第一卷',
+      depth: 0,
+      kind: 'group',
+      hasChildren: true,
+      expanded: true,
+    };
+    const chapters = makeNumericNodes(0, 300).map((node) => ({
+      ...node,
+      parentId: 'vol-0',
+      depth: 1,
+    }));
+    const allNodes: ReaderDirectoryNavigationNode[] = [volumeHeader, ...chapters];
+    mod.updateMangaGridProjection(
+      state,
+      [{ offset: 0, nodes: allNodes.slice(0, 256) }],
+      'view-old',
+      301,
+      7,
+      0,
+      0,
+      360,
+      1,
+      false,
+      false,
+      false,
+      () => 0,
+    );
+    assert.ok(state.knownGroupStarts.size > 0, 'initial projection must record group start offsets');
+    const snapshot = new Map(state.knownGroupStarts);
+
+    // Transparent reopen: viewId changes, generation (7) and visibleTotal (301) stay identical.
+    mod.updateMangaGridProjection(
+      state,
+      [{ offset: 256, nodes: allNodes.slice(256, 301) }],
+      'view-reopened',
+      301,
+      7,
+      0,
+      0,
+      360,
+      1,
+      false,
+      false,
+      false,
+      () => 0,
+    );
+    assert.equal(state.knownGroupViewId, 'view-reopened');
+    assert.deepEqual([...state.knownGroupStarts.entries()], [...snapshot.entries()]);
+    // Item 256 stays aligned to column 3 (1 trailing cell in its row fragment).
+    assert.equal(state.layoutByNode.get('ch-255')?.rowLength, 1);
+
+    // Real generation change still clears knownGroupStarts.
+    mod.updateMangaGridProjection(
+      state,
+      [{ offset: 256, nodes: allNodes.slice(256, 301) }],
+      'view-next-gen',
+      301,
+      8,
+      0,
+      0,
+      360,
+      1,
+      false,
+      false,
+      false,
+      () => 0,
+    );
+    assert.equal(state.knownGroupGeneration, 8);
+    assert.equal(state.layoutByNode.get('ch-255')?.rowLength, 4);
+  } finally {
+    dsHooks.deregister();
+  }
 });

@@ -135,6 +135,7 @@ registerStrictHarmonyHooks({
       export function readerDirectoryScopeKey(s, b) { return s + ':' + b; }
       export function readerDirectoryToggleCollapsed() {}
       export function readerDirectoryViewportAnchor() { return undefined; }
+      export function withReaderDirectoryViewId(view, viewId) { return { ...view, viewId }; }
     `,
     '/ReaderDirectoryProjection': 'export function readerDirectoryNavigationRowKey() { return ""; } export function resolveReaderDirectoryNavigationRowMetrics() { return { rowHeight: 44, titleMaxLines: 1 }; }',
     '/ReaderBookmarkProjection': 'export function readerDirectoryBookmarkMarkerState() { return { kind: "empty" }; }',

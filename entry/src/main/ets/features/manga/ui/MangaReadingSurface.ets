@@ -206,7 +206,7 @@ struct MangaTileItem {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       if (this.readTileUri(this.page, this.region, this.revision).length > 0 &&
-        !this.isTileFailed(this.page, this.region, this.revision)) {
+        !(this.failedTileKeys.includes(this.tileKey()) && this.isTileFailed(this.page, this.region, this.revision))) {
         ForEach([this.readTileUri(this.page, this.region, this.revision)], (uri: string): void => {
           Image(uri)
             .width(this.computedSize().width)
@@ -928,10 +928,8 @@ export struct MangaReadingSurface {
       }
       const finish = (): void => {
         if (!this.current() || epoch !== this.viewportEpoch || restoreGen !== this.anchorRestoreGeneration) return;
-        if (!scrollApplied) {
-          if (attempt < 3) {
-            this.scheduleAnchorRestore(restoreTarget, attempt + 1);
-          }
+        if (!scrollApplied && attempt < 3) {
+          this.scheduleAnchorRestore(restoreTarget, attempt + 1);
           return;
         }
         this.anchorLayoutKey = targetLayoutKey;
@@ -1698,6 +1696,7 @@ export struct MangaReadingSurface {
         void this.settleAdjacentToken(pending);
       } else {
         await this.retireAdjacent(this.adjacent, true);
+        if (!this.current()) return;
       }
     }
     this.busy = true;
@@ -1828,7 +1827,7 @@ export struct MangaReadingSurface {
       const key = this.tileKeyOf(page, region);
       const isPageRetry = !this.hasViewportGeometry(this.revision);
       if (isPageRetry) await this.controller?.retry(page);
-      else await this.controller?.retryTile(page, region, this.failedTileKeys.includes(key));
+      else await this.controller?.retryTile(page, region, this.isTileFailureCurrentAt(page, region, this.revision));
       if (this.current()) {
         if (isPageRetry) {
           this.failedTileKeys = [];
@@ -1889,6 +1888,7 @@ export struct MangaReadingSurface {
       if (!this.failedTileKeys.includes(key)) {
         this.failedTileKeys = this.failedTileKeys.concat([key]);
       }
+      this.revision++;
     }
   }
 
@@ -2142,7 +2142,7 @@ export struct MangaReadingSurface {
       .translate({ y: this.boundaryPullOffsetVp })
       .onScrollIndex((first: number, last: number): void => {
         if (epoch !== this.viewportEpoch) return;
-        if (this.pinching || this.pendingAnchorRestore !== undefined) return;
+        if (this.pinching || (this.pendingAnchorRestore !== undefined && this.restore === undefined)) return;
         if (this.usesContinuousFlow()) this.observeContinuousRange(first, last);
         else this.observeRegion(first, last);
       })
