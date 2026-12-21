@@ -40,11 +40,18 @@ export interface ReaderDirectoryJourneyPorts {
   bookmarkFeedback: (book: ReadingBookDetail, message: string) => void;
 }
 
+export interface PendingPreviewChapterSelection {
+  sourceId: string;
+  bookId: string;
+  settle: () => void;
+}
+
 /** Connects directory destinations to the same reading entry and operation owners. */
 export class ReaderDirectoryJourney {
   readonly operations: ReaderDirectoryOperations;
   private readonly navigation: ReaderNavigation;
   private readonly ports: ReaderDirectoryJourneyPorts;
+  private pendingPreviewSelection: PendingPreviewChapterSelection | undefined = undefined;
 
   constructor(navigation: ReaderNavigation, ports: ReaderDirectoryJourneyPorts) {
     this.navigation = navigation;
@@ -88,9 +95,13 @@ export class ReaderDirectoryJourney {
   navigationPorts(): ReadingDirectoryNavigationPorts {
     const showReader = (): void => this.ports.publish(this.navigation.show('reading'));
     return {
-      openReading: this.ports.openReading,
+      openReading: (chapter: number, proof?: ReaderDirectoryTargetProof, bookmark?: ReaderBookmarkAnchorRequest): void => {
+        this.settlePendingPreview();
+        this.ports.openReading(chapter, proof, bookmark);
+      },
       revealReading: showReader,
       changeChapter: (keepDirectoryUntilReady: boolean, beforePresent?: () => void, afterPresent?: () => void): void => {
+        this.settlePendingPreview();
         this.ports.advance();
         beforePresent?.();
         this.navigation.prepareReaderDestination('reading');
@@ -102,11 +113,12 @@ export class ReaderDirectoryJourney {
     };
   }
 
-  open(target: DirectoryReturnTarget): void {
+  open(target: DirectoryReturnTarget, pendingPreview?: PendingPreviewChapterSelection): void {
     if (target === 'detail' && this.ports.removalPending()) return;
     const entry = this.ports.entry();
     const next = this.navigation.openDirectory(target, (): boolean => entry.prepareDirectory(target === 'readerControl'));
     if (next === undefined) return;
+    if (pendingPreview !== undefined) this.pendingPreviewSelection = pendingPreview;
     this.ports.publish(next);
     this.operations.loadDirectory();
     if (target === 'detail') this.refreshDetailPosition();
@@ -126,8 +138,16 @@ export class ReaderDirectoryJourney {
   }
 
   close(): void {
+    this.settlePendingPreview();
     const next = this.navigation.closeDirectory(this.ports.entry().sessionActive, this.ports.requestExit);
     if (next !== undefined) this.ports.publish(next);
+  }
+
+  private settlePendingPreview(): void {
+    const pending = this.pendingPreviewSelection;
+    if (pending === undefined) return;
+    this.pendingPreviewSelection = undefined;
+    pending.settle();
   }
 
   isOpeningCurrent(opening: number, target: DirectoryReturnTarget): boolean {
