@@ -728,14 +728,21 @@ export async function openReaderDirectoryNavigation(gateway: ReaderDirectoryNavi
   }
   if (query.locateCurrent) {
     // Core supplies the nearest visible ancestor of a collapsed target.
-    // Expand only that ancestry; unrelated groups and books keep their folds.
-    const expandedIds = query.collapsedNodeIds === undefined ? readerDirectoryBookState(stateKey)?.ids :
-      new Set<string>(collapsedNodeIds);
+    // Stage ancestor expansion in a cloned set and publish only after the final
+    // target view is admitted, so a failed or cancelled reopen never mutates shared folds.
+    const sharedState = query.collapsedNodeIds === undefined ? readerDirectoryBookState(stateKey) : undefined;
+    const expandedIds = new Set<string>(collapsedNodeIds);
+    let expandedAny = false;
     for (let depth = 0; depth < 33 && opened.currentAncestorNodeId !== undefined; depth += 1) {
-      if (expandedIds === undefined || !expandedIds.delete(opened.currentAncestorNodeId)) break;
+      if (!expandedIds.delete(opened.currentAncestorNodeId)) break;
+      expandedAny = true;
       activeCollapsedIds = Array.from(expandedIds);
       opened = await gateway.open({ ...query, collapsedNodeIds: activeCollapsedIds }, isCurrent);
       if (opened.status !== 'ready' || !isCurrent()) return undefined;
+    }
+    if (expandedAny && sharedState !== undefined) {
+      sharedState.ids.clear();
+      for (const id of expandedIds) sharedState.ids.add(id);
     }
     opened.locateCurrent = true;
   }

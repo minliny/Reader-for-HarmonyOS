@@ -125,6 +125,7 @@ export struct ReaderDirectoryNavigationSurface {
   @Prop @Watch('onQueryChanged') query: string = '';
   @Prop @Watch('onViewInputsChanged') ascending: boolean = true;
   @Prop @Watch('onViewInputsChanged') currentChapterIndex: number = -1;
+  @Prop currentChapterOffsetScalar: number = 0;
   @Prop @Watch('onPendingChapterChanged') pendingChapterIndex: number = -1;
   @Prop @Watch('onLocateCurrent') locateCurrentRevision: number = 0;
   @Prop @Watch('onIdentityChanged') openRevision: string = '';
@@ -170,6 +171,7 @@ export struct ReaderDirectoryNavigationSurface {
   @BuilderParam mangaTailBuilder: () => void = this.emptyPrefix;
   @BuilderParam tailBuilder: () => void = this.emptyPrefix;
   scroller: Scroller | undefined = undefined;
+  private readonly ownedScroller: Scroller = new Scroller();
   onSelectTarget: (chapterIndex: number, chapterOffsetScalar: number, positionScope?: RemoteReadingPositionScope, directoryTargetProof?: ReaderDirectoryTargetProof) => void =
     (_chapterIndex: number, _chapterOffsetScalar: number, _positionScope?: RemoteReadingPositionScope, _directoryTargetProof?: ReaderDirectoryTargetProof): void => {};
   onUserScrollIntent: () => void = (): void => {};
@@ -200,6 +202,8 @@ export struct ReaderDirectoryNavigationSurface {
   private deferred: boolean = false;
   private flat: boolean = false;
   private locate: boolean = false;
+  private locateTicket: number = 0;
+  private consumedLocateTicket: number = 0;
   private retriedStale: boolean = false;
   private previousQuery: string = '';
   private previousSort: boolean = true;
@@ -304,6 +308,8 @@ export struct ReaderDirectoryNavigationSurface {
     this.flat = false;
     this.deferred = false;
     this.locate = false;
+    this.locateTicket = 0;
+    this.consumedLocateTicket = 0;
     this.rulesPending = false;
     this.retriedStale = false;
     this.consumedFilter = '';
@@ -340,6 +346,7 @@ export struct ReaderDirectoryNavigationSurface {
     if (!this.mounted || this.currentChapterIndex < 0) return;
     this.flat = false;
     this.locate = true;
+    this.locateTicket += 1;
     this.retriedStale = false;
     this.open();
   }
@@ -405,6 +412,7 @@ export struct ReaderDirectoryNavigationSurface {
     const anchor = locate || startAtCatalogTop ? undefined : readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent);
     const inputs: ReaderDirectoryNavigationQuery = { sourceId, bookId, query, descending: !this.ascending,
       chapterIndex: this.currentChapterIndex < 0 ? undefined : this.currentChapterIndex,
+      chapterOffsetScalar: this.currentChapterIndex < 0 ? undefined : Math.max(0, Math.floor(this.currentChapterOffsetScalar)),
       anchorNodeId: anchor?.nodeId, limit: DIRECTORY_PAGE_SIZE, locateCurrent: locate,
       collapsedNodeIds: this.mangaDisplay && this.mangaQuickDisplay && query.trim().length === 0 ? [] : undefined };
     let reason: string = '';
@@ -479,6 +487,8 @@ export struct ReaderDirectoryNavigationSurface {
       const rulesWerePending = this.rulesPending;
       this.rulesPending = false;
       this.locate = false;
+    this.locateTicket = 0;
+    this.consumedLocateTicket = 0;
       this.retriedStale = false;
       if (result === undefined) {
         this.flat = true;
@@ -509,6 +519,11 @@ export struct ReaderDirectoryNavigationSurface {
 
   private onInvalidated(stale: boolean): void {
     if (stale && !this.retriedStale) { this.retriedStale = true; this.open(true); return; }
+    // One-shot locateTicket: always clear sticky locate on failure/cancel so later searches are not poisoned.
+    if (this.locate) {
+      this.consumedLocateTicket = this.locateTicket;
+      this.locate = false;
+    }
     this.pending = false;
     this.failed = true;
     const generation = this.generation;
@@ -578,7 +593,24 @@ export struct ReaderDirectoryNavigationSurface {
 
   private adoptView(view: ReaderDirectoryNavigationReady): void {
     this.clearChapterPress();
-    if (sameDirectoryView(this.view, view)) return;
+    if (sameDirectoryView(this.view, view)) {
+      const prev = this.view;
+      if (prev === undefined ||
+        prev.anchorVisibleIndex === view.anchorVisibleIndex &&
+        prev.currentVisibleIndex === view.currentVisibleIndex &&
+        prev.locateCurrent === view.locateCurrent &&
+        prev.startAtCatalogTop === view.startAtCatalogTop &&
+        prev.visibleTotal === view.visibleTotal) {
+        return;
+      }
+      // Same viewId/querySignature: reuse cached pages, but apply updated positioning metadata.
+      this.view = view;
+      this.positionGeneration += 1;
+      this.positionPlan = this.planPosition(true);
+      this.initialPositionPending = this.positionPlan !== undefined;
+      this.schedulePosition();
+      return;
+    }
     this.captureViewportAnchor();
     this.view = view;
     this.treeScope = this.scope();
@@ -806,7 +838,7 @@ export struct ReaderDirectoryNavigationSurface {
         const inset = this.mangaContentStartOffset();
         // Space before the first row is measured chrome. Saving only the
         // clamped row fraction would move that row under the fixed header.
-        if (inset > 0) anchor.leadingInsetProgress = Math.max(0, 1 - rect.y / inset);
+        if (inset > 0) anchor.leadingInsetProgress = Math.min(1, Math.max(0, 1 - rect.y / inset));
       }
       readerDirectorySaveViewportAnchor(anchor, this.directoryStateCurrent);
     } catch (_error) { /* The native List may be between layout frames. */ }
@@ -815,9 +847,6 @@ export struct ReaderDirectoryNavigationSurface {
   private planPosition(adoptingView: boolean = false): DirectoryPositionPlanSpec | undefined {
     const view = this.view;
     if (view === undefined) return undefined;
-    if (adoptingView && view.startAtCatalogTop) {
-      return { viewId: view.viewId, index: 0, rowFraction: 0, alignKind: 'start', startAtCatalogTop: true };
-    }
     const anchor = readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent);
     return resolveDirectoryPositionPlan(adoptingView, this.mangaDisplay, this.mangaQuickDisplay, this.nativeHeaderCount(), view, anchor);
   }
@@ -1306,7 +1335,7 @@ export struct ReaderDirectoryNavigationSurface {
     const ordinal = placement !== undefined && index >= 0 ? index - placement.startIndex : 0;
     const part = grid ? resolveMangaCellPartText(placement, ordinal) : '';
     const number = grid ? resolveMangaCellLabelNumber(placement, ordinal, title) : title;
-    const current = node.kind === 'target' && this.currentChapterIndex >= 0 && node.chapterIndex === this.currentChapterIndex;
+    const current = this.isCurrentNode(item);
     const group = node.kind === 'group';
     const downloadable = this.mangaDownloadable(node, chapter);
     const context = search || this.mangaQuickDisplay ?
@@ -1366,7 +1395,7 @@ export struct ReaderDirectoryNavigationSurface {
   @Builder
   private tree() {
     if (this.mangaDisplay) {
-      Grid(this.scroller, this.mangaGridLayoutOptions()) {
+      Grid(this.scroller ?? this.ownedScroller, this.mangaGridLayoutOptions()) {
         if (this.nativeHeaderCount() === 1) {
           GridItem() { this.prefixBuilder(); }.width('100%').height(Math.max(0, this.prefixHeight));
         }
@@ -1398,7 +1427,7 @@ export struct ReaderDirectoryNavigationSurface {
         .onScrollStop((): void => { this.publishScrollOffset(); this.settleMangaScroll(); })
         .onAreaChange((_oldArea: Area, newArea: Area): void => this.observeDirectoryViewport(newArea));
     } else {
-      List({ space: 0, scroller: this.scroller }) {
+      List({ space: 0, scroller: this.scroller ?? this.ownedScroller }) {
       if (this.nativeHeaderCount() === 1) {
         ListItem() { this.prefixBuilder(); }.width('100%').constraintSize({ minHeight: Math.max(0, this.prefixHeight) });
       }

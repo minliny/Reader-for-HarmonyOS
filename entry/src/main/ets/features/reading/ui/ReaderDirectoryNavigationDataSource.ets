@@ -598,7 +598,7 @@ export function resolveDirectoryPositionPlan(
   view: ReaderDirectoryNavigationReady,
   anchor: ReaderDirectoryViewportAnchor | undefined,
 ): DirectoryPositionPlanSpec | undefined {
-  if (adoptingView && mangaDisplay && view.startAtCatalogTop) {
+  if (adoptingView && view.startAtCatalogTop) {
     return { viewId: view.viewId, index: 0, rowFraction: 0, alignKind: 'start', startAtCatalogTop: true };
   }
   if (view.locateCurrent && view.currentVisibleIndex !== undefined) {

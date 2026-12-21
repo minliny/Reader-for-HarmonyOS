@@ -338,6 +338,7 @@ export struct MangaReadingSurface {
   private sawPinch: boolean = false;
   private lastGestureDragEndMs: number = 0;
   private readonly scroller: Scroller = new Scroller();
+  private readonly directoryScroller: Scroller = new Scroller();
   private controller: MangaSessionController | undefined;
   private generation: number = 0;
   private mounted: boolean = false;
@@ -3283,6 +3284,14 @@ export struct MangaReadingSurface {
     });
   }
 
+  @Builder private catalogFallback() {
+    Column({ space: 8 }) {
+      Text(this.query.trim().length > 0 ? '未找到匹配话目' : '暂无目录')
+        .fontSize(13)
+        .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+    }.width('100%').padding({ top: 24, bottom: 24 }).alignItems(HorizontalAlign.Center);
+  }
+
   @Builder private catalogBody() {
     Column({ space: 8 }) {
       Row({ space: 8 }) {
@@ -3352,7 +3361,10 @@ export struct MangaReadingSurface {
         mangaDisplay: true,
         compactSheet: true,
         mangaQuickDisplay: true,
+        scroller: this.directoryScroller,
+        directoryEntriesRevision: this.revision,
         inputCurrent: (): boolean => this.canAct() && this.directory,
+        chapterInputCurrent: (_chapter: LocalReadingTocEntry): boolean => this.canAct() && this.directory,
         chapterEntries: this.directoryProjection,
         query: this.query,
         ascending: this.ascending,
@@ -3361,6 +3373,8 @@ export struct MangaReadingSurface {
         openRevision: this.revision >= 0 ? this.committedChapter : this.committedChapter,
         chapterDownloadEnabled: this.downloadEnabled,
         chapterDownloadActionsEnabled: this.downloadEnabled,
+        onClearSearch: (): void => { if (this.canAct()) this.query = ''; },
+        fallbackBuilder: (): void => { this.catalogFallback(); },
         onDownloadChapter: (index: number): void => { void this.loadDownloads(index); },
         onSelectTarget: (index: number, _offset: number, _scope?: RemoteReadingPositionScope, proof?: ReaderDirectoryTargetProof): void => {
           void this.act((): void => { this.toggleDirectory(); this.onSelectDirectoryTarget(index, proof); });
