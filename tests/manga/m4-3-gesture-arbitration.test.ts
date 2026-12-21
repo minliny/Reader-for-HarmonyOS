@@ -98,5 +98,5 @@ test('M4-3: MangaReadingSurface resets gestures on inactive/overlay and guards o
   assert.match(src, /this\.resetGesture\('directory'\)/);
   assert.match(src, /this\.resetGesture\('downloads'\)/);
   assert.match(src, /\.onScrollIndex\(\(first: number, last: number\): void => \{\s*if \(epoch !== this\.viewportEpoch\) return;\s*if \(this\.pinching \|\| this\.zoom > 1\) return;/);
-  assert.match(src, /this\.horizontal && Math\.abs\(distance\) <= Math\.abs\(distanceY\)/);
+  assert.match(src, /this\.horizontal && !isMangaHorizontalDominantSwipe\(distance, distanceY\)/);
 });

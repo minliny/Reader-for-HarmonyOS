@@ -72,6 +72,9 @@ import {
   resolveMangaBoundaryPullThreshold,
   resolveMangaBoundaryTurnDirection,
   resolveMangaContinuousActivePage,
+  formatMangaTileFailureIdentity,
+  isMangaHorizontalDominantSwipe,
+  isMangaTileFailureCurrent,
   resolveMangaRetryTargetTile,
   resolveVisibleMangaFailedTiles,
   shouldClearMangaExplicitContinuousPage,
@@ -1710,9 +1713,8 @@ export struct MangaReadingSurface {
       this.controller?.visiblePages().find(row => row.ordinal === page)?.error || '';
     const key = this.tileKeyOf(page, region);
     const currentUri = this.tileUri(page, region, revision);
-    const identity = this.failedTileIdentities.get(key);
     const failureMatches = this.failedTileKeys.includes(key) &&
-      (identity === undefined || identity === `${this.generation}|${currentUri}`);
+      isMangaTileFailureCurrent(this.failedTileIdentities, key, this.generation, currentUri);
     return controllerError || (failureMatches ? 'MANGA_TILE_FAILED' : '');
   }
   private requiresLogin(code: string): boolean {
@@ -1823,7 +1825,7 @@ export struct MangaReadingSurface {
       const key = this.tileKeyOf(page, region);
       this.paintedRegions.delete(key);
       if (this.painted?.page === page && this.painted?.region === region) this.painted = undefined;
-      this.failedTileIdentities.set(key, `${this.generation}|${uri}`);
+      this.failedTileIdentities.set(key, formatMangaTileFailureIdentity(this.generation, uri));
       if (!this.failedTileKeys.includes(key)) {
         this.failedTileKeys = this.failedTileKeys.concat([key]);
       }
@@ -1965,7 +1967,7 @@ export struct MangaReadingSurface {
       isPullDown: !this.horizontal && (bDir < 0 || distance > 0),
     });
     const totalPages = this.count(this.revision);
-    let turnDir = this.horizontal && Math.abs(distance) <= Math.abs(distanceY)
+    let turnDir = this.horizontal && !isMangaHorizontalDominantSwipe(distance, distanceY)
       ? 0
       : resolveMangaBoundaryTurnDirection({
         horizontal: this.horizontal,
