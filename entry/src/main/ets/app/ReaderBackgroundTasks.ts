@@ -64,12 +64,14 @@ export class ReaderBackgroundTasks {
     const generation = ports.activation.generation();
     const current = (): boolean => this.state === 'running' && ports.activation.isCurrent(generation) &&
       ports.current() && ports.ready();
-    return this.legacyProgress.recover(generation, ports.runtime,
+    const recovery = this.legacyProgress.recover(generation, ports.runtime,
       readingLegacyProgressStorage(readerHostFilesDirectory(ports.runtime.getUIAbilityContext().filesDir)),
       current, ports.trackLibraryTask, (error: Error): void => {
         if (current()) hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress recovery deferred: %{private}s',
           errorMessageOf(error));
       }, sourceId, bookId);
+    ports.scheduler.track(recovery.then((): void => {}, (): void => {}));
+    return recovery;
   }
 
   start(runtime: ReaderCoreRuntime): void {

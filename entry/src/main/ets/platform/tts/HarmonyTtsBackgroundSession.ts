@@ -63,7 +63,11 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
     const task = this.operationTail.then(async (): Promise<void> => {
       if (this.closed || generation !== this.generation) return;
       if (this.active) { admitted = true; return; }
-      if (this.unverifiedTask) return;
+      if (this.unverifiedTask) {
+        await this.reconcileFailedStartCensus(this.lastBeforeTaskIds);
+        if (this.closed || generation !== this.generation) return;
+        if (this.unverifiedTask) return;
+      }
       if (this.taskId !== undefined) {
         try { await this.stopOwnedTask(); } catch (_) { return; }
         if (this.closed || generation !== this.generation) return;
@@ -172,7 +176,7 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
   async deactivate(): Promise<void> {
     this.generation += 1;
     this.active = false;
-    const task = this.operationTail.then(async (): Promise<void> => this.stopOwnedTask());
+    const task = this.operationTail.then(async (): Promise<void> => this.settleOwnedTask());
     this.operationTail = task.catch((): void => {});
     await task;
   }
@@ -181,12 +185,7 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
   async close(): Promise<void> {
     if (!this.closed) { this.closed = true; this.generation += 1; this.active = false; this.revoked = undefined; }
     HarmonyTtsBackgroundSession.retiring.add(this);
-    const task = this.operationTail.then(async (): Promise<void> => {
-      if (this.unverifiedTask) {
-        await this.reconcileFailedStartCensus(this.lastBeforeTaskIds);
-      }
-      await this.stopOwnedTask();
-    });
+    const task = this.operationTail.then(async (): Promise<void> => this.settleOwnedTask());
     this.operationTail = task.catch((): void => {});
     let failure: Error | undefined = undefined;
     try { await task; } catch (error) { failure = error as Error; }
@@ -241,11 +240,21 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
     }
   }
 
+  private async settleOwnedTask(): Promise<void> {
+    if (this.unverifiedTask) {
+      await this.reconcileFailedStartCensus(this.lastBeforeTaskIds);
+    }
+    await this.stopOwnedTask();
+  }
+
   private async stopOwnedTask(): Promise<void> {
     if (this.unverifiedTask) throw new Error('Reader background task has no verified native identity');
     const id = this.taskId;
     if (id === undefined) {
-      if (this.phase === 'requesting') this.phase = 'released';
+      if (this.phase === 'requesting' || this.phase === 'unverified') {
+        this.phase = 'released';
+        this.reason = '';
+      }
       return;
     }
     this.phase = 'releasing'; this.active = false;

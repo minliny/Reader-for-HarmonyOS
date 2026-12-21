@@ -122,6 +122,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   readonly localBooks: ReaderLocalBookHost;
   readonly sourceHost: ReaderSourceHost;
   private readonly ttsRouter: HarmonyTtsHostRouter;
+  private activeTtsStopper: (() => Promise<void>) | undefined = undefined;
+  private activeTtsStopperOwner: object | undefined = undefined;
   get ttsHost(): HarmonyTtsHostRouter { return this.liveTtsHost(); }
   readonly imageResources: ReaderRuntimeImageResources;
   readonly coverDecodeGateway: CoverDecodeGateway;
@@ -761,7 +763,26 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.isLibraryReplacementInProgress() ? this.libraryOperations : undefined;
   }
 
+  registerActiveTtsStopper(owner: object, stop: () => Promise<void>): () => void {
+    this.activeTtsStopperOwner = owner;
+    this.activeTtsStopper = stop;
+    return (): void => {
+      if (this.activeTtsStopperOwner === owner) {
+        this.activeTtsStopperOwner = undefined;
+        this.activeTtsStopper = undefined;
+      }
+    };
+  }
+
   private async stopActiveTtsForLibraryReplacement(): Promise<void> {
+    if (this.activeTtsStopper !== undefined) {
+      try {
+        await this.activeTtsStopper();
+      } catch (error) {
+        hilog.warn(LOG_DOMAIN, 'Reader', 'TTS coordinator stop warning before library replacement: %{private}s',
+          errorMessageOf(error));
+      }
+    }
     try {
       await this.ttsRouter.stop?.();
     } catch (error) {

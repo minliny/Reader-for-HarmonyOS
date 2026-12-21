@@ -120,6 +120,7 @@ export class ReaderSuspendDelay {
   private release?: () => void;
   private deadlinePassed: boolean = false;
   private currentGeneration: number = 0;
+  private readonly pendingCancelIds: number[] = [];
 
   private readonly port: ReaderSuspendDelayPort;
   private readonly reportFailure: (error: Error) => void;
@@ -129,6 +130,25 @@ export class ReaderSuspendDelay {
     this.port = port;
     this.reportFailure = reportFailure;
     this.onExpired = onExpired;
+  }
+
+  private cancelId(id: number): boolean {
+    try {
+      this.port.cancel(id);
+      return true;
+    } catch (error) {
+      if (!this.pendingCancelIds.includes(id)) this.pendingCancelIds.push(id);
+      this.reportFailure(error as Error);
+      return false;
+    }
+  }
+
+  private retryPendingCancels(): void {
+    if (this.pendingCancelIds.length === 0) return;
+    const ids = this.pendingCancelIds.splice(0, this.pendingCancelIds.length);
+    for (const id of ids) {
+      this.cancelId(id);
+    }
   }
 
   acquire(): (() => boolean) | undefined {
@@ -141,7 +161,7 @@ export class ReaderSuspendDelay {
       if (cancelled) return;
       cancelled = true;
       if (id !== undefined) {
-        try { this.port.cancel(id); } catch (error) { this.reportFailure(error as Error); }
+        this.cancelId(id);
       }
     };
     this.release = release;
@@ -159,7 +179,7 @@ export class ReaderSuspendDelay {
         return undefined;
       }
       if (cancelled) {
-        try { this.port.cancel(id); } catch (error) { this.reportFailure(error as Error); }
+        this.cancelId(id);
         return undefined;
       }
       return (): boolean => this.isCurrent(generation);
@@ -174,6 +194,7 @@ export class ReaderSuspendDelay {
     const release = this.release;
     this.release = undefined;
     this.currentGeneration += 1;
+    this.retryPendingCancels();
     release?.();
   }
 

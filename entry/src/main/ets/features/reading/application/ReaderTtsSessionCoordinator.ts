@@ -36,6 +36,8 @@ type ReaderTtsCoordinatorOptions = {
   waitForLaunchMotion?: () => Promise<void>;
   /** Whether lock screen / media center should hide book title and author details. */
   hideMediaTitle?: () => boolean;
+  /** Optional teardown callback run when the coordinator is disposed. */
+  onDispose?: () => void;
 };
 
 type ReaderTtsStartInput = {
@@ -108,6 +110,8 @@ interface ReaderTtsAuditionSession {
   started: boolean;
   observe?: (receipt: ReaderTtsAuditionReceipt) => void;
   restoreEngine: string | undefined;
+  selectedEngine: string | undefined;
+  restoreBackgroundPlayback: boolean | undefined;
   timer: number;
   resolve: () => void;
   reject: (error: Error) => void;
@@ -243,6 +247,7 @@ export class ReaderTtsSessionCoordinator {
   private startWaiters: ((started: boolean) => void)[] = [];
   private stopping: Promise<void> | undefined;
   private pausing: Promise<void> | undefined;
+  private activeSpeak: Promise<void> | undefined;
   private timer = -1;
   private watchdog = -1;
   private timerRevision = 0;
@@ -562,7 +567,13 @@ export class ReaderTtsSessionCoordinator {
         if (error !== undefined) throw error;
         if (!this.current(session, control)) return;
         await this.prepareCursor(session, index, true, control);
-      } finally { await this.release(this.current(session, control) ? 'pause' : undefined); }
+      } finally {
+        if (this.current(session, control) || (!this.disposed && this.session === session && this.paused())) {
+          await this.release('pause');
+        } else if (this.disposed || this.session !== session) {
+          await this.release();
+        }
+      }
       if (this.current(session, control)) this.projectQueue(session, reason === 'user' ? 'paused' : 'interrupted', reason);
     });
     this.pausing = task;
@@ -871,7 +882,10 @@ export class ReaderTtsSessionCoordinator {
     if (this.disposed) return;
     this.disposed = true;
     try { await this.stop('lifecycle'); }
-    finally { this.host.clearEventListener(this.ownerToken); }
+    finally {
+      this.host.clearEventListener(this.ownerToken);
+      this.options?.onDispose?.();
+    }
   }
 
   private async playCurrent(session: SpeechSession, voice?: SpeechVoice): Promise<boolean> {
@@ -910,7 +924,15 @@ export class ReaderTtsSessionCoordinator {
       this.audioActive = true;
       if (!this.current(session, control)) return false;
       if (!this.desired) return this.playCurrent(session, voice);
-      await this.waitForControl(this.host.speak(this.speakInput(session, slice, request.id, voice)), control);
+      if (this.activeSpeak !== undefined) {
+        await this.waitForControl(this.activeSpeak, control);
+        if (!this.current(session, control)) return false;
+      }
+      const rawSpeak = this.host.speak(this.speakInput(session, slice, request.id, voice));
+      const speakDone = rawSpeak.then((): void => {}, (): void => {});
+      this.activeSpeak = speakDone;
+      void speakDone.finally((): void => { if (this.activeSpeak === speakDone) this.activeSpeak = undefined; });
+      await this.waitForControl(rawSpeak, control);
     } catch (error) {
       if (!this.current(session, control)) return false;
       if (voice !== undefined) throw error;
@@ -1085,6 +1107,8 @@ export class ReaderTtsSessionCoordinator {
     const operationId = nextTtsAuditionOperationId();
     const audition: ReaderTtsAuditionSession = { requestId: 'ReaderTtsAudition' + String(operationId), operationId,
       started: false, observe: input.observe, restoreEngine: this.session?.engine ?? this.probedConfig?.engine,
+      selectedEngine: input.engine ?? this.session?.engine ?? this.probedConfig?.engine,
+      restoreBackgroundPlayback: this.session === undefined ? undefined : (this.session.input.backgroundPlayback ?? true),
       timer: -1, resolve, reject };
     this.audition = audition;
     const current = (): boolean => this.audition === audition && !this.disposed;
@@ -1146,8 +1170,17 @@ export class ReaderTtsSessionCoordinator {
       try {
         const error = await stopping;
         if (error !== undefined) throw error;
-        await this.host.deactivateAudioSession();
-        if (!await this.host.selectEngine(audition.restoreEngine)) throw new Error('试听后恢复朗读引擎失败');
+        const preservePausedSession = !this.disposed && this.session !== undefined && this.paused();
+        await this.host.deactivateAudioSession(preservePausedSession ? 'pause' : undefined);
+        const restoreBackground = this.session !== undefined ?
+          (this.session.input.backgroundPlayback ?? true) : audition.restoreBackgroundPlayback;
+        if (restoreBackground !== undefined) {
+          this.host.setBackgroundPlaybackEnabled?.(restoreBackground);
+        }
+        const shouldRestoreEngine = !preservePausedSession || audition.selectedEngine !== audition.restoreEngine;
+        if (shouldRestoreEngine && !await this.host.selectEngine(audition.restoreEngine)) {
+          throw new Error('试听后恢复朗读引擎失败');
+        }
       } catch (error) {
         logTtsCoordinatorEvent('audition.cleanup', errorMessageOf(error));
         result ??= new Error(errorMessageOf(error));
@@ -1187,6 +1220,7 @@ export class ReaderTtsSessionCoordinator {
 
 interface ReaderSpeechRuntime extends ReaderTtsRuntime, ReaderHttpTtsRuntime {
   readonly ttsHost: ReaderTtsHost;
+  registerActiveTtsStopper?(owner: object, stop: () => Promise<void>): () => void;
 }
 
 /** The original runtime owns all gateways and the native listener together. */
@@ -1194,6 +1228,7 @@ export class ReaderTtsRuntimeBinding {
   readonly gateway: ReaderTtsGateway;
   readonly httpGateway: ReaderHttpTtsGateway;
   readonly coordinator: ReaderTtsSessionCoordinator;
+  private unregisterStopper?: () => void;
 
   constructor(runtime: ReaderSpeechRuntime,
     commit: (progress: ReaderTtsProgressCommit) => Promise<void>,
@@ -1202,7 +1237,17 @@ export class ReaderTtsRuntimeBinding {
     options: ReaderTtsCoordinatorOptions) {
     this.gateway = new ReaderTtsGateway(runtime);
     this.httpGateway = new ReaderHttpTtsGateway(runtime);
-    this.coordinator = new ReaderTtsSessionCoordinator(this.gateway, runtime.ttsHost, commit, publish, advance, options);
+    const coordinatorOptions: ReaderTtsCoordinatorOptions = {
+      ...options,
+      onDispose: (): void => {
+        this.unregisterStopper?.();
+        this.unregisterStopper = undefined;
+        options.onDispose?.();
+      },
+    };
+    this.coordinator = new ReaderTtsSessionCoordinator(this.gateway, runtime.ttsHost, commit, publish, advance, coordinatorOptions);
+    this.unregisterStopper = runtime.registerActiveTtsStopper?.(this,
+      (): Promise<void> => this.coordinator.stop('lifecycle'));
   }
 }
 

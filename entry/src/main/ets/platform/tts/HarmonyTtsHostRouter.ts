@@ -72,6 +72,8 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
     this.mediaSession = mediaSession;
     this.backgroundSession = backgroundSession;
     this.backgroundSession?.setRevocationListener?.((): void => {
+      this.backgroundActivationAttempted = false;
+      this.backgroundActivation = undefined;
       this.publishMediaBackgroundMode();
       if (!this.closed && this.foregroundSessionActive && this.backgroundPlaybackEnabled && !isForeground()) {
         this.markTrace('tts.background-revoke');
@@ -187,9 +189,15 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
     this.publishMediaBackgroundMode();
     this.mediaPauseRetained = intent === 'pause';
     const mediaRelease = this.mediaPauseRetained ? Promise.resolve() : this.releaseMediaSession();
+    const backgroundRelease = this.backgroundSession === undefined ? Promise.resolve() :
+      this.backgroundSession.deactivate().catch((): void => {
+        // Optional continuous-task census/stop failures remain owned by
+        // HarmonyTtsBackgroundSession and are retried on the next transition;
+        // they must never brick mandatory foreground speech stop/pause.
+      });
     await Promise.all([
       this.active.deactivateAudioSession(),
-      this.backgroundSession?.deactivate() ?? Promise.resolve(),
+      backgroundRelease,
       mediaRelease,
     ]);
     if (operationId !== undefined) ReaderStartupTrace.currentTts()?.markTts('tts.audio-release', operationId, 'ready');

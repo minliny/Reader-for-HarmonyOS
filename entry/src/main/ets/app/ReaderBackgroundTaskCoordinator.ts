@@ -11,12 +11,22 @@ export class ReaderBackgroundTaskCoordinator implements ReaderBackgroundTaskSche
   }
   runSingleFlight(key: string, work: () => Promise<void>, onError?: (error: Error) => void): boolean {
     if (this.singleFlight.has(key)) return false;
-    const task: Promise<void> = work().catch((error: Error): void => { onError?.(error); })
-      .finally((): void => {
-        if (this.singleFlight.get(key) === task) this.singleFlight.delete(key);
-      });
+    let release: () => void = (): void => {};
+    const task: Promise<void> = new Promise<void>((resolve: () => void): void => { release = resolve; });
     this.singleFlight.set(key, task);
     this.track(task);
+    let workPromise: Promise<void>;
+    try {
+      workPromise = Promise.resolve(work());
+    } catch (error) {
+      workPromise = Promise.reject(error);
+    }
+    void workPromise
+      .catch((error: Error): void => { onError?.(error); })
+      .finally((): void => {
+        if (this.singleFlight.get(key) === task) this.singleFlight.delete(key);
+        release();
+      });
     return true;
   }
 
