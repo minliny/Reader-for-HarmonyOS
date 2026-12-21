@@ -1746,6 +1746,8 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
           onFailure(err);
         } else if (err.message === 'READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT') {
           this.lastHandoffConflict = err;
+        } else {
+          console.warn(`progress handoff failed: ${diagnosticCodeOf(errorMessageOf(err))}`);
         }
       });
     this.handoffPendingProgress();

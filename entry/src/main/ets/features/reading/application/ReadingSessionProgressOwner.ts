@@ -116,6 +116,7 @@ export class ReadingSessionProgressOwner {
     this.position = new ReadingPositionGateway(runtime);
     this.serialize = serialize ?? ((operation: () => Promise<void>): Promise<void> => this.position.runSerial(operation));
     this.unregister = registerLibraryActivationCacheReset((): void => this.retire(), runtime);
+    this.activationSubscribed = true;
   }
 
   freezeAdmission(): void {
@@ -131,6 +132,10 @@ export class ReadingSessionProgressOwner {
     this.tail = undefined;
     this.clearBackgroundTimer();
     this.releaseRegistry();
+    if (this.activationSubscribed) {
+      this.unregister();
+      this.activationSubscribed = false;
+    }
   }
 
   private isIdle(): boolean {

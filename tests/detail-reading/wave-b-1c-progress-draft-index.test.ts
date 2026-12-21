@@ -249,18 +249,36 @@ test('A1-9: ReadingPaginationController wires retainChapterWindow, invalidateLay
   assert.equal(calls.includes('invalidateBook'), true);
 });
 
-test('NEW-A1-16: releaseIfIdle keeps activation reset subscription alive so idle owner cannot survive library switch', () => {
-  const owner = Object.create(ReadingSessionProgressOwner.prototype) as Record<string, unknown>;
+test('NEW-A1-16: owner registers once, stays subscribed across releaseIfIdle, and unsubscribes exactly once on retire', () => {
+  const runtime = {
+    sourceId: 's1',
+    libraryActivation: {},
+  } as never;
+  const owner = new ReadingSessionProgressOwner(runtime, 's1', 'b-lifecycle', async (op) => { await op(); });
   let unsubscribed = 0;
-  owner.runtime = {};
-  owner.identity = { sourceId: 's1', bookId: 'b1' };
-  owner.retired = false;
-  owner.registered = true;
-  owner.activationSubscribed = true;
-  owner.isIdle = () => true;
-  owner.unregister = () => { unsubscribed += 1; };
+  const origUnregister = (owner as unknown as { unregister: () => void }).unregister;
+  (owner as unknown as { unregister: () => void }).unregister = () => {
+    unsubscribed += 1;
+    origUnregister();
+  };
 
-  (owner as { releaseIfIdle: () => void }).releaseIfIdle();
-  assert.equal(owner.registered, false);
+  assert.equal((owner as unknown as { activationSubscribed: boolean }).activationSubscribed, true);
+  (owner as unknown as { ensureRegistered: () => void }).ensureRegistered();
+  assert.equal((owner as unknown as { registered: boolean }).registered, true);
+  assert.equal((owner as unknown as { activationSubscribed: boolean }).activationSubscribed, true);
   assert.equal(unsubscribed, 0);
+
+  // Idle unload keeps activation reset subscription alive so a library switch still retires it.
+  owner.releaseIfIdle();
+  assert.equal((owner as unknown as { registered: boolean }).registered, false);
+  assert.equal((owner as unknown as { activationSubscribed: boolean }).activationSubscribed, true);
+  assert.equal(unsubscribed, 0);
+
+  // Retire unsubscribes exactly once; repeated retire() must not double-unsubscribe.
+  owner.retire();
+  assert.equal((owner as unknown as { activationSubscribed: boolean }).activationSubscribed, false);
+  assert.equal(unsubscribed, 1);
+
+  owner.retire();
+  assert.equal(unsubscribed, 1);
 });
