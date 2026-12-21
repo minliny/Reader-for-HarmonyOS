@@ -28,6 +28,7 @@ export interface RulesManagementSnapshot {
   message: string;
   failed: boolean;
   refreshFailed?: boolean;
+  refreshMessage?: string;
   baselinePending?: boolean;
   readGeneration?: number;
   recoveryActor?: RulesRecoveryActor;
@@ -41,11 +42,13 @@ interface RulesPerformOptions {
   readonly recovery?: boolean;
   readonly importOverlay?: boolean;
   readonly showValidationMessage?: boolean;
+  readonly errorTarget?: RulesErrorTarget;
   readonly validationPreview?: RuleSourceSubscriptionPreview;
   readonly refreshFailureMessage?: string;
   readonly recoveryActor?: RulesRecoveryActor;
   readonly pendingDeleteApply?: () => RulesSnapshotUpdate;
 }
+type RulesErrorTarget = 'page' | 'editor';
 interface PendingRuleDelete {
   readonly operationId: string;
   readonly apply: () => RulesSnapshotUpdate;
@@ -62,6 +65,7 @@ interface RulesSnapshotUpdate {
   readonly preview?: RuleSourceSubscriptionPreview;
   readonly clearPreview?: boolean;
   readonly refreshFailed?: boolean;
+  readonly refreshMessage?: string;
   readonly baselinePending?: boolean;
   readonly recoveryActor?: RulesRecoveryActor;
 }
@@ -148,16 +152,22 @@ export function rulesListWriteBlocked(snapshot: RulesManagementSnapshot): boolea
   return snapshot.baselinePending === true || snapshot.mutation?.blocked === true;
 }
 
+export function projectRulesPageMessage(snapshot: RulesManagementSnapshot): string {
+  if (snapshot.preview !== undefined || snapshot.mutation?.blocked === true) return '';
+  return !snapshot.failed || snapshot.refreshFailed === true ? snapshot.message : '';
+}
+
 export function projectRulesRecoveryNotice(snapshot: RulesManagementSnapshot): RulesRecoveryNoticeProps {
   const blocked = snapshot.mutation?.blocked === true;
   const refreshOnly = !blocked && snapshot.refreshFailed === true;
+  const recoveryMessage = refreshOnly ? (snapshot.refreshMessage ?? '') : snapshot.message;
   const actor = snapshot.recoveryActor ?? 'none';
   return {
     view: {
       visible: true,
       canRetry: true,
       generation: blocked ? (snapshot.mutation?.generation ?? 0) : (snapshot.readGeneration ?? 0),
-      message: (blocked ? snapshot.mutation?.message : undefined) || snapshot.message,
+      message: (blocked ? snapshot.mutation?.message : undefined) || recoveryMessage,
     },
     tag: refreshOnly ? '列表刷新失败' : '规则待处理',
     actionLabel: refreshOnly ? '重新读取' : '核对与刷新',
@@ -227,8 +237,8 @@ export class RulesManagementPresentation {
       recoveryActor: expectedGeneration !== undefined ? (retry ? 'continue' : 'reconcile') : 'none',
     });
   }
-  saveReplaceRule(draft: ReplaceRuleDraft, identity: string): Promise<string | undefined> {
-    return this.saveRuleAndApply(identity, '已保存替换规则',
+  saveReplaceRule(draft: ReplaceRuleDraft, identity: string, errorTarget: RulesErrorTarget = 'page'): Promise<string | undefined> {
+    return this.saveRuleAndApply(identity, '已保存替换规则', errorTarget,
       (gateway: RulesManagementGateway): Promise<ManagedReplaceRule> => gateway.saveReplaceRule(draft),
       (saved: ManagedReplaceRule): RulesSnapshotUpdate => ({
         replaceRules: upsertRuleRow(this.snapshot.replaceRules, saved, (row: ManagedReplaceRule): boolean => row.id === saved.id),
@@ -241,8 +251,8 @@ export class RulesManagementPresentation {
         replaceRules: removeRuleRow(this.snapshot.replaceRules, (row: ManagedReplaceRule): boolean => row.id === id),
       }));
   }
-  saveTxtTocRule(draft: TxtTocRuleDraft, identity: string): Promise<string | undefined> {
-    return this.saveRuleAndApply(identity, '已保存目录规则',
+  saveTxtTocRule(draft: TxtTocRuleDraft, identity: string, errorTarget: RulesErrorTarget = 'page'): Promise<string | undefined> {
+    return this.saveRuleAndApply(identity, '已保存目录规则', errorTarget,
       (gateway: RulesManagementGateway): Promise<ManagedTxtTocRule> => gateway.saveTxtTocRule(draft),
       (saved: ManagedTxtTocRule): RulesSnapshotUpdate => ({
         txtTocRules: upsertRuleRow(this.snapshot.txtTocRules, saved, (row: ManagedTxtTocRule): boolean => row.id === saved.id),
@@ -255,8 +265,8 @@ export class RulesManagementPresentation {
         txtTocRules: removeRuleRow(this.snapshot.txtTocRules, (row: ManagedTxtTocRule): boolean => row.id === id),
       }));
   }
-  saveDictRule(draft: DictRuleDraft, identity: string): Promise<string | undefined> {
-    return this.saveRuleAndApply(identity, '已保存词典规则',
+  saveDictRule(draft: DictRuleDraft, identity: string, errorTarget: RulesErrorTarget = 'page'): Promise<string | undefined> {
+    return this.saveRuleAndApply(identity, '已保存词典规则', errorTarget,
       async (gateway: RulesManagementGateway): Promise<ManagedDictRule> => {
         await gateway.saveDictRule(draft);
         return {
@@ -275,8 +285,8 @@ export class RulesManagementPresentation {
         dictRules: removeRuleRow(this.snapshot.dictRules, (row: ManagedDictRule): boolean => row.name === name),
       }));
   }
-  saveRuleSubscription(draft: RuleSubscriptionDraft, identity: string): Promise<string | undefined> {
-    return this.saveRuleAndApply(identity, '已保存规则订阅',
+  saveRuleSubscription(draft: RuleSubscriptionDraft, identity: string, errorTarget: RulesErrorTarget = 'page'): Promise<string | undefined> {
+    return this.saveRuleAndApply(identity, '已保存规则订阅', errorTarget,
       (gateway: RulesManagementGateway): Promise<ManagedRuleSubscription> => {
         const previous = this.snapshot.subscriptions.find((row: ManagedRuleSubscription): boolean => row.id === draft.id);
         if (draft.type === 1 && previous?.type !== 1) throw new RulesValidationFailure('当前版本暂未开放 RSS 订阅');
@@ -346,7 +356,9 @@ export class RulesManagementPresentation {
   }
   dismissSubscriptionPreview(identity: string): void {
     if (this.inputAllowed(identity)) {
-      this.publish({ busy: false, message: '', failed: false, mutation: this.snapshot.mutation, clearPreview: true });
+      this.publish({
+        busy: false, message: '', failed: this.snapshot.refreshFailed === true, clearPreview: true,
+      });
     }
   }
   exportBundle(identity: string): void {
@@ -392,11 +404,12 @@ export class RulesManagementPresentation {
     if (!current()) return;
     this.publish({
       busy: false,
-      message: ok ? '' : '列表刷新失败，请重试',
+      message: '',
       failed: !ok,
       mutation: opening.gateway.mutationSnapshot(),
       preview: this.snapshot.preview,
       refreshFailed: !ok,
+      refreshMessage: ok ? undefined : '列表刷新失败，请重试',
       baselinePending: ok ? false : this.snapshot.baselinePending === true,
       recoveryActor: 'none',
     });
@@ -404,10 +417,11 @@ export class RulesManagementPresentation {
   private saveRuleAndApply<T>(
     identity: string,
     success: string,
+    errorTarget: RulesErrorTarget,
     persist: (gateway: RulesManagementGateway) => Promise<T>,
     apply: (saved: T) => RulesSnapshotUpdate,
   ): Promise<string | undefined> {
-    return this.write(identity, success, persist, apply, '已保存，列表刷新失败');
+    return this.write(identity, success, persist, apply, { refresh: true, refreshFailureMessage: '已保存，列表刷新失败', errorTarget });
   }
   private deleteRuleAndApply(
     identity: string,
@@ -415,15 +429,16 @@ export class RulesManagementPresentation {
     remove: (gateway: RulesManagementGateway) => Promise<void>,
     apply: () => RulesSnapshotUpdate,
   ): void {
-    void this.write(identity, success, remove, apply, '已删除，列表刷新失败', apply);
+    void this.write(identity, success, remove, apply, {
+      refresh: true, refreshFailureMessage: '已删除，列表刷新失败', pendingDeleteApply: apply,
+    });
   }
   private write<T>(
     identity: string,
     success: string,
     mutate: (gateway: RulesManagementGateway) => Promise<T>,
     apply: (result: T) => RulesSnapshotUpdate,
-    refreshFailureMessage: string,
-    pendingDeleteApply?: () => RulesSnapshotUpdate,
+    options: RulesPerformOptions,
   ): Promise<string | undefined> {
     return this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       const result = await mutate(opening.gateway);
@@ -431,7 +446,7 @@ export class RulesManagementPresentation {
       this.writeGeneration += 1;
       if (current()) this.publish(apply(result));
       return success;
-    }, { refresh: true, refreshFailureMessage, pendingDeleteApply });
+    }, options);
   }
   private perform(identity: string, work: (opening: RulesOpening, current: () => boolean) => Promise<string>,
     options: RulesPerformOptions): Promise<string | undefined> {
@@ -447,11 +462,11 @@ export class RulesManagementPresentation {
     const current = (): boolean => this.current(opening, identity);
     const evidence = new ReaderWriteEvidence();
     opening.gateway.observeWrites(evidence, current);
-    const keepRecovery = this.snapshot.baselinePending === true ||
+    const keepRecovery = this.snapshot.baselinePending === true || this.snapshot.refreshFailed === true ||
       recovery && (this.snapshot.failed || opening.gateway.mutationSnapshot().blocked);
     this.publish({
       busy: true,
-      message: keepRecovery ? this.snapshot.message : '',
+      message: keepRecovery && this.snapshot.refreshFailed !== true ? this.snapshot.message : '',
       failed: keepRecovery ? this.snapshot.failed : false,
       mutation: opening.gateway.mutationSnapshot(),
       clearPreview: true,
@@ -473,25 +488,27 @@ export class RulesManagementPresentation {
           (message.length > 0 ? `${message}，列表刷新失败` : '列表刷新失败');
         this.publish({
           busy: false,
-          message: failureText,
+          message: '',
           failed: true,
           mutation,
           preview,
           refreshFailed: true,
+          refreshMessage: failureText,
           recoveryActor: 'none',
         });
         return undefined;
       }
       // Read-only export can succeed while the list still needs a new baseline.
-      const needsRead = !shouldReload && this.snapshot.baselinePending === true;
+      const baselinePending = !shouldReload && this.snapshot.baselinePending === true;
+      const refreshFailed = !shouldReload && this.snapshot.refreshFailed === true;
       this.publish({
         busy: false,
-        message: needsRead ? this.snapshot.message : (message || (preview !== undefined ? this.snapshot.message : '')),
-        failed: needsRead,
+        message: baselinePending ? this.snapshot.message : (message || (preview !== undefined ? this.snapshot.message : '')),
+        failed: baselinePending || refreshFailed,
         mutation,
         preview,
-        refreshFailed: needsRead,
-        baselinePending: needsRead,
+        refreshFailed,
+        baselinePending,
         recoveryActor: 'none',
       });
       return undefined;
@@ -501,6 +518,8 @@ export class RulesManagementPresentation {
         const validation = isRulesValidationError(error);
         const definiteRejection = error instanceof RulesMutationError && error.coreRejected && !error.writeUncertain && !mutation.blocked;
         const keepLocal = validation || definiteRejection;
+        const hideMessage = (definiteRejection && options.errorTarget === 'editor') ||
+          (validation && options.showValidationMessage !== true);
         const preserveRecovery = keepRecovery && (this.snapshot.baselinePending === true || this.snapshot.refreshFailed === true);
         if (options.pendingDeleteApply !== undefined && mutation.blocked && mutation.operationId !== undefined) {
           this.pendingDelete = { operationId: mutation.operationId, apply: options.pendingDeleteApply };
@@ -509,7 +528,7 @@ export class RulesManagementPresentation {
         }
         this.publish({
           busy: false,
-          message: validation && options.showValidationMessage !== true ? '' : error.message,
+          message: hideMessage ? '' : error.message,
           failed: preserveRecovery || !keepLocal,
           mutation,
           preview: keepLocal ? options.validationPreview : undefined,
@@ -544,6 +563,7 @@ export class RulesManagementPresentation {
   }
   private publish(update: RulesSnapshotUpdate): void {
     const state = this.snapshot;
+    const refreshFailed = update.refreshFailed ?? (state.refreshFailed === true);
     this.snapshot = {
       replaceRules: update.replaceRules ?? state.replaceRules,
       txtTocRules: update.txtTocRules ?? state.txtTocRules,
@@ -552,7 +572,8 @@ export class RulesManagementPresentation {
       busy: update.busy ?? state.busy,
       message: update.message ?? state.message,
       failed: update.failed ?? state.failed,
-      refreshFailed: update.refreshFailed ?? (state.refreshFailed === true),
+      refreshFailed,
+      refreshMessage: refreshFailed ? (update.refreshMessage ?? state.refreshMessage) : undefined,
       baselinePending: update.baselinePending ?? (state.baselinePending === true),
       readGeneration: this.readGeneration,
       recoveryActor: update.recoveryActor ?? state.recoveryActor ?? 'none',

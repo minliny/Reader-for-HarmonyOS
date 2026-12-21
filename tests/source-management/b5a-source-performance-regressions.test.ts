@@ -45,6 +45,7 @@ test('SourceOrchestrator.setEnabled dispatches one atomic source.update.batch RP
   let failBatch = false;
   let emitCount = 0;
   const fakeOwner = {
+    currentLibraryActivationChecker: () => () => true,
     observeSourceManagementChanges: () => () => {},
     sourceManagementCatalogRevision: () => 0,
     supportsCoreCapability: () => false,

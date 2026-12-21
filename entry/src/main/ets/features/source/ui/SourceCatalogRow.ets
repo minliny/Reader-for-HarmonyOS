@@ -12,7 +12,7 @@ import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPr
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
-import { sourceCheckTone, sourceDisplayDomain, sourceLoginAccessibilityText } from '../application/SourceCatalogPolicy';
+import { sourceCheckTone, sourceDisplayDomain, sourceHasLogin, sourceLoginAccessibilityText } from '../application/SourceCatalogPolicy';
 
 @Component
 export struct SourceSelectionMark {
@@ -88,6 +88,7 @@ export struct SourceCatalogRow {
   @Prop batch: boolean = false;
   @Prop selected: boolean = false;
   @Prop busy: boolean = false;
+  @Prop loginEnabled: boolean = false;
   @Prop togglePending: boolean = false;
   @Prop blocked: boolean = false;
   @Prop focusPrefix: string = '';
@@ -140,10 +141,6 @@ export struct SourceCatalogRow {
 
   private checkSurfaceColor(): string {
     return readerColorWithAlpha(readerAppColor(this.checkColorRole(), this.scheme), 0.12);
-  }
-
-  private hasLogin(): boolean {
-    return this.source.loginUrl !== undefined && this.source.loginUrl.trim().length > 0;
   }
 
   private loginBgRole(): ReaderAppColorRole {
@@ -201,7 +198,7 @@ export struct SourceCatalogRow {
       }
         .id(this.batch ? 'reader-source-batch-row:' + this.source.sourceId : undefined)
         .width('100%').height('100%')
-        .padding({ left: 12, right: this.batch ? 12 : (this.hasLogin() ? SOURCE_ROW_ACTION_INSET_WITH_LOGIN : SOURCE_ROW_ACTION_INSET) })
+        .padding({ left: 12, right: this.batch ? 12 : (sourceHasLogin(this.source) ? SOURCE_ROW_ACTION_INSET_WITH_LOGIN : SOURCE_ROW_ACTION_INSET) })
         .border({ width: TOK_BORDER_W, color: readerAppColor(this.batch && this.selected ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
         .attributeModifier(new ReaderPressFeedback(readerAppColor(this.batch && this.selected ?
           'app.sourceUi.selected' : 'TOK_CARD_BG', this.scheme), this.scheme, 14, 14, this.pressEnabled,
@@ -221,7 +218,7 @@ export struct SourceCatalogRow {
           else this.onOpenActions();
         });
       if (!this.batch) {
-        if (this.hasLogin()) {
+        if (sourceHasLogin(this.source)) {
           Button({ type: ButtonType.Normal, stateEffect: false }) {
             Row({ space: 4 }) {
               Stack({ alignContent: Alignment.Center }) {
@@ -262,14 +259,14 @@ export struct SourceCatalogRow {
               14, 14, this.pressEnabled, this.pressed === 'login', false))
             .scale(readerPressScale(this.pressed === 'login', this.reduceMotion))
             .opacity(readerPressOpacity(this.pressed === 'login', this.reduceMotion))
-            .enabled(!this.busy)
+            .enabled(this.loginEnabled)
             .accessibilityText(sourceLoginAccessibilityText(this.source.name, this.source.loginState))
             .onTouch((event: TouchEvent): void => {
               event.stopPropagation();
-              this.rowPress.observe(event, 'login', this.pressEnabled && this.acceptsAction());
+              this.rowPress.observe(event, 'login', this.loginEnabled && this.pressEnabled && this.acceptsAction());
             })
             .onClick((): void => {
-              if (!this.busy && this.acceptsAction()) this.onOpenLogin();
+              if (this.loginEnabled && this.acceptsAction()) this.onOpenLogin();
             });
         }
         Button({ type: ButtonType.Normal, stateEffect: false }) {

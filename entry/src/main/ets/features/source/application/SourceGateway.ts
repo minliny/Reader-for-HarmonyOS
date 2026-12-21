@@ -103,8 +103,19 @@ export class SourceGateway {
     return sources;
   }
 
+  private sourceLoginParams(sourceId: string): JsonObject {
+    const params: JsonObject = { sourceId };
+    const loginInfo = this.runtimeOwner.sourceHost.sourceLoginInfo(sourceId);
+    const loginHeader = this.runtimeOwner.sourceHost.sourceLoginHeader(sourceId);
+    if (loginInfo !== undefined) params['loginInfo'] = loginInfo;
+    if (loginHeader !== undefined) params['loginHeader'] = loginHeader;
+    return params;
+  }
+
   async inspectLogin(sourceId: string, current?: () => boolean): Promise<SourceLoginInspection> {
-    const result = await this.runtimeOwner.request('source.login.inspect', { sourceId }, {
+    await this.recoverDeletedSourceCookies(
+      current ?? ((): boolean => ReaderRuntimeOwner.isCurrent(this.runtimeOwner)), sourceId);
+    const result = await this.runtimeOwner.request('source.login.inspect', this.sourceLoginParams(sourceId), {
       canDispatch: current, canContinue: current,
       shouldCancel: current === undefined ? undefined : (): boolean => !current(),
     });
@@ -113,14 +124,12 @@ export class SourceGateway {
 
   async submitLogin(sourceId: string, fields: Record<string, string>, action?: string,
     responseBody?: string, current?: () => boolean): Promise<SourceLoginSubmission> {
-    await this.recoverDeletedSourceCookies(current ?? ((): boolean => ReaderRuntimeOwner.isCurrent(this.runtimeOwner)));
-    const params: JsonObject = { sourceId, fields };
+    await this.recoverDeletedSourceCookies(
+      current ?? ((): boolean => ReaderRuntimeOwner.isCurrent(this.runtimeOwner)), sourceId);
+    const params = this.sourceLoginParams(sourceId);
+    params['fields'] = fields;
     if (action !== undefined && action.trim().length > 0) params['action'] = action;
     if (responseBody !== undefined) params['responseBody'] = responseBody;
-    const loginInfo = this.runtimeOwner.sourceHost.sourceLoginInfo(sourceId);
-    const loginHeader = this.runtimeOwner.sourceHost.sourceLoginHeader(sourceId);
-    if (loginInfo !== undefined) params['loginInfo'] = loginInfo;
-    if (loginHeader !== undefined) params['loginHeader'] = loginHeader;
     const result = await this.runtimeOwner.request('source.login.submit', params, {
       canDispatch: current, canContinue: current,
       shouldCancel: current === undefined ? undefined : (): boolean => !current(),
@@ -194,11 +203,12 @@ export class SourceGateway {
     return this.supportsOriginalSourceImport() ? RulesMutationOwner.forRuntime(this.runtimeOwner).snapshot() : undefined;
   }
 
-  async recoverDeletedSourceCookies(current: () => boolean): Promise<void> {
+  async recoverDeletedSourceCookies(current: () => boolean, sourceId?: string): Promise<void> {
     if (!this.supportsOriginalSourceManagement()) return;
     const owner = RulesMutationOwner.forRuntime(this.runtimeOwner);
-    if (!await owner.hasPendingCookieCleanup()) return;
-    const status = await this.recoverOriginalSource(current);
+    const operationId = await owner.pendingCookieCleanupOperationId(sourceId);
+    if (operationId === undefined) return;
+    const status = await this.recoverOriginalSource(current, false, operationId);
     if (status?.blocked) throw new Error(status.message);
   }
 

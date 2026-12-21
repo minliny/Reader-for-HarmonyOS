@@ -317,10 +317,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets#BookshelfImportDialogCard.message::shared.page-state",
+      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets#BookshelfImportDialogCard.messageContent::shared.page-state",
       "file": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets",
       "owner": "BookshelfImportDialogCard",
-      "member": "message",
+      "member": "messageContent",
       "family": "shared.page-state",
       "category": "当前页面的加载、空态或错误态占位表面",
       "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
@@ -328,10 +328,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets#BookshelfImportDialogCard.message::shared.recovery-notice",
+      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets#BookshelfImportDialogCard.messageContent::shared.recovery-notice",
       "file": "entry/src/main/ets/features/bookshelf/ui/BookshelfDialogs.ets",
       "owner": "BookshelfImportDialogCard",
-      "member": "message",
+      "member": "messageContent",
       "family": "shared.recovery-notice",
       "category": "未决操作与状态恢复提示横幅",
       "effectiveHost": "当前页面及关联业务 owner 持有的不可丢失待核对恢复事实。",

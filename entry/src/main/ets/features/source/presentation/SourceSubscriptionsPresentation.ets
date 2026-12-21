@@ -124,7 +124,7 @@ export class SourceSubscriptionsPresentation {
         autoUpdate: original?.autoUpdate ?? false,
         customOrder: original?.customOrder ?? 0,
       };
-      const outcome = await orchestrator.saveSubscriptionWithOutcome(identity, draft);
+      const outcome = await orchestrator.saveSubscriptionWithOutcome(identity, draft, undefined, 'editor');
       if (!outcome.saved) {
         if (orchestrator === host()) {
           this.editorBlocked = outcome.blocked === true;

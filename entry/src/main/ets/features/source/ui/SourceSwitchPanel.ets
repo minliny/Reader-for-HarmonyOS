@@ -490,7 +490,14 @@ export struct SourceSwitchPanel {
   }
 
   private actionCallbacks(): SourceSwitchActionCallbacks {
-    return { onStop: this.onStop, onRefresh: this.onRefresh, onRetry: this.onRetry };
+    return {
+      onStop: this.onStop,
+      onRefresh: (scopeId: number): void => {
+        this.resetOrderFreeze();
+        this.onRefresh(scopeId);
+      },
+      onRetry: this.onRetry,
+    };
   }
 
   private isSweeping(): boolean {
@@ -657,7 +664,6 @@ export struct SourceSwitchPanel {
       .hitTestBehavior(this.isCurrent($$.scopeId) ? HitTestMode.Default : HitTestMode.None)
       .onClick((): void => {
         if (!this.isCurrent($$.scopeId)) return;
-        if (this.currentActions().header === 'refresh') this.resetOrderFreeze();
         dispatchSourceSwitchAction(this.currentActions().header, $$.scopeId, this.actionCallbacks());
       });
 

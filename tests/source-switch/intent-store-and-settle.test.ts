@@ -1035,10 +1035,23 @@ test('Back releases the target reader while the exact Core rollback remains retr
   assert.deepEqual((await f.cli.request('source.switch.pending.list', {})).data['pending'], pendingBeforeBack);
   const retained = (await f.cli.request('source.switch.transaction.query', { operationId: id })).data['transaction'] as JsonObject;
   assert.equal(retained['phase'], 'pending');
-  const reopened = await f.view.afterChange(() => assert.equal(f.host.open(targetContext, f.view.lease), true),
+  const presentation = new SourceSwitchPresentation();
+  const scene = { owner: f.runtime as never, retired: false, navigation: 1, mount: 1, reading: true, book: f.target };
+  assert.equal(presentation.acquire(scene), f.host);
+  const lease = presentation.lease(f.host, () => scene, effect => f.view.lease.effect(effect));
+  const actions = readerSourceSwitchActions(() => presentation, () => assert.fail('unexpected manga action'),
+    () => false, () => ({ entry: () => ({ book: scene.book }) }) as never);
+  const reopened = await f.view.afterChange(() => presentation.open(f.host, targetContext, {
+    ...lease, changed(snapshot) { lease.changed(snapshot); f.view.lease.changed(snapshot); },
+  }),
     snapshot => snapshot.visible && snapshot.state.kind === 'failure',
     'rollback recovery after Back');
-  await f.view.afterChange(() => f.host.retry(reopened.scopeId),
+  assert.equal(reopened.state.kind, 'failure');
+  assert.equal(reopened.state.transactionId, id);
+  assert.equal(presentation.actions().errorEnabled, true);
+  await f.view.afterChange(() => assert.equal(dispatchSourceSwitchAction(presentation.actions().error, reopened.scopeId, {
+    onStop: actions.stop, onRefresh: actions.refresh, onRetry: actions.retry,
+  }), true),
     snapshot => !snapshot.visible && snapshot.write?.confirmation === 'confirmed', 'rollback replay');
   assert.deepEqual(f.calls('source.switch.rollback'), [{ transactionId: id }, { transactionId: id }, { transactionId: id }]);
   const lastRollbackIndex = f.requests.findLastIndex(request => request.method === 'source.switch.rollback');
@@ -1059,6 +1072,47 @@ async function commitLegacySwitch(f: Awaited<ReturnType<typeof fixture>>): Promi
   assert.equal(await f.host.resolveTransaction(f.target, () => true), id);
   return id as string;
 }
+
+test('an older pending switch without a caller receipt offers rollback and Back without an inert retry', async t => {
+  const f = await fixture(t);
+  const transactionId = await commitLegacySwitch(f);
+  const presentation = new SourceSwitchPresentation();
+  const scene = { owner: f.runtime as never, retired: false, navigation: 1, mount: 1, reading: false, book: f.origin };
+  assert.equal(presentation.acquire(scene), f.host);
+  const lease = presentation.lease(f.host, () => scene, effect => f.view.lease.effect(effect));
+  const actions = readerSourceSwitchActions(() => presentation, () => assert.fail('unexpected manga action'),
+    () => false, () => ({ entry: () => ({ book: scene.book }) }) as never);
+  const openOriginalPicker = () => f.view.afterChange(() => presentation.open(f.host, f.context, {
+    ...lease, changed(snapshot) { lease.changed(snapshot); f.view.lease.changed(snapshot); },
+  }), snapshot => snapshot.visible && snapshot.state.kind === 'failure', 'original detail sees the older pending switch');
+
+  const opened = await openOriginalPicker();
+  assert.equal(opened.state.kind, 'failure');
+  assert.equal(opened.state.transactionId, transactionId);
+  assert.deepEqual(f.calls('source.switch.transaction.query').at(-1), { operationId: transactionId });
+  const decision = presentation.actions();
+  assert.equal(decision.headerEnabled, false);
+  assert.equal(decision.errorEnabled, false, 'there is no commit to retry or receipt to reconcile');
+  assert.equal(decision.errorLabel, '');
+  assert.equal(dispatchSourceSwitchAction(decision.error, opened.scopeId, {
+    onStop: actions.stop, onRefresh: actions.refresh, onRetry: actions.retry,
+  }), false);
+
+  actions.back();
+  assert.equal(presentation.visible, false);
+  assert.deepEqual(f.calls('source.switch.rollback'), []);
+  const reopened = await openOriginalPicker();
+  const result = await f.view.afterEffect(() => actions.rollback(reopened.scopeId),
+    effect => effect.kind === 'rollbackReady', 'original switch rolls back');
+  assert.equal(result.kind, 'rollbackReady');
+  assert.equal(result.book.bookId, f.origin.bookId);
+  assert.equal(presentation.visible, false);
+  assert.deepEqual(f.calls('source.switch.rollback'), [{ transactionId }]);
+  assert.deepEqual(f.calls('source.switch.commit'), []);
+  assert.deepEqual((await f.cli.request('source.switch.pending.list', {})).data['pending'], []);
+  assert.ok((await f.cli.request('bookshelf.get', f.origin)).data['book']);
+  assert.equal((await f.cli.request('bookshelf.get', f.target)).data['book'], null);
+});
 
 test('a legacy pending target can reject a different book switch without trapping that picker', async t => {
   const f = await fixture(t);

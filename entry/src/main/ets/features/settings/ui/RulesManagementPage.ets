@@ -30,7 +30,7 @@ import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrollableBodyMaxHeight,
   readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
-import { emptyRulesManagementSnapshot, projectRulesRecoveryNotice, rulesListWriteBlocked, RulesManagementPresentation,
+import { emptyRulesManagementSnapshot, projectRulesPageMessage, projectRulesRecoveryNotice, rulesListWriteBlocked, RulesManagementPresentation,
   type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
 import { RULES_MANAGEMENT_SETTINGS_ACTION_ID } from '../presentation/SettingsNavigationItems';
 
@@ -605,8 +605,8 @@ export struct RulesManagementPage {
         }
       }.width('100%');
     };
-    if (!this.hasRecovery() && this.snapshot.message.length > 0 && this.snapshot.preview === undefined) {
-      ListItem() { Text(this.snapshot.message).fontColor(readerAppColor('TOK_MUTED', this.scheme)).width('100%'); };
+    if (projectRulesPageMessage(this.snapshot).length > 0) {
+      ListItem() { Text(projectRulesPageMessage(this.snapshot)).fontColor(readerAppColor('TOK_MUTED', this.scheme)).width('100%'); };
     }
     if (this.rowCount === 0) {
       ListItem() {
@@ -860,17 +860,17 @@ export struct RulesManagementPage {
           isRegex: this.regex, isEnabled: this.draftEnabled, order, timeoutMillisecond: timeout, group: this.group.trim() || emptyClear,
           scope: this.scope.trim() || emptyClear, excludeScope: this.exclude.trim() || emptyClear, scopeTitle: this.titleScope,
           scopeSource: this.sourceScope, scopeContent: this.chapterScope };
-        failure = await actions.saveReplaceRule(draft, this.identity);
+        failure = await actions.saveReplaceRule(draft, this.identity, 'editor');
       } else if (this.tab === 'txt') {
         const draft: TxtTocRuleDraft = { id: this.original?.txt?.id, name, rule: this.detail, example: this.output, serialNumber: order, enable: this.draftEnabled };
-        failure = await actions.saveTxtTocRule(draft, this.identity);
+        failure = await actions.saveTxtTocRule(draft, this.identity, 'editor');
       } else if (this.tab === 'dict') {
         const draft: DictRuleDraft = { name, urlRule: this.detail, showRule: this.output, enabled: this.draftEnabled, sortNumber: order };
-        failure = await actions.saveDictRule(draft, this.identity);
+        failure = await actions.saveDictRule(draft, this.identity, 'editor');
       } else {
         const draft: RuleSubscriptionDraft = { id: this.original?.sub?.id, name, url: this.detail, type: this.subType,
           customOrder: order, autoUpdate: this.draftEnabled, update: this.original?.sub?.update };
-        failure = await actions.saveRuleSubscription(draft, this.identity);
+        failure = await actions.saveRuleSubscription(draft, this.identity, 'editor');
       }
     } finally {
       this.submitting = false;

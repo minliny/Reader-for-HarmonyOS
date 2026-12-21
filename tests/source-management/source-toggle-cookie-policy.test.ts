@@ -36,9 +36,11 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
-const { SourceLoginScopedState } = await import('../../entry/src/main/ets/common/SourceLoginSession.ts');
+const { SourceLoginScopedState, resolveSourceLoginFailureMessage } = await import('../../entry/src/main/ets/common/SourceLoginSession.ts');
 const { SourceGateway } =
   await import('../../entry/src/main/ets/features/source/application/SourceGateway.ts');
+const { sourceRowActionEligibility, sourceToggleNeedsRecovery } =
+  await import('../../entry/src/main/ets/features/source/application/SourceCatalogPolicy.ts');
 const { RulesManagementGateway, RulesMutationOwner } =
   await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
 const { ReaderRuntimeDirectExecutor } = await import('../../entry/src/main/ets/app/ReaderRuntimeDirectRequest.ts');
@@ -236,6 +238,250 @@ test('SourceGateway passes real Core first-phase login receipts to the second co
   loginState.remember(sourceId, second);
   assert.deepEqual(loginState.info(sourceId), { verified: 'fixture-response' });
   assert.deepEqual(loginState.header(sourceId), { 'X-Verified': 'fixture-replacement' });
+});
+
+test('real source catalog makes button-only and dynamic login reachable without a login URL', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-catalog-login-'));
+  const calls: string[] = [];
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: join(root, 'core-data'),
+    beforeDispatch(method) { calls.push(method); },
+  }).catch((error: unknown) => {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  });
+  t.after(async () => {
+    await cli.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const definitions = [
+    { id: 'none', mode: 'none', rule: {} },
+    { id: 'empty', mode: 'none', rule: { loginUi: '[  ]', loginUrl: '   ' } },
+    { id: 'url', mode: 'webview', rule: { loginUrl: '/login' } },
+    { id: 'button', mode: 'form', rule: {
+      loginUi: JSON.stringify([{ name: 'Continue', type: 'button', action: "source.putLoginInfo('approved', 'yes')" }]),
+    } },
+    { id: 'fields', mode: 'form', rule: {
+      loginUi: JSON.stringify([{ name: 'account', type: 'text' }]), loginUrl: '/form?account={{account}}',
+    } },
+    { id: 'script', mode: 'form', rule: { loginUrl: "function login() { source.putLoginInfo('approved','yes'); }" } },
+    { id: 'dynamic', mode: 'form', rule: {
+      loginUi: "@js: JSON.stringify([{name:'Dynamic',type:'button',action:\"source.putLoginInfo('approved','yes')\"}])",
+    } },
+  ];
+  for (const { id, rule } of definitions) {
+    const sourceId = `https://${id}.catalog-login.example.test`;
+    await cli.request('source.import', { sourceId, bookSource: {
+      bookSourceName: id, bookSourceUrl: sourceId, enabled: false, ...rule,
+    } });
+  }
+  const gateway = new SourceGateway({
+    _alive: true,
+    request: cli.request,
+    sourceHost: { sourceLoginInfo: () => undefined, sourceLoginHeader: () => undefined },
+    supportsCoreCapability: cli.supportsCoreCapability,
+  } as never);
+  const state = { busy: false, blocked: false, catalogReady: true, detail: false, group: 'ungrouped' };
+  calls.length = 0;
+  const catalog = await gateway.loadSources();
+  assert.deepEqual(calls, ['source.list'], 'catalog loading must not execute login scripts');
+  const observed = await Promise.all(catalog.map(async (source) => {
+    const inspection = await gateway.inspectLogin(source.sourceId);
+    assert.equal(inspection.mode, definitions.find(({ id }) => id === source.name)?.mode, source.name);
+    assert.equal(source.enabled, false);
+    const decision = sourceRowActionEligibility(state, source, 'login');
+    return [source.name, decision.visible && decision.enabled] as const;
+  }));
+  assert.deepEqual(Object.fromEntries(observed),
+    Object.fromEntries(definitions.map(({ id, mode }) => [id, mode !== 'none'])));
+  for (const id of ['button', 'dynamic', 'script']) {
+    const source = catalog.find((entry) => entry.name === id)!;
+    const inspection = await gateway.inspectLogin(source.sourceId);
+    const submission = await gateway.submitLogin(source.sourceId, {}, inspection.fields[0]?.action);
+    assert.equal(submission.updatedLoginInfo?.['approved'], 'yes', id);
+  }
+  const fields = catalog.find((source) => source.name === 'fields')!;
+  const submission = await gateway.submitLogin(fields.sourceId, { account: 'fixture' });
+  assert.equal(submission.request?.['url'], `${fields.sourceId}/form?account=fixture`);
+});
+
+test('real source editor projects the acknowledged login declaration when bulk readback fails', async t => {
+  const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
+  const root = mkdtempSync(join(tmpdir(), 'reader-edit-login-projection-'));
+  const cli = await createRealCoreCliRuntime({ dataDirectory: root }).catch((error: unknown) => {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  });
+  t.after(async () => {
+    await cli.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  let blockBulkList = false;
+  const acknowledgments: unknown[] = [];
+  const runtime = {
+    supportsCoreCapability: cli.supportsCoreCapability,
+    sourceManagementCatalogRevision: () => 1,
+    observeSourceManagementChanges: () => () => {},
+    async request(method: string, params: Record<string, unknown> = {}, opts?: BookRequestOptions) {
+      if (opts?.canDispatch?.() === false) throw new Error('not dispatched');
+      if (blockBulkList && method === 'source.list' && params['sourceId'] === undefined) {
+        throw new Error('bulk source list unavailable after write');
+      }
+      const event = await cli.request(method, params, opts);
+      if (method === 'rules.mutation.apply') acknowledgments.push(event.data['outcome']);
+      return event;
+    },
+  };
+  const gateway = new SourceGateway(runtime as never);
+  const sourceId = 'https://edit-login.example.test';
+  const button = JSON.stringify([{ name: 'Login', type: 'button', action: "source.putLoginInfo('ready','yes')" }]);
+  const dynamic = "@js: JSON.stringify([{name:'Dynamic',type:'button',action:'login()'}])";
+  await cli.request('source.import', { sourceId, bookSource: {
+    bookSourceUrl: sourceId, bookSourceName: 'Original', bookSourceType: 0, enabled: false, loginUi: button,
+  } });
+  const orchestrator = new SourceOrchestrator(runtime as never);
+  const page = 'source-editor-login-projection';
+  orchestrator.attach(page, () => true, () => {});
+  t.after(() => orchestrator.detach(page));
+  await orchestrator.reload(page);
+  const state = { busy: false, blocked: false, catalogReady: true, detail: false, group: 'ungrouped' };
+  const cases = [
+    { name: 'Renamed', config: { loginUi: button }, visible: true },
+    { name: 'New dynamic declaration', config: { loginUi: dynamic }, visible: true },
+    { name: 'Empty declaration', config: { loginUi: '[  ]' }, visible: false },
+    { name: 'Page only', config: { loginUrl: '/login' }, visible: true },
+    { name: 'Removal', config: {}, visible: false },
+  ];
+  for (const { name, config, visible } of cases) {
+    const version = orchestrator.current().sources[0].sourceVersion;
+    assert.match(version ?? '', /^[a-f0-9]{64}$/);
+    const definition = JSON.parse((await orchestrator.loadEditor(page, sourceId))!) as Record<string, unknown>;
+    const { loginUi: _previousDeclaration, loginUrl: _previousUrl, ...rest } = definition;
+    blockBulkList = true;
+    assert.equal(await orchestrator.saveEditor(page, sourceId,
+      JSON.stringify({ ...rest, bookSourceName: name, ...config })), true);
+    const after = orchestrator.current();
+    const row = after.sources[0];
+    assert.equal(row.name, name);
+    assert.equal(row.sourceVersion, undefined);
+    assert.deepEqual(after.pendingBaselineSourceIds, [sourceId]);
+    assert.match(after.statusMessage, /已保存.*bulk source list unavailable after write/);
+    const [persisted] = await gateway.loadSources(sourceId);
+    assert.equal(persisted.name, name);
+    assert.notEqual(persisted.sourceVersion, version);
+    assert.equal(sourceRowActionEligibility(state, persisted, 'login').visible, visible, name);
+    assert.equal(sourceRowActionEligibility(state, row, 'login').visible, visible, name);
+    blockBulkList = false;
+    await orchestrator.reload(page);
+    assert.equal(orchestrator.current().sources[0].sourceVersion, persisted.sourceVersion);
+  }
+  assert.deepEqual(acknowledgments, cases.map(() => 'applied'));
+});
+
+test('ordinary real source subscription updates preserve known login hints until bulk readback succeeds', async t => {
+  const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
+  const root = mkdtempSync(join(tmpdir(), 'reader-subscription-login-projection-'));
+  const cli = await createRealCoreCliRuntime({ dataDirectory: root }).catch((error: unknown) => {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  });
+  t.after(async () => {
+    await cli.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const pageSourceId = 'https://page.subscription-login.example.test';
+  const buttonSourceId = 'https://button.subscription-login.example.test';
+  const loginUrl = 'https://page.subscription-login.example.test/login';
+  const loginUi = JSON.stringify([{ name: 'Login', type: 'button', action: "source.putLoginInfo('ready','yes')" }]);
+  const subscribedSources = [
+    { bookSourceUrl: pageSourceId, bookSourceName: 'Page Login', loginUrl },
+    { bookSourceUrl: buttonSourceId, bookSourceName: 'Button Login', loginUi },
+  ];
+  const sourceIds = subscribedSources.map(source => source.bookSourceUrl);
+  let text = JSON.stringify(subscribedSources);
+  let blockBulkList = false;
+  let bulkListFailures = 0;
+  const applied: Array<{ sourceIds: unknown; outcome: unknown }> = [];
+  const runtime = {
+    supportsCoreCapability: cli.supportsCoreCapability,
+    sourceManagementCatalogRevision: () => 1,
+    observeSourceManagementChanges: () => () => {},
+    jsonDocuments: { loadOnlineJsonDocument: async () => ({ text }) },
+    async request(method: string, params: Record<string, unknown> = {}, opts?: BookRequestOptions) {
+      if (opts?.canDispatch?.() === false) throw new Error('not dispatched');
+      if (blockBulkList && method === 'source.list' && params['sourceId'] === undefined) {
+        bulkListFailures++;
+        throw new Error('bulk source list unavailable after subscription write');
+      }
+      const event = await cli.request(method, params, opts);
+      if (method === 'rules.mutation.apply') {
+        const mutation = params.mutation as { method: string; params: Record<string, unknown> };
+        if (mutation.method === 'rule-sub.update.apply.v1') {
+          applied.push({ sourceIds: mutation.params.sourceIds, outcome: event.data['outcome'] });
+        }
+      }
+      return event;
+    },
+  };
+  const rules = new RulesManagementGateway(runtime as never);
+  const gateway = new SourceGateway(runtime as never);
+  const host = new SourceOrchestrator(runtime as never);
+  const page = 'subscription-login-projection';
+  const subscription = await rules.saveRuleSubscription({
+    id: 67, name: 'Login Sources', url: 'https://subscriptions.example.test/login-sources.json',
+    type: 0, autoUpdate: false, customOrder: 0,
+  });
+  host.attach(page, () => true, () => {});
+  t.after(() => host.detach(page));
+  await host.reload(page);
+  const initial = await host.previewSubscription(page, subscription);
+  assert.deepEqual(initial.changes.map(row => row.kind), ['added', 'added']);
+  assert.equal(await host.applySubscription(page, initial, sourceIds), 'applied', host.current().statusMessage);
+
+  const before = new Map(host.current().sources.map(row => [row.sourceId, row]));
+  assert.equal(before.get(pageSourceId)?.loginUrl, loginUrl);
+  assert.equal(before.get(buttonSourceId)?.hasLoginUi, true);
+  const updatedNames = new Map(subscribedSources.map(source => [source.bookSourceUrl, `${source.bookSourceName} Updated`]));
+  text = JSON.stringify(subscribedSources.map(source => ({
+    ...source, bookSourceName: updatedNames.get(source.bookSourceUrl),
+  })));
+  const [latestSubscription] = await rules.listRuleSubscriptions();
+  const preview = await host.previewSubscription(page, latestSubscription);
+  assert.deepEqual(preview.changes.map(row => row.kind), ['update', 'update']);
+  assert.deepEqual(preview.conflicts, []);
+  blockBulkList = true;
+  assert.equal(await host.applySubscription(page, preview, sourceIds), 'applied', host.current().statusMessage);
+  assert.deepEqual(applied, [
+    { sourceIds, outcome: 'applied' },
+    { sourceIds, outcome: 'applied' },
+  ]);
+  assert.ok(bulkListFailures > 0);
+  const after = host.current();
+  assert.equal(after.listReadFailed, true);
+  assert.deepEqual(new Set(after.pendingBaselineSourceIds), new Set(sourceIds));
+  const state = { busy: false, blocked: false, catalogReady: true, detail: false, group: 'ungrouped' };
+  const persistedVersions = new Map<string, string | undefined>();
+  for (const sourceId of sourceIds) {
+    const [persisted] = await gateway.loadSources(sourceId);
+    const row = after.sources.find(candidate => candidate.sourceId === sourceId)!;
+    assert.equal(persisted.name, updatedNames.get(sourceId));
+    assert.match(persisted.sourceVersion ?? '', /^[a-f0-9]{64}$/);
+    assert.notEqual(persisted.sourceVersion, before.get(sourceId)?.sourceVersion);
+    persistedVersions.set(sourceId, persisted.sourceVersion);
+    assert.equal(row.name, persisted.name);
+    assert.equal(row.sourceVersion, undefined);
+    assert.equal(row.loginUrl, persisted.loginUrl, sourceId);
+    assert.equal(row.hasLoginUi, persisted.hasLoginUi, sourceId);
+    assert.equal(sourceRowActionEligibility(state, row, 'login').visible, true, sourceId);
+  }
+  blockBulkList = false;
+  await host.reload(page);
+  assert.equal(host.current().listReadFailed, false);
+  assert.deepEqual(host.current().pendingBaselineSourceIds, []);
+  for (const row of host.current().sources) {
+    assert.equal(row.sourceVersion, persistedVersions.get(row.sourceId));
+  }
 });
 
 test('real Core source.update rejects stale expectedSourceVersion with 0 mutations, returns new version on match, and replays M2 receipt', async () => {
@@ -1250,6 +1496,7 @@ test('P-P0-3 (real Core): SourceOrchestrator.setEnabled updates 500 sources in 1
     supportsCoreCapability: (cap: string) => cap === 'source.list.summary.v1',
     observeSourceManagementChanges: () => () => {},
     sourceManagementCatalogRevision: () => 0,
+    currentLibraryActivationChecker: () => () => true,
     request: (method: string, params: Record<string, unknown>, opts?: unknown) =>
       cli.request(method, params, opts as never),
   };
@@ -1328,4 +1575,252 @@ test('P-P0-3 (real Core): SourceOrchestrator.setEnabled updates 500 sources in 1
     ]),
     /source\.update\.batch/,
   );
+});
+
+test('real Core dynamic login inspection uses only the selected source scoped login state', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-inspect-login-state-'));
+  const cli = await createRealCoreCliRuntime({ dataDirectory: root }).catch((error: unknown) => {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  });
+  t.after(async () => {
+    await cli.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const active = 'https://active-login.example.test';
+  const other = 'https://other-login.example.test';
+  const rule = {
+    enabled: false,
+    loginUi: `@js: JSON.stringify([{
+      name: 'status',
+      type: 'text',
+      label: source.getLoginInfoMap()?.get('ready') === 'yes' &&
+        source.getLoginHeaderMap()?.get('X-Session') === 'fixture-active' ? 'signed-in' : 'sign-in'
+    }])`,
+    loginUrl: "function login() { source.putLoginInfo('ready','yes'); source.putLoginHeader('X-Session','fixture-active'); }",
+  };
+  for (const sourceId of [active, other]) {
+    await cli.request('source.import', { sourceId, bookSource: {
+      bookSourceName: sourceId, bookSourceUrl: sourceId, ...rule,
+    } });
+  }
+  const state = new SourceLoginScopedState();
+  const gateway = new SourceGateway({
+    _alive: true,
+    request: cli.request,
+    supportsCoreCapability: cli.supportsCoreCapability,
+    sourceHost: {
+      sourceLoginInfo: (id: string) => state.info(id),
+      sourceLoginHeader: (id: string) => state.header(id),
+    },
+  } as never);
+  assert.equal((await gateway.inspectLogin(active)).fields[0].label, 'sign-in');
+  const submission = await gateway.submitLogin(active, {});
+  assert.equal(submission.updatedLoginInfo?.['ready'], 'yes');
+  assert.equal(submission.updatedLoginHeader?.['X-Session'], 'fixture-active');
+  state.remember(active, submission);
+  assert.equal((await gateway.inspectLogin(active)).fields[0].label, 'signed-in');
+  assert.equal((await gateway.inspectLogin(other)).fields[0].label, 'sign-in');
+  state.clear(active);
+  assert.equal((await gateway.inspectLogin(active)).fields[0].label, 'sign-in');
+});
+
+test('unresolved deletion cleanup blocks only the affected source login against real Core', async t => {
+  const { SourceOrchestrator } = await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
+  const root = mkdtempSync(join(tmpdir(), 'reader-source-login-cleanup-scope-'));
+  const filesDir = join(root, 'host-files');
+  const dataDirectory = join(root, 'core-data');
+  mkdirSync(filesDir, { recursive: true });
+  const inspections: string[] = [];
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory, filesDir,
+    onResult(method, params) {
+      if (method === 'source.login.inspect') inspections.push(params.sourceId as string);
+    },
+  }).catch((error: unknown) => {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  });
+  t.after(async () => {
+    await cli.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const deleted = 'https://deleted-login-cleanup.example.test';
+  const active = 'https://active-login-cleanup.example.test';
+  const importSource = (sourceId: string) => cli.request('source.import', { sourceId, bookSource: {
+    bookSourceUrl: sourceId, bookSourceName: sourceId, enabled: true,
+    loginUrl: "function login() { source.putLoginInfo('ready', source.getLoginInfoMap()?.get('next') || 'yes'); }",
+    loginUi: `@js: JSON.stringify([{
+      name: 'ready', type: 'text',
+      label: source.getLoginInfoMap()?.get('ready') === 'yes' ? 'signed-in' : 'sign-in'
+    }])`,
+  } });
+  await importSource(deleted);
+  await importSource(active);
+  const state = new SourceLoginScopedState();
+  let failDeletedCookieCleanup = true;
+  const cleanupAttempts: string[] = [];
+  const runtime = {
+    _alive: true,
+    getUIAbilityContext: () => ({ filesDir }),
+    request: cli.request,
+    supportsCoreCapability: cli.supportsCoreCapability,
+    sourceManagementCatalogRevision: () => 1,
+    observeSourceManagementChanges: () => () => {},
+    sourceHost: {
+      sourceLoginInfo: (id: string) => state.info(id),
+      sourceLoginHeader: (id: string) => state.header(id),
+      async clearSourceCookieSession(id: string) {
+        cleanupAttempts.push(id);
+        state.clear(id);
+        if (id === deleted && failDeletedCookieCleanup) throw new Error('deleted source cookies unavailable');
+      },
+    },
+  };
+  const gateway = new SourceGateway(runtime as never);
+  const owner = new SourceOrchestrator(runtime as never);
+  const page = 'source-login-entry-and-cleanup-scope';
+  owner.attach(page, () => true, () => {});
+  t.after(() => owner.detach(page));
+  await owner.reload(page);
+  state.remember(deleted, await gateway.submitLogin(deleted, {}));
+  state.remember(active, await gateway.submitLogin(active, {}));
+  assert.equal((await gateway.inspectLogin(deleted)).fields[0].label, 'signed-in');
+  const beforeDelete = owner.current();
+  await owner.deleteSources(page, {
+    ids: [deleted], revision: beforeDelete.revision, catalogRevision: beforeDelete.catalog?.revision,
+    group: '', batch: false,
+  });
+  const afterDelete = owner.current();
+  const original = afterDelete.original;
+  assert.equal(afterDelete.sources.some(source => source.sourceId === deleted), false);
+  assert.equal(original?.method, 'source.delete');
+  assert.equal(original?.blocked, true);
+  assert.equal(original?.busy, false);
+  assert.equal(original?.confirmation, 'confirmed');
+  assert.equal(original?.writeStage, 'cleanup');
+  await importSource(deleted);
+  const [restoredSource] = await gateway.loadSources(deleted);
+  let affectedLoginMessage: string | undefined;
+  await assert.rejects(owner.beginLogin(page, restoredSource), (error: Error) => {
+    affectedLoginMessage = resolveSourceLoginFailureMessage(error);
+    return /请继续清理登录会话/.test(error.message);
+  });
+  await assert.rejects(gateway.submitLogin(deleted, {}), /请继续清理登录会话/);
+  assert.deepEqual(inspections, [deleted]);
+  const beforeOtherInspection = cleanupAttempts.length;
+  const unaffected = afterDelete.sources.find(source => source.sourceId === active)!;
+  const rowState = {
+    busy: false, blocked: original.blocked, original,
+    awaitingToggleConfirmation: !sourceToggleNeedsRecovery(original, []),
+    catalogReady: afterDelete.catalog !== undefined, detail: false, group: '',
+  };
+  assert.equal(sourceRowActionEligibility(rowState, unaffected, 'login').visible, true);
+  for (const action of ['edit', 'moveGroup', 'delete']) {
+    assert.equal(sourceRowActionEligibility(rowState, unaffected, action).enabled, false, action);
+  }
+  assert.equal(sourceRowActionEligibility({ ...rowState, busy: true }, unaffected, 'login').enabled, false);
+  const nonCleanupReceipts = [
+    { ...original, busy: true },
+    { ...original, method: 'source.update' },
+    { ...original, confirmation: 'unknown' as const },
+    { ...original, writeStage: 'core' as const },
+  ];
+  for (const receipt of nonCleanupReceipts) {
+    assert.equal(sourceRowActionEligibility({ ...rowState, original: receipt }, unaffected, 'login').enabled, false);
+  }
+  assert.equal(sourceRowActionEligibility(rowState, unaffected, 'login').enabled, true, 'unaffected managed row');
+  assert.equal(sourceRowActionEligibility(rowState, restoredSource, 'login').enabled, true, 'affected row can report cleanup');
+  assert.equal(affectedLoginMessage, '书源修改已确认，请继续清理登录会话');
+  assert.equal((await owner.beginLogin(page, unaffected))?.fields[0].label, 'signed-in');
+  owner.cancelLogin();
+  const renewed = await gateway.submitLogin(active, { next: 'renewed' });
+  assert.equal(renewed.updatedLoginInfo?.['ready'], 'renewed');
+  assert.deepEqual(inspections, [deleted, active]);
+  assert.equal(cleanupAttempts.length, beforeOtherInspection);
+  assert.equal(gateway.originalMutationSnapshot()?.blocked, true);
+
+  failDeletedCookieCleanup = false;
+  assert.equal((await gateway.inspectLogin(deleted)).fields[0].label, 'sign-in');
+  assert.deepEqual(inspections, [deleted, active, deleted]);
+  assert.equal(gateway.originalMutationSnapshot()?.blocked, false);
+  assert.ok(cleanupAttempts.every(id => id === deleted));
+});
+
+test('source subscription correction belongs to the editor while a page action still reports failures', async (t) => {
+  const presentationHooks = registerStrictHarmonyHooks({ loadEts: true, stripEtsDecorators: true });
+  const { SourceSubscriptionsPresentation } =
+    await import('../../entry/src/main/ets/features/source/presentation/SourceSubscriptionsPresentation.ets');
+  presentationHooks.deregister();
+  const { SourceOrchestrator } =
+    await import('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ts');
+  const root = mkdtempSync(join(tmpdir(), 'reader-subscription-error-owner-'));
+  let writes = 0;
+  let loseWriteReceipt = false;
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: root,
+    beforeDispatch(method, params) {
+      if (method === 'rules.mutation.apply') writes += 1;
+      if (loseWriteReceipt && method === 'rules.mutation.query' && typeof params.operationId === 'string') {
+        throw Error('受控·原回执暂不可读');
+      }
+    },
+    onResult(method) {
+      if (loseWriteReceipt && method === 'rules.mutation.apply') throw Error('受控·写入回复丢失');
+    },
+  });
+  const runtime = {
+    request: cli.request, supportsCoreCapability: cli.supportsCoreCapability,
+    sourceManagementCatalogRevision: () => 1, observeSourceManagementChanges: () => () => {},
+  };
+  const host = new SourceOrchestrator(runtime as never);
+  const identity = 'subscription-error-owner';
+  host.attach(identity, () => true, () => {});
+  t.after(async () => { host.detach(identity); await cli.close(); rmSync(root, { recursive: true, force: true }); });
+  await host.reload(identity);
+  await host.loadSubscriptions(identity);
+  const pageBefore = host.current();
+  const editor = new SourceSubscriptionsPresentation();
+  editor.openEditor();
+  editor.setSubscriptionName('受控订阅');
+  editor.setSubscriptionUrl('bad-address');
+  assert.equal(await editor.saveEditor(host, identity, () => host), false);
+  assert.match(editor.editorError, /HTTP\/HTTPS/);
+  assert.equal(editor.editorBlocked, false);
+  assert.equal(host.current().statusMessage, pageBefore.statusMessage);
+  assert.equal(host.current().statusRevision, pageBefore.statusRevision);
+  assert.equal(writes, 0);
+  editor.closeEditor();
+  assert.equal(editor.editorError, '');
+  editor.openEditor();
+  assert.equal(editor.editorError, '');
+  editor.setSubscriptionName('受控订阅');
+  editor.setSubscriptionUrl('https://fixture.invalid/repaired.json');
+  assert.equal(await editor.saveEditor(host, identity, () => host), true);
+  assert.equal(editor.editorError, '');
+  assert.equal(writes, 1);
+  assert.ok(host.current().subscriptions.some(row => row.url === 'https://fixture.invalid/repaired.json'));
+  assert.equal(await host.saveSubscription(identity,
+    { name: '错误页操作', url: 'bad-address', type: 0, autoUpdate: false, customOrder: 0 }), false);
+  assert.match(host.current().statusMessage, /HTTP\/HTTPS/);
+  assert.equal(writes, 1);
+
+  loseWriteReceipt = true;
+  editor.openEditor();
+  editor.setSubscriptionName('已受理但回复丢失');
+  editor.setSubscriptionUrl('https://fixture.invalid/unknown.json');
+  assert.equal(await editor.saveEditor(host, identity, () => host), false);
+  const original = host.current().original;
+  assert.ok(original?.blocked && original.operationId);
+  assert.equal(editor.editorBlocked, true);
+  assert.equal(host.current().statusKind, 'warning');
+  assert.equal(writes, 2);
+  editor.closeEditor();
+  assert.equal(host.current().original?.operationId, original.operationId);
+
+  loseWriteReceipt = false;
+  await host.loadOriginal(identity, false, original.operationId, original.generation, () => true);
+  assert.equal(host.current().original?.blocked, false);
+  assert.ok(host.current().subscriptions.some(row => row.url === 'https://fixture.invalid/unknown.json'));
+  assert.equal(writes, 2, 'the original Core receipt recovers the applied change without another write');
 });

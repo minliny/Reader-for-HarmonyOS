@@ -127,6 +127,7 @@ export class SourceGroupingPresentation {
 
   closeQuickGroupCreate(pane: string): boolean {
     this.quickGroupCreateOpen = false;
+    this.quickGroupError = '';
     const reopen = this.reopenFilterAfterQuickGroup;
     this.reopenFilterAfterQuickGroup = false;
     if (reopen && pane === 'catalog') this.groupPanel = true;

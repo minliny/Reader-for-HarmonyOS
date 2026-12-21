@@ -251,7 +251,8 @@ export function resolveSourceLoginFailureMessage(error: unknown): string | undef
     if (coreMessage !== undefined) return coreMessage;
   }
   const message = errorMessageOf(error);
-  if (message === '书源登录地址无效' || message === '当前书源未配置登录入口') return message;
+  if (message === '书源登录地址无效' || message === '当前书源未配置登录入口' ||
+    message === '书源修改已确认，请继续清理登录会话') return message;
   return '书源登录失败，请检查登录规则后重试';
 }
 

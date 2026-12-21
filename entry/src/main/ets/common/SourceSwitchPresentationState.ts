@@ -137,7 +137,8 @@ export function resolveSourceSwitchActions(facts: SourceSwitchActionFacts): Sour
   let error: SourceSwitchRecoveryAction = 'none';
   let errorLabel = '';
   let errorEnabled = false;
-  if (state.kind === 'failure') {
+  // An older pending transaction without an exact recovery path can still be rolled back.
+  if (state.kind === 'failure' && (state.transactionId === undefined || state.reconcile === true || recovery)) {
     errorLabel = state.reconcile || unknown ? '核对结果' : '重试';
     if (!rollbackInFlight) {
       error = 'retry';

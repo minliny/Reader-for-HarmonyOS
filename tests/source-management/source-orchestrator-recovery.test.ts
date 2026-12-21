@@ -200,6 +200,7 @@ hooks.deregister();
 function createOwner() {
   return {
     __current: true,
+    currentLibraryActivationChecker: () => () => true,
     sourceManagementCatalogRevision: () => 1,
     observeSourceManagementChanges: () => () => {},
     sourceHost: {
@@ -635,7 +636,7 @@ test('parallel attach failures keep the list error until an explicit mutation pu
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.equal(orchestrator.current().statusKind, 'error');
     assert.equal(orchestrator.current().statusMessage, 'source list offline');
-    await orchestrator.setEnabled('r6-list', ['source-1'], false);
+    await orchestrator.setEnabled('r6-list', ['source-1'], false, false, { 'source-1': 'v1' });
     assert.equal(orchestrator.current().statusKind, 'error');
     assert.equal(orchestrator.current().statusMessage, 'user mutation failed');
     await orchestrator.reload('r6-list');
@@ -664,7 +665,7 @@ test('an attach catalog failure cannot replace a newer setEnabled failure', { ti
   });
   try {
     await Promise.all([catalogStarted.promise, listLoaded.promise]);
-    await orchestrator.setEnabled('late-catalog', ['src-1'], false);
+    await orchestrator.setEnabled('late-catalog', ['src-1'], false, false, { 'src-1': 'v1' });
     assert.equal(orchestrator.current().statusMessage, 'setEnabled failed');
     catalog.reject(new Error('attach catalog failed'));
     await flushAsyncReads();
@@ -858,14 +859,14 @@ test('a scheduled list refresh cannot replace a newer explicit update failure', 
     observeSourceManagementChanges(callback: () => void) { notify = callback; return () => {}; },
     async loadSources() {
       if (++reads > 1) throw new Error('automatic list failed');
-      return [];
+      return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false }];
     },
     async updateSource() { notify(); throw new Error('explicit update failed'); },
   };
   const orchestrator = new SourceOrchestrator(owner as never);
   orchestrator.attach('delayed-list', () => true, () => {});
   try {
-    await orchestrator.setEnabled('delayed-list', ['src-1'], false);
+    await orchestrator.setEnabled('delayed-list', ['src-1'], false, false, { 'src-1': 'v1' });
     assert.equal(orchestrator.current().statusMessage, 'explicit update failed');
     t.mock.timers.tick(150);
     await flushAsyncReads();
@@ -1008,6 +1009,13 @@ test('setEnabled uses atomic source.update.batch for multi-source toggles, dedup
   const batchPayloads: string[][] = [];
   const owner = {
     ...createOwner(),
+    async loadSources() {
+      return [
+        { sourceId: 'src-1', name: 'Source 1', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false },
+        { sourceId: 'src-2', name: 'Source 2', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false },
+        { sourceId: 'src-3', name: 'Source 3', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false },
+      ];
+    },
     async updateSourcesBatch(updates: Array<{ sourceId: string; enabled: boolean }>) {
       batchPayloads.push(updates.map(u => u.sourceId));
       if (failOnSecond && updates.some(u => u.sourceId === 'src-2')) {
@@ -1022,7 +1030,8 @@ test('setEnabled uses atomic source.update.batch for multi-source toggles, dedup
   try {
     await flushAsyncReads();
 
-    const rolledBack = await host.setEnabled('batch-toggle', ['src-1', 'src-2', 'src-3'], false, true);
+    const rolledBack = await host.setEnabled('batch-toggle', ['src-1', 'src-2', 'src-3'], false, true,
+      { 'src-1': 'v1', 'src-2': 'v1', 'src-3': 'v1' });
     assert.deepEqual(rolledBack.updatedIds, []);
     assert.equal(rolledBack.failedCount, 3);
     assert.equal(rolledBack.blocked, true);
@@ -1033,7 +1042,8 @@ test('setEnabled uses atomic source.update.batch for multi-source toggles, dedup
     failOnSecond = false;
     currentSnapshot = { blocked: false, method: '', message: '' };
     batchPayloads.length = 0;
-    const quiet = await host.setEnabled('batch-toggle', ['src-1', 'src-1', 'src-2'], true, true);
+    const quiet = await host.setEnabled('batch-toggle', ['src-1', 'src-1', 'src-2'], true, true,
+      { 'src-1': 'v1', 'src-2': 'v1' });
     assert.deepEqual(quiet, { updatedIds: ['src-1', 'src-2'], failedCount: 0, blocked: false });
     assert.deepEqual(batchPayloads, [['src-1', 'src-2']]);
     // suppressSuccessStatus=true avoids pushing a duplicate success banner onto the parent page.
@@ -1840,7 +1850,7 @@ for (const queuedWriteMs of [149, 300]) {
   });
 }
 
-test('a toggle acknowledged after reattach refreshes the new catalog without publishing into its snapshot', async t => {
+test('a toggle acknowledged after reattach refreshes the new catalog without publishing its ACK or an older list read', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   currentSnapshot = { blocked: false, method: '', message: '' };
   const written = Promise.withResolvers<void>();
@@ -1886,7 +1896,7 @@ test('a toggle acknowledged after reattach refreshes the new catalog without pub
 
     replacingRead.resolve();
     await flushAsyncReads();
-    assert.deepEqual(host.current().sources, [replacement], 'the old receipt must not invalidate the new lease read');
+    assert.deepEqual(host.current().sources, [before], 'the list read started before the write confirmation cannot publish');
     t.mock.timers.tick(150);
     await flushAsyncReads();
     assert.deepEqual(host.current().sources, [confirmed], 'a fresh current-lease read must reflect the committed write');
@@ -2658,7 +2668,7 @@ test('pre-write stale rule-sub.list read arriving after write confirmation and p
     stripEtsDecorators: true,
   });
   try {
-    const { RulesManagementPresentation } =
+    const { RulesManagementPresentation, projectRulesRecoveryNotice } =
       await import('../../entry/src/main/ets/features/settings/presentation/RulesManagementPresentation.ets');
     const presentation = new RulesManagementPresentation();
     presentation.open({ __current: true } as never, 'settings-parity', () => true);
@@ -2670,13 +2680,13 @@ test('pre-write stale rule-sub.list read arriving after write confirmation and p
     }, 'settings-parity');
     assert.deepEqual(presentation.snapshot.subscriptions.map((s: { id: number }) => s.id), [7, 8]);
     assert.equal(presentation.snapshot.refreshFailed, true);
-    assert.equal(presentation.snapshot.message, '已保存，列表刷新失败');
+    assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已保存，列表刷新失败');
 
     presentation.deleteRuleSubscription(7, 'settings-parity');
     while (presentation.snapshot.busy) await flushAsyncReads();
     assert.deepEqual(presentation.snapshot.subscriptions.map((s: { id: number }) => s.id), [8]);
     assert.equal(presentation.snapshot.refreshFailed, true);
-    assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+    assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已删除，列表刷新失败');
 
     settingsFailList = false;
     await presentation.refreshLists('settings-parity', presentation.snapshot.readGeneration);
@@ -3290,6 +3300,8 @@ test('Audit A 1.6: submitLogin preserves listReadError and read-only retry when 
   phase1Request = undefined;
 
   let failReload = false;
+
+  let updateRelease: (() => void) | undefined;
   const owner = {
     ...createOwner(),
     async loadSources() {
@@ -3475,7 +3487,12 @@ test('Charter §3 6-point batch eligibility rejects drifted scope/version across
     assert.equal(driftedOverwrite, undefined);
     assert.equal(importCalls, 0);
     assert.equal(host.current().statusKind, 'error');
-    assert.equal(host.current().statusMessage, 'SOURCE_VERSION_DRIFT');
+    assert.equal(host.current().listReadFailed, true);
+    assert.doesNotMatch(host.current().statusMessage, /SOURCE_VERSION_DRIFT/);
+    assert.match(host.current().statusMessage, /重新读取/);
+    await host.reload('charter-6pt');
+    assert.equal(host.current().listReadFailed, false);
+    assert.equal(host.current().statusMessage, '');
 
     // 5. Subscription conflict overwrite: previewed at srcAVersion, then srcAVersion mutates before applySubscription -> 0 overwrites!
     const review = await host.previewSubscription('charter-6pt', {
@@ -3488,7 +3505,12 @@ test('Charter §3 6-point batch eligibility rejects drifted scope/version across
     assert.equal(applied, 'failed');
     assert.equal(sourceReviewsAfterApply([review], review.plan!.planId, applied), undefined);
     assert.equal(overwriteCalls, 0);
-    assert.equal(host.current().statusMessage, 'SOURCE_VERSION_DRIFT');
+    assert.equal(host.current().listReadFailed, true);
+    assert.doesNotMatch(host.current().statusMessage, /SOURCE_VERSION_DRIFT/);
+    assert.match(host.current().statusMessage, /重新读取/);
+    await host.reload('charter-6pt');
+    assert.equal(host.current().listReadFailed, false);
+    assert.equal(host.current().statusMessage, '');
   } finally {
     host.detach('charter-6pt');
     fixture.nextCatalog = previousCatalog;
@@ -3871,7 +3893,9 @@ test('Spec Fit Review: pendingBaseline drift guards, applySubscription validatio
     const staleConflictApply = await host.applySubscription('spec-fit-1', review, [s1.sourceId]);
     assert.equal(staleConflictApply, 'failed');
     assert.equal(overwriteWrites, 0);
-    assert.equal(host.current().statusMessage, 'SOURCE_VERSION_DRIFT');
+    assert.equal(host.current().listReadFailed, true);
+    assert.doesNotMatch(host.current().statusMessage, /SOURCE_VERSION_DRIFT/);
+    assert.match(host.current().statusMessage, /重新读取/);
 
     // Non-conflict changes in applySubscription must ALSO reject when a target is in pendingBaselineIds (0 writes!).
     const baselineApply = await host.applySubscription('spec-fit-1', review, [s1.sourceId, s2.sourceId]);
@@ -3995,9 +4019,13 @@ test('Spec Fit Review: setEnabled mid-flight detach commits internal state, mid-
     ...createOwner(),
     async loadSources() {
       if (failReload) throw new Error('reload failed');
+      const pads = Array.from({ length: 4999 }, (_, i) => i + 1)
+        .filter(i => i !== 5000)
+        .map(i => ({ sourceId: `s-pad-${i}`, name: `P${i}`, baseUrl: 'https://p.example', enabled: true, enabledExplore: false, category: 'novel', sourceVersion: 'v1' }));
       return [
         { sourceId: 's-a', name: 'SA', baseUrl: 'https://sa.example', enabled: true, enabledExplore: false, category: 'novel', sourceVersion: 'va-1' },
         { sourceId: 's-b', name: 'SB', baseUrl: 'https://sb.example', enabled: true, enabledExplore: false, category: 'novel', sourceVersion: 'vb-1' },
+        ...pads,
       ];
     },
     async updateSource(sourceId: string) {
@@ -4050,7 +4078,8 @@ test('Spec Fit Review: setEnabled mid-flight detach commits internal state, mid-
     await flushAsyncReads();
     failReload = true;
     const chunkIds = Array.from({ length: 5001 }, (_, i) => (i === 0 ? 's-a' : i === 5000 ? 's-b' : `s-pad-${i}`));
-    const midBatchFail = await host.setEnabled('spec-fit-2b', chunkIds, false, false);
+    const chunkVersions: Record<string, string> = Object.fromEntries(chunkIds.map(id => [id, id === 's-a' ? 'va-1' : id === 's-b' ? 'vb-1' : 'v1']));
+    const midBatchFail = await host.setEnabled('spec-fit-2b', chunkIds, false, false, chunkVersions);
     assert.equal(midBatchFail.updatedIds.length, 5000);
     assert.equal(midBatchFail.updatedIds[0], 's-a');
     assert.equal(midBatchFail.failedCount, 1);
@@ -4756,13 +4785,14 @@ test('R5-10: single-row toggle ACK preserves listReadError until deferred readba
 
 test('R5-10: suppressSuccessStatus toggle clears prior non-recovery error status on ACK', async () => {
   currentSnapshot = { blocked: false, method: '', message: '' };
+  let failToggleOnce = true;
   const owner = {
     ...createOwner(),
     async loadSources() {
       return [{ sourceId: 'a', name: 'Source A', enabled: true, sourceVersion: 'v1', group: '', hasExplore: false }];
     },
-    async updateSource(sourceId: string) {
-      if (sourceId === 'missing') throw new Error('prior toggle failed');
+    async updateSource() {
+      if (failToggleOnce) { failToggleOnce = false; throw new Error('prior toggle failed'); }
       return 'v2';
     },
   };
@@ -4770,7 +4800,7 @@ test('R5-10: suppressSuccessStatus toggle clears prior non-recovery error status
   host.attach('r5-10-clear-stale-status', () => true, () => {});
   try {
     await flushAsyncReads();
-    await host.setEnabled('r5-10-clear-stale-status', ['missing'], false, true);
+    await host.setEnabled('r5-10-clear-stale-status', ['a'], false, true, { a: 'v1' });
     assert.equal(host.current().statusKind, 'error');
     assert.equal(host.current().statusMessage, 'prior toggle failed');
 
@@ -4855,5 +4885,174 @@ test('R5-10: queued toggle B hitting blocked gateway preserves A exact recovery 
   } finally {
     releaseA.resolve();
     host.detach('r5-10-blocked');
+  }
+});
+
+test('R6-16 SOURCE_VERSION_DRIFT exposes actionable user status, enables list reload, clears on recovery, and keeps machine code', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let failList = false;
+  let version: string | undefined = undefined;
+  let toggleCalls = 0;
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      if (failList) throw new Error('network timeout');
+      return [{ sourceId: 's-drift', name: 'Drift Src', enabled: true, group: '', hasExplore: false, sourceVersion: version }];
+    },
+    async updateSource(_id: string, patch: { expectedSourceVersion?: string }) {
+      toggleCalls += 1;
+      assert.equal(patch.expectedSourceVersion, 'v-fresh');
+      return 'v-next';
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('r6-16', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    // Refresh failure -> detach -> reopen -> missing version row triggers drift without dispatch.
+    failList = true;
+    await host.reload('r6-16');
+    assert.equal(host.current().listReadFailed, true);
+    host.detach('r6-16');
+    failList = false;
+    host.attach('r6-16-reopen', () => true, () => {});
+    await flushAsyncReads();
+
+    const res = await host.setEnabled('r6-16-reopen', ['s-drift'], false, false);
+    assert.equal(toggleCalls, 0);
+    assert.equal(res.errorMessage, 'SOURCE_VERSION_DRIFT');
+    assert.equal(host.current().listReadFailed, true);
+    assert.equal(host.current().statusKind, 'error');
+    assert.doesNotMatch(host.current().statusMessage, /SOURCE_VERSION_DRIFT/);
+    assert.match(host.current().statusMessage, /重新读取/);
+
+    // Reload brings back versioned row, clears drift status, and retry succeeds.
+    version = 'v-fresh';
+    await host.reload('r6-16-reopen');
+    assert.equal(host.current().listReadFailed, false);
+    assert.equal(host.current().statusKind, 'idle');
+    assert.equal(host.current().statusMessage, '');
+
+    const ok = await host.setEnabled('r6-16-reopen', ['s-drift'], false, false);
+    assert.equal(toggleCalls, 1);
+    assert.equal(ok.failedCount, 0);
+    assert.deepEqual(ok.updatedIds, ['s-drift']);
+  } finally {
+    host.detach('r6-16');
+    host.detach('r6-16-reopen');
+  }
+});
+
+test('R6-16 partial multi-chunk SOURCE_VERSION_DRIFT preserves partial failure message after automatic reload succeeds', async () => {
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  const total = 5001;
+  const rows = Array.from({ length: total }, (_v, idx) => ({
+    sourceId: `chunk-${idx}`, name: `Chunk ${idx}`, enabled: true, group: '', hasExplore: false, sourceVersion: 'v1',
+  }));
+  let batchCalls = 0;
+  const owner = {
+    ...createOwner(),
+    async loadSources() {
+      return rows.map((row) => ({ ...row }));
+    },
+    async updateSourcesBatch(updates: Array<{ sourceId: string }>) {
+      batchCalls += 1;
+      if (batchCalls === 1) {
+        const updatedVersions: Record<string, string> = {};
+        for (const item of updates) updatedVersions[item.sourceId] = 'v2';
+        return { updatedVersions };
+      }
+      throw new Error('SOURCE_VERSION_DRIFT');
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('r6-16-chunk', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    const res = await host.setEnabled('r6-16-chunk', rows.map((row) => row.sourceId), false, false);
+    assert.equal(batchCalls, 2);
+    assert.equal(res.updatedIds.length, 5000);
+    assert.equal(res.failedCount, 1);
+    assert.match(res.errorMessage ?? '', /已更新 5000 个书源.*SOURCE_VERSION_DRIFT/);
+    assert.equal(host.current().statusKind, 'error');
+    assert.match(host.current().statusMessage, /已更新 5000 个书源，其余批次失败/);
+    assert.doesNotMatch(host.current().statusMessage, /SOURCE_VERSION_DRIFT/);
+  } finally {
+    host.detach('r6-16-chunk');
+  }
+});
+
+test('R6-23 editGroupWithOutcome with editor ownership keeps parent statusMessage clean on non-blocked rejections', async () => {
+  const groupingHooks = registerStrictHarmonyHooks({ loadEts: true, stripEtsDecorators: true });
+  let SourceGroupingPresentation: typeof import('../../entry/src/main/ets/features/source/presentation/SourceGroupingPresentation.ets').SourceGroupingPresentation;
+  try {
+    ({ SourceGroupingPresentation } =
+      await import('../../entry/src/main/ets/features/source/presentation/SourceGroupingPresentation.ets'));
+  } finally {
+    groupingHooks.deregister();
+  }
+  const fixture = (globalThis as Record<string, unknown>).__sourceOrchTest as { nextCatalog?: () => unknown };
+  const previousCatalog = fixture.nextCatalog;
+  currentSnapshot = { blocked: false, method: '', message: '' };
+  let rejectReason: string | undefined = '服务端拒绝创建分组';
+  let blockNext = false;
+  fixture.nextCatalog = () => ({ version: 1, revision: 3, groups: [{ groupId: 'g1', name: 'OldName' }], memberships: [] });
+  const owner = {
+    ...createOwner(),
+    async mutateSourceGroup(input: { action: string; groupId?: string; name?: string }) {
+      if (blockNext) {
+        currentSnapshot = { blocked: true, method: 'source.group.mutate', message: '分组结果待核对' };
+        throw new Error('分组结果待核对');
+      }
+      if (rejectReason !== undefined) throw new Error(rejectReason);
+      return { version: 1, revision: 4, action: input.action, groupId: input.groupId ?? 'g2', affectedSourceIds: [] };
+    },
+  };
+  const host = new SourceOrchestrator(owner as never);
+  host.attach('r6-23', () => true, () => {});
+  try {
+    await flushAsyncReads();
+    await host.refreshCatalog('r6-23');
+    assert.equal(host.current().statusMessage, '');
+
+    // Ordinary create rejection stays in editor outcome, never pollutes parent status.
+    const createFail = await host.editGroupWithOutcome('r6-23', { action: 'create', nameDraft: 'Dup' }, 'editor');
+    assert.equal(createFail.ok, false);
+    assert.equal(createFail.blocked, false);
+    assert.equal(createFail.errorMessage, '服务端拒绝创建分组');
+    assert.equal(host.current().statusMessage, '');
+
+    // Ordinary rename rejection also stays in editor outcome.
+    rejectReason = '分组名冲突';
+    const renameFail = await host.editGroupWithOutcome('r6-23', { action: 'rename', groupId: 'g1', nameDraft: 'Taken' }, 'editor');
+    assert.equal(renameFail.ok, false);
+    assert.equal(renameFail.errorMessage, '分组名冲突');
+    assert.equal(host.current().statusMessage, '');
+
+    // Quick group dialog clears quickGroupError on close so it never leaks to the filter sheet.
+    const grouping = new SourceGroupingPresentation();
+    grouping.openGroupPanel();
+    assert.equal(grouping.openQuickGroupCreate('', host.current().catalog, true, false, false), true);
+    grouping.quickGroupError = renameFail.errorMessage!;
+    assert.equal(grouping.closeQuickGroupCreate('catalog'), true);
+    assert.equal(grouping.groupPanel, true);
+    assert.equal(grouping.quickGroupError, '');
+
+    // Retry after editing succeeds cleanly.
+    rejectReason = undefined;
+    const retryOk = await host.editGroupWithOutcome('r6-23', { action: 'rename', groupId: 'g1', nameDraft: 'NewName' }, 'editor');
+    assert.equal(retryOk.ok, true);
+    assert.equal(host.current().statusKind, 'success');
+
+    // Blocked rejection still publishes parent recovery warning.
+    blockNext = true;
+    const blockedRes = await host.editGroupWithOutcome('r6-23', { action: 'create', nameDraft: 'Pending' }, 'editor');
+    assert.equal(blockedRes.ok, false);
+    assert.equal(blockedRes.blocked, true);
+    assert.equal(host.current().recoveryWarning, true);
+    assert.equal(host.current().statusMessage, '分组结果待核对');
+  } finally {
+    fixture.nextCatalog = previousCatalog;
+    host.detach('r6-23');
   }
 });

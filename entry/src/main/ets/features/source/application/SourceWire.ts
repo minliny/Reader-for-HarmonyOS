@@ -287,6 +287,10 @@ export function decodeSourceList(
     const sourceId = optionalString(source, 'sourceId');
     const name = optionalString(source, 'name');
     const baseUrl = optionalString(source, 'baseUrl');
+    const hasLoginUi = source['hasLoginUi'];
+    if (hasLoginUi !== undefined && typeof hasLoginUi !== 'boolean') {
+      throw new Error('source protocol returned invalid hasLoginUi');
+    }
     const rawBookSource = source['bookSource'];
     let loginUrl: string | undefined = normalizedLoginUrl(source, 'loginUrl');
     let group: string | undefined = undefined;
@@ -342,6 +346,7 @@ export function decodeSourceList(
       category: classifyReaderSource({ bookSourceType, name, group, sourceId, baseUrl }),
       loginUrl,
     };
+    if (hasLoginUi === true) entry.hasLoginUi = true;
     if (sourceVersion !== undefined) entry.sourceVersion = sourceVersion;
     if (sourceId === 'https://offline-detect.reader-phase1.invalid/' && probeEnabled &&
       rawBookSource !== null && typeof rawBookSource === 'object' && !Array.isArray(rawBookSource) &&

@@ -29,6 +29,7 @@ const hooks = registerStrictHarmonyHooks({
 });
 const {
   RulesManagementPresentation,
+  projectRulesPageMessage,
   projectRulesRecoveryNotice,
 } = await import('../../entry/src/main/ets/features/settings/presentation/RulesManagementPresentation.ets');
 hooks.deregister();
@@ -45,7 +46,8 @@ function okEvent(data: JsonObject): ReaderCoreResultEvent {
 async function createRulesHarness(
   t: { after: (fn: () => Promise<void>) => void },
   options: { validateValid?: boolean; onApply?: (params: JsonObject) => ReaderCoreResultEvent | never; subscriptionCapability?: boolean;
-    documentText?: string; previewError?: ReaderCoreRequestError; failQuery?: () => boolean; failList?: () => boolean } = {},
+    documentText?: string; previewError?: ReaderCoreRequestError; failQuery?: () => boolean; failList?: () => boolean;
+    replaceRules?: () => JsonObject[]; ruleHead?: () => JsonObject | null } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'reader-rules-err-domain-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -67,7 +69,7 @@ async function createRulesHarness(
           throw new Error('模拟核对查询失败');
         }
         reqOpts?.onDispatch?.();
-        return okEvent({ head: null, receipt: null });
+        return okEvent({ head: options.ruleHead?.() ?? null, receipt: null });
       }
       if (method === 'rule-sub.update.preview.v1' && options.previewError !== undefined) {
         throw options.previewError;
@@ -87,7 +89,7 @@ async function createRulesHarness(
           throw new Error('模拟列表读取失败');
         }
         reqOpts?.onDispatch?.();
-        return okEvent({ rules: [], subs: [] });
+        return okEvent({ rules: method === 'replace-rule.list' ? options.replaceRules?.() ?? [] : [], subs: [] });
       }
       throw new Error(`unexpected RPC method: ${method}`);
     },
@@ -98,7 +100,7 @@ async function createRulesHarness(
   presentation.open(port as never, 'rules-err-domain', () => true);
   while (presentation.snapshot.busy) await nextTurn();
   calls.length = 0;
-  return { presentation, calls };
+  return { presentation, calls, port };
 }
 
 test('invalid subscription URL fails form validation without dispatching writes or raising recovery notice', async (t) => {
@@ -143,27 +145,8 @@ test('invalid replace regex runs replace.validate only and stays a form error in
   assert.notEqual(presentation.snapshot.mutation?.blocked, true);
 });
 
-test('R5-FB5: definite Core rejection (!applied, !writeUncertain) stays local instead of polluting page recovery', async (t) => {
-  const { presentation } = await createRulesHarness(t, {
-    validateValid: true,
-    onApply: (params: JsonObject) => {
-      const mutation = params['mutation'] as JsonObject;
-      return okEvent({
-        binding: {
-          operationId: params['operationId'],
-          sequence: params['sequence'],
-          payloadFingerprint: 'b'.repeat(64),
-        },
-        method: mutation['method'],
-        ackFingerprint: 'a'.repeat(64),
-        outcome: 'rejected',
-        data: { error: { message: '规则冲突被拒绝' } },
-      });
-    },
-  });
-  const ops = presentation.operations('rules-err-domain');
-  assert.ok(ops);
-  const draft: ReplaceRuleDraft = {
+const CONFLICT = '规则冲突被拒绝';
+const conflictingDraft: ReplaceRuleDraft = {
     name: '冲突替换规则',
     pattern: 'abc',
     replacement: 'xyz',
@@ -172,13 +155,115 @@ test('R5-FB5: definite Core rejection (!applied, !writeUncertain) stays local in
     order: 1,
     timeoutMillisecond: 3000,
     scopeContent: true,
+};
+
+function replacementReceipts() {
+  let head: JsonObject | null = null;
+  let saved: JsonObject[] = [];
+  return {
+    ruleHead: () => head,
+    replaceRules: () => saved,
+    onApply(params: JsonObject): ReaderCoreResultEvent {
+      const mutation = params['mutation'] as JsonObject;
+      const request = mutation['params'] as JsonObject;
+      const pending = request['params'] as JsonObject;
+      const binding = { operationId: params['operationId'], sequence: params['sequence'], payloadFingerprint: 'b'.repeat(64) };
+      head = binding;
+      const rejected = pending['name'] === conflictingDraft.name ||
+        pending['isEnabled'] === false || request['operation'] === 'delete';
+      const rule = { ...pending, id: 19 };
+      if (!rejected) saved = [rule];
+      return okEvent({
+        binding, method: mutation['method'], ackFingerprint: 'a'.repeat(64),
+        outcome: rejected ? 'rejected' : 'applied',
+        data: rejected ? { error: { message: CONFLICT } } : { operation: request['operation'], data: { rule } },
+      });
+    },
   };
-  const err = await ops.saveReplaceRule(draft, 'rules-err-domain');
-  assert.equal(err, '规则冲突被拒绝');
+}
+
+test('R5-FB5: definite Core rejection reaches the editor, leaves no parent error, and allows correction after reentry', async (t) => {
+  const { presentation, calls, port } = await createRulesHarness(t, { validateValid: true, ...replacementReceipts() });
+  const ops = presentation.operations('rules-err-domain');
+  assert.ok(ops);
+  const err = await ops.saveReplaceRule(conflictingDraft, 'rules-err-domain', 'editor');
+  assert.equal(err, CONFLICT);
+  assert.equal(presentation.snapshot.message, '', 'the ordinary parent message must stay empty');
   assert.equal(presentation.snapshot.failed, false,
     'definite Core rejection must not raise whole-page recovery');
   assert.notEqual(presentation.snapshot.mutation?.blocked, true);
+  assert.deepEqual(presentation.snapshot.replaceRules, []);
+
+  presentation.retire();
+  assert.equal(presentation.snapshot.message, '');
+  presentation.open(port as never, 'rules-reopened', () => true);
+  while (presentation.snapshot.busy) await nextTurn();
+  assert.equal(presentation.snapshot.message, '');
+  const corrected = { ...conflictingDraft, name: '修正后的替换规则' };
+  assert.equal(await presentation.saveReplaceRule(corrected, 'rules-reopened', 'editor'), undefined);
+  assert.equal(presentation.snapshot.message, '已保存替换规则');
+  assert.deepEqual(presentation.snapshot.replaceRules.map(rule => rule.name), [corrected.name]);
+  assert.equal(calls.filter(method => method === 'rules.mutation.apply').length, 2);
 });
+
+test('a rejected direct list action still presents an error on the page', async (t) => {
+  const { presentation } = await createRulesHarness(t, { validateValid: true, ...replacementReceipts() });
+  await presentation.saveReplaceRule(conflictingDraft, 'rules-err-domain');
+  assert.equal(presentation.snapshot.message, CONFLICT);
+});
+
+test('a definite editor rejection preserves a prior confirmed save whose list reload failed', async (t) => {
+  let failList = false;
+  const { presentation } = await createRulesHarness(t, {
+    validateValid: true, failList: () => failList, ...replacementReceipts(),
+  });
+  failList = true;
+  assert.equal(await presentation.saveReplaceRule(
+    { ...conflictingDraft, name: '已确认但列表未刷新' }, 'rules-err-domain', 'editor'), undefined);
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已保存，列表刷新失败');
+
+  assert.equal(await presentation.saveReplaceRule(conflictingDraft, 'rules-err-domain', 'editor'), CONFLICT);
+  const notice = projectRulesRecoveryNotice(presentation.snapshot);
+  assert.equal(presentation.snapshot.failed, true);
+  assert.equal(notice.refreshOnly, true);
+  assert.equal(notice.view.message, '已保存，列表刷新失败');
+  failList = false;
+  await presentation.refreshLists('rules-err-domain', notice.view.generation);
+  assert.equal(presentation.snapshot.refreshFailed, false);
+  assert.deepEqual(presentation.snapshot.replaceRules.map(rule => rule.name), ['已确认但列表未刷新']);
+});
+
+for (const action of ['toggle', 'delete'] as const) {
+  test(`a rejected list ${action} leaves the earlier refresh notice and its read-only retry intact`, async (t) => {
+    let failList = false;
+    const { presentation, calls } = await createRulesHarness(t, {
+      validateValid: true, failList: () => failList, ...replacementReceipts(),
+    });
+    failList = true;
+    const saved = { ...conflictingDraft, name: '已确认的替换规则' };
+    assert.equal(await presentation.saveReplaceRule(saved, 'rules-err-domain', 'editor'), undefined);
+    assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已保存，列表刷新失败');
+
+    if (action === 'toggle') {
+      await presentation.saveReplaceRule({ ...saved, id: 19, isEnabled: false }, 'rules-err-domain');
+    } else {
+      presentation.deleteReplaceRule(19, 'rules-err-domain');
+      while (presentation.snapshot.busy) await nextTurn();
+    }
+    const notice = projectRulesRecoveryNotice(presentation.snapshot);
+    assert.equal(notice.view.message, '已保存，列表刷新失败');
+    assert.equal(notice.actionLabel, '重新读取');
+    assert.equal(projectRulesPageMessage(presentation.snapshot), CONFLICT);
+    assert.equal(presentation.snapshot.replaceRules[0]?.isEnabled, true);
+
+    failList = false;
+    const count = calls.filter(method => method === 'rules.mutation.apply').length;
+    await presentation.refreshLists('rules-err-domain', notice.view.generation);
+    assert.equal(calls.filter(method => method === 'rules.mutation.apply').length, count);
+    assert.equal(presentation.snapshot.refreshFailed, false);
+    assert.deepEqual(presentation.snapshot.replaceRules.map(rule => rule.name), [saved.name]);
+  });
+}
 
 test('R5-FB5: rules.mutation.query failure during reconcile keeps baselinePending recovery visible', async (t) => {
   let failQuery = false;
@@ -261,7 +346,7 @@ test('R5-FB5: pre-dispatch rules.mutation.query failure on save stays page-level
 });
 
 test('post-dispatch transport drop on valid write enters blocked rules recovery notice', async (t) => {
-  const { presentation } = await createRulesHarness(t, {
+  const { presentation, calls } = await createRulesHarness(t, {
     validateValid: true,
     onApply: () => {
       throw new Error('模拟传输超时');
@@ -280,13 +365,23 @@ test('post-dispatch transport drop on valid write enters blocked rules recovery 
     timeoutMillisecond: 3000,
     scopeContent: true,
   };
-  const err = await ops.saveReplaceRule(draft, 'rules-err-domain');
+  const err = await ops.saveReplaceRule(draft, 'rules-err-domain', 'editor');
   assert.ok(err && err.length > 0);
   assert.equal(presentation.snapshot.mutation?.blocked, true);
   assert.equal(presentation.snapshot.failed, true);
   const notice = projectRulesRecoveryNotice(presentation.snapshot);
   assert.equal(notice.tag, '规则待处理');
   assert.equal(notice.actionLabel, '核对与刷新');
+  const operationId = presentation.snapshot.mutation?.operationId;
+  assert.ok(operationId);
+  calls.length = 0;
+  presentation.reconcile('rules-err-domain', false, notice.view.generation);
+  while (presentation.snapshot.busy) await nextTurn();
+  assert.equal(calls.includes('rules.mutation.query'), true);
+  assert.equal(calls.includes('rules.mutation.apply'), false);
+  assert.equal(presentation.snapshot.mutation?.operationId, operationId);
+  assert.equal(presentation.snapshot.mutation?.blocked, true);
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).secondaryActionLabel, '继续原操作');
 });
 
 

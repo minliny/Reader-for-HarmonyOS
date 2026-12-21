@@ -195,11 +195,19 @@ export class RulesMutationOwner {
   }
 
   async hasPendingCookieCleanup(): Promise<boolean> {
+    return (await this.pendingCookieCleanupOperationId()) !== undefined;
+  }
+
+  async pendingCookieCleanupOperationId(sourceId?: string): Promise<string | undefined> {
     await this.hasPendingPersistedRecovery();
-    if (this.pending !== undefined && this.needsCleanup(this.pending.delta)) return true;
+    if (this.pending !== undefined && this.needsCleanup(this.pending.delta, sourceId)) {
+      return this.pending.operationId;
+    }
     const dir = this.cookieDirectory();
-    if (dir === undefined) return false;
-    return (await this.readDeletedSources(dir)) !== undefined;
+    if (dir === undefined) return undefined;
+    const original = (await this.readDeletedSources(dir))?.original;
+    if (original !== undefined && this.needsCleanup(original.delta, sourceId)) return original.operationId;
+    return undefined;
   }
 
   private cookieDirectory(): string | undefined {
@@ -743,8 +751,9 @@ export class RulesMutationOwner {
     if (original.journey === undefined && (method.startsWith('rss.') || method.startsWith('rss-source.'))) return 'rss-management';
     return undefined;
   }
-  private needsCleanup(delta: RuleDelta): boolean {
-    return delta.method === 'source.delete';
+  private needsCleanup(delta: RuleDelta, sourceId?: string): boolean {
+    return delta.method === 'source.delete' &&
+      (sourceId === undefined || (delta.params['sourceIds'] as string[]).includes(sourceId));
   }
 
   private async clearUndispatchedCookieCleanup(error: unknown): Promise<void> {

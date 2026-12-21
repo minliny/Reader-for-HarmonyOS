@@ -135,6 +135,12 @@ export interface SourceGroupMutationRequest {
   readonly expectedSourceVersions?: Record<string, string>;
 }
 
+export interface SourceGroupEditResult {
+  readonly ok: boolean;
+  readonly blocked: boolean;
+  readonly errorMessage?: string;
+}
+
 export interface SourceSubscriptionPreviewBatchResult {
   readonly reviews: SourceSubscriptionReview[];
   readonly errorMessage: string;
@@ -177,6 +183,7 @@ interface SourceStatusOrigin {
   recoveryWarning?: boolean;
   catalogWarning?: boolean;
   subscriptionLoadError?: boolean;
+  sourceVersionDrift?: boolean;
 }
 interface SourceReloadOptions {
   readonly preserveExistingStatusOnError?: boolean;
@@ -249,8 +256,11 @@ interface PendingGroupedImport {
   plan: SourceGroupedImportPlan;
 }
 
-// Host admissions use a serial lane. Accepted writes settle in Core even
-// after a page leaves; queued intents still require their original lease.
+const SOURCE_VERSION_DRIFT_CODE = 'SOURCE_VERSION_DRIFT';
+const SOURCE_VERSION_DRIFT_USER_MESSAGE = '书源版本已变化或尚未同步，本次操作未写入。请重新读取列表核对最新状态后重试';
+
+// Host admissions use a serial lane. A source toggle accepted by a page
+// retains its library and version even when that page closes.
 export class SourceOrchestrator {
   private static readonly owners = new WeakMap<ReaderRuntimeOwner, SourceOrchestrator>();
   private readonly gateway: SourceGateway;
@@ -587,7 +597,7 @@ export class SourceOrchestrator {
     if (pending !== undefined && !pending.suppressSuccessStatus) {
       this.explicitActionRevision++;
       this.publish('success', `已更新 ${pending.updatedIds.length} 个书源`, sources);
-    } else if (this.status.kind === 'loading') {
+    } else if (this.status.kind === 'loading' || this.status.sourceVersionDrift === true) {
       this.publish('idle', '', sources);
     } else {
       this.publishSnapshot(sources);
@@ -637,20 +647,29 @@ export class SourceOrchestrator {
 
   private resolveExpectedSourceVersion(id: string, expectedSourceVersions?: Record<string, string>): string | undefined {
     if (this.confirmedDeletedIds.has(id)) {
-      throw new Error('SOURCE_VERSION_DRIFT');
+      throw new Error(SOURCE_VERSION_DRIFT_CODE);
     }
     const currentRow = this.snapshot.sources.find((row: BookSource): boolean => row.sourceId === id);
     if (this.snapshot.revision > 0 && expectedSourceVersions !== undefined && currentRow === undefined) {
-      throw new Error('SOURCE_VERSION_DRIFT');
+      throw new Error(SOURCE_VERSION_DRIFT_CODE);
     }
     const currentRaw = currentRow?.sourceVersion?.trim();
     const callerRaw = expectedSourceVersions?.[id]?.trim();
     const current = currentRaw !== undefined && currentRaw.length > 0 ? currentRaw : undefined;
     const caller = callerRaw !== undefined && callerRaw.length > 0 ? callerRaw : undefined;
-    if (caller !== undefined && (this.pendingBaselineIds.has(id) || (current !== undefined && caller !== current))) {
-      throw new Error('SOURCE_VERSION_DRIFT');
+    if (this.pendingBaselineIds.has(id) ||
+      (caller !== undefined && current !== undefined && caller !== current)) {
+      throw new Error(SOURCE_VERSION_DRIFT_CODE);
     }
     return caller ?? current;
+  }
+
+  private requireExpectedSourceVersion(id: string, expectedSourceVersions?: Record<string, string>): string {
+    const resolved = this.resolveExpectedSourceVersion(id, expectedSourceVersions);
+    if (resolved === undefined) {
+      throw new Error(SOURCE_VERSION_DRIFT_CODE);
+    }
+    return resolved;
   }
 
   private applyConfirmedSourceToggle(
@@ -676,13 +695,19 @@ export class SourceOrchestrator {
     }
   }
 
+  private isSourceVersionDriftError(error: unknown): boolean {
+    if (errorMessageOf(error) === SOURCE_VERSION_DRIFT_CODE) return true;
+    return error instanceof ReaderCoreRequestError &&
+      error.event.error.details?.['reason'] === 'sourceVersionConflict';
+  }
+
+  private formatUserMutationError(error: unknown): string {
+    return this.isSourceVersionDriftError(error) ? SOURCE_VERSION_DRIFT_USER_MESSAGE : errorMessageOf(error);
+  }
+
   private formatToggleError(error: unknown): string {
-    const raw = errorMessageOf(error);
-    if (raw === 'SOURCE_VERSION_DRIFT') return raw;
-    if (error instanceof ReaderCoreRequestError && error.event.error.details?.['reason'] === 'sourceVersionConflict') {
-      return '书源规则已变化（SOURCE_VERSION_DRIFT），请刷新列表后重试';
-    }
-    return raw;
+    if (this.isSourceVersionDriftError(error)) return SOURCE_VERSION_DRIFT_CODE;
+    return errorMessageOf(error);
   }
 
   async setEnabled(identity: string, sourceIds: string[], enabled: boolean,
@@ -694,18 +719,23 @@ export class SourceOrchestrator {
     if (uniqueIds.length === 0 || lease === undefined || !this.isCurrent(identity)) {
       return { updatedIds: [], failedCount: 0, blocked: false };
     }
+    const libraryActive = this.owner.currentLibraryActivationChecker();
+    const writeCurrent = (): boolean => ReaderRuntimeOwner.isCurrent(this.owner) && libraryActive();
+    const libraryChanged = '书库已切换或正在恢复，未写入的书源开关已取消，请重新读取后选择';
     const current = (): boolean => this.lease === lease && this.isCurrent(identity);
+    const actionVersions = expectedSourceVersions;
     if (!waitForReadback) lease.pendingDeferredToggles++;
     return this.writes.enqueue(async (): Promise<SourceToggleBatchResult> => {
       const updatedIds: string[] = [];
       const updatedVersions: Record<string, string> = {};
       try {
-        if (!current()) return { updatedIds, failedCount: 0, blocked: false };
+        if (!writeCurrent()) throw new Error(libraryChanged);
         for (const id of uniqueIds) {
-          this.resolveExpectedSourceVersion(id, expectedSourceVersions);
+          this.requireExpectedSourceVersion(id, actionVersions);
         }
         const flushConfirmedBatch = (batch: readonly string[]): void => {
           if (batch.length === 0) return;
+          if (!writeCurrent()) return;
           if (current()) {
             this.applyConfirmedSourceToggle(batch, enabled, updatedVersions);
             if (this.listReadError === undefined && this.status.recoveryWarning !== true) {
@@ -716,30 +746,30 @@ export class SourceOrchestrator {
           } else if (this.lease === undefined) {
             this.applyConfirmedSourceToggle(batch, enabled, updatedVersions);
           } else {
+            this.invalidateStaleReadsOnConfirmedWrite(false, true);
             this.scheduleSourceRefresh(this.lease.identity);
           }
         };
         if (uniqueIds.length === 1) {
-          if (current()) {
-            const id = uniqueIds[0];
-            const expectedSourceVersion = this.resolveExpectedSourceVersion(id, expectedSourceVersions);
-            const confirmedVersion = await this.gateway.updateSource(id, { enabled, expectedSourceVersion }, current);
-            updatedIds.push(id);
-            if (typeof confirmedVersion === 'string' && confirmedVersion.trim().length > 0) {
-              updatedVersions[id] = confirmedVersion.trim();
-            }
-            flushConfirmedBatch([id]);
+          if (!writeCurrent()) throw new Error(libraryChanged);
+          const id = uniqueIds[0];
+          const expectedSourceVersion = this.requireExpectedSourceVersion(id, actionVersions);
+          const confirmedVersion = await this.gateway.updateSource(id, { enabled, expectedSourceVersion }, writeCurrent);
+          updatedIds.push(id);
+          if (typeof confirmedVersion === 'string' && confirmedVersion.trim().length > 0) {
+            updatedVersions[id] = confirmedVersion.trim();
           }
+          flushConfirmedBatch([id]);
         } else {
           for (let offset = 0; offset < uniqueIds.length; offset += MAX_SOURCE_UPDATE_BATCH_ITEMS) {
-            if (!current()) break;
+            if (!writeCurrent()) throw new Error(libraryChanged);
             const chunkIds = uniqueIds.slice(offset, offset + MAX_SOURCE_UPDATE_BATCH_ITEMS);
             const updates: SourceUpdateBatchItem[] = chunkIds.map((id: string): SourceUpdateBatchItem => ({
               sourceId: id,
               enabled,
-              expectedSourceVersion: this.resolveExpectedSourceVersion(id, expectedSourceVersions),
+              expectedSourceVersion: this.requireExpectedSourceVersion(id, actionVersions),
             }));
-            const batchResult = await this.gateway.updateSourcesBatch(updates, current);
+            const batchResult = await this.gateway.updateSourcesBatch(updates, writeCurrent);
             for (const id of chunkIds) {
               updatedIds.push(id);
               const nextVersion = batchResult.updatedVersions[id];
@@ -750,7 +780,7 @@ export class SourceOrchestrator {
             flushConfirmedBatch(chunkIds);
           }
         }
-        if (current()) {
+        if (writeCurrent() && current()) {
           this.observe('source.toggle', identity, updatedIds.length);
           const previous = this.consumePendingToggleRefresh();
           const actionRevision = ++this.explicitActionRevision;
@@ -773,16 +803,32 @@ export class SourceOrchestrator {
         }
         return result;
       } catch (error) {
-        const blocked = this.gateway.originalMutationSnapshot()?.blocked === true;
-        const baseMessage = this.formatToggleError(error);
-        const message = updatedIds.length > 0 && uniqueIds.length > MAX_SOURCE_UPDATE_BATCH_ITEMS
+        const sameLibrary = writeCurrent();
+        const blocked = sameLibrary && this.gateway.originalMutationSnapshot()?.blocked === true;
+        const isVersionDrift = sameLibrary && this.isSourceVersionDriftError(error);
+        const baseMessage = sameLibrary ? this.formatToggleError(error) : libraryChanged;
+        const userBaseMessage = isVersionDrift ? SOURCE_VERSION_DRIFT_USER_MESSAGE : baseMessage;
+        const message = sameLibrary && updatedIds.length > 0 && uniqueIds.length > MAX_SOURCE_UPDATE_BATCH_ITEMS
           ? `已更新 ${updatedIds.length} 个书源，其余批次失败：${baseMessage}`
           : baseMessage;
-        if (current()) {
-          if (!this.shouldPreserveBlockedRecoveryWarning(blocked)) {
-            this.publishUserStatus(blocked ? 'warning' : 'error', message, blocked);
+        const userMessage = sameLibrary && updatedIds.length > 0 && uniqueIds.length > MAX_SOURCE_UPDATE_BATCH_ITEMS
+          ? `已更新 ${updatedIds.length} 个书源，其余批次失败：${userBaseMessage}`
+          : userBaseMessage;
+        if (!sameLibrary && current()) {
+          const actionRevision = this.explicitActionRevision;
+          await this.owner.libraryReplacementSettled();
+          if (current() && this.explicitActionRevision === actionRevision) {
+            this.pendingCatalogRefresh = true;
+            this.handleReloadFailure(new Error(message), actionRevision);
           }
-          if (updatedIds.length > 0) {
+        } else if (sameLibrary && (this.lease === undefined || current())) {
+          if (!this.shouldPreserveBlockedRecoveryWarning(blocked)) {
+            const autoClearDrift = isVersionDrift && !blocked && updatedIds.length === 0;
+            if (autoClearDrift) this.listNeedsRefresh = true;
+            this.publishUserStatus(blocked ? 'warning' : 'error', userMessage, blocked,
+              autoClearDrift ? { sourceVersionDrift: true } : undefined);
+          }
+          if (current() && updatedIds.length > 0) {
             this.clearScheduledRefresh();
             const reloadOutcome = await this.performReload(identity, this.explicitActionRevision, { preserveExistingStatusOnError: true });
             if (reloadOutcome === 'failed' && current()) {
@@ -972,60 +1018,84 @@ export class SourceOrchestrator {
   }
 
   async editGroup(identity: string, request: SourceGroupMutationRequest): Promise<boolean> {
-    return (await this.mutate(identity, async (current: () => boolean): Promise<string> => {
-      const catalog = this.snapshot.catalog;
-      if (catalog === undefined) throw new Error('请先读取分组目录');
-      if (request.expectedRevision !== undefined && request.expectedRevision !== catalog.revision) {
-        throw new Error('分组已变化，请重新选择');
-      }
-      if (request.expectedListRevision !== undefined && request.expectedListRevision !== this.snapshot.revision) {
-        throw new Error('书源或分组已变化，请重新选择');
-      }
-      const action = request.action;
-      let name: string | undefined;
-      if (action === 'create' || action === 'rename') {
-        name = (request.nameDraft ?? '').trim();
-        if (name.length === 0) throw new Error('请输入分组名称');
-        const nameError = sourceGroupNameError(name, catalog.groups, action === 'rename' ? request.groupId : undefined);
-        if (nameError.length > 0) throw new Error(nameError);
-      }
-      if ((action === 'rename' || action === 'delete') &&
-        (!request.groupId || !catalog.groups.some((g: SourceGroupRecord): boolean => g.groupId === request.groupId))) {
-        throw new Error('分组已变化，请重新选择');
-      }
-      let sourceIds: string[] | undefined = undefined;
-      if (action === 'assign') {
-        if (request.groupId === undefined ||
-          (request.groupId !== '' && !catalog.groups.some((g: SourceGroupRecord): boolean => g.groupId === request.groupId))) {
+    return (await this.editGroupWithOutcome(identity, request, 'page')).ok;
+  }
+
+  async editGroupWithOutcome(
+    identity: string,
+    request: SourceGroupMutationRequest,
+    rejectionOwner: 'page' | 'editor' = 'page',
+  ): Promise<SourceGroupEditResult> {
+    let failureError: string | undefined;
+    let failureBlocked = false;
+    const outcome = await this.mutateWithRevision(identity, async (current: () => boolean): Promise<string> => {
+      try {
+        const catalog = this.snapshot.catalog;
+        if (catalog === undefined) throw new Error('请先读取分组目录');
+        if (request.expectedRevision !== undefined && request.expectedRevision !== catalog.revision) {
           throw new Error('分组已变化，请重新选择');
         }
-        const rawSourceIds = request.sourceIds ?? [];
-        if (rawSourceIds.some((id: string): boolean => id.trim().length === 0)) {
+        if (request.expectedListRevision !== undefined && request.expectedListRevision !== this.snapshot.revision) {
           throw new Error('书源或分组已变化，请重新选择');
         }
-        sourceIds = Array.from(new Set(rawSourceIds.map((id: string): string => id.trim())));
-        if (sourceIds.length === 0 || sourceIds.some((id: string): boolean => this.confirmedDeletedIds.has(id))) {
-          throw new Error('书源或分组已变化，请重新选择');
+        const action = request.action;
+        let name: string | undefined;
+        if (action === 'create' || action === 'rename') {
+          name = (request.nameDraft ?? '').trim();
+          if (name.length === 0) throw new Error('请输入分组名称');
+          const nameError = sourceGroupNameError(name, catalog.groups, action === 'rename' ? request.groupId : undefined);
+          if (nameError.length > 0) throw new Error(nameError);
         }
-        if (request.expectedSourceVersions !== undefined) {
-          for (const id of sourceIds) {
-            this.resolveExpectedSourceVersion(id, request.expectedSourceVersions);
+        if ((action === 'rename' || action === 'delete') &&
+          (!request.groupId || !catalog.groups.some((g: SourceGroupRecord): boolean => g.groupId === request.groupId))) {
+          throw new Error('分组已变化，请重新选择');
+        }
+        let sourceIds: string[] | undefined = undefined;
+        if (action === 'assign') {
+          if (request.groupId === undefined ||
+            (request.groupId !== '' && !catalog.groups.some((g: SourceGroupRecord): boolean => g.groupId === request.groupId))) {
+            throw new Error('分组已变化，请重新选择');
+          }
+          const rawSourceIds = request.sourceIds ?? [];
+          if (rawSourceIds.some((id: string): boolean => id.trim().length === 0)) {
+            throw new Error('书源或分组已变化，请重新选择');
+          }
+          sourceIds = Array.from(new Set(rawSourceIds.map((id: string): string => id.trim())));
+          if (sourceIds.length === 0 || sourceIds.some((id: string): boolean => this.confirmedDeletedIds.has(id))) {
+            throw new Error('书源或分组已变化，请重新选择');
+          }
+          if (request.expectedSourceVersions !== undefined) {
+            for (const id of sourceIds) {
+              this.resolveExpectedSourceVersion(id, request.expectedSourceVersions);
+            }
           }
         }
+        const input: SourceGroupMutateParams = {
+          action,
+          expectedRevision: catalog.revision,
+          groupId: action === 'rename' || action === 'delete' ? request.groupId : undefined,
+          name,
+          targetGroupId: action === 'assign' ? request.groupId : undefined,
+          sourceIds,
+        };
+        const valid = (): boolean => current() && this.snapshot.catalog?.revision === catalog.revision;
+        const data = await this.gateway.mutateSourceGroup(input, valid);
+        this.applyConfirmedGroupMutation(catalog, data, name);
+        return '分组已保存';
+      } catch (error) {
+        failureBlocked = this.gateway.originalMutationSnapshot()?.blocked === true;
+        failureError = this.formatUserMutationError(error);
+        throw error;
       }
-      const input: SourceGroupMutateParams = {
-        action,
-        expectedRevision: catalog.revision,
-        groupId: action === 'rename' || action === 'delete' ? request.groupId : undefined,
-        name,
-        targetGroupId: action === 'assign' ? request.groupId : undefined,
-        sourceIds,
+    }, true, undefined, rejectionOwner);
+    if (outcome === undefined) {
+      return {
+        ok: false,
+        blocked: failureBlocked || this.gateway.originalMutationSnapshot()?.blocked === true,
+        errorMessage: failureError,
       };
-      const valid = (): boolean => current() && this.snapshot.catalog?.revision === catalog.revision;
-      const data = await this.gateway.mutateSourceGroup(input, valid);
-      this.applyConfirmedGroupMutation(catalog, data, name);
-      return '分组已保存';
-    }, true)) !== undefined;
+    }
+    return { ok: true, blocked: false };
   }
 
   async exportSources(identity: string, sourceIds?: string[]): Promise<void> {
@@ -1092,9 +1162,17 @@ export class SourceOrchestrator {
       ? (payload['bookSourceGroup'].trim().length > 0 ? payload['bookSourceGroup'].trim() : undefined)
       : existing?.group;
     const group = confirmedGroupName !== undefined ? confirmedGroupName : groupFromPayload;
-    const loginUrl = payload !== undefined && typeof payload['loginUrl'] === 'string'
-      ? (payload['loginUrl'].trim().length > 0 ? payload['loginUrl'].trim() : undefined)
-      : (payload !== undefined && payload['loginUrl'] === null ? undefined : existing?.loginUrl);
+    // A subscription receipt may omit the raw definition. Keep known hints
+    // until readback in that case. When given a definition, it replaces both hints.
+    let loginUrl = existing?.loginUrl;
+    let hasLoginUi = existing?.hasLoginUi;
+    if (payload !== undefined) {
+      loginUrl = this.optionalJsonString(payload, 'loginUrl');
+      const loginUi = this.optionalJsonString(payload, 'loginUi');
+      const declaresLoginUi = loginUi !== undefined && loginUi !== 'null' &&
+        !(loginUi.startsWith('[') && loginUi.endsWith(']') && loginUi.slice(1, -1).trim().length === 0);
+      hasLoginUi = declaresLoginUi ? true : undefined;
+    }
     const enabled = payload !== undefined && typeof payload['enabled'] === 'boolean'
       ? payload['enabled']
       : (existing?.enabled ?? true);
@@ -1113,6 +1191,7 @@ export class SourceOrchestrator {
       enabledExplore,
       group,
       loginUrl,
+      hasLoginUi,
       category,
       sourceVersion: undefined,
     };
@@ -1714,6 +1793,7 @@ export class SourceOrchestrator {
     identity: string,
     draft: SourceSubscriptionDraft,
     imported?: SourceImportCandidate[],
+    rejectionOwner: 'page' | 'editor' = 'page',
   ): Promise<SourceSubscriptionSaveResult> {
     let failureError: string | undefined;
     let failureBlocked: boolean = false;
@@ -1787,7 +1867,7 @@ export class SourceOrchestrator {
           }
         } catch (error) {
           failureBlocked = this.gateway.originalMutationSnapshot()?.blocked === true;
-          failureError = errorMessageOf(error);
+          failureError = this.formatUserMutationError(error);
           throw error;
         }
       },
@@ -1796,6 +1876,7 @@ export class SourceOrchestrator {
         message: result.message,
         statusKind: result.statusKind,
       }),
+      rejectionOwner,
     );
     const listReadError = await this.readSubscriptionsAfterMutation(
       identity,
@@ -1968,7 +2049,7 @@ export class SourceOrchestrator {
         }
         for (const id of selectedIds) {
           if (this.confirmedDeletedIds.has(id) || this.pendingBaselineIds.has(id)) {
-            throw new Error('SOURCE_VERSION_DRIFT');
+            throw new Error(SOURCE_VERSION_DRIFT_CODE);
           }
         }
         if (subscriptionType === 2) {
@@ -1994,7 +2075,7 @@ export class SourceOrchestrator {
           }
           if (change.kind === 'update' && this.snapshot.revision > 0 &&
             !this.snapshot.sources.some((s: BookSource): boolean => s.sourceId === id)) {
-            throw new Error('SOURCE_VERSION_DRIFT');
+            throw new Error(SOURCE_VERSION_DRIFT_CODE);
           }
         }
         for (const row of conflicts) {
@@ -2032,7 +2113,7 @@ export class SourceOrchestrator {
             throw partialError as Error;
           }
           return {
-            message: `已应用 ${count} 项订阅更新，部分冲突覆盖失败，请重新预览后处理剩余项（${errorMessageOf(partialError)}）`,
+            message: `已应用 ${count} 项订阅更新，部分冲突覆盖失败，请重新预览后处理剩余项（${this.formatUserMutationError(partialError)}）`,
             outcome: 'partial',
           };
         }
@@ -2233,6 +2314,7 @@ export class SourceOrchestrator {
     work: (current: () => boolean) => Promise<T>,
     groups: boolean = false,
     resolveStatus?: (result: T) => SourceMutationSpec,
+    rejectionOwner: 'page' | 'editor' = 'page',
   ): Promise<SourceMutationOutcome<T> | undefined> {
     return this.writes.enqueue(async (): Promise<SourceMutationOutcome<T> | undefined> => {
       const current = (): boolean => this.isCurrent(identity);
@@ -2250,8 +2332,13 @@ export class SourceOrchestrator {
       } catch (error) {
         if (current()) {
           const blocked = this.gateway.originalMutationSnapshot()?.blocked === true;
-          if (!this.shouldPreserveBlockedRecoveryWarning(blocked)) {
-            this.publishUserStatus(blocked ? 'warning' : 'error', errorMessageOf(error), blocked);
+          if (rejectionOwner === 'editor' && !blocked) {
+            this.publishSnapshot();
+          } else if (!this.shouldPreserveBlockedRecoveryWarning(blocked)) {
+            const isVersionDrift = this.isSourceVersionDriftError(error);
+            if (isVersionDrift && !blocked) this.listNeedsRefresh = true;
+            this.publishUserStatus(blocked ? 'warning' : 'error', this.formatUserMutationError(error), blocked,
+              isVersionDrift && !blocked ? { sourceVersionDrift: true } : undefined);
           }
         }
         return undefined;

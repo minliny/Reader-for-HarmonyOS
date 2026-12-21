@@ -46,6 +46,8 @@ test('SourceWire normalizes blank loginUrl to undefined and trims non-empty logi
   assert.equal(list[1].loginUrl, 'https://b.example/login');
   assert.equal(list[2].loginUrl, undefined);
   assert.equal(list[3].loginUrl, 'https://d.example/login');
+  assert.throws(() => decodeSourceList([{ sourceId: 'malformed', name: 'Malformed', hasLoginUi: 'true' }],
+    false, undefined, false, false), /invalid hasLoginUi/);
 
   const inspection = decodeSourceLoginInspection({
     sourceId: 'https://a.example', mode: 'webview', fields: [], loginUrl: '   ',
@@ -58,26 +60,23 @@ test('SourceWire normalizes blank loginUrl to undefined and trims non-empty logi
   assert.equal(trimmedInspection.loginUrl, 'https://a.example/login');
 });
 
-test('login row action requires a non-empty trimmed loginUrl', () => {
+test('login row action requires a nonempty URL or a loginUi declaration', () => {
   const rowState = { busy: false, blocked: false, catalogReady: true, detail: false, group: 'ungrouped' };
   assert.equal(sourceRowActionEligibility(rowState, {}, 'login').visible, false);
   assert.equal(sourceRowActionEligibility(rowState, { loginUrl: '   ' }, 'login').visible, false);
   assert.equal(sourceRowActionEligibility(rowState, { loginUrl: ' https://a.example/login ' }, 'login').visible, true);
+  assert.equal(sourceRowActionEligibility(rowState, { hasLoginUi: true }, 'login').enabled, true);
+  assert.equal(sourceRowActionEligibility({ ...rowState, blocked: true }, { hasLoginUi: true }, 'login').enabled, false);
+  assert.equal(sourceRowActionEligibility({ ...rowState, busy: true }, { hasLoginUi: true }, 'login').enabled, false);
 });
 
-test('source login entry guards reject blank login URLs and surface a non-silent failure', () => {
-  const row = readEts('features/source/ui/SourceCatalogRow.ets');
-  assert.match(row, /return this\.source\.loginUrl !== undefined && this\.source\.loginUrl\.trim\(\)\.length > 0;/);
-
-  const policy = readEts('features/source/application/SourceCatalogPolicy.ts');
-  assert.match(policy, /const visible = source\.loginUrl !== undefined && source\.loginUrl\.trim\(\)\.length > 0;/);
-
+test('source login guards surface an unconfigured failure and forward operation cancellation', () => {
   const orchestrator = readEts('features/source/application/SourceOrchestrator.ts');
   assert.match(orchestrator,
     /if \(login\.mode !== 'form'\) \{\s*this\.loginSession\.retire\(\);\s*this\.loginForm = undefined;\s*throw new Error\('当前书源未配置登录入口'\);\s*\}/);
 
   const gateway = readEts('features/source/application/SourceGateway.ts');
-  assert.match(gateway, /'source\.login\.inspect', \{ sourceId \}, \{[\s\S]{0,220}?shouldCancel:/);
+  assert.match(gateway, /'source\.login\.inspect', [^\n]+\{[\s\S]{0,220}?shouldCancel:/);
   assert.match(gateway, /'source\.login\.submit', params, \{[\s\S]{0,220}?shouldCancel:/);
   assert.match(gateway, /'source\.debug', \{[\s\S]{0,260}?shouldCancel:/);
 });
@@ -112,6 +111,9 @@ test('source form dialogs use the compact json-import spec, full-width segmented
   assert.equal((surface.match(/host: this\.dialogBounds\(\),/g) ?? []).length, 5);
   assert.match(surface, /private dialogBounds\(\): ReaderRectVp \| undefined \{/);
   assert.match(surface, /private subscriptionDialogBody\(\) \{/);
+  for (const id of ['reader-source-v9-group-name', 'reader-source-filter-group-name']) {
+    assert.match(surface, new RegExp(`TextInput\\(\\{[^}]*\\}\\)\\s*\\.id\\('${id}'\\)\\s*\\.enabled\\(!this\\.busy\\)\\s*\\.width\\('100%'\\)`));
+  }
   assert.equal((surface.match(/\.width\('100%'\)\s*\n\s*\.height\(resolveSourceControlHeight\('formInput'/g) ?? []).length >= 4, true);
 });
 

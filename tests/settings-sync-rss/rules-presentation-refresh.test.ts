@@ -283,7 +283,7 @@ test('P1-G: RulesManagementPresentation separates confirmed own-list saves from 
   } as ReplaceRuleDraft, id), undefined);
   assert.equal(presentation.snapshot.replaceRules.some(r => r.name === 'Replace OwnFail' && r.isEnabled === false), true);
   assert.equal(presentation.snapshot.refreshFailed, true);
-  assert.equal(presentation.snapshot.message, '已保存，列表刷新失败');
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已保存，列表刷新失败');
   const notice1 = projectRulesRecoveryNotice(presentation.snapshot);
   assert.equal(notice1.refreshOnly, true);
   assert.equal(notice1.tag, '列表刷新失败');
@@ -461,7 +461,7 @@ test('R1-C: RulesManagementPresentation immediately removes confirmed deletes ac
   assert.deepEqual(presentation.snapshot.replaceRules.map(r => r.id), [11]);
   assert.equal(presentation.snapshot.refreshFailed, true);
   assert.equal(presentation.snapshot.failed, true);
-  assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已删除，列表刷新失败');
   const replaceNotice = projectRulesRecoveryNotice(presentation.snapshot);
   assert.equal(replaceNotice.refreshOnly, true);
   assert.equal(replaceNotice.tag, '列表刷新失败');
@@ -475,7 +475,7 @@ test('R1-C: RulesManagementPresentation immediately removes confirmed deletes ac
   assert.equal(presentation.snapshot.txtTocRules.length, 1);
   assert.deepEqual(presentation.snapshot.txtTocRules.map(r => r.id), [21]);
   assert.equal(presentation.snapshot.refreshFailed, true);
-  assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已删除，列表刷新失败');
   assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
 
   // 3. DictRule confirmed delete while dict-rule.list fails -> removed immediately, refreshOnly notice.
@@ -485,7 +485,7 @@ test('R1-C: RulesManagementPresentation immediately removes confirmed deletes ac
   assert.equal(presentation.snapshot.dictRules.length, 1);
   assert.deepEqual(presentation.snapshot.dictRules.map(r => r.name), ['Dict Keep']);
   assert.equal(presentation.snapshot.refreshFailed, true);
-  assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已删除，列表刷新失败');
   assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
 
   // 4. RuleSubscription confirmed delete while rule-sub.list fails -> removed immediately, refreshOnly notice.
@@ -495,7 +495,7 @@ test('R1-C: RulesManagementPresentation immediately removes confirmed deletes ac
   assert.equal(presentation.snapshot.subscriptions.length, 1);
   assert.deepEqual(presentation.snapshot.subscriptions.map(s => s.id), [31]);
   assert.equal(presentation.snapshot.refreshFailed, true);
-  assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+  assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已删除，列表刷新失败');
   assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
 
   // 5. Pure read-only retry recovers without dispatching any write or delete.
@@ -638,7 +638,7 @@ test('Audit A 2.2/2.3: RulesManagementPresentation.importBundle and applySubscri
   assert.equal(presentation.snapshot.mutation?.blocked, false);
   assert.equal(presentation.snapshot.refreshFailed, true);
   assert.equal(presentation.snapshot.baselinePending, true);
-  assert.match(presentation.snapshot.message, /已导入 1 条规则.*列表刷新失败/);
+  assert.match(projectRulesRecoveryNotice(presentation.snapshot).view.message, /已导入 1 条规则.*列表刷新失败/);
   assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
   assert.equal(presentation.snapshot.replaceRules.some(r => r.name === 'Existing Replace'), true);
 
@@ -682,7 +682,7 @@ test('Audit A 2.2/2.3: RulesManagementPresentation.importBundle and applySubscri
   assert.equal(subApplies, 1);
   assert.equal(presentation.snapshot.refreshFailed, true);
   assert.equal(presentation.snapshot.baselinePending, true);
-  assert.match(presentation.snapshot.message, /已更新 1 项替换规则.*列表刷新失败/);
+  assert.match(projectRulesRecoveryNotice(presentation.snapshot).view.message, /已更新 1 项替换规则.*列表刷新失败/);
   assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
 
   // Duplicate mutation while baselinePending === true must be blocked.

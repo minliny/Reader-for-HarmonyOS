@@ -48,6 +48,7 @@ export function sourceCatalogChanged(old: SourceCatalogRowData, next: SourceCata
     old.blocked !== next.blocked || old.scheme !== next.scheme ||
     a.enabled !== b.enabled || a.name !== b.name || a.category !== b.category || a.group !== b.group ||
     a.baseUrl !== b.baseUrl || a.loginUrl !== b.loginUrl || a.loginState !== b.loginState ||
+    a.hasLoginUi !== b.hasLoginUi ||
     a.lastCheckSummary !== b.lastCheckSummary || a.checkState !== b.checkState ||
     (a.checkLevels?.join(',') ?? '') !== (b.checkLevels?.join(',') ?? '') ||
     a.sourceVersion !== b.sourceVersion;
@@ -508,6 +509,7 @@ export type SourceRowAction = 'check' | 'edit' | 'login' | 'moveGroup' | 'remove
 export interface SourceRowActionState {
   readonly busy: boolean;
   readonly blocked: boolean;
+  readonly original?: RulesMutationSnapshot;
   readonly awaitingToggleConfirmation?: boolean;
   readonly catalogReady: boolean;
   readonly detail: boolean;
@@ -516,6 +518,11 @@ export interface SourceRowActionState {
 
 export interface SourceRowActionSource {
   readonly loginUrl?: string;
+  readonly hasLoginUi?: boolean;
+}
+
+export function sourceHasLogin(source: SourceRowActionSource): boolean {
+  return source.hasLoginUi === true || (source.loginUrl?.trim().length ?? 0) > 0;
 }
 
 export interface SourceRowActionDecision {
@@ -538,8 +545,12 @@ export function sourceRowActionEligibility(
     case 'edit':
       return { visible: true, enabled: canOpen, label: '编辑规则' };
     case 'login': {
-      const visible = source.loginUrl !== undefined && source.loginUrl.trim().length > 0;
-      return { visible, enabled: visible && canOpen, label: '登录认证' };
+      const visible = sourceHasLogin(source);
+      const original = state.original;
+      // The login gateway checks the selected source against this confirmed deletion.
+      const awaitingDeletedSourceCleanup = original?.blocked === true && !original.busy &&
+        original.method === 'source.delete' && original.confirmation === 'confirmed' && original.writeStage === 'cleanup';
+      return { visible, enabled: visible && (canOpen || (!state.busy && awaitingDeletedSourceCleanup)), label: '登录认证' };
     }
     case 'moveGroup': {
       const label = state.detail ? (state.group === 'ungrouped' ? '归组' : '移到其他分组') : '移至分组';

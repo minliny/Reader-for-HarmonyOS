@@ -1354,6 +1354,7 @@ export struct SourceJourneySurface {
   @State private statusIndex: number = 0;
   @State private typeIndex: number = 0;
   @State private editingGroup: string | undefined = undefined;
+  @State private groupEditorError: string = '';
   @State private subscriptionDialogOpen: boolean = false;
   @State private more: boolean = false;
   @State private visibleCount: number = 0;
@@ -1634,8 +1635,11 @@ export struct SourceJourneySurface {
       this.creating = false;
     }
     if (this.pane === 'groups' && next !== 'groups') {
-      this.editingGroup = undefined;
-      this.grouping.clearGroupEditorDraft();
+      if (!this.busy) {
+        this.editingGroup = undefined;
+        this.groupEditorError = '';
+        this.grouping.clearGroupEditorDraft();
+      }
       if (!this.grouping.batch) this.grouping.setSelection([]);
     }
     if (this.pane === 'subscriptions' && next !== 'subscriptions') {
@@ -1807,6 +1811,7 @@ export struct SourceJourneySurface {
   }
 
   private loginSource(source: BookSource): void {
+    if (!sourceRowActionEligibility(this.rowActionState(), source, 'login').enabled) return;
     void this.run(async (host): Promise<void> => {
       try {
         const login = await host.beginLogin(this.identity, source);
@@ -1884,14 +1889,25 @@ export struct SourceJourneySurface {
   }
 
   private groupMutation(action: SourceGroupAction, groupId?: string, nameDraft?: string, sourceIds: string[] = this.ids(),
-    fromQuickGroup: boolean = false): void {
+    fromQuickGroup: boolean = false, fromGroupEditor: boolean = false): void {
     const request = this.grouping.buildMutation(action, this.snapshot(), sourceIds, groupId, nameDraft);
     if (request === undefined) return;
+    const rejectionOwner: 'page' | 'editor' = (fromQuickGroup || fromGroupEditor) ? 'editor' : 'page';
     void this.run(async (host): Promise<void> => {
-      const ok = await host.editGroup(this.identity, request);
+      const result = await host.editGroupWithOutcome(this.identity, request, rejectionOwner);
       if (!this.mounted || this.host() !== host) return;
-      if (ok) {
-        if (fromQuickGroup) this.grouping.quickGroupError = '';
+      if (result.ok) {
+        if (fromQuickGroup) {
+          this.grouping.quickGroupError = '';
+          this.grouping.closeQuickGroupCreate(this.pane);
+          this.publishBack();
+        }
+        if (fromGroupEditor) {
+          this.groupEditorError = '';
+          this.editingGroup = undefined;
+          this.grouping.clearGroupEditorDraft();
+          this.publishBack();
+        }
         if (action === 'assign') {
           if (this.grouping.addingGroupMembers) this.editGroupMembers(false);
           else {
@@ -1899,10 +1915,18 @@ export struct SourceJourneySurface {
             this.projectRows();
           }
         }
-      } else if (fromQuickGroup && this.snapshot().original?.blocked !== true) {
-        const snap = this.snapshot();
-        this.grouping.quickGroupError = snap.statusKind !== 'success' && snap.statusMessage.length > 0
-          ? snap.statusMessage : '分组创建失败，请检查名称后重试';
+      } else {
+        const fallback = result.blocked
+          ? '上次操作结果尚未确认，请先核对'
+          : (fromQuickGroup ? '分组创建失败，请检查名称后重试' : '分组保存失败，请检查名称后重试');
+        const message = result.errorMessage !== undefined && result.errorMessage.length > 0
+          ? result.errorMessage : fallback;
+        if (fromQuickGroup) {
+          this.grouping.quickGroupError = message;
+        }
+        if (fromGroupEditor) {
+          this.groupEditorError = message;
+        }
       }
     });
   }
@@ -1957,6 +1981,7 @@ export struct SourceJourneySurface {
     return {
       busy: this.busy,
       blocked,
+      original: snapshot.original,
       awaitingToggleConfirmation: this.awaitingToggleConfirmation(snapshot),
       catalogReady: snapshot.catalog !== undefined,
       detail: this.pane === 'group-detail',
@@ -2465,6 +2490,7 @@ export struct SourceJourneySurface {
               batch: row.batch,
               selected: row.selected,
               busy: row.busy,
+              loginEnabled: sourceRowActionEligibility(this.rowActionState(), row.source, 'login').enabled,
               togglePending: row.togglePending === true,
               blocked: row.blocked,
               reduceMotion: this.reduceMotion,
@@ -2670,6 +2696,7 @@ export struct SourceJourneySurface {
 
   private openGroupEditor(groupId: string, draft: string): void {
     if (!this.acceptsAction() || !this.canOpenGroupEditor(groupId)) return;
+    this.groupEditorError = '';
     this.grouping.openGroupEditorDraft(draft);
     this.editingGroup = groupId;
     this.publishBack();
@@ -2677,6 +2704,7 @@ export struct SourceJourneySurface {
 
   private closeGroupEditor(): void {
     if (this.busy) return;
+    this.groupEditorError = '';
     this.editingGroup = undefined;
     this.grouping.clearGroupEditorDraft();
     this.publishBack();
@@ -2697,8 +2725,8 @@ export struct SourceJourneySurface {
     if (groupId === undefined) return;
     const draft = this.groupDraftState();
     if (!draft.canSave) return;
-    this.closeGroupEditor();
-    this.groupMutation(groupId === '' ? 'create' : 'rename', groupId || undefined, draft.name);
+    this.groupEditorError = '';
+    this.groupMutation(groupId === '' ? 'create' : 'rename', groupId || undefined, draft.name, this.ids(), false, true);
   }
 
   @Builder
@@ -2715,9 +2743,13 @@ export struct SourceJourneySurface {
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-        .onChange((value: string): void => { this.grouping.setGroupDraft(value); });
-      if (this.groupDraftState().error.length > 0) {
-        Text(this.groupDraftState().error).fontSize(12).lineHeight('16fp')
+        .onChange((value: string): void => {
+          this.groupEditorError = '';
+          this.grouping.setGroupDraft(value);
+        });
+      if (this.groupDraftState().error.length > 0 || this.groupEditorError.length > 0) {
+        Text(this.groupDraftState().error.length > 0 ? this.groupDraftState().error : this.groupEditorError)
+          .fontSize(12).lineHeight('16fp')
           .fontColor(readerAppColor('TOK_DANGER', this.scheme))
           .width('100%');
       }
@@ -2736,7 +2768,7 @@ export struct SourceJourneySurface {
       actions: [
         new DialogActionView('cancel', '取消', 'default', !this.busy, true),
         new DialogActionView('save', this.editingGroup === '' ? '创建' : '保存', 'primary',
-          this.groupDraftState().canSave && !this.busy, false,
+          this.groupDraftState().canSave && !this.busy && this.snapshot().original?.blocked !== true, false,
           'reader-source-v9-group-save'),
       ],
       onAction: (action: string): void => {
@@ -2896,7 +2928,7 @@ export struct SourceJourneySurface {
     if (this.busy) return;
     const draft = this.quickGroupDraftState();
     if (!draft.canSave) return;
-    this.closeQuickGroupCreate();
+    this.grouping.quickGroupError = '';
     this.groupMutation('create', undefined, draft.name, undefined, true);
   }
 
@@ -2918,9 +2950,13 @@ export struct SourceJourneySurface {
         .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
         .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-        .onChange((value: string): void => { this.grouping.setQuickGroupDraft(value); });
-      if (this.quickGroupDraftState().error.length > 0) {
-        Text(this.quickGroupDraftState().error).fontSize(12).lineHeight('16fp')
+        .onChange((value: string): void => {
+          this.grouping.quickGroupError = '';
+          this.grouping.setQuickGroupDraft(value);
+        });
+      if (this.quickGroupDraftState().error.length > 0 || this.grouping.quickGroupError.length > 0) {
+        Text(this.quickGroupDraftState().error.length > 0 ? this.quickGroupDraftState().error : this.grouping.quickGroupError)
+          .fontSize(12).lineHeight('16fp')
           .fontColor(readerAppColor('TOK_DANGER', this.scheme))
           .width('100%');
       }
@@ -2939,7 +2975,7 @@ export struct SourceJourneySurface {
       actions: [
         new DialogActionView('cancel', '取消', 'default', !this.busy, true),
         new DialogActionView('save', '创建', 'primary',
-          this.quickGroupDraftState().canSave && !this.busy, false,
+          this.quickGroupDraftState().canSave && !this.busy && this.snapshot().original?.blocked !== true, false,
           'reader-source-filter-group-save'),
       ],
       onAction: (action: string): void => {
@@ -2955,7 +2991,7 @@ export struct SourceJourneySurface {
     if (sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds)) {
       return `${this.recoveryNotice().message}（请先关闭此面板并核对上次操作结果）`;
     }
-    return this.grouping.quickGroupError;
+    return '';
   }
 
   @Builder
@@ -3061,12 +3097,12 @@ export struct SourceJourneySurface {
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
             .alignItems(VerticalAlign.Center);
         }.id('reader-source-group-panel').width('100%').alignItems(HorizontalAlign.Start);
-      }.width('100%');
+      }.width('100%').padding({ left: 16, right: 16, bottom: 4 });
       if (this.groupSheetBannerMessage().length > 0) {
         Text(this.groupSheetBannerMessage()).fontSize(12).lineHeight('16fp')
           .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('TOK_DANGER', this.scheme))
-          .width('100%');
+          .width('100%').padding({ left: 16, right: 16, bottom: 8 });
       }
       Column() {
         List({ space: 0 }) {

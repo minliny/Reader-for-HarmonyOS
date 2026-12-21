@@ -19,6 +19,7 @@ export type BookSource = {
   /** Stable media category; novel is the only category admitted by the text reader. */
   category: ReaderSourceCategory;
   loginUrl?: string;
+  hasLoginUi?: boolean;
   loginState?: 'unknown' | 'verified' | 'expired';
   checkState?: 'unchecked' | 'checking' | 'passed' | 'failed';
   checkLevels?: string[];

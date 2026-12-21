@@ -1076,7 +1076,7 @@ test('P1-G: confirmed rule saves close the editor even when an unrelated list fa
     assert.equal(presentation.snapshot.busy, false);
     assert.equal(presentation.snapshot.mutation?.blocked, false);
     assert.equal(presentation.snapshot.refreshFailed, true);
-    assert.match(presentation.snapshot.message, /已保存，列表刷新失败/);
+    assert.match(projectRulesRecoveryNotice(presentation.snapshot).view.message, /已保存，列表刷新失败/);
 
     // Pure read-only retry reloads without dispatching another write.
     failListMethod = undefined;
@@ -1094,21 +1094,21 @@ test('P1-G: confirmed rule saves close the editor even when an unrelated list fa
     }, id);
     assert.equal(replaceErr, undefined);
     assert.equal(presentation.snapshot.refreshFailed, true);
-    assert.match(presentation.snapshot.message, /已保存，列表刷新失败/);
+    assert.match(projectRulesRecoveryNotice(presentation.snapshot).view.message, /已保存，列表刷新失败/);
 
     const txtErr = await presentation.saveTxtTocRule({
       name: 'Txt P1G', rule: '^第.+章', example: '第一章', enable: true, serialNumber: 1,
     }, id);
     assert.equal(txtErr, undefined);
     assert.equal(presentation.snapshot.refreshFailed, true);
-    assert.match(presentation.snapshot.message, /已保存，列表刷新失败/);
+    assert.match(projectRulesRecoveryNotice(presentation.snapshot).view.message, /已保存，列表刷新失败/);
 
     const subErr = await presentation.saveRuleSubscription({
       name: 'Sub P1G', url: 'https://sub.example/rules.json', type: 0, autoUpdate: true, customOrder: 1,
     }, id);
     assert.equal(subErr, undefined);
     assert.equal(presentation.snapshot.refreshFailed, true);
-    assert.match(presentation.snapshot.message, /已保存，列表刷新失败/);
+    assert.match(projectRulesRecoveryNotice(presentation.snapshot).view.message, /已保存，列表刷新失败/);
     assert.equal(presentation.snapshot.subscriptions.some(s => s.name === 'Sub P1G'), true);
 
     // Recover lists before testing unconfirmed write.
@@ -1194,7 +1194,7 @@ test('R1-C (real Core): confirmed deletes across all 4 categories remove stale r
     while (presentation.snapshot.busy) await nextTurn();
     assert.deepEqual(presentation.snapshot.replaceRules.map(r => r.name), ['Replace Keep']);
     assert.equal(presentation.snapshot.refreshFailed, true);
-    assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+    assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已删除，列表刷新失败');
     assert.equal(projectRulesRecoveryNotice(presentation.snapshot).refreshOnly, true);
     assert.equal(projectRulesRecoveryNotice(presentation.snapshot).actionLabel, '重新读取');
 
@@ -1203,21 +1203,21 @@ test('R1-C (real Core): confirmed deletes across all 4 categories remove stale r
     while (presentation.snapshot.busy) await nextTurn();
     assert.deepEqual(presentation.snapshot.txtTocRules.map(r => r.name), ['Txt Keep']);
     assert.equal(presentation.snapshot.refreshFailed, true);
-    assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+    assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已删除，列表刷新失败');
 
     failListMethod = 'dict-rule.list';
     presentation.deleteDictRule('Dict Remove', id);
     while (presentation.snapshot.busy) await nextTurn();
     assert.deepEqual(presentation.snapshot.dictRules.map(r => r.name), ['Dict Keep']);
     assert.equal(presentation.snapshot.refreshFailed, true);
-    assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+    assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已删除，列表刷新失败');
 
     failListMethod = 'rule-sub.list';
     presentation.deleteRuleSubscription(subRemoveId, id);
     while (presentation.snapshot.busy) await nextTurn();
     assert.deepEqual(presentation.snapshot.subscriptions.map(s => s.name), ['Sub Keep']);
     assert.equal(presentation.snapshot.refreshFailed, true);
-    assert.equal(presentation.snapshot.message, '已删除，列表刷新失败');
+    assert.equal(projectRulesRecoveryNotice(presentation.snapshot).view.message, '已删除，列表刷新失败');
 
     const appliesBeforeRefresh = applyCount;
     failListMethod = undefined;
