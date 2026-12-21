@@ -179,10 +179,10 @@ export class BookshelfManagementPresentation {
 
   back(): boolean {
     if (this.group === undefined) return false;
-    if (!this.assigning) this.retire();
+    if (!this.assigning && !this.snapshot.busy) this.retire();
     return true;
   }
-  dismiss(identity: string): void { if (!this.assigning && this.usable(identity)) this.retire(); }
+  dismiss(identity: string): void { if (!this.assigning && !this.snapshot.busy && this.usable(identity)) this.retire(); }
   captureFocusReturn(identity: string): BookshelfGroupFocusReturn | undefined {
     return this.groupIdentity === identity ? this.group?.focus : undefined;
   }
@@ -862,6 +862,10 @@ export class BookshelfMutationPresentation {
   closeImport(): void {
     if (this.owner !== undefined && this.scope.isCurrentOwner(this.owner))
       this.operation?.closeImport(this.scope.instance());
+  }
+  closeImportOnRouteExit(): void {
+    if (this.owner !== undefined && this.scope.isCurrentOwner(this.owner))
+      this.operation?.closeImportOnRouteExit(this.scope.instance());
   }
   async selectImport(identity: number, navigation: number, mayOpen: () => boolean): Promise<void> {
     const owner = this.owner;

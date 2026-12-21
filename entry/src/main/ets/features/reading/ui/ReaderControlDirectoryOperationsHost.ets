@@ -100,6 +100,7 @@ export interface ReaderControlDirectoryActionsPort {
   readonly interruptPlayback: (stopTts: boolean) => void;
   readonly loadSelection: (request: ReaderDeferredChapterSelection, lifecycle: number, selection: number) => void;
   readonly closeControl: () => void;
+  readonly hideControlForRecovery: () => void;
   readonly reopenRefreshed: (ticket: ReaderControlSelectionTicket, stored: ReaderControlSelectionStoredProgress,
     context: RemoteReadingPositionContext) => Promise<void>;
 }
@@ -628,7 +629,12 @@ export class ReaderControlDirectoryOperationsHost {
       this.showSelectionFeedback(this.failureHint(error, error.message), this.captureCatalogOwner(), retry);
       return;
     }
-    if (!originVerified) this.publishFailure(error);
+    if (!originVerified) {
+      this.publishFailure(error);
+      if (this.view.controlVisible() && ticket.controlOpenRevision === this.view.openRevision()) {
+        this.actions.hideControlForRecovery();
+      }
+    }
     const message = !originVerified ? '暂未打开目标章节，当前阅读位置仍需核实。' :
       ticket.refreshContent === true ? '本章暂未刷新，原书签和记录已保留。' : '暂未跳转，原阅读位置已保留。';
     this.display.showRecovery(message, '重试', retry);

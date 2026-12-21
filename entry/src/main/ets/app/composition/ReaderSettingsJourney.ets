@@ -105,10 +105,11 @@ export class ReaderSettingsJourney {
   }
 
   returnFromRulesManagement(): void {
-    if (this.navigation.takeRulesManagementOrigin() !== 'reader' || this.ports.reading().book === undefined) {
-      this.returnToSettings();
+    const origin = this.navigation.takeRulesManagementOrigin();
+    if (origin === 'reader' && this.ports.reading().book !== undefined &&
+      this.ports.readingActions().openReading(undefined, undefined, 'resume')) {
       return;
     }
-    this.ports.readingActions().openReading(undefined, undefined, 'resume');
+    this.returnToSettings();
   }
 }

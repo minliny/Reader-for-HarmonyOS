@@ -222,6 +222,7 @@ function createMorphHostHarness(options: { page?: ReaderControlPage; reduceMotio
       const pending = frameCallbacks.splice(0, frameCallbacks.length);
       for (const fn of pending) fn();
     },
+    frameCallbacksCount: () => frameCallbacks.length,
     setPage(page: ReaderControlPage) {
       let next = setReaderControlHostPage(
         openReaderControlSession(createReaderControlSessionState(), 0),
@@ -538,5 +539,68 @@ test('2-phase sequential timeline anti-examples: no early overlap before 220ms, 
     assert.equal(end.phase, 'settled');
     assert.deepEqual([end.proxyLeft, end.proxyTop, end.proxyWidth, end.proxyHeight],
       [geometry.targetLeft, geometry.targetTop, geometry.capsuleWidth, 24]);
+  }
+});
+
+test('R5-01 handshake keeps scheduling frames through waiting/retireSource for both autoPage and tts without double scheduling', () => {
+  const realDateNow = Date.now;
+  let now = 10_000;
+  Date.now = () => now;
+  try {
+    for (const spec of [
+      { module: 'autoPage' as const, page: 'quickAutoPage' as const, kind: 'quickAutoPage' as const },
+      { module: 'tts' as const, page: 'moduleTts' as const, kind: 'quickTts' as const },
+    ]) {
+      const h = createMorphHostHarness({ page: spec.page });
+      try {
+        h.host.admitSessionMorphSourceMeasurement(makeMeasurement(spec.kind, 1));
+        assert.equal(h.host.beginSessionCapsuleMorph(spec.module), true);
+        const gen = h.renderState.overlay.sessionLaunch!.generation;
+
+        // During preparingProxy, each frame tick re-schedules exactly one follow-up frame.
+        now += 16;
+        h.flushFrames();
+        assert.equal(h.renderState.overlay.sessionLaunch?.sourceTransfer, 'preparingProxy');
+        assert.equal(h.frameCallbacksCount(), 1);
+
+        // proxyReady transitions to retiringSource without double-scheduling an extra callback.
+        now += 16;
+        h.host.onLaunchProxyReady(gen, 268, 138);
+        assert.equal(h.renderState.overlay.sessionLaunch?.sourceTransfer, 'retiringSource');
+        assert.equal(h.frameCallbacksCount(), 1);
+        now += 16;
+        h.flushFrames();
+        assert.equal(h.renderState.overlay.sessionLaunch?.sourceTransfer, 'retiringSource');
+        assert.equal(h.frameCallbacksCount(), 1);
+
+        // Once the original source retires, presentation proceeds cleanly without fallback_timeout.
+        now += 16;
+        h.host.onOriginalSourceRetired(gen, readerSessionMorphActorId(spec.kind));
+        assert.equal(h.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
+        assert.notEqual(h.host.lastLaunchDiagnosticRecord()?.outcome, 'fallback_timeout');
+      } finally {
+        h.cleanup();
+      }
+    }
+
+    // Verify deadline fallback fires cleanly past 240ms if retirement never arrives.
+    const hTimeout = createMorphHostHarness({ page: 'moduleTts' });
+    try {
+      hTimeout.host.admitSessionMorphSourceMeasurement(makeMeasurement('quickTts', 1));
+      assert.equal(hTimeout.host.beginSessionCapsuleMorph('tts'), true);
+      const gen = hTimeout.renderState.overlay.sessionLaunch!.generation;
+      now += 16;
+      hTimeout.host.onLaunchProxyReady(gen, 268, 138);
+      assert.equal(hTimeout.renderState.overlay.sessionLaunch?.sourceTransfer, 'retiringSource');
+      now += 260;
+      hTimeout.flushFrames();
+      assert.equal(hTimeout.renderState.overlay.sessionLaunch, undefined);
+      assert.equal(hTimeout.host.lastLaunchDiagnosticRecord()?.outcome, 'fallback_timeout');
+      assert.equal(hTimeout.host.lastLaunchDiagnosticRecord()?.generation, gen);
+    } finally {
+      hTimeout.cleanup();
+    }
+  } finally {
+    Date.now = realDateNow;
   }
 });

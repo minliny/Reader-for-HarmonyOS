@@ -13,7 +13,7 @@ const hooks = registerStrictHarmonyHooks({
   suffixes: READING_COMMON_SUFFIXES,
 });
 
-const { mangaErrorCodeOf, mangaSourceUnavailable, mangaUserError } =
+const { mangaErrorCodeOf, mangaSourceUnavailable, mangaTileNonRetryable, mangaUserError } =
   await import('../../entry/src/main/ets/features/manga/application/MangaSession.ts');
 const { MangaAdmissionGateway } =
   await import('../../entry/src/main/ets/features/manga/application/MangaAdmissionGateway.ts');
@@ -83,6 +83,29 @@ test('mangaUserError and mangaSourceUnavailable distinguish login, disabled sour
     '存储空间不足，请释放空间后重试。');
   // Negative: unknown failures keep the generic copy.
   assert.equal(mangaUserError('MANGA_IMAGE_FAILED'), '漫画暂时无法加载，请重试；仍失败时可尝试切换书源。');
+
+  // R5-FB11: deterministic decode, dimension, format, and memory-budget failures are non-retryable.
+  for (const code of [
+    'MANGA_REGION_MEMORY_BUDGET',
+    'MANGA_REGION_OUT_OF_RANGE',
+    'MANGA_REGION_FORMAT_UNSUPPORTED',
+    'MANGA_REGION_ANIMATION_UNSUPPORTED',
+    'READING_IMAGE_FORMAT_UNSUPPORTED',
+    'READING_IMAGE_DIMENSIONS',
+    'READING_IMAGE_PIXEL_BUDGET',
+    'READING_IMAGE_DECODE_WORKING_BUDGET',
+    'READING_IMAGE_DECODE_BUDGET',
+    'READING_IMAGE_FRAME_COUNT_INVALID',
+  ]) {
+    assert.equal(mangaTileNonRetryable(code), true, code);
+    assert.equal(mangaSourceUnavailable(code), false, `${code} must not pretend source is unavailable`);
+  }
+  assert.match(mangaUserError('READING_IMAGE_DIMENSIONS'), /大小或内存限制/);
+  assert.match(mangaUserError('READING_IMAGE_FORMAT_UNSUPPORTED'), /静态 JPEG、PNG 和 WebP/);
+  assert.match(mangaUserError('READING_IMAGE_FRAME_COUNT_INVALID'), /静态 JPEG、PNG 和 WebP/);
+  assert.equal(mangaTileNonRetryable('MANGA_TILE_FAILED'), false);
+  assert.equal(mangaTileNonRetryable('MANGA_IMAGE_FAILED'), false);
+  assert.equal(mangaTileNonRetryable('SOURCE_UNAVAILABLE'), true);
 });
 
 test('MangaAdmissionGateway wraps chapter failures as RemoteReadingGatewayError for candidate fallback', async () => {
@@ -130,18 +153,18 @@ test('MangaAdmissionGateway wraps chapter failures as RemoteReadingGatewayError 
 });
 
 test('MangaReadingSurface threads structured error details into login and unavailable actions', () => {
-  assert.match(surface, /import \{[^}]*mangaErrorCodeOf[^}]*mangaSourceUnavailable[^}]*\} from '\.\.\/application\/MangaSession';/);
+  assert.match(surface, /import \{[^}]*mangaErrorCodeOf[^}]*mangaTileNonRetryable[^}]*\} from '\.\.\/application\/MangaSession';/);
   assert.match(surface, /upper\.includes\('SOURCE_LOGIN_REQUIRED'\) \|\| upper\.includes\('SOURCE_LOGIN_CHECK_FAILED'\)/);
   assert.match(surface, /private retryActionLabel\(code: string\): string \{/);
   assert.match(surface, /if \(this\.requiresLogin\(code\)\) return '登录书源';/);
-  assert.match(surface, /return mangaSourceUnavailable\(code\) \? '' : '重试';/);
-  assert.match(surface, /if \(mangaSourceUnavailable\(code\)\) return;/);
+  assert.match(surface, /return mangaTileNonRetryable\(code\) \? '' : '重试';/);
+  assert.match(surface, /private tileActionDisabled\(code: string\): boolean \{/);
+  assert.match(surface, /if \(this\.tileActionDisabled\(code\)\) return;/);
   assert.match(surface, /this\.fail\(mangaErrorCodeOf\(error\)\)/);
   assert.match(surface, /this\.onSaveFailure\(mangaUserError\(mangaErrorCodeOf\(error\)\)\)/);
   assert.match(surface, /this\.retireAdjacent\(pending, true, mangaErrorCodeOf\(error\) \|\| 'MANGA_TILE_FAILED'\)/);
   assert.match(surface, /this\.notifyAdjacentSwitchFailure\(mangaErrorCodeOf\(error\)\)/);
   assert.match(surface, /actionLabel: this\.requiresLogin\(this\.readTileError\(this\.page, this\.region, this\.revision\)\) \? '登录书源' :/);
   assert.match(surface, /if \(this\.retryActionLabel\(this\.actionError\)\.length > 0\) \{/);
-  assert.match(surface, /\.enabled\(!this\.busy && !mangaSourceUnavailable\(this\.actionError\)\)/);
   assert.match(surface, /actionLabel: this\.retryActionLabel\(this\.error \|\| this\.tileError\(this\.ordinal\(this\.revision\), 0, this\.revision\)\)/);
 });

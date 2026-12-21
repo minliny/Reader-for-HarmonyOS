@@ -32,7 +32,7 @@ import type {
 } from '../presentation/ReaderBookmarkProjection';
 import { ReaderDirectoryDestination } from './ReaderDirectoryDestination';
 import { SourceSwitchPanel } from '../../source/ui/SourceSwitchPanel';
-import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
+import type { SourceSwitchActionDecision, SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
@@ -139,6 +139,7 @@ export struct ReaderShell {
   @Prop sourceSwitchCovered: boolean = false;
   @Prop allowCancelSourceSwitchWhilePreparing: boolean = false;
   @Prop sourceSwitchState: SourceSwitchPanelState = { kind: 'discovering' };
+  @Prop sourceSwitchActionDecision: SourceSwitchActionDecision | undefined = undefined;
 
   // Events supplied by the retained scene and forwarded to the owning feature.
   onExitRequestHandler: (requestExit: ReaderExitRequest, readerIdentity: string,
@@ -466,6 +467,7 @@ export struct ReaderShell {
     SourceSwitchPanel({
       showing: this.sourceSwitchVisible, surface: this.sourceSwitchSurface,
       scopeId: this.sourceSwitchScopeId, state: this.sourceSwitchState,
+      actionDecision: this.sourceSwitchActionDecision,
       currentSourceId: this.sourceId, bookTitle: this.bookTitle, author: this.bookAuthor, coverUrl: this.bookCoverUrl,
       currentSourceName: this.sourceName, latestChapterTitle: this.latestChapterTitle,
       currentChapterTitle: this.directoryChapterTitle, reduceMotion: this.reduceMotion,

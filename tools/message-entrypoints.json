@@ -134,7 +134,7 @@
       "member": "showAppDetailSourceSwitchFeedback",
       "family": "shared.transient",
       "category": "详情页换源后的短反馈",
-      "effectiveHost": "当前前台详情路由与确定的换源目标书，复用应用 ReaderTransientFeedback。",
+      "effectiveHost": "当前前台详情路由（或详情独立目录路由 route === 'directory' && directoryReturnTarget === 'detail'）与确定的换源目标书，复用应用 ReaderTransientFeedback。",
       "retireRule": "导航或 Runtime 退役、目标书变化及系统 Web 输入接管时拒绝发布，首章结算继续由 Core 事务持有。",
       "status": "registered-source-entry"
     },
@@ -648,6 +648,39 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/reading/ui/CoverChangeSheet.ets#CoverChangeSheet.showSaveErrorToast::shared.transient",
+      "file": "entry/src/main/ets/features/reading/ui/CoverChangeSheet.ets",
+      "owner": "CoverChangeSheet",
+      "member": "showSaveErrorToast",
+      "family": "shared.transient",
+      "category": "换封面保存失败短反馈",
+      "effectiveHost": "当前已挂载的 CoverChangeSheet 公共短反馈宿主，绑定当前书籍封面选择面板生命周期。",
+      "retireRule": "关闭面板、切换书籍或组件卸载后退役旧短反馈回调，不更改原封面事实。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/reading/ui/CoverUrlInputDialog.ets#CoverUrlInputDialog.dialogCard::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/reading/ui/CoverUrlInputDialog.ets",
+      "owner": "CoverUrlInputDialog",
+      "member": "dialogCard",
+      "family": "shared.dialog-surface",
+      "category": "自定义封面 URL 输入确认对话框",
+      "effectiveHost": "CoverUrlInputDialog 绑定当前详情页的 ContentCover 弹窗宿主，复用 ReaderDialogSurface。",
+      "retireRule": "提交成功、关闭对话框或详情页退场时释放弹窗宿主，提交中禁止误关。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/reading/ui/CoverUrlInputDialog.ets#CoverUrlInputDialog.dialogCoverContent::shared.transient-presentation",
+      "file": "entry/src/main/ets/features/reading/ui/CoverUrlInputDialog.ets",
+      "owner": "CoverUrlInputDialog",
+      "member": "dialogCoverContent",
+      "family": "shared.transient-presentation",
+      "category": "自定义封面 URL 输入弹窗内的受限短反馈呈现宿主",
+      "effectiveHost": "CoverUrlInputDialog 的 ContentCover 内层公共短反馈宿主，仅呈现在当前弹窗有效期内。",
+      "retireRule": "弹窗关闭或组件卸载时注销呈现宿主，不拦截背景点击。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/reading/ui/DetailDirectorySummary.ets#DetailDirectorySummary.build::shared.page-state",
       "file": "entry/src/main/ets/features/reading/ui/DetailDirectorySummary.ets",
       "owner": "DetailDirectorySummary",
@@ -656,6 +689,17 @@
       "category": "当前页面的加载、空态或错误态占位表面",
       "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",
       "retireRule": "离开页面、世代切换或数据就绪后替换展示并退役旧重试回调。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/reading/ui/LocalBookDetail.ets#LocalBookDetail.applyManualCoverUrl::shared.transient",
+      "file": "entry/src/main/ets/features/reading/ui/LocalBookDetail.ets",
+      "owner": "LocalBookDetail",
+      "member": "applyManualCoverUrl",
+      "family": "shared.transient",
+      "category": "手动输入封面链接保存失败短反馈",
+      "effectiveHost": "当前已挂载的 LocalBookDetail，仅在封面 URL 弹窗或换封面面板打开期间展示。",
+      "retireRule": "弹窗/面板关闭或组件卸载后拒绝展示旧失败提示，原封面保持不变。",
       "status": "registered-source-entry"
     },
     {
@@ -711,6 +755,17 @@
       "category": "原书另存完成或明确失败",
       "effectiveHost": "当前仍可操作的书籍详情、已保留原书和当次另存代次，沿用详情展示与书籍身份。",
       "retireRule": "取消不发消息。另存回执只能更新发起代次的忙态和反馈，详情退役或另存意图被替换后忽略旧回执，失败保留原书。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/reading/ui/LocalBookDetail.ets#LocalBookDetail.triggerCoverLongPress::shared.transient",
+      "file": "entry/src/main/ets/features/reading/ui/LocalBookDetail.ets",
+      "owner": "LocalBookDetail",
+      "member": "triggerCoverLongPress",
+      "family": "shared.transient",
+      "category": "未入架书籍长按封面提示短反馈",
+      "effectiveHost": "当前已挂载且 directoryFocusContext === 'detail' 的书籍详情页公共短反馈宿主。",
+      "retireRule": "离开详情、进入目录或组件卸载后拒绝展示旧提示。",
       "status": "registered-source-entry"
     },
     {
@@ -777,6 +832,17 @@
       "category": "小说章节跳转失败反馈",
       "effectiveHost": "绑定当前小说的前台阅读窗口和章节选择代次。控件反馈还核对当前模块、打开代次和访问代次。",
       "retireRule": "切换模块或书籍、选择代次变化和窗口失效后拒绝过期反馈。目录重试使用原选择事务的恢复入口。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets#ReaderControlPanel.Dock::shared.transient-presentation",
+      "file": "entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets",
+      "owner": "ReaderControlPanel",
+      "member": "Dock",
+      "family": "shared.transient-presentation",
+      "category": "阅读器经典直接弹层内的受限短反馈呈现宿主",
+      "effectiveHost": "ReaderControlPanel.Dock 直出面板内层透明覆盖槽，绑定当前面板可见性与底部避让偏移。",
+      "retireRule": "面板退出或切换为非 direct 布局后随宿主卸载并释放注册，不拦截点击。",
       "status": "registered-source-entry"
     },
     {

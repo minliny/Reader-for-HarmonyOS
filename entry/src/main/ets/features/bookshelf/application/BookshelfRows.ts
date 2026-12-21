@@ -1,5 +1,6 @@
 import type { ShelfBook } from '@reader/foundation-contracts';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
+import { resolveEffectiveCover } from '../../../common/reading/CoverChangePolicy';
 
 interface BookIdentity {
   sourceId: string;
@@ -71,11 +72,17 @@ export function buildShelfBuckets(books: readonly ShelfBook[], columns: number, 
     const isLast = columns === 1 && i + columns >= books.length;
     const isFirstRow = i === 0;
     const isLastRow = i + columns >= books.length;
-    const content = slice.map((book: ShelfBook): string => JSON.stringify([
-      book.sourceId, book.bookId, book.title, book.author, book.kind, book.coverUrl, failures.has(book.coverUrl ?? ''),
-      book.contentKind, book.group, book.readProgress, book.readingPosition, book.currentChapterTitle, book.chapterCount,
-      book.unreadCount, book.lastChapter, book.contentKind === 'manga' ? MangaBookPresentation.outcome(book.sourceId, book.bookId) : '',
-    ]));
+    const content = slice.map((book: ShelfBook): string => {
+      const effectiveCover = resolveEffectiveCover(
+        book.sourceId, book.coverUrl, book.customCoverUrl, book.customCoverSourceId,
+        book.effectiveCoverUrl, book.effectiveCoverSourceId,
+      ).effectiveCoverUrl;
+      return JSON.stringify([
+        book.sourceId, book.bookId, book.title, book.author, book.kind, effectiveCover, failures.has(effectiveCover ?? ''),
+        book.contentKind, book.group, book.readProgress, book.readingPosition, book.currentChapterTitle, book.chapterCount,
+        book.unreadCount, book.lastChapter, book.contentKind === 'manga' ? MangaBookPresentation.outcome(book.sourceId, book.bookId) : '',
+      ]);
+    });
     buckets.push({
       id: bookIdentity(slice[0]), books: slice, columns, isFirst, isLast, isFirstRow, isLastRow,
       signature: JSON.stringify([columns, coverWidth, isFirst, isLast, isFirstRow, isLastRow]) + content.join(''),

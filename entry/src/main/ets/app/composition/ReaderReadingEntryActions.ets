@@ -268,13 +268,13 @@ export class ReaderReadingEntryActions {
   }
 
   openReading(chapterIndex: number | undefined, proof?: ReaderDirectoryTargetProof,
-    origin: 'detail' | 'resume' = 'detail', bookmark?: ReaderBookmarkAnchorRequest): void {
+    origin: 'detail' | 'resume' = 'detail', bookmark?: ReaderBookmarkAnchorRequest): boolean {
     const owner = this.ports.runtime();
     const entry = this.ports.entry();
     if (chapterIndex !== undefined) this.detailContinuation = undefined;
     if (owner === undefined || entry.book === undefined ||
       (entry.book.sourceId === 'local' && entry.verdict !== 'readable') ||
-      (chapterIndex !== undefined && !entry.isKnownChapter(chapterIndex)) || this.ports.removalPending()) return;
+      (chapterIndex !== undefined && !entry.isKnownChapter(chapterIndex)) || this.ports.removalPending()) return false;
     const pending = this.detailContinuation;
     this.detailContinuation = undefined;
     const route = this.navigation.snapshot();
@@ -282,6 +282,7 @@ export class ReaderReadingEntryActions {
       pending.generation === route.generation && pending.scopeId === entry.scopeId &&
       pending.sourceId === entry.book.sourceId && pending.bookId === entry.book.bookId ? pending.chapterIndex : undefined;
     this.startReading(owner, chapterIndex ?? continuation, proof, undefined, origin === 'resume', bookmark);
+    return true;
   }
 
   private startReading(owner: ReaderRuntimeOwner, chapterIndex: number | undefined, proof?: ReaderDirectoryTargetProof,

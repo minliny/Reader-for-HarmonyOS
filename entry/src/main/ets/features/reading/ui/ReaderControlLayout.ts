@@ -38,6 +38,10 @@ import {
 } from '../presentation/ReaderControlState.ts';
 import {
   READER_CONTROL_MOTION_CONTENT_INSET_MAX,
+  READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP,
+  READER_CONTROL_MOTION_ISLAND_TOP,
+  READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN,
+  READER_CONTROL_MOTION_NAVIGATION_HEIGHT,
   READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE,
   READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
   READER_CONTROL_TOP_BAR_HEIGHT,
@@ -49,6 +53,10 @@ import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState.ts'
 
 export {
   READER_CONTROL_MOTION_CONTENT_INSET_MAX,
+  READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP,
+  READER_CONTROL_MOTION_ISLAND_TOP,
+  READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN,
+  READER_CONTROL_MOTION_NAVIGATION_HEIGHT,
   READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE,
   READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
   READER_CONTROL_TOP_BAR_HEIGHT,
@@ -61,20 +69,22 @@ const READER_CONTROL_MOTION_HEADER_HEIGHT = 30;
 const READER_CONTROL_MOTION_CONTENT_SURFACE_TOP = 57;
 const READER_CONTROL_MOTION_CONTENT_TOP_QUICK = 29;
 export const READER_CONTROL_MOTION_NAVIGATION_LEFT = 13;
-export const READER_CONTROL_MOTION_NAVIGATION_BOTTOM = 77;
+export const READER_CONTROL_MOTION_NAVIGATION_BOTTOM =
+  READER_CONTROL_MOTION_NAVIGATION_HEIGHT + READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN;
 const READER_CONTROL_MOTION_NAVIGATION_TRANSLATE_Y = 20;
 export const READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET = 26;
-export const READER_CONTROL_MOTION_NAVIGATION_HEIGHT = 64;
 const READER_CONTROL_MOTION_GRABBER_WIDTH = 36;
 const READER_CONTROL_MOTION_GRABBER_TOP = 11;
 const READER_CONTROL_MOTION_GRABBER_HEIGHT = 4;
 
 export const READER_ISLAND_PLAYBACK_TARGET = 44;
 export const READER_ISLAND_PLAYBACK_HORIZONTAL_INSET = 12;
+// Align the 26vp visual next circle to the 12vp inner edge inside its 44vp touch target ((44 - 26) / 2 = 9vp).
+export const READER_ISLAND_PLAYBACK_RIGHT_INSET = READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - 9;
 
 export function readerPlaybackStripShowsBadge(width: number, fontScale: number): boolean {
   const transport = 4 * READER_ISLAND_PLAYBACK_TARGET;
-  const frame = 2 + 2 * READER_ISLAND_PLAYBACK_HORIZONTAL_INSET + 8;
+  const frame = 2 + READER_ISLAND_PLAYBACK_HORIZONTAL_INSET + READER_ISLAND_PLAYBACK_RIGHT_INSET + 8;
   const decorations = 2.5 + 34 + 2 * 8;
   const status = 6 + 5 + 4 * 11 * Math.max(1, fontScale);
   return Number.isFinite(width) && width >= Math.ceil(transport + frame + decorations + status);
@@ -456,7 +466,7 @@ export function sampleReaderControlMotionComposition(
   const navigationHeight = bounds.contentBudget?.navigationHeightVp ?? READER_CONTROL_MOTION_NAVIGATION_HEIGHT;
   const navigationBottom = bounds.contentBudget === undefined
     ? READER_CONTROL_MOTION_NAVIGATION_BOTTOM
-    : navigationHeight + 13;
+    : navigationHeight + READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN;
   const inset = Math.min(READER_CONTROL_MOTION_CONTENT_INSET_MAX, bounds.width / 4);
   const fullContentWidth = Math.max(0, bounds.width - inset * 2);
   const quickContentWidth = Math.max(0, fullContentWidth - READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE);
@@ -546,8 +556,8 @@ export class ReaderControlMotionFrameCache {
       readerControlMotionBounds(width, height, gap, island === 'legacy' ? quickHeight : height, contentBudget),
     );
     if (island !== 'legacy') {
-      const top = frame.shell.y + 26;
-      const height = Math.max(0, frame.navigation.y - top - 13);
+      const top = frame.shell.y + READER_CONTROL_MOTION_ISLAND_TOP;
+      const height = Math.max(0, frame.navigation.y - top - READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP);
       frame.content.y = top;
       frame.content.height = height;
       if (island === 'module') {

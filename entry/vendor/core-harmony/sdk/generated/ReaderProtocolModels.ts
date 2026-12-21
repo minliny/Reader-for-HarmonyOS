@@ -1,9 +1,9 @@
 // GENERATED FILE — DO NOT EDIT.
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
-//   protocol/reader-command.schema.json  90eaf02f65f0cf6ac86ba3b66093966ce88d25a3c0bd5a6c8e663514725206a0
-//   protocol/reader-event.schema.json  0bc44a388283bde5f6e737d45faba7516941dcbefc5141fde10a752d3b7f6dce
-//   protocol/reader-runtime-config.schema.json  25a1d92ed101ee6710c23577a4e560f3e2af07f0edf811600d95d7ef538c5239
+//   protocol/reader-command.schema.json  e65c1a9bd6613979d427178b7a81c2a0c71abe2c3dcec6fd30196abe918fbc35
+//   protocol/reader-event.schema.json  b777743e431970658075d3c9ab0ffffb68b2a7ea086757cba41c05465f12a7a6
+//   protocol/reader-runtime-config.schema.json  574a0741b16c8803b28a24c91f28e60084d99a6f8a052c66c9627391da22871e
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
 //   protocol/reader-m2-host.schema.json  f74615cd4fa59a1d5b284f36cc958fa05c55432e9d9d773a1540c2114de4ea98
 //   protocol/reader-m2-sources.schema.json  9c18d4b3f6f9d69fa1bfbc2652afca6d247b1f4660dce8a9afc766d041786e60
@@ -20,7 +20,7 @@
 
 import type { JsonObject } from '../reader_core.ts';
 
-/** Every command method declared by reader-command.schema.json (272). */
+/** Every command method declared by reader-command.schema.json (271). */
 export type ReaderCommandMethod =
   | "book-group.create"
   | "book-group.delete"
@@ -223,7 +223,6 @@ export type ReaderCommandMethod =
   | "search-keyword.list"
   | "search-keyword.put"
   | "search.content"
-  | "search.cover"
   | "search.history.add"
   | "search.history.clear"
   | "search.history.list"
@@ -497,7 +496,6 @@ export const READER_COMMAND_METHODS: readonly ReaderCommandMethod[] = [
   "search-keyword.list",
   "search-keyword.put",
   "search.content",
-  "search.cover",
   "search.history.add",
   "search.history.clear",
   "search.history.list",
@@ -570,7 +568,7 @@ export const READER_COMMAND_METHODS: readonly ReaderCommandMethod[] = [
   "txt-toc-rule.update",
 ];
 
-/** Active callable command methods (256). */
+/** Active callable command methods (255). */
 export type ReaderActiveCommandMethod =
   | "book-group.create"
   | "book-group.delete"
@@ -757,7 +755,6 @@ export type ReaderActiveCommandMethod =
   | "search-keyword.list"
   | "search-keyword.put"
   | "search.content"
-  | "search.cover"
   | "search.history.add"
   | "search.history.clear"
   | "search.history.list"
@@ -1015,7 +1012,6 @@ export const READER_ACTIVE_COMMAND_METHODS: readonly ReaderActiveCommandMethod[]
   "search-keyword.list",
   "search-keyword.put",
   "search.content",
-  "search.cover",
   "search.history.add",
   "search.history.clear",
   "search.history.list",
@@ -1216,12 +1212,14 @@ export const READER_EVENT_KINDS: readonly ReaderEventKind[] = [
 export type ReaderUpdateKind =
   | "bookChanged"
   | "downloadProgress"
-  | "sourceChanged";
+  | "sourceChanged"
+  | "coverDiscoveryProgress";
 
 export const READER_UPDATE_KINDS: readonly ReaderUpdateKind[] = [
   "bookChanged",
   "downloadProgress",
   "sourceChanged",
+  "coverDiscoveryProgress",
 ];
 
 /** Advertised feature-gate names (x-reader-core-v1-capabilities). */
@@ -1419,7 +1417,6 @@ export const READER_RESULT_DATA_DEFS: Readonly<Record<string, string>> = {
   "search-book.batch.get": "SearchBookBatchGetData",
   "search-book.related": "SearchBookRelatedData",
   "search.content": "SearchContentData",
-  "search.cover": "SearchCoverData",
   "source.check.ephemeral.run": "SourceCheckResultData",
   "source.check.report.clear": "SourceCheckReportClearData",
   "source.check.run": "SourceCheckResultData",
@@ -1510,13 +1507,15 @@ export type ReaderFreshStorageFormat =
   | "library47"
   | "library48"
   | "library49"
-  | "library50";
+  | "library50"
+  | "library51";
 
 export const READER_FRESH_STORAGE_FORMATS: readonly ReaderFreshStorageFormat[] = [
   "library47",
   "library48",
   "library49",
   "library50",
+  "library51",
 ];
 
 export interface ReaderStorageMigration {

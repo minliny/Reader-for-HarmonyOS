@@ -24,7 +24,13 @@ const shim = new Map([
   ['../../source/application/SourceGateway', 'export class SourceGateway {}'],
   ['../../../app/BookshelfViewModePreferences', 'export class BookshelfViewModePreferences { static instance = {}; }'],
   ['../../../app/ReaderThemeHost', 'export class ReaderThemeHost {}'],
-  ['./LocalBookImportGateway', 'export class LocalBookImportGateway {}'],
+  ['./LocalBookImportGateway', `export class LocalBookImportGateway {
+    async selectLocalBookUris(current) { return globalThis.__r5Fb3ImportHooks?.select?.(current) ?? []; }
+    async selectLocalBookInputs(current) { return globalThis.__r5Fb3ImportHooks?.select?.(current) ?? []; }
+    async prepareDroppedBookInputs(uris, current) { return globalThis.__r5Fb3ImportHooks?.drop?.(uris, current) ?? []; }
+    async releaseUnusedSelections(selections) { globalThis.__r5Fb3ImportHooks?.release?.(selections); }
+    async hasBookOnShelf(bookId) { return (await globalThis.__r5Fb3ImportHooks?.hasBook?.(bookId)) ?? false; }
+  }`],
   ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
   ['../../../common/diagnostics/ReaderPublicFixtureScope', 'export function readerHostFilesDirectory(path) { return path; }'],
   ['../../../app/BundledBookSourceSupply', `import { createHash } from 'node:crypto';
@@ -138,6 +144,91 @@ test('one attached shelf opening receives import and in-flight readable admissio
   assert.deepEqual(attached, ['adding', 'closed', 'confirmed']);
   assert.equal(staleCallbacks, 0);
   latest();
+});
+
+test('R5-FB3: closeImport refuses dismissal during pickerOpening and importing and route exit never resurrects importing', async () => {
+  const pickerGate = Promise.withResolvers<unknown[]>();
+  const dropGate = Promise.withResolvers<unknown[]>();
+  const hasBookGate = Promise.withResolvers<boolean>();
+  const hasBookStarted = Promise.withResolvers<void>();
+  let released = 0;
+  let hasBookEntered = false;
+  (globalThis as Record<string, unknown>).__r5Fb3ImportHooks = {
+    select: () => pickerGate.promise,
+    drop: () => dropGate.promise,
+    hasBook: () => { hasBookEntered = true; hasBookStarted.resolve(); return hasBookGate.promise; },
+    release: () => { released += 1; },
+  };
+  const operation = new BookshelfOperationOwner({
+    __retired: false,
+    supportsCoreCapability: () => true,
+    currentLibraryActivationChecker: () => () => true,
+    isLibraryReplacementInProgress: () => false,
+    getUIAbilityContext: () => ({ filesDir: '/tmp/r5-fb3-nonexistent' }),
+    request: async () => ({ data: { items: [], groups: [], readingStates: [] } }),
+  } as unknown as ReaderRuntimeOwner);
+  const stateWaiters = new Map<string, Array<() => void>>();
+  const detach = operation.observe(1, (snapshot) => {
+    const state = snapshot?.importPresentation?.state;
+    if (state === undefined) return;
+    const waiters = stateWaiters.get(state);
+    if (!waiters) return;
+    stateWaiters.delete(state);
+    for (const wake of waiters) wake();
+  });
+  const waitForImportState = async (expected: string): Promise<void> => {
+    if (operation.current().importPresentation?.state === expected) return;
+    await withTimeout(new Promise<void>((resolve) => {
+      const list = stateWaiters.get(expected) ?? [];
+      list.push(resolve);
+      stateWaiters.set(expected, list);
+    }), 2000, `importPresentation state=${expected}`);
+  };
+  assert.ok(detach);
+  try {
+    // 1. Real pickerOpening state via importFiles()
+    assert.ok(operation.presentImport(1, current, current));
+    const pickerRun = operation.importFiles(filter, current);
+    await waitForImportState('pickerOpening');
+    assert.equal(operation.current().importPresentation?.state, 'pickerOpening');
+    operation.closeImport(1);
+    assert.equal(operation.current().importPresentation?.state, 'pickerOpening',
+      'Back/dismiss must not clear pickerOpening session');
+    pickerGate.resolve([]);
+    await pickerRun;
+    assert.equal(operation.current().importPresentation?.state, 'fileSelection');
+    assert.equal(operation.current().busy, false);
+
+    // 2. Real importing state + route exit mid-hasBookOnShelf must NOT resurrect 'importing'
+    const importRun = operation.importFiles(filter, current, ['file:///fake.epub']);
+    await waitForImportState('importing');
+    assert.equal(operation.current().importPresentation?.state, 'importing');
+    operation.closeImport(1);
+    assert.equal(operation.current().importPresentation?.state, 'importing',
+      'Back/dismiss must not clear importing session');
+    dropGate.resolve([{ state: 'ready', input: { bookId: 'local-race' } }]);
+    await withTimeout(hasBookStarted.promise, 2000, 'hasBookOnShelf entry');
+    assert.equal(hasBookEntered, true);
+    operation.closeImportOnRouteExit(1);
+    assert.equal(operation.current().importPresentation, undefined);
+    hasBookGate.resolve(false);
+    await importRun;
+    assert.equal(operation.current().importPresentation, undefined,
+      'route exit during hasBookOnShelf must never resurrect a stranded importing modal');
+    assert.equal(operation.current().busy, false);
+    assert.equal(released, 1, 'unused selections must be released after route exit');
+
+    // 3. Normal fileSelection remains closeable
+    assert.ok(operation.presentImport(1, current, current));
+    operation.closeImport(1);
+    assert.equal(operation.current().importPresentation, undefined);
+  } finally {
+    delete (globalThis as Record<string, unknown>).__r5Fb3ImportHooks;
+    pickerGate.resolve([]);
+    dropGate.resolve([]);
+    hasBookGate.resolve(false);
+    detach();
+  }
 });
 
 type Cli = Awaited<ReturnType<typeof createRealCoreCliRuntime>>;

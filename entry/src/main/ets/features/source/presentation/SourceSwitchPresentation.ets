@@ -11,7 +11,7 @@ import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../commo
 import type { ReadingEntryPresentation } from '../../reading/presentation/ReadingEntryPresentation';
 import { SourceSwitchHost, type SourceSwitchContext, type SourceSwitchEffect, type SourceSwitchLease,
   type SourceSwitchPendingTransaction, type SourceSwitchSnapshot, type SourceSwitchAnchor } from '../application/SourceSwitchHost';
-import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
+import { resolveSourceSwitchActions, type SourceSwitchActionDecision, type SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import { sourceSwitchCandidateKey, type PendingSourceSwitch, type SourceSwitchCandidate, type SourceSwitchProbeQuery } from '../application/SourceSwitchGateway';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { MangaSwitchRecoveryItem } from '../../manga/application/MangaSourceSwitchGateway';
@@ -107,6 +107,9 @@ export class SourceSwitchPresentation {
   scopeId: number = 0;
   visible: boolean = false;
   state: SourceSwitchPanelState = { kind: 'discovering' };
+  readbackFailed: boolean = false;
+  pendingCommand: boolean = false;
+  writeConfirmation: 'undispatched' | 'confirmed' | 'unknown' | undefined = undefined;
   failureMessage: string = '';
   rollbackInFlight: boolean = false;
   /** Projection of the Host receipt, retained until the target's measured commit. */
@@ -207,6 +210,9 @@ export class SourceSwitchPresentation {
       this.pending = undefined;
       this.feedback = undefined;
       this.rollbackInFlight = false;
+      this.readbackFailed = false;
+      this.pendingCommand = false;
+      this.writeConfirmation = undefined;
     }
     return this.activeHost;
   }
@@ -249,6 +255,9 @@ export class SourceSwitchPresentation {
     }
     this.scopeId = snapshot.scopeId;
     this.state = snapshot.state;
+    this.readbackFailed = snapshot.write?.readbackFailed === true;
+    this.pendingCommand = snapshot.pendingCommand;
+    this.writeConfirmation = snapshot.write?.confirmation;
     this.failureMessage = snapshot.failureMessage;
     this.rollbackInFlight = snapshot.rollbackInFlight;
     this.pending = snapshot.pending;
@@ -271,6 +280,20 @@ export class SourceSwitchPresentation {
     if (host !== undefined && host.current().scopeId === this.scopeId) host.retire();
     this.visible = false;
     this.rollbackInFlight = false;
+    this.readbackFailed = false;
+    this.pendingCommand = false;
+    this.writeConfirmation = undefined;
+  }
+
+  actions(): SourceSwitchActionDecision {
+    const hostOwns = this.activeHost?.current().visible === true;
+    return resolveSourceSwitchActions({
+      state: this.state,
+      rollbackInFlight: hostOwns && this.rollbackInFlight,
+      readbackFailed: hostOwns && this.readbackFailed,
+      pendingCommand: hostOwns && this.pendingCommand,
+      confirmation: hostOwns ? this.writeConfirmation : undefined,
+    });
   }
 
   open(host: SourceSwitchHost, context: SourceSwitchContext, lease: SourceSwitchLease): void {

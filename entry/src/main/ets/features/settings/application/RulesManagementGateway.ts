@@ -95,7 +95,12 @@ export interface RulesMutationSnapshot {
 
 export class RulesMutationError extends Error {
   readonly writeUncertain: boolean;
-  constructor(message: string, writeUncertain: boolean) { super(message); this.writeUncertain = writeUncertain; }
+  readonly coreRejected: boolean;
+  constructor(message: string, writeUncertain: boolean, coreRejected: boolean = false) {
+    super(message);
+    this.writeUncertain = writeUncertain;
+    this.coreRejected = coreRejected;
+  }
 }
 
 /** Input validation or pre-dispatch rejection: no persistent write was dispatched. */
@@ -436,7 +441,7 @@ export class RulesMutationOwner {
           await this.writeDeletedSources(original, true);
           this.finish('undispatched', rejectionMessage(receipt.data));
           evidence?.rejectedBeforeExecution();
-          throw new RulesMutationError(this.state.message, false);
+          throw new RulesMutationError(this.state.message, false, true);
         }
         received = true;
         return { type: event.type, protocolVersion: event.protocolVersion, requestId: event.requestId,
@@ -776,7 +781,8 @@ export class RulesMutationOwner {
       this.pending = undefined;
     }
     this.state.message = errorMessage(error);
-    return new RulesMutationError(this.state.message, this.state.confirmation === 'unknown');
+    const coreRejected = error instanceof RulesMutationError && error.coreRejected && this.state.confirmation !== 'unknown';
+    return new RulesMutationError(this.state.message, this.state.confirmation === 'unknown', coreRejected);
   }
 }
 

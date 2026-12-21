@@ -609,7 +609,7 @@ test('X-P1-1: all 4 night themes provide readable selection contrast and ReaderP
 });
 
 test('F2-Manga: resolveMangaRetryTargetTile hits non-displayedOrdinal failing tile and shouldClearMangaExplicitContinuousPage handles 1..4vp scroll-back', async () => {
-  const { resolveMangaRetryTargetTile, shouldClearMangaExplicitContinuousPage } = await import(
+  const { resolveMangaRetryTargetTile, resolveVisibleMangaFailedTiles, shouldClearMangaExplicitContinuousPage } = await import(
     '../../entry/src/main/ets/features/manga/presentation/MangaControlPolicy.ts'
   );
 
@@ -619,7 +619,7 @@ test('F2-Manga: resolveMangaRetryTargetTile hits non-displayedOrdinal failing ti
     displayedOrdinal: 2,
     firstVisiblePage: 2,
     lastVisiblePage: 3,
-    failedTileKey: '',
+    failedTileKeys: [],
     activeTileKeys: ['2:0'],
     preferredTile: { page: 2, region: 0 },
     visibleRowKeys: [
@@ -635,13 +635,13 @@ test('F2-Manga: resolveMangaRetryTargetTile hits non-displayedOrdinal failing ti
     'banner retry in continuous mode must target failing visible row on page 3 even when displayedOrdinal is 2 and page 3 is absent from activeTiles',
   );
 
-  // 2. failedTileKey takes priority when inside visible range.
+  // 2. failedTileKeys takes priority when inside visible range.
   const targetFromFailedKey = resolveMangaRetryTargetTile({
     continuous: true,
     displayedOrdinal: 2,
     firstVisiblePage: 2,
     lastVisiblePage: 3,
-    failedTileKey: '3:0',
+    failedTileKeys: ['3:0'],
     activeTileKeys: ['2:0', '3:0'],
     preferredTile: { page: 2, region: 0 },
     visibleRowKeys: [{ page: 2, region: 0 }, { page: 3, region: 0 }],
@@ -649,13 +649,13 @@ test('F2-Manga: resolveMangaRetryTargetTile hits non-displayedOrdinal failing ti
   });
   assert.deepEqual(targetFromFailedKey, { page: 3, region: 0 });
 
-  // 3. Stale failedTileKey outside visible range is ignored in favor of active visible error or preferredTile.
+  // 3. Stale failedTileKeys outside visible range are ignored in favor of active visible error or preferredTile.
   const targetIgnoringStaleKey = resolveMangaRetryTargetTile({
     continuous: true,
     displayedOrdinal: 2,
     firstVisiblePage: 2,
     lastVisiblePage: 3,
-    failedTileKey: '0:0',
+    failedTileKeys: ['0:0'],
     activeTileKeys: ['2:0'],
     preferredTile: { page: 2, region: 0 },
     visibleRowKeys: [{ page: 2, region: 0 }, { page: 3, region: 0 }],
@@ -663,7 +663,59 @@ test('F2-Manga: resolveMangaRetryTargetTile hits non-displayedOrdinal failing ti
   });
   assert.deepEqual(targetIgnoringStaleKey, { page: 2, region: 0 });
 
-  // 4. Short chapter (maxScrollExtent = 2vp): partial scroll-back from 2vp -> 1vp must clear explicitContinuousPage.
+  // 4. Multiple simultaneous page-scoped failures ignore stale entries and pick earliest visible (page, region).
+  const firstMultiFailure = resolveMangaRetryTargetTile({
+    continuous: true,
+    displayedOrdinal: 2,
+    firstVisiblePage: 2,
+    lastVisiblePage: 3,
+    failedTileKeys: ['0:0', '3:1', '3:0'],
+    activeTileKeys: ['2:0', '3:0', '3:1'],
+    preferredTile: { page: 2, region: 0 },
+    visibleRowKeys: [{ page: 2, region: 0 }, { page: 3, region: 0 }, { page: 3, region: 1 }],
+    tileErrorOf: () => '',
+  });
+  assert.deepEqual(firstMultiFailure, { page: 3, region: 0 });
+
+  const remainingMultiFailure = resolveMangaRetryTargetTile({
+    continuous: true,
+    displayedOrdinal: 2,
+    firstVisiblePage: 2,
+    lastVisiblePage: 3,
+    failedTileKeys: ['0:0', '3:1'],
+    activeTileKeys: ['2:0', '3:0', '3:1'],
+    preferredTile: { page: 2, region: 0 },
+    visibleRowKeys: [{ page: 2, region: 0 }, { page: 3, region: 0 }, { page: 3, region: 1 }],
+    tileErrorOf: () => '',
+  });
+  assert.deepEqual(remainingMultiFailure, { page: 3, region: 1 });
+
+  // Visible-failure filter keeps banner active while another visible tile remains failed,
+  // but ignores stale offscreen entries so retrying the visible failure can clear the banner.
+  assert.deepEqual(
+    resolveVisibleMangaFailedTiles({
+      continuous: true,
+      displayedOrdinal: 2,
+      firstVisiblePage: 2,
+      lastVisiblePage: 3,
+      failedTileKeys: ['0:0', '3:1'],
+      activeTileKeys: ['2:0', '3:0', '3:1'],
+    }),
+    [{ page: 3, region: 1 }],
+  );
+  assert.deepEqual(
+    resolveVisibleMangaFailedTiles({
+      continuous: true,
+      displayedOrdinal: 2,
+      firstVisiblePage: 2,
+      lastVisiblePage: 3,
+      failedTileKeys: ['0:0'],
+      activeTileKeys: ['2:0', '3:0', '3:1'],
+    }),
+    [],
+  );
+
+  // 5. Short chapter (maxScrollExtent = 2vp): partial scroll-back from 2vp -> 1vp must clear explicitContinuousPage.
   assert.equal(
     shouldClearMangaExplicitContinuousPage({
       firstVisiblePage: 0,

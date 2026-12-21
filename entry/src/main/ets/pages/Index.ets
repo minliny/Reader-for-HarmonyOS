@@ -172,7 +172,7 @@ struct Index {
       if (this.shelfGroupPresentation.groupIdentity.length > 0) this.shelfGroupPresentation.retire();
     }
     if (this.route === 'bookshelf' && snapshot.route !== 'bookshelf' && this.journeys.bookshelfModalVisible()) {
-      if (this.shelfMutations.snapshot.importPresentation !== undefined) this.shelfMutations.closeImport();
+      if (this.shelfMutations.snapshot.importPresentation !== undefined) this.shelfMutations.closeImportOnRouteExit();
       if (this.shelfGroupPresentation.groupIdentity.length > 0) this.shelfGroupPresentation.retire();
     }
     if (this.route === 'detail' && snapshot.route !== 'detail') {

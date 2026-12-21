@@ -162,6 +162,7 @@ export struct ReaderSearchField {
   @State private bookInputFocused: boolean = false;
   private bookInputScrollPending: boolean = false;
   private bookInputScrollGeneration: number = 0;
+  private bookSelectionActive: boolean = false;
   onTextChange: (value: string) => void = (_value: string): void => {};
   onSubmit: () => void = (): void => {};
   onFocusChanged: (focused: boolean) => void = (_focused: boolean): void => {};
@@ -196,6 +197,7 @@ export struct ReaderSearchField {
     this.bookInputFocused = false;
     this.bookInputScrollPending = false;
     this.bookInputScrollGeneration += 1;
+    this.bookSelectionActive = false;
     this.directoryFocusTicket += 1;
     this.directoryInputLoaded = false;
     this.directoryNativeFocused = false;
@@ -442,9 +444,8 @@ export struct ReaderSearchField {
       if (focused) this.observedBookLength = this.text.length;
       this.observeBookEditor?.('focus', { focused: focused, length: this.observedBookLength });
     }
-    if (focused) {
-      this.revealBookInputCaret();
-    } else {
+    if (!focused) {
+      this.bookSelectionActive = false;
       this.bookInputScrollGeneration += 1;
       this.bookInputScrollPending = false;
     }
@@ -470,13 +471,13 @@ export struct ReaderSearchField {
 
   private revealBookInputCaret(): void {
     if (!this.mounted || !this.bookInputFocused || !this.isBookField() ||
-      this.bookInputScrollPending) return;
+      this.bookInputScrollPending || this.bookSelectionActive) return;
     this.bookInputScrollPending = true;
     const generation = ++this.bookInputScrollGeneration;
     this.getUIContext().postFrameCallback(new ReaderSearchFocusFrame((): void => {
       if (generation !== this.bookInputScrollGeneration) return;
       this.bookInputScrollPending = false;
-      if (!this.mounted || !this.bookInputFocused || !this.isBookField()) return;
+      if (!this.mounted || !this.bookInputFocused || !this.isBookField() || this.bookSelectionActive) return;
       try {
         // Read after native editing/layout has settled. The controller index
         // includes the current IME preview; do not clamp it to committed text
@@ -497,6 +498,7 @@ export struct ReaderSearchField {
       this.observeBookEditor?.('clear', { focused: this.bookInputFocused, length: 0, beforeLength: this.observedBookLength });
       this.observedBookLength = 0;
     }
+    this.bookSelectionActive = false;
     this.changeText('');
     this.onBookClear?.();
     this.focusBookInput();
@@ -508,8 +510,8 @@ export struct ReaderSearchField {
     if (this.textSync.reconcileExternalText(this.text)) {
       this.latestText = this.text;
       this.externalSyncRevision += 1;
+      this.revealBookInputCaret();
     }
-    this.revealBookInputCaret();
   }
 
   private boundText(): string {
@@ -591,7 +593,6 @@ export struct ReaderSearchField {
         // This gates programmatic focus. Native TextInput taps still open the keyboard.
         .enableKeyboardOnFocus(this.bookKeyboardOnFocus)
         .onEditChange((editing: boolean): void => this.editingTarget.edit(editing))
-        .onContentScroll((): void => this.editingTarget.changed())
         .onKeyPreIme((event: KeyEvent): boolean => {
           if (event.type === KeyType.Down && event.keyCode === KeyCode.KEYCODE_BACK) this.editingTarget.back();
           return false;
@@ -628,13 +629,13 @@ export struct ReaderSearchField {
           this.revealBookInputCaret();
         })
         .onTextSelectionChange((start: number, end: number): void => {
+          this.bookSelectionActive = start !== end;
           if (this.observeBookEditor !== undefined) this.observeBookSelection(start, end);
-          this.revealBookInputCaret();
-          this.editingTarget.changed();
+          if (start === end) this.editingTarget.changed();
         })
         .onFocus((): void => this.onBookInputFocus(true))
         .onBlur((): void => this.onBookInputFocus(false))
-        .onAreaChange((_old: Area, _next: Area): void => { this.revealBookInputCaret(); this.editingTarget.changed(); })
+        .onAreaChange((_old: Area, _next: Area): void => { this.editingTarget.changed(); })
         .enterKeyType(EnterKeyType.Search)
         .onSubmit((_enterKey: EnterKeyType): void => this.submit());
       if (this.clearable && this.boundText().length > 0) {
@@ -666,8 +667,9 @@ export struct ReaderSearchField {
           (): void => this.editingTarget.changed()))
         .id(this.editingNativeId())
         .onEditChange((editing: boolean): void => this.editingTarget.edit(editing))
-        .onTextSelectionChange((): void => this.editingTarget.changed())
-        .onContentScroll((): void => this.editingTarget.changed())
+        .onTextSelectionChange((start: number, end: number): void => {
+          if (start === end) this.editingTarget.changed();
+        })
         .padding(0)
         .borderRadius(0)
         .fontFamily(this.textStyle().fontFamily)

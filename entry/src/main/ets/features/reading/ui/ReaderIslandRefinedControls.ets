@@ -7,8 +7,12 @@ import {
 import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
-import { READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, READER_ISLAND_PLAYBACK_TARGET, readerPlaybackStripShowsBadge }
-  from './ReaderControlLayout';
+import {
+  READER_ISLAND_PLAYBACK_HORIZONTAL_INSET,
+  READER_ISLAND_PLAYBACK_RIGHT_INSET,
+  READER_ISLAND_PLAYBACK_TARGET,
+  readerPlaybackStripShowsBadge,
+} from './ReaderControlLayout';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   READER_FONT_NOTO_SANS_SC_UI_BOLD,
@@ -294,7 +298,7 @@ export struct ReaderIslandC1PlaybackStrip {
       }
       .width('100%')
       .height('100%')
-      .padding({ left: READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, right: READER_ISLAND_PLAYBACK_HORIZONTAL_INSET })
+      .padding({ left: READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, right: READER_ISLAND_PLAYBACK_RIGHT_INSET })
       .alignItems(VerticalAlign.Center);
 
       if (!this.idle && this.progressPercent >= 0) {

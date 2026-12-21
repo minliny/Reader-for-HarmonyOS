@@ -8,7 +8,8 @@ export type ReaderUiSymbolKind =
   'filter' | 'grid' | 'list' | 'bookmark' | 'bookmarkFill' | 'headphones' | 'waveform' | 'palette' |
   'autoPage' | 'replace' | 'chevronLeft' | 'chevronRight' | 'chevronDown' | 'chevronUp' |
   'switchHorizontal' | 'clock' | 'timer' | 'sourceStack' | 'lock' | 'edit' | 'sync' | 'onlineEngine' |
-  'import' | 'directory' | 'bookshelf' | 'bookshelfAdd' | 'bookshelfAdded' | 'apply' | 'share' | 'copy';
+  'import' | 'directory' | 'bookshelf' | 'bookshelfAdd' | 'bookshelfAdded' | 'apply' | 'share' | 'copy' | 'link' |
+  'picture' | 'pictureDamage';
 
 export const READER_UI_SYMBOL_KINDS: readonly ReaderUiSymbolKind[] = [
   'back', 'close', 'closeCircle', 'refresh', 'search', 'check', 'error', 'info', 'plus', 'minus',
@@ -17,7 +18,8 @@ export const READER_UI_SYMBOL_KINDS: readonly ReaderUiSymbolKind[] = [
   'filter', 'grid', 'list', 'bookmark', 'bookmarkFill', 'headphones', 'waveform', 'palette',
   'autoPage', 'replace', 'chevronLeft', 'chevronRight', 'chevronDown', 'chevronUp',
   'switchHorizontal', 'clock', 'timer', 'sourceStack', 'lock', 'edit', 'sync', 'onlineEngine',
-  'import', 'directory', 'bookshelf', 'bookshelfAdd', 'bookshelfAdded', 'apply', 'share', 'copy',
+  'import', 'directory', 'bookshelf', 'bookshelfAdd', 'bookshelfAdded', 'apply', 'share', 'copy', 'link',
+  'picture', 'pictureDamage',
 ];
 
 /** Closed rendering contract for one icon node. `classicMore` owns the
@@ -84,6 +86,9 @@ export function readerUiSymbolName(kind: ReaderUiSymbolKind): string {
     case 'apply': return 'checkmark';
     case 'share': return 'share';
     case 'copy': return 'doc_text_on_doc_text';
+    case 'link': return 'link';
+    case 'picture': return 'picture';
+    case 'pictureDamage': return 'picture_damage';
   }
 }
 

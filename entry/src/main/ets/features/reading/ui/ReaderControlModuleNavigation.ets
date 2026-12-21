@@ -12,6 +12,7 @@ import {
   TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL_ACTIVE,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
+import { READER_CONTROL_MOTION_NAVIGATION_HEIGHT } from './ReaderLayoutGeometry';
 
 export type ReaderControlNavigationModule = 'autoPage' | 'tts' | 'appearance' | 'settings';
 
@@ -24,7 +25,7 @@ export struct ReaderControlModuleNavigation {
   @Prop appScheme: string = 'day';
   @Prop frosted: boolean = false;
   @Prop activeModule: string = '';
-  @Prop navHeight: number = 64;
+  @Prop navHeight: number = READER_CONTROL_MOTION_NAVIGATION_HEIGHT;
   @Prop labelHeight: number = 15;
   @Prop hasMeasuredProfile: boolean = false;
   @Prop ttsUnavailable: boolean = false;

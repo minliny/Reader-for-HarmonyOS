@@ -217,6 +217,7 @@ test('source switch commit() from Book Detail stays on Detail without entering R
       ui: () => ({}),
       foreground: () => true,
       route: () => harness.navigation.snapshot().route,
+      isDetailDirectoryRoute: () => false,
       retired: () => false,
       webCapturesInput: () => false,
       mountedOwner: () => harness.owner,
@@ -250,6 +251,54 @@ test('source switch commit() from Book Detail stays on Detail without entering R
     assert.equal(harness.source.readerSwitchPresentationOwns(bookB, 'from-detail'), false);
     harness.journey.commit(bookB, sessionB, 4);
     assert.deepEqual(concurrentMessages, ['详情已切换至 源B']);
+  } finally {
+    app['AppStorage'] = previousStorage;
+    harness.owner.retire();
+  }
+});
+
+test('showAppDetailSourceSwitchFeedback allows detail directory route and suppresses reading directory route', () => {
+  const store = new Map<string, unknown>([['readerAppForeground', true]]);
+  const concurrentMessages: string[] = [];
+  const app = globalThis as Record<string, unknown>;
+  const previousStorage = app['AppStorage'];
+  app['AppStorage'] = {
+    get: (key: string) => store.get(key),
+    setOrCreate: (key: string, value: { message: string }) => {
+      store.set(key, value);
+      if (key === READER_TRANSIENT_TOAST_STORAGE_KEY) concurrentMessages.push(value.message);
+    },
+  };
+  const transientFeedback = new ReaderTransientFeedback();
+  const harness = makeSourceSwitchHarness(false);
+  try {
+    // Detail's full-directory route must show the detail switch toast (not swallow it).
+    showAppDetailSourceSwitchFeedback({
+      ui: () => ({}),
+      foreground: () => true,
+      route: () => 'directory',
+      isDetailDirectoryRoute: () => true,
+      retired: () => false,
+      webCapturesInput: () => false,
+      mountedOwner: () => harness.owner,
+      isCurrentRuntime: (owner: unknown) => owner === harness.owner,
+      transientFeedback,
+    } as never, '源C', () => true);
+    assert.deepEqual(concurrentMessages, ['详情已切换至 源C']);
+    // Reading-origin directory route must NOT show the detail switch toast.
+    concurrentMessages.length = 0;
+    showAppDetailSourceSwitchFeedback({
+      ui: () => ({}),
+      foreground: () => true,
+      route: () => 'directory',
+      isDetailDirectoryRoute: () => false,
+      retired: () => false,
+      webCapturesInput: () => false,
+      mountedOwner: () => harness.owner,
+      isCurrentRuntime: (owner: unknown) => owner === harness.owner,
+      transientFeedback,
+    } as never, '源D', () => true);
+    assert.deepEqual(concurrentMessages, []);
   } finally {
     app['AppStorage'] = previousStorage;
     harness.owner.retire();

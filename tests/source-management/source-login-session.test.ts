@@ -9,6 +9,7 @@ import {
   isLoginCancelledError,
   resolveSourceLoginFailureMessage,
 } from '../../entry/src/main/ets/common/SourceLoginSession.ts';
+import { ReaderCoreRequestError } from '@reader/core-harmony';
 import {
   validateInteractiveCompletion,
 } from '../../entry/src/main/ets/common/network/ArkWebExecutionPort.ts';
@@ -254,4 +255,74 @@ test('R2-A Invariant 4: triple-slash, backslash, and malformed login URLs never 
       assert.equal(formatted.includes(secret), false, `Formatted message leaked "${secret}" for ${testCase.rawUrl}: ${formatted}`);
     }
   }
+});
+
+test('R5-11: resolveSourceLoginFailureMessage maps known non-JS Core errors without leaking unknown text or secrets', () => {
+  const makeErr = (message: string, details?: Record<string, string>) =>
+    new ReaderCoreRequestError({
+      type: 'error',
+      protocolVersion: 1,
+      requestId: 'req-1',
+      deliveryId: 'del-1',
+      error: { code: 'INVALID_PARAMS', message, details },
+    });
+
+  // JS stage/category diagnostic takes precedence over SOURCE_LOGIN_CHECK_FAILED fallback.
+  assert.equal(
+    resolveSourceLoginFailureMessage(makeErr('source login JavaScript failed', {
+      reason: 'SOURCE_LOGIN_CHECK_FAILED',
+      stage: 'loginCheckJs',
+      category: 'EXCEPTION',
+      message: 'source login JavaScript exception',
+    })),
+    '书源登录脚本运行异常（loginCheckJs / EXCEPTION）',
+  );
+  // All known non-JS reasons map cleanly.
+  for (const [reason, expected] of [
+    ['SOURCE_LOGIN_URL_INVALID', '书源登录地址无效，请检查登录规则'],
+    ['SOURCE_LOGIN_REQUIRED', '当前书源需要先完成登录后再继续操作'],
+    ['SOURCE_LOGIN_WEBVIEW_REQUIRED', '当前书源需要打开网页完成登录'],
+    ['SOURCE_LOGIN_CHECK_FAILED', '书源登录状态校验未通过，请重新登录'],
+  ] as const) {
+    assert.equal(resolveSourceLoginFailureMessage(makeErr('msg', { reason })), expected, reason);
+  }
+  // All known exact static non-JS Core messages map cleanly.
+  for (const [coreMessage, expected] of [
+    ['source loginUi must be valid JSON', '书源登录表单规则（loginUi）格式无效'],
+    ['source loginUi is too large', '书源登录表单规则（loginUi）内容过大'],
+    ['source loginUi must be an array', '书源登录表单规则（loginUi）必须是数组'],
+    ['source loginUi field must be an object', '书源登录表单字段须为对象'],
+    ['source loginUi field name is required', '书源登录表单字段缺少名称'],
+    ['source login form values are invalid', '书源登录表单内容无效'],
+    ['source loginUrl is not configured', '当前书源未配置登录地址或脚本（loginUrl）'],
+    ['source login source not found', '未找到该书源，请刷新列表后重试'],
+    ['source login JavaScript returned an invalid value', '书源登录脚本返回了无效结果'],
+    ['source login session state is invalid', '当前登录状态无效，请重新打开登录弹窗后重试'],
+    ['source login submission is invalid', '登录提交内容无效，请检查表单后重试'],
+  ] as const) {
+    assert.equal(resolveSourceLoginFailureMessage(makeErr(coreMessage)), expected, coreMessage);
+  }
+  // Prototype-chain keys must collapse cleanly instead of returning inherited functions/objects.
+  for (const key of ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__']) {
+    assert.equal(
+      resolveSourceLoginFailureMessage(makeErr('other', { reason: key })),
+      '书源登录失败，请检查登录规则后重试',
+      `reason:${key}`,
+    );
+    assert.equal(
+      resolveSourceLoginFailureMessage(makeErr(key)),
+      '书源登录失败，请检查登录规则后重试',
+      `message:${key}`,
+    );
+    assert.equal(
+      resolveSourceLoginFailureMessage(makeErr('other', { stage: 'loginUrl', category: key, message: 'x' })),
+      '书源登录失败，请检查登录规则后重试',
+      `category:${key}`,
+    );
+  }
+  // Unknown Core messages or injected credential-like text MUST collapse cleanly.
+  const unknown = resolveSourceLoginFailureMessage(makeErr('source login failed Cookie: sid=SECRET_TOKEN'));
+  assert.equal(unknown, '书源登录失败，请检查登录规则后重试');
+  assert.equal(unknown?.includes('SECRET_TOKEN'), false);
+  assert.equal(unknown?.includes('Cookie'), false);
 });

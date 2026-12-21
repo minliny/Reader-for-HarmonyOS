@@ -19,7 +19,13 @@ export function remoteReadingEntryKind(seed: RemoteReadingBookSeed, shelf?: Shel
 export function remoteReadingSeedForShelf(book: ShelfBook): RemoteReadingBookSeed {
   return {
     contentKind: book.contentKind, sourceId: book.sourceId, bookId: book.bookId, detailUrl: book.bookId,
-    title: book.title, author: book.author, kind: book.kind, coverUrl: book.coverUrl, intro: book.intro, lastChapter: book.lastChapter,
+    title: book.title, author: book.author, kind: book.kind,
+    coverUrl: book.coverUrl,
+    customCoverUrl: book.customCoverUrl,
+    customCoverSourceId: book.customCoverSourceId,
+    effectiveCoverUrl: book.effectiveCoverUrl,
+    effectiveCoverSourceId: book.effectiveCoverSourceId,
+    intro: book.intro, lastChapter: book.lastChapter,
   };
 }
 
@@ -42,7 +48,12 @@ export function downloadBookFromReadingDetail(book: ReadingBookDetail | undefine
   const shelf = books.find((row: ShelfBook): boolean => row.sourceId === book.sourceId && row.bookId === book.bookId);
   return { sourceId: book.sourceId, sourceName: book.sourceName, bookId: book.bookId,
     title: book.title, author: book.author, kind: book.kind, contentKind: book.contentKind,
-    coverUrl: book.coverUrl, intro: book.intro, lastChapter: book.lastChapter,
+    coverUrl: book.coverUrl,
+    customCoverUrl: book.customCoverUrl,
+    customCoverSourceId: book.customCoverSourceId,
+    effectiveCoverUrl: book.effectiveCoverUrl,
+    effectiveCoverSourceId: book.effectiveCoverSourceId,
+    intro: book.intro, lastChapter: book.lastChapter,
     addedAt: shelf?.addedAt ?? 0, lastReadAt: shelf?.lastReadAt, group: shelf?.group,
     sortIndex: shelf?.sortIndex, unreadCount: shelf?.unreadCount, lastCheckAt: shelf?.lastCheckAt,
     currentChapterTitle: shelf?.currentChapterTitle, currentChapterIndex: shelf?.currentChapterIndex,
@@ -66,6 +77,10 @@ export type ReadingBookDetail = {
   /** Display projection of Core's manga location; never novel scalar progress. */
   mangaPosition?: MangaBookPosition;
   coverUrl?: string;
+  customCoverUrl?: string;
+  customCoverSourceId?: string;
+  effectiveCoverUrl?: string;
+  effectiveCoverSourceId?: string;
   /** Ephemeral cover chosen from a merged result; never changes canonical Core metadata. */
   displayCoverUrl?: string;
   intro?: string;

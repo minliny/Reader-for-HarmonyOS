@@ -516,38 +516,60 @@ function parseMangaTileCoord(key: string): MangaRetryTileCoord | undefined {
   return { page, region };
 }
 
+function compareMangaRetryTileCoords(a: MangaRetryTileCoord, b: MangaRetryTileCoord): number {
+  return a.page !== b.page ? a.page - b.page : a.region - b.region;
+}
+
+/** Returns sorted failed tile coords that are currently active or inside the visible page range. */
+export function resolveVisibleMangaFailedTiles(input: {
+  readonly continuous: boolean;
+  readonly displayedOrdinal: number;
+  readonly firstVisiblePage: number;
+  readonly lastVisiblePage: number;
+  readonly failedTileKeys: readonly string[];
+  readonly activeTileKeys: readonly string[];
+}): MangaRetryTileCoord[] {
+  const inVisibleRange = (page: number): boolean => input.continuous
+    ? page >= input.firstVisiblePage && page <= input.lastVisiblePage
+    : page === input.displayedOrdinal;
+  const visible: MangaRetryTileCoord[] = [];
+  for (const key of input.failedTileKeys) {
+    const failed = parseMangaTileCoord(key);
+    if (failed !== undefined && (input.activeTileKeys.includes(key) || inVisibleRange(failed.page))) {
+      visible.push(failed);
+    }
+  }
+  visible.sort(compareMangaRetryTileCoords);
+  return visible;
+}
+
 /** Resolves the visible failing tile for banner Retry without relying on displayedOrdinal or single-page visiblePages(). */
 export function resolveMangaRetryTargetTile(input: {
   readonly continuous: boolean;
   readonly displayedOrdinal: number;
   readonly firstVisiblePage: number;
   readonly lastVisiblePage: number;
-  readonly failedTileKey: string;
+  readonly failedTileKeys: readonly string[];
   readonly activeTileKeys: readonly string[];
   readonly preferredTile?: MangaRetryTileCoord;
   readonly visibleRowKeys?: readonly MangaRetryTileCoord[];
   readonly tileErrorOf: (page: number, region: number) => string;
 }): MangaRetryTileCoord {
-  const inVisibleRange = (page: number): boolean => input.continuous
-    ? page >= input.firstVisiblePage && page <= input.lastVisiblePage
-    : page === input.displayedOrdinal;
-  if (input.failedTileKey.length > 0) {
-    const failed = parseMangaTileCoord(input.failedTileKey);
-    if (failed !== undefined && (input.activeTileKeys.includes(input.failedTileKey) || inVisibleRange(failed.page))) {
-      return failed;
-    }
+  const failedCoords = resolveVisibleMangaFailedTiles(input);
+  if (failedCoords.length > 0) {
+    return failedCoords[0];
   }
   const activeCoords: MangaRetryTileCoord[] = [];
   for (const key of input.activeTileKeys) {
     const parsed = parseMangaTileCoord(key);
     if (parsed !== undefined) activeCoords.push(parsed);
   }
-  activeCoords.sort((a, b): number => a.page !== b.page ? a.page - b.page : a.region - b.region);
+  activeCoords.sort(compareMangaRetryTileCoords);
   for (const tile of activeCoords) {
     if (input.tileErrorOf(tile.page, tile.region).length > 0) return tile;
   }
   if (input.continuous && input.visibleRowKeys !== undefined && input.visibleRowKeys.length > 0) {
-    const rows = input.visibleRowKeys.slice().sort((a, b): number => a.page !== b.page ? a.page - b.page : a.region - b.region);
+    const rows = input.visibleRowKeys.slice().sort(compareMangaRetryTileCoords);
     for (const row of rows) {
       if (input.tileErrorOf(row.page, row.region).length > 0) return row;
     }

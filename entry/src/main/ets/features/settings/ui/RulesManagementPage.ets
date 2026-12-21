@@ -259,8 +259,8 @@ struct RulesPreviewDialog {
   build() {
     ReaderDialogSurface({ specId: 'rules-subscription-preview', containerWidthVp: this.containerWidthVp,
       title: this.preview.targetKind === 'replaceRule' ? '确认替换规则订阅更新' : '确认书源订阅更新',
-      showCloseButton: true, onClose: this.onClose,
-      actions: [new DialogActionView('cancel', '取消', 'default', true, true),
+      showCloseButton: true, closeEnabled: !this.busy, onClose: this.onClose,
+      actions: [new DialogActionView('cancel', '取消', 'default', !this.busy, true),
         new DialogActionView('apply', this.selected.length > 0 ? `应用（${this.selected.length} 项）` : '仅同步时间戳', 'primary', !this.busy && this.applyEnabled)],
       onAction: (id: string): void => {
         if (id === 'apply' && this.applyEnabled && this.canWrite()) this.onApply();
@@ -279,6 +279,7 @@ struct RulesPreviewDialog {
           ReaderFormRow({ label: change.name, secondaryText: this.changeLabel(change.kind) }) {
             if (change.kind === 'added' || change.kind === 'update') {
               ReaderToggle({ value: this.selected.includes(change.sourceId), accessibilityLabel: change.name,
+                actionEnabled: !this.busy,
                 inputIdentity: `rules-preview:${this.identity}:${this.preview.planId}:${change.sourceId}`,
                 onToggle: (value: boolean): void => this.onSelectSource(change.sourceId, value) });
             }
@@ -512,6 +513,7 @@ export struct RulesManagementPage {
         .accessibilityLevel(this.editor || this.snapshot.preview !== undefined ? 'no-hide-descendants' : 'auto');
       if (this.editor || this.snapshot.preview !== undefined) {
         ReaderDialogHost({ scrimRole: 'modal', host: this.dialogBounds(), scroller: this.viewportScroller,
+          dismissible: !this.snapshot.busy && !this.submitting,
           overlayChromeToken: `rules-dialog:${this.identity}`, overlayChromeOwner: 'rules-management',
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
@@ -738,7 +740,7 @@ export struct RulesManagementPage {
         preview: this.snapshot.preview,
         message: this.snapshot.message,
         selected: this.selected,
-        busy: this.snapshot.busy,
+        busy: this.snapshot.busy || this.submitting,
         applyEnabled: this.current(true),
         identity: this.identity,
         canWrite: (): boolean => this.current(true),

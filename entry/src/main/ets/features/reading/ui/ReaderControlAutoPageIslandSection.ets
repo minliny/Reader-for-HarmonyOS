@@ -68,6 +68,8 @@ export struct ReaderControlAutoPageIslandSection {
 
   scroller: Scroller = new Scroller();
   @State private scrollStartRevision: number = 0;
+  private mountedActorId: string = '';
+  private retiredActorGeneration: number = 0;
 
   onMorphActorRetired: (generation: number, actorId: string) => void =
     (_generation: number, _actorId: string): void => {};
@@ -167,17 +169,33 @@ export struct ReaderControlAutoPageIslandSection {
       .hitTestBehavior(this.inputReady ? HitTestMode.Default : HitTestMode.None).clip(true);
   }
 
+  private retireMountedActorIfDetached(): void {
+    if (!this.sourceDetached || this.sourceTransferGeneration <= 0 ||
+      this.mountedActorId.length === 0 || this.retiredActorGeneration === this.sourceTransferGeneration) return;
+    const actorId = this.mountedActorId;
+    this.retiredActorGeneration = this.sourceTransferGeneration;
+    this.onMorphActorRetired(this.sourceTransferGeneration, actorId);
+  }
+
+  aboutToDisappear(): void {
+    this.retireMountedActorIfDetached();
+    this.mountedActorId = '';
+  }
+
   @Builder
   private islandPlayback() {
     Stack() { this.islandPlaybackContents(); }
       .id(this.actorIdValue).width(this.availableWidth).height(READER_ISLAND_C1_STRIP_HEIGHT)
+      .onAppear((): void => { this.mountedActorId = this.actorIdValue; })
       .onDisAppear((): void => {
         this.onReportActorVisible(false, 0);
-        if (this.sourceDetached && this.sourceTransferGeneration > 0) {
-          this.onMorphActorRetired(this.sourceTransferGeneration, this.actorIdValue);
-        }
+        this.retireMountedActorIfDetached();
+        this.mountedActorId = '';
       })
-      .onAreaChange((_old: Area, area: Area): void => this.onMeasureActor(area))
+      .onAreaChange((_old: Area, area: Area): void => {
+        if (!this.sourceDetached) this.mountedActorId = this.actorIdValue;
+        this.onMeasureActor(area);
+      })
       .onVisibleAreaChange([0, .01, 1], (visible: boolean, ratio: number): void => this.onReportActorVisible(visible, ratio));
   }
 

@@ -46,6 +46,7 @@ export interface AppRouteOverlayDialogHost {
   readonly readingEntry: ReadingEntryPresentation;
   readonly refreshBookshelf: () => void;
   readonly groupBlocked?: () => boolean;
+  readonly isDetailDirectoryRoute: () => boolean;
 }
 
 export function showAppIndexAlert(
@@ -193,8 +194,8 @@ export function showAppDetailSourceSwitchFeedback(
   host.transientFeedback.show(() => host.ui(), {
     message: `详情已切换至 ${sourceName}`,
     duration: READER_FEEDBACK_EXTENDED_MS,
-  }, (): boolean => host.foreground() && host.route() === 'detail' && !host.webCapturesInput() &&
-    !host.retired() && host.isCurrentRuntime(host.mountedOwner()) && current());
+  }, (): boolean => host.foreground() && (host.route() === 'detail' || host.isDetailDirectoryRoute()) &&
+    !host.webCapturesInput() && !host.retired() && host.isCurrentRuntime(host.mountedOwner()) && current());
 }
 
 export function showAppReadingFailure(host: AppRouteOverlayDialogHost, title: string, message: string): void {

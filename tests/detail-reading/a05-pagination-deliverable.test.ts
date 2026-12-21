@@ -1011,6 +1011,7 @@ function createRealSessionHarness(options: {
       pagination.measureAndPublishFirstPage(ch, req.chapterOffset, 0, sel, life);
     },
     closeControl: () => { controlVisibleFlag = false; },
+    hideControlForRecovery: () => { controlVisibleFlag = false; },
     reopenRefreshed: async () => {},
   };
   const directoryDisplayPort = {

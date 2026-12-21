@@ -72,12 +72,17 @@ test('W6-H5 #10 + W7-H2 #11: download scene uses single-layer footer, icon editi
   assert.equal(dockBody.includes("label: '操作'"), false, 'The secondary 操作 sheet button must be removed');
   assert.equal(dockBody.includes('dock-actions'), false, 'The secondary 操作 dock button must be removed');
 
-  assert.match(scene, /private dockDeleteEnabled\(\): boolean \{\s*return this\.visibleSelectedBookCount\(\) > 0 && this\.actionCapabilities\(\)\.canDelete;/);
-  assert.match(dockBody, /focusId:\s*`reader-download:dock-\$\{row\.action\}`[\s\S]*?actionEnabled:\s*this\.\w+\(row\.action\)[\s\S]*?onAction:[\s\S]*?this\.\w+\(row\.action\)/);
+  assert.match(scene, /private dockDeleteEnabled\(\): boolean \{\s*return !this\.primaryActionBusy && this\.visibleSelectedBookCount\(\) > 0 && this\.actionCapabilities\(\)\.canDelete;/);
+  assert.match(scene, /private dockPauseEnabled\(\): boolean \{\s*return !this\.primaryActionBusy && this\.actionCapabilities\(\)\.canPause;/);
+  assert.match(dockBody, /focusId: 'reader-download:dock-pause'[\s\S]*?actionEnabled: this\.dockPauseEnabled\(\)[\s\S]*?onAction: \(\): void => \{ void this\.performDockAction\('pause'\); \}/);
+  assert.match(dockBody, /focusId:\s*`reader-download:dock-\$\{row\.action\}`[\s\S]*?actionEnabled:\s*this\.dockPrimaryEnabled\(row\.action\)[\s\S]*?onAction:[\s\S]*?this\.performDockAction\(row\.action\)/);
 
   assert.match(scene, /label: '管理', id: 'reader-download:manage', symbol: readerUiSymbol\('edit'\)/);
-  assert.match(scene, /label:\s*this\.\w+\(\), id:\s*'reader-download:select-all',\s*symbol:\s*readerUiSymbol\(this\.\w+\(\) \? 'minus' : 'check'\),\s*enabled:\s*this\.\w+\(\),\s*onAction:\s*\(\): void => \{ if \(this\.current\(\) && this\.selecting\) this\.\w+\(\); \}/);
-  assert.match(scene, /ReaderSecondaryActionGroup\(\{ actions: this\.\w+\(\), widthLimit: 44,\s*nativeTitle: false, active: !this\.covered && this\.sheet\.length === 0 \}\)/);
+  assert.match(scene, /label:\s*this\.selectAllLabel\(\), id:\s*'reader-download:select-all',\s*symbol:\s*readerUiSymbol\(this\.allVisibleSelected\(\) \? 'minus' : 'check'\),\s*enabled:\s*this\.selectAllActionEnabled\(\),\s*onAction:\s*\(\): void => \{ if \(this\.current\(\) && this\.selecting\) this\.toggleSelectAllBooks\(\); \}/);
+  assert.match(scene, /private toggleSelectAllBooks\(\): void \{[\s\S]*?this\.selectedBooks = toggleVisibleSelectAllBookKeys\(keys, this\.selectedBooks\);/);
+  assert.match(scene, /ReaderSecondaryActionGroup\(\{ actions: this\.headerActions\(\), widthLimit: 44,\s*nativeTitle: false, active: this\.active && !this\.covered && this\.sheet\.length === 0 \}\)/);
+  assert.doesNotMatch(scene, /focusId:\s*'reader-download:manage'/,
+    'classic/wide non-selecting header must render the edit icon action instead of a text button');
   const secondary = readEts('ui/chrome/ReaderSecondaryChrome.ets');
   const iconOptions = secondary.match(/ReaderFloatingGlassButton\(\{([^{}]*\bidentity: this\.action\.id,[^{}]*)\}\)/)?.[1];
   assert.ok(iconOptions, 'the title action must use the shared icon button');

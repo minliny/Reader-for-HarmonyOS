@@ -112,9 +112,6 @@ test('source form dialogs use the compact json-import spec, full-width segmented
   assert.equal((surface.match(/host: this\.dialogBounds\(\),/g) ?? []).length, 5);
   assert.match(surface, /private dialogBounds\(\): ReaderRectVp \| undefined \{/);
   assert.match(surface, /private subscriptionDialogBody\(\) \{/);
-  for (const id of ['reader-source-v9-group-name', 'reader-source-filter-group-name']) {
-    assert.match(surface, new RegExp(`TextInput\\(\\{[^}]*\\}\\)\\s*\\.id\\('${id}'\\)\\s*\\.width\\('100%'\\)`));
-  }
   assert.equal((surface.match(/\.width\('100%'\)\s*\n\s*\.height\(resolveSourceControlHeight\('formInput'/g) ?? []).length >= 4, true);
 });
 

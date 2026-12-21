@@ -897,6 +897,15 @@ export class BookshelfOperationOwner {
   }
   closeImport(instance: number): void {
     if (!this.isObservedBy(instance)) return;
+    const importState = this.state.importPresentation?.state;
+    if (importState === 'pickerOpening' || importState === 'importing') return;
+    this.clearImportPresentation();
+  }
+  closeImportOnRouteExit(instance: number): void {
+    if (!this.isObservedBy(instance)) return;
+    this.clearImportPresentation();
+  }
+  private clearImportPresentation(): void {
     this.importLease = undefined;
     this.state.importIdentity = ++nextPresentationIdentity;
     this.state.importPresentation = undefined;
@@ -1051,6 +1060,11 @@ export class BookshelfOperationOwner {
             catch (_) { existedBeforeImport = false; }
             chunkTargets.push({ bookId: selection.input.bookId, existedBeforeImport });
           }
+          if (!current()) {
+            await gateway.localImport.releaseUnusedSelections(chunkSelections);
+            await persistCancelledPending();
+            return undefined;
+          }
           targets = recoveryPendingTargets.concat(chunkTargets);
           this.pendingImportTargets = targets;
           if (targets.length > 0 && !(await this.savePendingImportTargets(targets))) {
@@ -1063,6 +1077,13 @@ export class BookshelfOperationOwner {
               ? `已导入 ${importedTotal} 本，剩余文件未提交，请重试`
               : '导入未完成，请重试；已成功保存的书籍会保留';
             if (current()) this.showImport('fileSelection', message);
+            return undefined;
+          }
+          if (!current()) {
+            targets = recoveryPendingTargets.slice();
+            this.pendingImportTargets = targets;
+            await gateway.localImport.releaseUnusedSelections(chunkSelections);
+            await persistCancelledPending();
             return undefined;
           }
           this.showImport('importing', '', undefined, { stage: 'importing', completed: offset, total: totalUris });
@@ -1129,8 +1150,15 @@ export class BookshelfOperationOwner {
         catch (_) { existedBeforeImport = false; }
         targets.push({ bookId: selection.input.bookId, existedBeforeImport });
       }
+      if (!current()) { await gateway.localImport.releaseUnusedSelections(selections); return undefined; }
       this.pendingImportTargets = targets;
       await this.savePendingImportTargets(targets);
+      if (!current()) {
+        this.pendingImportTargets = [];
+        await this.clearPendingImportTargets();
+        await gateway.localImport.releaseUnusedSelections(selections);
+        return undefined;
+      }
       this.showImport('importing', '', undefined, { stage: 'importing', completed: 0, total: selections.length });
       const result = await gateway.importPreparedSelections(
         selections,

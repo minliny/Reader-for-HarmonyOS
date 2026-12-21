@@ -177,9 +177,12 @@ export function resolveBookshelfImportVisibleMessage(
 }
 
 function fileSelectionSlotHeight(scale: number): number {
-  const content = 36 + 44 + 8 +
-    (Math.ceil(19.5 * scale) + 2 + Math.ceil(16.5 * scale)) +
-    8 + (Math.ceil(15 * scale) + 6);
+  const subtitleLines = scale >= 1.3 ? 2 : 1;
+  const badgeRows = scale >= 1.3 ? 2 : 1;
+  const badgeHeight = Math.ceil(15 * scale) + 6 + 2;
+  const content = 36 + 4 + 44 + 8 +
+    (Math.ceil(19.5 * scale) + 2 + Math.ceil(16.5 * scale) * subtitleLines) +
+    8 + (badgeRows * badgeHeight + (badgeRows - 1) * 6);
   return Math.ceil(content);
 }
 

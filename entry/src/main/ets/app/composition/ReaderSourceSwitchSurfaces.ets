@@ -48,7 +48,7 @@ export struct ReaderSourceSwitchSurfaces {
       !this.manga.selectionVisible && this.reading.book !== undefined && this.actions !== undefined) {
       SourceSwitchPanel({
         showing: this.source.visible, surface: this.source,
-        scopeId: this.source.scopeId, state: this.source.state,
+        scopeId: this.source.scopeId, state: this.source.state, actionDecision: this.source.actions(),
         currentSourceId: this.reading.book.sourceId, bookTitle: this.reading.book.title,
         author: this.reading.book.author, coverUrl: this.reading.book.coverUrl ?? '',
         currentSourceName: this.reading.book.sourceName, latestChapterTitle: this.reading.book.lastChapter ?? '',

@@ -177,3 +177,14 @@ test('import dialog suppresses shelf blockMessage outside fileSelection while ke
     assert.equal(resolveBookshelfImportVisibleMessage(phase, '', ''), '');
   }
 });
+
+test('R5-FB10: fileSelection slot reserves wrapped subtitle, two badge rows, and vertical borders at 1.4x-2.0x', () => {
+  // Concrete budgets derived from BookshelfDialogs.ets:
+  // padding(18)*2=36, dropzone border 2*2=4, icon=44, gaps=8+2+8=18,
+  // title=ceil(19.5*s), subtitle=ceil(16.5*s)*lines,
+  // badges=rows*(ceil(15*s)+6+2)+(rows-1)*6 (TOK_BORDER_W top+bottom per badge row).
+  assert.ok(layoutFor('fileSelection', 1, 800).phaseSlotHeight >= 200);
+  assert.ok(layoutFor('fileSelection', 1.4, 800).phaseSlotHeight >= 242);
+  assert.ok(layoutFor('fileSelection', 1.6, 800).phaseSlotHeight >= 258);
+  assert.ok(layoutFor('fileSelection', 2, 800).phaseSlotHeight >= 289);
+});

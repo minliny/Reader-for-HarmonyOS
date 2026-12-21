@@ -7,7 +7,6 @@ import { READER_SESSION_CAPSULE_TOGGLE_ID, ReaderSessionCapsuleFrame, ReaderSess
   from './ReaderSessionCapsule';
 import type { ReaderSessionCapsuleState } from './ReaderSessionCapsuleModel';
 import type { ReaderSessionLaunchSample } from './ReaderSessionLaunchPresentation';
-import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
 import type { ReaderTtsState, ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import { ReaderControlAutoPageContent } from './ReaderControlAutoPageContent';
@@ -41,7 +40,6 @@ interface ReaderSessionLaunchSpeechSource {
   readonly engine: string;
   readonly language: string;
   readonly person: number;
-  readonly voiceOptions: ReaderTtsVoiceOption[];
   readonly followHighlight: boolean;
 }
 

@@ -179,3 +179,16 @@ test('WP-4D-2: returning from rules to settings keeps the settings return path u
   assert.equal(harness.events.some((event): boolean => event.kind === 'openSettings'), true);
   assert.equal(harness.events.some((event): boolean => event.kind === 'openRules'), false);
 });
+
+test('R5-FB10: returning from rules when openReading is guarded out falls back to settings instead of stranding', () => {
+  const harness = createRulesReadingHarness('detail');
+  harness.journey.presentRulesFromReader();
+  harness.events.length = 0;
+  harness.entry.verdict = 'unreadable';
+  (harness.entry.book as { sourceId: string }).sourceId = 'local';
+
+  harness.journey.returnFromRulesManagement();
+
+  assert.equal(harness.navigation.snapshot().route, 'settings');
+  assert.equal(harness.events.some((event): boolean => event.kind === 'openSettings'), true);
+});

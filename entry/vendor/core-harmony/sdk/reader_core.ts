@@ -1,4 +1,17 @@
-import { READER_UPDATE_KINDS, type ReaderUpdateEvent } from "./generated/ReaderProtocolModels";
+import {
+  READER_UPDATE_KINDS,
+  type ReaderFreshStorageFormat,
+  type ReaderUpdateEvent,
+} from "./generated/ReaderProtocolModels";
+import type { CoreStorageFormatInfoFormat } from "./generated/ReaderProtocolM1";
+import type {
+  M4RuntimeStorageBackupCreateDataFormat,
+  M4RuntimeStorageBackupCreateDataSchemaUserVersion,
+  M4RuntimeStorageBackupRestoreDataFormat,
+  M4RuntimeStorageBackupRestoreDataSchemaUserVersion,
+  M4RuntimeStorageBackupRestoreReceiptFormat,
+  M4RuntimeStorageBackupRestoreReceiptSchemaUserVersion,
+} from "./generated/ReaderProtocolM4";
 
 export type JsonObject = { [key: string]: unknown };
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -112,7 +125,10 @@ export type SourceGroupedImportData = { version: 1; revision: number; importedCo
 
 export type ReaderCoreStorageMigration = { sourceSchemaVersion: number; targetSchemaVersion: number };
 export type ReaderCoreRuntimeConfig = JsonObject & {
-  dataDirectory?: string; cacheDirectory?: string; freshStorageFormat?: "library47" | "library48" | "library49" | "library50"; storageMigration?: ReaderCoreStorageMigration;
+  dataDirectory?: string;
+  cacheDirectory?: string;
+  freshStorageFormat?: ReaderFreshStorageFormat;
+  storageMigration?: ReaderCoreStorageMigration;
 };
 
 /** Core-owned local recovery only. No path, nonce or remote URL is accepted. */
@@ -121,8 +137,8 @@ export type RuntimeStorageBackupCreateData = {
   backupId: string;
   sha256: string;
   bytes: number;
-  format: "library47" | "library48" | "library49" | "library50";
-  schemaUserVersion: 47 | 48 | 49 | 50;
+  format: M4RuntimeStorageBackupCreateDataFormat;
+  schemaUserVersion: M4RuntimeStorageBackupCreateDataSchemaUserVersion;
   liveProof: ReaderLiveDatabaseProof;
 };
 export type RuntimeStorageBackupRestoreParams = {
@@ -136,8 +152,8 @@ export type RuntimeStorageBackupRestoreData = {
   restored: boolean;
   backupId: string;
   sha256: string;
-  format: "library47" | "library48" | "library49" | "library50";
-  schemaUserVersion: 47 | 48 | 49 | 50;
+  format: M4RuntimeStorageBackupRestoreDataFormat;
+  schemaUserVersion: M4RuntimeStorageBackupRestoreDataSchemaUserVersion;
   revokedResourceGrants: number;
   resourceEvidenceRequiringValidation: number;
 };
@@ -153,8 +169,8 @@ export type RuntimeStorageBackupRestoreStatus =
 export type RuntimeStorageBackupRestoreReceipt = {
   backupId: string;
   sha256: string;
-  format: "library47" | "library48" | "library49" | "library50";
-  schemaUserVersion: 47 | 48 | 49 | 50;
+  format: M4RuntimeStorageBackupRestoreReceiptFormat;
+  schemaUserVersion: M4RuntimeStorageBackupRestoreReceiptSchemaUserVersion;
   revokedResourceGrants: number;
   resourceEvidenceRequiringValidation: number;
   committedLibraryId: string;
@@ -185,7 +201,7 @@ export type CoreStorageCapabilities = {
 };
 /** Missing matrix is an old declaration, not permission for new operations. */
 export type CoreStorageFormatInfo = {
-  format: "legacy" | "library47" | "library48" | "library49" | "library50";
+  format: CoreStorageFormatInfoFormat;
   /** Equals logicalExport && logicalRestore && legacyHostImport when matrix is present. */
   portableSnapshotSupported: boolean;
   capabilities?: CoreStorageCapabilities;

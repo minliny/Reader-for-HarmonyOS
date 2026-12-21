@@ -181,7 +181,7 @@ function prepareReaderCli(cliPath: string): PreparedReaderCli | undefined {
 
 export interface RealCoreCliRuntimeOptions {
   dataDirectory: string;
-  freshStorageFormat?: 'library47' | 'library48' | 'library49' | 'library50';
+  freshStorageFormat?: 'library47' | 'library48' | 'library49' | 'library50' | 'library51';
   filesDir?: string;
   cliPath?: string;
   capabilities?: Iterable<string>;

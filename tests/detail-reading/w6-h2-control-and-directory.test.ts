@@ -6,9 +6,17 @@ import {
   READER_CONTROL_HOME_SECTION_GAP,
   READER_CONTROL_REGULAR_DOCK_HEIGHT,
   READER_ISLAND_PLAYBACK_HORIZONTAL_INSET,
+  READER_ISLAND_PLAYBACK_RIGHT_INSET,
+  READER_ISLAND_PLAYBACK_TARGET,
   ReaderControlMotionFrameCache,
   sampleReaderControlMotionComposition,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
+import { resolveReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
+import {
+  ReaderInsetsVp,
+  ReaderRectVp,
+  ReaderWindowMetricsSnapshot,
+} from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import {
   READER_CONTROL_LAYER_SWITCH_MS,
   READER_CONTROL_MODULE_SWITCH_MS,
@@ -57,7 +65,7 @@ test('control motion frame cache keeps home rail on the content slot and hides i
   assert.equal(moduleFrame.header.opacity, 0);
 });
 
-test('auto page and tts quick tabs keep their three cards 8vp apart with matching 12vp insets', () => {
+test('auto page and tts quick tabs keep their three cards 8vp apart within the 194vp slot and align 12vp optical edges', () => {
   const autoPage = readSource('ReaderControlAutoPageIslandSection.ets');
   const autoPageCards = block(autoPage, /private islandRows\(\) \{/, /\n  \}\n/);
   assert.match(autoPageCards, /Column\(\{ space: READER_ISLAND_REFINED_ROW_GAP \}\) \{[\s\S]*this\.islandPlayback\(\)[\s\S]*ReaderIslandTealSliderRow\(\{[\s\S]*ReaderIslandTimerMoreRow\(\{/);
@@ -73,13 +81,102 @@ test('auto page and tts quick tabs keep their three cards 8vp apart with matchin
   }
 
   const refined = readSource('ReaderIslandRefinedControls.ets');
-  assert.match(refined, /export const READER_ISLAND_REFINED_ROW_GAP = 8;/);
+  const stripHeightMatch = /export const READER_ISLAND_C1_STRIP_HEIGHT = (\d+);/.exec(refined);
+  const rowHeightMatch = /export const READER_ISLAND_REFINED_ROW_HEIGHT = (\d+);/.exec(refined);
+  const rowGapMatch = /export const READER_ISLAND_REFINED_ROW_GAP = (\d+);/.exec(refined);
+  assert.ok(stripHeightMatch && rowHeightMatch && rowGapMatch, 'missing island row dimension constants');
+  const stripHeight = Number(stripHeightMatch[1]);
+  const rowHeight = Number(rowHeightMatch[1]);
+  const rowGap = Number(rowGapMatch[1]);
+  assert.equal(stripHeight, 76);
+  assert.equal(rowHeight, 50);
+  assert.equal(rowGap, 8);
+
+  const playbackBtn = block(refined, /struct ReaderIslandPlaybackControlButton \{/, /export struct ReaderIslandC1PlaybackStrip \{/);
+  const controlSizeMatch = /private controlSize\(\): number \{ return this\.kind === 'toggle' \? (\d+) : this\.kind === 'stop' \? (\d+) : (\d+); \}/.exec(playbackBtn);
+  assert.ok(controlSizeMatch, 'missing ReaderIslandPlaybackControlButton.controlSize()');
+  const nextCircleSize = Number(controlSizeMatch[3]);
+  assert.equal(nextCircleSize, 26);
+
+  // Measure the real 3-strip vertical budget via resolveReaderControlLayout (not undefined budget).
+  const threeStripTotal = stripHeight + rowGap + rowHeight + rowGap + rowHeight;
+  const cache = new ReaderControlMotionFrameCache();
+  for (const scenario of [
+    { w: 390, h: 844, scale: 1.0, expectedNav: 78, expectedContent: 194, expectFits: true },
+    { w: 390, h: 844, scale: 2.0, expectedNav: 79, expectedContent: 193, expectFits: true },
+    { w: 580, h: 360, scale: 1.0, expectedNav: 78, expectedContent: 116, expectFits: false },
+  ]) {
+    const metrics = new ReaderWindowMetricsSnapshot(
+      new ReaderRectVp(0, 0, scenario.w, scenario.h),
+      new ReaderRectVp(0, 0, scenario.w, scenario.h),
+      new ReaderInsetsVp(),
+      new ReaderInsetsVp(),
+      new ReaderInsetsVp(),
+      new ReaderInsetsVp(),
+      new ReaderInsetsVp(),
+      3,
+      scenario.scale,
+      1,
+      true,
+      0,
+      new ReaderRectVp(0, 0, scenario.w, 0),
+    );
+    const layout = resolveReaderControlLayout(scenario.w, scenario.h, false, metrics, 0, undefined, true);
+    const frame = cache.sample(
+      1, 0, layout.dockWidth, layout.quickPanelHeight ?? READER_CONTROL_REGULAR_DOCK_HEIGHT, layout.dockBottomGap,
+      layout.quickPanelHeight ?? READER_CONTROL_REGULAR_DOCK_HEIGHT, layout.contentBudget, 'module', false,
+    );
+    assert.equal(frame.navigation.height, scenario.expectedNav, `nav@${scenario.w}x${scenario.h}@${scenario.scale}`);
+    assert.equal(frame.content.y - frame.shell.y, 30, `islandTop@${scenario.w}x${scenario.h}@${scenario.scale}`);
+    assert.equal(frame.navigation.y - (frame.content.y + frame.content.height), 15, `contentToNav@${scenario.w}x${scenario.h}@${scenario.scale}`);
+    assert.equal((frame.shell.y + frame.shell.height) - (frame.navigation.y + frame.navigation.height), 13,
+      `bottomMargin@${scenario.w}x${scenario.h}@${scenario.scale}`);
+    assert.equal(frame.content.height, scenario.expectedContent, `content@${scenario.w}x${scenario.h}@${scenario.scale}`);
+    if (scenario.expectFits) {
+      assert.ok(
+        threeStripTotal <= frame.content.height,
+        `three-strip natural height (${threeStripTotal}vp) exceeds quick content slot (${frame.content.height}vp)`,
+      );
+      const grabberBottomToFirstStrip = frame.content.y - (frame.grabber.y + frame.grabber.height);
+      const lastStripToNavTop = frame.navigation.y - (frame.content.y + threeStripTotal);
+      assert.equal(grabberBottomToFirstStrip, 15);
+      assert.ok(
+        Math.abs(lastStripToNavTop - grabberBottomToFirstStrip) <= 2,
+        `vertical spacing around three strips is asymmetric: top=${grabberBottomToFirstStrip}vp, bottom=${lastStripToNavTop}vp`,
+      );
+    }
+  }
+
+  // Optical right edge of the actual `next` circle inside the 44vp touch target matches the 12vp left edge.
   assert.equal(READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, 12);
-  const playback = block(refined, /export struct ReaderIslandC1PlaybackStrip \{/, /export struct ReaderIslandTealSliderRow \{/);
-  assert.match(playback, /\.padding\(\{ left: READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, right: READER_ISLAND_PLAYBACK_HORIZONTAL_INSET \}\)/);
-  const slider = block(refined, /export struct ReaderIslandTealSliderRow \{/, /export struct ReaderIslandTimerMoreRow \{/);
-  assert.match(slider, /\.padding\(\{ left: 12, right: 12,/);
-  assert.match(refined.slice(refined.indexOf('export struct ReaderIslandTimerMoreRow {')), /\.padding\(\{ left: 12, right: 12,/);
+  assert.equal(READER_ISLAND_PLAYBACK_RIGHT_INSET,
+    READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - (READER_ISLAND_PLAYBACK_TARGET - nextCircleSize) / 2);
+
+  // Appearance and Settings structurally separate fixed outer border Stack from inset clipped inner Scroll,
+  // with zero duplicate inner border/background inside QuickContent.
+  for (const [file, structName] of [
+    ['ReaderControlAppearanceContent.ets', 'ReaderControlAppearanceContent'],
+    ['ReaderControlSettingsContent.ets', 'ReaderControlSettingsContent'],
+  ]) {
+    const src = readSource(file);
+    const structBody = src.slice(src.indexOf(`export struct ${structName} {`));
+    const quickContent = block(structBody, /private QuickContent\(\) \{/, /private MoreContent\(\) \{/);
+    assert.doesNotMatch(quickContent, /\.border\(/, `${file} QuickContent must not add a duplicate inner border`);
+    assert.doesNotMatch(quickContent, /\.backgroundColor\(/, `${file} QuickContent must not add a duplicate inner background`);
+    const buildBlock = structBody.slice(structBody.indexOf('  build() {'));
+    const scrollEnd = buildBlock.indexOf('    }.width(\'100%\')');
+    assert.ok(scrollEnd > 0, `${file} missing outer Stack modifier block`);
+    const scrollBlock = buildBlock.slice(0, scrollEnd);
+    const outerStackBlock = buildBlock.slice(scrollEnd);
+    assert.match(scrollBlock, /\.borderRadius\(this\.moreSheetMode \? 0 : Math\.max\(0, 14 - TOK_BORDER_W\)\)\s*\.clip\(!this\.moreSheetMode\)/,
+      `${file} Scroll must clip to concentric inner radius inside border`);
+    assert.match(outerStackBlock, /\.border\(\{\s*width:\s*this\.moreSheetMode \? 0 : TOK_BORDER_W,/,
+      `${file} outer Stack must own the single outer border`);
+    assert.match(outerStackBlock, /\.borderRadius\(this\.moreSheetMode \? 0 : 14\)/,
+      `${file} outer Stack must own outer borderRadius(14)`);
+    assert.match(outerStackBlock, /\.clip\(!this\.moreSheetMode\)/,
+      `${file} outer Stack must clip(!this.moreSheetMode)`);
+  }
 });
 
 test('catalog content drops extra horizontal padding and passes listPaddingX 0', () => {
@@ -170,7 +267,7 @@ test('module switch motion restores translate/opacity and skips no-op animation'
   const surface = readSource('ReaderControlPanelSurface.ets');
   assert.match(surface, /@Track moduleMotionX: number = 0;/);
   assert.match(surface, /@Track moduleMotionY: number = 0;/);
-  const motion = block(surface, /private updateModuleMotion\(session: ReaderControlSessionState\): void \{/, /\n  \}\n/);
+  const motion = block(surface, /private updateModuleMotion\(session: ReaderControlSessionState, nativeSheetExit: boolean = false\): void \{/, /\n  \}\n/);
   assert.match(motion, /const remainder = Math\.max\(0, 1 - transition\.progress\);/);
   assert.match(motion, /from\.level === 'secondary' && target\.level === 'secondary'/);
   assert.match(motion, /!fromDirect && !toDirect && from\.module !== target\.module/);
@@ -178,7 +275,7 @@ test('module switch motion restores translate/opacity and skips no-op animation'
   assert.match(motion, /const lift = from\.level !== target\.level && !fromDirect && !toDirect;/);
   assert.match(motion, /paint\.moduleMotionY = lift \? \(target\.level === 'home' \? -14 : 14\) \* remainder : 0;/);
   assert.match(motion, /paint\.moduleMotionOpacity = lift \? 1 - remainder \* 0\.24 : 1;/);
-  assert.match(motion, /if \(fromDirect \|\| toDirect\) \{/);
+  assert.match(motion, /if \(fromDirect \|\| toDirect \|\| nativeSheetExit\) \{/);
   assert.match(motion, /previous\.length > 0 && previous !== active/);
   assert.match(motion, /this\.clearModuleMotion\(\);/);
   assert.match(surface, /private clearModuleMotion\(\): void \{/);

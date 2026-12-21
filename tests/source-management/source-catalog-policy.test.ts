@@ -225,6 +225,25 @@ test('other row menus stay usable during a live toggle while protected writes re
   assert.equal(sourceRowActionEligibility(retained, source, 'check').enabled, true);
 });
 
+test('R5-10: footer keeps import and create openers enabled during a live toggle while write actions stay blocked', () => {
+  const base = {
+    batch: false, detail: false, adding: false, ungrouped: false, busy: false,
+    blocked: true, catalogReady: true, visible: 2, selected: 1, canEnable: true, canDisable: true,
+  };
+  const live = { ...base, awaitingToggleConfirmation: true };
+  assert.equal(sourceFooterEnabled(live, 'import'), true);
+  assert.equal(sourceFooterEnabled(live, 'create'), true);
+  assert.equal(sourceFooterEnabled(live, 'batch'), true);
+  assert.equal(sourceFooterEnabled(live, 'more'), true);
+  assert.equal(sourceFooterEnabled({ ...live, detail: true }, 'addMembers'), false);
+  for (const action of ['add', 'group', 'remove', 'enable', 'disable', 'delete'] as const) {
+    assert.equal(sourceFooterEnabled({ ...live, batch: true, adding: action === 'add', detail: action === 'add' || action === 'remove' }, action), false, action);
+  }
+  const retained = { ...base, awaitingToggleConfirmation: false };
+  assert.equal(sourceFooterEnabled(retained, 'import'), false);
+  assert.equal(sourceFooterEnabled(retained, 'create'), false);
+});
+
 test('group identity survives renames, count changes, and switching the import destination', () => {
   const rows = sourceGroupRows(catalog);
   assert.deepEqual(rows.map(row => row.count), [2, 0]);

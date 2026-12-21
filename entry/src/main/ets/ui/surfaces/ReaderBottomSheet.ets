@@ -58,6 +58,7 @@ export struct ReaderBottomSheet {
   @Prop maxSurfaceHeight: number = 0;
   @Prop fillSurfaceHeight: boolean = false;
   @Prop hostTransientToast: boolean = false;
+  @Prop minToastBottomOffset: number = 0;
   contentScroller: Scroller = new Scroller();
   @BuilderParam header: () => void = this.emptyContent;
   @BuilderParam content: () => void = this.emptyContent;
@@ -661,7 +662,10 @@ export struct ReaderBottomSheet {
   }
 
   private toastBottomOffset(): number {
-    const raw = (this.hasFooter ? this.measuredFooterHeight : 0) + this.frameBottomPadding() + 12;
+    const raw = Math.max(
+      this.minToastBottomOffset,
+      (this.hasFooter ? this.measuredFooterHeight : 0) + this.frameBottomPadding() + 12,
+    );
     return clampSheetToastBottomOffset(raw, this.maxSurfaceCapHeight());
   }
 
