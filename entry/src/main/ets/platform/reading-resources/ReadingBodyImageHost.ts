@@ -528,6 +528,9 @@ export class ReadingBodyImageHost {
       if (this.isLive(path)) { this.retain(path); return; }
       const temporary = `${directory}/.reading-body-tmp-${hash}-${++this.serial}`;
       this.writing++;
+      let publishedPath = false;
+      let publishedSidecar: string | undefined;
+      let retained = false;
       try {
         await ensureDirectory(directory);
         if (pack) {
@@ -535,17 +538,23 @@ export class ReadingBodyImageHost {
           this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'packer' });
           try {
             const file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-            try { await packer.packToFile(pixel, file.fd, { format: 'image/png', quality: 100 }); }
-            finally { await fs.close(file); }
+            try {
+              await packer.packToFile(pixel, file.fd, { format: 'image/png', quality: 100 });
+              await fs.fsync(file.fd);
+            } finally { await fs.close(file); }
             const size = (await fs.stat(temporary)).size;
             if (size < 1 || size > MAX_READING_DISPLAY_FILE_BYTES) throw new Error('MANGA_DISPLAY_BUDGET');
             assertOperationCurrent(current);
             await fs.rename(temporary, path);
+            publishedPath = true;
           } catch (error) {
             await unlinkIfPresent(temporary).catch((): void => { /* Clean failed packed display temp file. */ });
             throw error;
           } finally { await this.releaseNative('packer', () => packer.release()); }
-        } else await publishBytes(path, temporary, bytes, current);
+        } else {
+          await publishBytes(path, temporary, bytes, current);
+          publishedPath = true;
+        }
         if (mangaSidecar !== undefined) {
           let fileBytes: number;
           let fileHash: string;
@@ -563,14 +572,22 @@ export class ReadingBodyImageHost {
           const record: MangaDisplayRecord = {
             format: 1, key: mangaSidecar.key, owner: mangaSidecar.owner, payload: mangaSidecar.payload, fileHash, fileBytes,
           };
-          try {
-            await publishBytes(sidecar, sidecarTmp, new util.TextEncoder().encodeInto(JSON.stringify(record)), current);
-          } catch (error) {
-            await unlinkIfPresent(path).catch((): void => { /* Clean orphan tile when sidecar write fails. */ });
-            throw error;
+          await publishBytes(sidecar, sidecarTmp, new util.TextEncoder().encodeInto(JSON.stringify(record)), current);
+          publishedSidecar = sidecar;
+        }
+        assertOperationCurrent(current);
+        this.retain(path);
+        retained = true;
+      } catch (error) {
+        if (!retained) {
+          if (publishedSidecar !== undefined) {
+            await unlinkIfPresent(publishedSidecar).catch((): void => { /* Clean unpublished manga display sidecar. */ });
+          }
+          if (publishedPath) {
+            await unlinkIfPresent(path).catch((): void => { /* Clean unpublished display tile. */ });
           }
         }
-        assertOperationCurrent(current); this.retain(path);
+        throw error;
       } finally { this.writing--; }
     });
   }

@@ -175,8 +175,13 @@ export class MangaDownloadActionsGateway {
     return this.deleteSelectedDownloads(session, index === undefined ? undefined : [index], undefined, current);
   }
 
-  async deleteSelectedDownloads(session: RemoteReadingSession, indexes: number[] | undefined,
-    expected: ReadingDownloadExpectedChapter[] | undefined, current?: () => boolean): Promise<MangaDownloadDeleteOutcome> {
+  async deleteSelectedDownloads(
+    session: RemoteReadingSession,
+    indexes: number[] | undefined,
+    expected: ReadingDownloadExpectedChapter[] | undefined,
+    current?: () => boolean,
+    onChapterOutcomes?: (details: { removedIndexes: number[]; protectedIndexes: number[] }) => void,
+  ): Promise<MangaDownloadDeleteOutcome> {
     const snapshot = await this.snapshot(session, current);
     const targets = this.removalTargets(snapshot, session, indexes, expected);
 
@@ -199,8 +204,12 @@ export class MangaDownloadActionsGateway {
       this.removalTargets({ ...snapshot, chapters }, session, indexes, proof);
     }
     const retentionByChapter = new Map(snapshot.retentions.map(row => [row.chapter.chapterId, row]));
+    const indexByChapterId = new Map(snapshot.chapters.map(row => [row.chapter.chapterId, row.chapterIndex]));
+    const removedIndexes = new Set<number>();
+    const protectedIndexes = new Set<number>();
     let removedVersions = 0, protectedVersions = 0;
     for (const entry of prepared) {
+      const chapterIndex = indexByChapterId.get(entry.chapter.chapterId);
       const previousRetention = retentionByChapter.get(entry.chapter.chapterId);
       let releaseDispatched = false;
       let entryProtected = false;
@@ -213,6 +222,7 @@ export class MangaDownloadActionsGateway {
           if (current?.() === false || typeof removed !== 'boolean') throw new Error(INVALID);
           if (removed) {
             removedVersions++;
+            if (chapterIndex !== undefined) removedIndexes.add(chapterIndex);
             if (version === previousRetention?.manifestVersion) {
               retainedVersionDeleted = true;
             }
@@ -220,6 +230,7 @@ export class MangaDownloadActionsGateway {
           } else {
             protectedVersions++;
             entryProtected = true;
+            if (chapterIndex !== undefined) protectedIndexes.add(chapterIndex);
           }
         }
       } catch (error) {
@@ -236,6 +247,10 @@ export class MangaDownloadActionsGateway {
         await this.retain(entry.chapter, previousRetention.retainedAt, undefined);
       }
     }
+    onChapterOutcomes?.({
+      removedIndexes: Array.from(removedIndexes).sort((left, right) => left - right),
+      protectedIndexes: Array.from(protectedIndexes).sort((left, right) => left - right),
+    });
     return { removedVersions, protectedVersions };
   }
 

@@ -571,11 +571,31 @@ export class MangaChapterPreparationCoordinator {
         !(item.chapter.manifest.chapter.sourceId === chapter.manifest.chapter.sourceId &&
           item.chapter.manifest.chapter.bookId === chapter.manifest.chapter.bookId &&
           item.chapter.manifest.chapter.chapterId === chapter.manifest.chapter.chapterId))).slice(0, 3);
-      await this.gateway.replaceProtection(proposed.map(item => item.chapter.manifest.chapter), this.sessionEpoch, this.runtimeEpoch, current);
-      const first = chapter.manifest.pages[0].ordinal;
-      const proof = await this.gateway.window(chapter, first, Math.min(32, total - first), current);
-      if (proof.totalPages !== total) throw new Error('MANGA_SESSION_CONTENT_CHANGED');
-      requireCurrent(current);
+      const sessionEpoch = this.sessionEpoch;
+      const runtimeEpoch = this.runtimeEpoch;
+      const previousProtection = this.history.filter(item => item.current()).map(item => item.chapter.manifest.chapter);
+      await this.gateway.replaceProtection(proposed.map(item => item.chapter.manifest.chapter), sessionEpoch, runtimeEpoch, current);
+      try {
+        const first = chapter.manifest.pages[0].ordinal;
+        const proof = await this.gateway.window(chapter, first, Math.min(32, total - first), current);
+        if (proof.totalPages !== total) throw new Error('MANGA_SESSION_CONTENT_CHANGED');
+        requireCurrent(current);
+      } catch (error) {
+        const sameOwner = (): boolean => generation === this.generation &&
+          this.runtimeEpoch === runtimeEpoch && this.sessionEpoch === sessionEpoch;
+        if (sameOwner()) {
+          try {
+            if (previousProtection.length > 0) {
+              await this.gateway.replaceProtection(previousProtection, sessionEpoch, runtimeEpoch, sameOwner);
+            } else {
+              await this.gateway.releaseProtection(sessionEpoch, runtimeEpoch);
+            }
+          } catch (rollbackError) {
+            console.warn('MangaChapterPreparationCoordinator protection rollback failed', rollbackError);
+          }
+        }
+        throw error;
+      }
       protectedChapter.chapter = chapter;
       protectedChapter.current = contentCurrent;
       protectedChapter.total = total;
@@ -691,15 +711,28 @@ export class MangaChapterPreparationCoordinator {
     let leaseChapter = chapter;
     let token: MangaMaterializationToken | undefined;
     let acquiredAt = 0;
+    const pendingAborts = new Set<MangaMaterializationToken>();
+    let lastLeaseAbortError: unknown;
     const ensureLease = async (): Promise<void> => {
       if (token !== undefined && token.manifestVersion === leaseChapter.manifest.manifestVersion &&
         Date.now() >= acquiredAt && Date.now() - acquiredAt < 240000) return;
       const previous = token;
-      token = await this.gateway.prepareMaterialization(leaseChapter, intent, current);
+      const next = await this.gateway.prepareMaterialization(leaseChapter, intent, current);
+      token = next;
       acquiredAt = Date.now();
-      if (previous !== undefined) await this.gateway.abortMaterialization(previous);
+      if (previous !== undefined) {
+        pendingAborts.add(previous);
+        try {
+          await this.gateway.abortMaterialization(previous);
+        } catch (abortError) {
+          lastLeaseAbortError = abortError;
+          throw abortError;
+        }
+        pendingAborts.delete(previous);
+      }
       requireCurrent(current);
     };
+    let failed = false;
     try {
       await ensureLease();
       const buildIdentity = (s: MangaResourceScope): ReadingGatewayImageChapterIdentity => ({
@@ -722,7 +755,7 @@ export class MangaChapterPreparationCoordinator {
         try {
           await this.runPageWork(intent, current, ensureLease, prefetch);
         } catch (error) {
-          if (!current() || request !== undefined || !complete.cached || descriptorsRenewed) {
+          if (error === lastLeaseAbortError || !current() || request !== undefined || !complete.cached || descriptorsRenewed) {
             throw error;
           }
           descriptorsRenewed = true;
@@ -758,7 +791,26 @@ export class MangaChapterPreparationCoordinator {
       await this.gateway.completeMaterialization(token, complete.manifest.pages.map(page => page.resourceRef), current);
       token = undefined;
       onComplete?.();
-    } finally { if (token !== undefined) await this.gateway.abortMaterialization(token); }
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      const toAbort = Array.from(pendingAborts);
+      if (token !== undefined) {
+        toAbort.push(token);
+        token = undefined;
+      }
+      let firstAbortError: unknown;
+      for (const item of toAbort) {
+        try {
+          await this.gateway.abortMaterialization(item);
+          pendingAborts.delete(item);
+        } catch (abortError) {
+          firstAbortError ??= abortError;
+        }
+      }
+      if (!failed && firstAbortError !== undefined) throw firstAbortError;
+    }
   }
 
   async close(): Promise<void> {

@@ -275,7 +275,16 @@ export class ReaderRuntimeImageResources {
           if (allowNetwork) return undefined;
           throw error;
         }
-        if (!allowNetwork) throw error;
+        if (!allowNetwork) {
+          if (error instanceof MangaCacheCorruptResource) {
+            await this.storage.removeCorruptResource(identity, error, current, forDownload || identity.priority === 'background')
+              .catch((cleanupError: unknown): void => {
+                hilog.warn(LOG_DOMAIN, 'Reader', 'Corrupt offline image cleanup failed: %{private}s',
+                  cleanupError instanceof Error ? cleanupError.message : String(cleanupError));
+              });
+          }
+          throw error;
+        }
         if (error instanceof MangaCacheCorruptResource) {
           await this.storage.removeCorruptResource(identity, error, current, forDownload || identity.priority === 'background');
           if (attempt < 2) continue;

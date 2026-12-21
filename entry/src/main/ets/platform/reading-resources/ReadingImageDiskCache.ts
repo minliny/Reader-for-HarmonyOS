@@ -309,6 +309,7 @@ export class ReadingImageDiskCache {
   private readonly recoveringTextClears = new Set<string>();
   private readonly grants: AsyncSerialLane = new AsyncSerialLane();
   private readonly epochs: Map<string, number> = new Map<string, number>();
+  private globalCacheEpoch: number = 0;
   private readonly pins: Map<string, number> = new Map<string, number>();
   private readonly publishingManga = new Set<string>();
   private readonly migratingText = new Set<string>();
@@ -389,8 +390,9 @@ export class ReadingImageDiskCache {
   setStorageLimits(read: () => Promise<ReadingStorageLimits>): void { this.limits = read; this.revision++; }
 
   captureValidity(sourceId: string, bookId: string, current?: () => boolean): () => boolean {
-    const key = pair({ sourceId, bookId }), epoch = this.epochs.get(key), restore = this.restoreEpoch;
-    return (): boolean => this.usable() && this.epochs.get(key) === epoch && this.restoreEpoch === restore && current?.() !== false;
+    const key = pair({ sourceId, bookId }), epoch = this.epochs.get(key), globalEpoch = this.globalCacheEpoch, restore = this.restoreEpoch;
+    return (): boolean => this.usable() && this.epochs.get(key) === epoch && this.globalCacheEpoch === globalEpoch &&
+      this.restoreEpoch === restore && current?.() !== false;
   }
   private async onBook<T>(scope: MangaStorageScope, work: () => Promise<T>): Promise<T> {
     const key = pair(scope);
@@ -680,8 +682,16 @@ export class ReadingImageDiskCache {
     this.publishingManga.add(path);
     try {
       const meta = { owners: [location.owner] };
+      const digest = await sha256Bytes(bytes);
       await this.write(path, bytes, current, meta);
-      await this.write(`${path}.sha256`, new util.TextEncoder().encodeInto(await sha256Bytes(bytes)), current, meta);
+      try {
+        await this.write(`${path}.sha256`, new util.TextEncoder().encodeInto(digest), current, meta);
+      } catch (error) {
+        await this.unlinkResourceAt(path).catch((cleanupError: unknown): void => {
+          console.warn('ReadingImageDiskCache sidecar rollback unlink failed', cleanupError);
+        });
+        throw error;
+      }
     } finally {
       this.publishingManga.delete(path);
     }
@@ -1416,6 +1426,12 @@ export class ReadingImageDiskCache {
     await this.readPending();
     return this.grants.enqueue(async (): Promise<MangaStorageCleanup> => {
       if (!this.mangaUsable() || this.authority === undefined) return { deletedBytes: 0, deletedFiles: 0 };
+      if (scope === undefined) {
+        this.globalCacheEpoch += 1;
+      } else {
+        const key = pair(scope);
+        this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1);
+      }
       this.invalidateLedger(true);
       const files = (await this.getInventory(true)).filter(file => scope === undefined
         ? file.external || file.owners.length > 0 || file.path.includes('/.manga/')
@@ -1426,7 +1442,13 @@ export class ReadingImageDiskCache {
   }
   async maintainMangaStorage(reason: MangaStorageReason, scope?: MangaStorageScope): Promise<void> {
     await this.readPending();
-    await this.grants.enqueue(() => this.evict(reason, scope));
+    await this.grants.enqueue(async (): Promise<void> => {
+      if (reason === 'clear' && scope !== undefined && this.mangaUsable() && this.authority !== undefined) {
+        const key = pair(scope);
+        this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1);
+      }
+      await this.evict(reason, scope);
+    });
   }
   private async evict(reason: MangaStorageReason, scope?: MangaStorageScope, capacity?: MangaEvictionCheck,
     captured?: Set<string>, current: () => boolean = this.mangaUsable, background: boolean = true): Promise<void> {
@@ -1539,7 +1561,10 @@ export class ReadingImageDiskCache {
     }
     if (revision !== this.revision || !this.mangaUsable() || !current()) return deferred();
     const owned = files.filter(row => row.owners.some(item => ownerKey(item) === key));
-    if (captured !== undefined && (owned.length === 0 || owned.some(file => !captured.has(this.clearFileProof(file))))) return false;
+    if (captured !== undefined) {
+      if (owned.length === 0) return false;
+      if (owned.some(file => !captured.has(this.clearFileProof(file)))) return deferred();
+    }
     if (this.pins.has(key)) return deferred();
     const physical = new Set(owned.map(file => file.physicalKey));
     if (files.some(file => physical.has(file.physicalKey) && (file.live || file.owners.length !== 1 || ownerKey(file.owners[0]) !== key)))

@@ -216,29 +216,45 @@ export class ReadingOfflineHost {
         if (!current()) return undefined;
         if (action !== 'updateChapter') {
           const selectedIndexes = chapterIndex === undefined ? undefined : [chapterIndex];
+          let chapterOutcomes: { removedIndexes: number[]; protectedIndexes: number[] } | undefined;
           const outcome = action === 'deleteDownloads' ? await gateway.deleteSelectedDownloads(binding.session,
-            selectedIndexes, expectedChapters, current) : undefined;
+            selectedIndexes, expectedChapters, current, (details): void => { chapterOutcomes = details; }) : undefined;
           const releaseSnapshot = action === 'releaseRetention'
             ? await gateway.releaseRetention(binding.session, chapterIndex, current, expectedChapters)
             : undefined;
-          if (action === 'releaseRetention' || (outcome !== undefined && outcome.removedVersions > 0)) {
-            await this.dependencies.coordinator?.notifyMangaBookChanged?.({
-              ...binding.session.book,
-              ...binding.session.identity,
-              contentKind: binding.session.contentKind,
-              addedAt: 0,
-            }, action, selectedIndexes, outcome);
+          let notifyError: string | undefined;
+          const shouldNotify = action === 'releaseRetention' ||
+            (outcome !== undefined && (outcome.removedVersions > 0 ||
+              (chapterIndex === undefined && outcome.protectedVersions > 0 && chapterOutcomes !== undefined)));
+          if (shouldNotify) {
+            const notifiedOutcome = outcome === undefined ? undefined : chapterOutcomes === undefined ? outcome : {
+              removedVersions: outcome.removedVersions,
+              protectedVersions: outcome.protectedVersions,
+              removedIndexes: chapterOutcomes.removedIndexes,
+              protectedIndexes: chapterOutcomes.protectedIndexes,
+            };
+            try {
+              await this.dependencies.coordinator?.notifyMangaBookChanged?.({
+                ...binding.session.book,
+                ...binding.session.identity,
+                contentKind: binding.session.contentKind,
+                addedAt: 0,
+              }, action, selectedIndexes, notifiedOutcome);
+            } catch (error) {
+              notifyError = error instanceof Error ? error.message : String(error);
+            }
           }
           try {
             const entries = await this.dependencies.gateway.loadProjection(binding.session, current);
             if (current()) this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), entries)));
-            if (releaseSnapshot?.refreshError !== undefined && current()) {
-              this.publishConfirmedMangaRefreshFailure(binding, chapterIndex, releaseSnapshot.refreshError);
+            const postError = releaseSnapshot?.refreshError ?? notifyError;
+            if (postError !== undefined && current()) {
+              this.publishConfirmedMangaRefreshFailure(binding, chapterIndex, postError);
             }
           } catch (refreshError) {
             if (current()) {
               const message = refreshError instanceof Error ? refreshError.message : String(refreshError);
-              this.publishConfirmedMangaRefreshFailure(binding, chapterIndex, message);
+              this.publishConfirmedMangaRefreshFailure(binding, chapterIndex, notifyError ?? message);
             }
           }
           return outcome;
@@ -443,15 +459,25 @@ export class ReadingOfflineHost {
     if (update !== undefined) this.deliver(binding, (): void => binding.emitEntries(binding.currentEntries().map(entry =>
       entry.index !== update.chapterIndex || entry.navigable === false || entry.downloadState === 'completed' ?
         entry : { ...entry, downloadState: 'queued' })));
-    let coordinatorNotified = false;
+    const coordinator = this.dependencies.coordinator;
+    const clearFence = action === 'clear' && this.dependencies.ownsRuntime()
+      ? coordinator?.fenceBookClear?.({ ...captured.book, ...captured.identity, contentKind: captured.contentKind, addedAt: 0 })
+      : undefined;
+    let queueRevokedBeforeClear = false;
     try {
       let entries: LocalReadingTocEntry[];
       if (update !== undefined) {
         entries = await this.dependencies.gateway.updateMangaChapter(captured, update.chapterIndex, current, evidence);
       } else {
+        if (clearFence === undefined) {
+          // Legacy coordinator fallback without reversible fence: withdraw and clear
+          // queue before deleting disk files, and report queue withdrawal on failure.
+          await this.notifyCoordinatorBookCleared(captured);
+          queueRevokedBeforeClear = true;
+        }
+        if (!current()) throw new Error('操作已取消');
         await this.dependencies.gateway.clearBook(captured, current, evidence);
-        coordinatorNotified = true;
-        await this.notifyCoordinatorBookCleared(captured);
+        if (clearFence !== undefined) await clearFence.commit();
         entries = captured.contentKind === 'manga' ? await this.dependencies.gateway.loadProjection(captured, current) :
           binding.currentEntries().map(entry => ({ ...entry, downloadState: 'missing' }));
       }
@@ -468,24 +494,33 @@ export class ReadingOfflineHost {
         this.deliver(binding, (): void => binding.onProgress?.(progress, true));
       }
     } catch (error) {
-      if (action === 'clear' && !coordinatorNotified && evidence.confirmation() === 'confirmed') {
-        coordinatorNotified = true;
-        try {
-          await this.notifyCoordinatorBookCleared(captured);
-        } catch (notifyError) {
-          console.warn('ReadingOfflineHost clearBook coordinator notification failed', notifyError);
+      let reportedError = error as Error;
+      if (action === 'clear') {
+        if (clearFence !== undefined) {
+          if (evidence.confirmation() === 'confirmed') {
+            try {
+              await clearFence.commit();
+            } catch (notifyError) {
+              console.warn('ReadingOfflineHost clearBook coordinator notification failed', notifyError);
+            }
+          } else if (evidence.confirmation() === 'undispatched') {
+            clearFence.rollback();
+          }
+          // When confirmation === 'unknown', keep active work fenced and persisted queue intact until reconciled.
+        } else if (queueRevokedBeforeClear && evidence.confirmation() !== 'confirmed') {
+          reportedError = new Error(`${reportedError.message}；下载队列已撤销，请核对或重新选择章节`);
         }
       }
       if (this.operation?.generation !== generation) return;
       const superseded = update !== undefined && !update.current;
       this.operation.materialization = current() ? 'failed' : 'retired';
-      if (!superseded) this.operation.operationFailure = (error as Error).message;
+      if (!superseded) this.operation.operationFailure = reportedError.message;
       if (evidence.confirmation() === 'confirmed' && (error as ReadingOperationPendingError).intent === undefined)
-        this.operation.materializationFailure = (error as Error).message;
-      this.updateReceipt(evidence, 'failed', (error as Error).message);
+        this.operation.materializationFailure = reportedError.message;
+      this.updateReceipt(evidence, 'failed', reportedError.message);
       if (!superseded) {
         this.publish(binding);
-        this.deliver(binding, (): void => binding.failed?.(error as Error));
+        this.deliver(binding, (): void => binding.failed?.(reportedError));
       }
       // Fresh canonical availability preserves cached bodies and partial
       // results; never flatten the whole requested range to failed/missing.

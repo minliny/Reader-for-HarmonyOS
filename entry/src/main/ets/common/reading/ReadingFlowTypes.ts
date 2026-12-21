@@ -257,14 +257,25 @@ export interface ReadingDownloadAcceptance {
   requestedChapters: number;
 }
 
+export interface ReadingDownloadClearFence {
+  commit(): Promise<void>;
+  rollback(): void;
+}
+
 export interface ReadingDownloadCoordinatorPort {
   submit(session: RemoteReadingSession, indexes?: number[]): Promise<ReadingDownloadAcceptance>;
   operate(action: ReadingDownloadAction, target: ReadingDownloadTarget): Promise<ReadingDownloadAcceptance | undefined>;
+  fenceBookClear?(book: ReadingDownloadTarget['book']): ReadingDownloadClearFence;
   notifyMangaBookChanged?(
     book: ReadingDownloadTarget['book'],
     action: 'deleteDownloads' | 'releaseRetention',
     chapterIndexes?: number[],
-    deleteOutcome?: { removedVersions: number; protectedVersions: number },
+    deleteOutcome?: {
+      removedVersions: number;
+      protectedVersions: number;
+      removedIndexes?: number[];
+      protectedIndexes?: number[];
+    },
   ): Promise<void> | void;
 }
 

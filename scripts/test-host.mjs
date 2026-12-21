@@ -100,6 +100,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/downloads/r5-offline-addedat-clear.test.ts',
   'tests/downloads/storage-ownership-recovery.test.ts',
   'tests/downloads/text-owner-projection-cleanup.test.ts',
+  'tests/downloads/wave-a-1a-4-d2-3-3-real-core.test.ts',
   'tests/downloads/wave8-download-regressions.test.ts',
   'tests/downloads/wb01-clear-restore-cleanup-real-core.test.ts',
   'tests/downloads/wb01-clear-storage-cleanup-lost-reply.test.ts',
