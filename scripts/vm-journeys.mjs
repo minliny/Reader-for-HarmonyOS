@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { applyVmJourneyProfile, journeySupportedDimensions, journeys, sourceSwitchJourneys } from './lib/vm-journey-cases.mjs';
 import { auditDumpLayout, treesStructurallyStable } from './lib/layout-size-budget-audit.mjs';
 import { renderVisualReview } from './lib/vm-visual-review.mjs';
-import { firstChapterAdvanceProblem, filterProfilesForJourney, isCleanMeasuredLayoutReport, journeyFocusWindow, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions,
+import { chapterFilmstripSample, firstChapterAdvanceProblem, filterProfilesForJourney, isCleanMeasuredLayoutReport, journeyFocusWindow, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions,
   nativeInputMethodVisible, observedLayoutFeaturesProblem, records, shareReports, sizeBudgetReceiptProblem,
   supportedVmDimensions, transitionReceiptProblem, transitionReports, transitionWatermark, verticalSwipeLane,
   ttsAuditionReports, vmJourneyMatrix } from './lib/vm-journey-evidence.mjs';
@@ -240,8 +240,9 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
       const { content, ...evidence } = await receiveCapture(image.path);
       transitionCaptures.push({ ...evidence, timestampMs: image.timestampMs, acquisitionMs: image.acquisitionMs });
     }
-    // Native tree export overlaps the VM UI thread's frame window. Read the
-    // completed native sampling receipt before requesting the steady tree.
+    // A launch filmstrip can finish before the first automatic turn. Do not export the tree mid-turn.
+    const chapterSample = action && outcome.filmstrip ?
+      await chapterFilmstripSample(expectations, priorTransition, transitionBeforeLayout) : undefined;
     let sampledTransition = action && expectations.length && !outcome.filmstrip ?
       await transitionBeforeLayout(expectations, priorTransition) : undefined;
     const until = performance.now() + STEP_MS;
@@ -372,10 +373,11 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
           };
           const transition = sampledTransition ?? await transitionLog();
           sampledTransition = undefined;
+          if (chapterSample) step.preLayoutTransitionReportSeq = chapterSample.seq;
           step.transitionReportSeq = transition.seq;
           step.transition = [];
           for (const expected of expectations) {
-            const matches = matchingTransitions(transition.reports, priorTransition, expected);
+            const matches = matchingTransitions(transition.reports, priorTransition, expected, chapterSample);
             if (!matches.length) waitingForTransition = true;
             if (matches.length && matches[0].frames?.length === matches[0].frameCount) {
               const chapterProblem = firstChapterAdvanceProblem(matches, expected.fromChapterIndex);

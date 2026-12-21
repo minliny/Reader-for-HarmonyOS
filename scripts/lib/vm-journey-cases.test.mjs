@@ -1388,3 +1388,26 @@ test('J9 rereads both positions and returns from each settings visit with the qu
   assert.equal(restores, 4);
   assert.deepEqual(actions, ['reader-control-tts-transport-toggle', 'true', 'false', 'reader-control-tts-transport-stop']);
 });
+
+for (const [wasSecond, expectedIndex] of [[false, 1], [true, 2]]) {
+  test(`J10 anchors the first automatic turn to the selected local chapter at index ${expectedIndex}`, async () => {
+    const observed = new Error('observed automatic turn');
+    const ui = {
+      profile: {}, environment: () => ({ fontScale: 1 }),
+      observedReadingMode() {}, note() {}, wait() {}, slideTo() {},
+      has: target => target.within?.id === 'reader-control-motion-topbar' ? wasSecond : target.type !== 'List',
+      layoutFrame: () => ({ visible: [0, 0, 60, 30], natural: [0, 0, 60, 30] }),
+      checkFixedControls: () => () => {},
+      tap(_step, target, outcome) {
+        if (target.id !== 'reader-control-auto-page-transport-toggle') return;
+        assert.ok(outcome.filmstrip);
+        assert.ok(outcome.transition.some(t => t.kind === 'launch' && t.action === 'autoPage'));
+        const advance = outcome.transition.find(t => t.kind === 'chapter');
+        assert.deepEqual(advance.rules, ['T4']);
+        assert.equal(advance.fromChapterIndex, expectedIndex);
+        throw observed;
+      },
+    };
+    await assert.rejects(journeys.J10(ui), error => error === observed);
+  });
+}

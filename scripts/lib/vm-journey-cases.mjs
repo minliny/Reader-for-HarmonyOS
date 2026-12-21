@@ -1270,7 +1270,8 @@ export const journeys = {
     await revealPlayback(ui, auto, [toggle], '自动翻页播放控件', 'down');
     await ui.tap('启动自动翻页并采集飞行动效', toggle, {
       ...steadyReader(mode), all: [...steadyReader(mode).all, ...capsuleState('自动翻页', true)], none: [auto],
-      transition: [launch('autoPage'), chapterAdvance('reader-chapter-local')], filmstrip: true,
+      transition: [launch('autoPage'), { ...chapterAdvance('reader-chapter-local'),
+        fromChapterIndex: current === SECOND_LOCAL_CHAPTER ? 1 : 2 }], filmstrip: true,
     });
     await waitAutoPageCountdown(ui, mode, 2, '等自动翻页倒计时重新开始，避开正在提交的翻页');
     await togglePlayback(ui, '自动翻页', mode);

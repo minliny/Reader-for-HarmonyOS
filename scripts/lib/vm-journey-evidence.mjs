@@ -200,12 +200,28 @@ export function transitionReports(text, pid) {
     }).sort((a, b) => a.sequence - b.sequence);
 }
 
-export function matchingTransitions(reports, afterSequence, expected) {
-  return reports.filter(row => row.sequence > afterSequence &&
+export async function chapterFilmstripSample(expectations, watermark, read) {
+  if (!expectations.some(expected => expected.kind === 'chapter')) return undefined;
+  const sample = await read(expectations, watermark);
+  if (!sample) throw Error('等待跨章原生逐帧回执超时，未导出稳态布局');
+  return sample;
+}
+
+export function matchingTransitions(reports, afterSequence, expected, early) {
+  const matches = reports.filter(row => row.sequence > afterSequence &&
     (expected.kind === undefined || expected.kind === row.kind) &&
     (expected.action === undefined || expected.action === row.action) &&
     (expected.subject === undefined || expected.subject === row.subject) &&
     (expected.route === undefined || expected.route === row.route));
+  if (!early) return matches;
+  // A long tree export can rotate earlier reports out of hilog. Never accept a later turn in their place.
+  const retained = matchingTransitions(early.reports, afterSequence, expected);
+  for (const first of retained) {
+    const repeat = matches.find(row => row.sequence === first.sequence);
+    if (!repeat) matches.push(first);
+    else if (first.status !== repeat.status) throw Error('同一转场的原生回执状态发生变化');
+  }
+  return matches.sort((a, b) => a.sequence - b.sequence);
 }
 
 export function firstChapterAdvanceProblem(reports, fromChapterIndex) {

@@ -135,3 +135,25 @@ test('the first automatic turn must leave the paused chapter and visibly reach i
     assert.match(firstChapterAdvanceProblem(reports, 4), /下一章/);
   }
 });
+
+test('a filmed chapter must finish sampling before layout and keep failures from both reads', async () => {
+  const { chapterFilmstripSample, matchingTransitions } = await import('./vm-journey-evidence.mjs');
+  const turn = { kind: 'chapter', subject: 'reader-chapter-local' };
+  const old = { ...turn, sequence: 3 };
+  const bad = { ...turn, sequence: 4, status: 'incomplete' };
+  const good = { ...turn, sequence: 5, status: 'measured' };
+  const lateBad = { ...bad, sequence: 6 };
+  const start = (sample, expectations = [turn]) => chapterFilmstripSample(expectations, 3, async (requests, mark) => {
+    assert.equal(mark, 3);
+    assert.deepEqual(requests, expectations);
+    return sample;
+  });
+  await assert.rejects(start(undefined), /跨章.*超时/);
+  assert.equal(await start(undefined, [{ kind: 'surface' }]), undefined);
+  const early = await start({ reports: [old, bad] });
+  const late = [good, lateBad];
+  assert.throws(() => matchingTransitions([{ ...good, sequence: 4 }], 3, turn, early), /状态发生变化/);
+  assert.deepEqual(matchingTransitions(late, 3, turn, early), [bad, good, lateBad]);
+  assert.deepEqual(matchingTransitions([old, bad, good], 3, turn, early), [bad, good]);
+  assert.deepEqual(matchingTransitions([lateBad], 3, turn, await start({ reports: [good] })), [good, lateBad]);
+});
