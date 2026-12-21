@@ -46,7 +46,7 @@ export type ReaderControlCatalogTarget =
 
 export interface ReaderControlCatalogSelectionSpec {
   readonly chapterIndex: number;
-  readonly chapterOffset: number;
+  readonly chapterOffset: number | undefined;
   readonly requireChapterStart: boolean;
   readonly requestedProgress: number | undefined;
   readonly closeControlOnCommit: boolean;
@@ -61,7 +61,7 @@ export function resolveReaderControlCatalogSelection(
   if (chapterIndex === undefined) return undefined;
   return {
     chapterIndex,
-    chapterOffset: target.kind === 'exact' ? target.chapterOffset : 0,
+    chapterOffset: target.kind === 'exact' ? target.chapterOffset : target.kind === 'head' ? 0 : undefined,
     requireChapterStart: target.kind === 'head',
     requestedProgress: target.kind === 'approximate' ? target.chapterProgress : undefined,
     closeControlOnCommit: false,

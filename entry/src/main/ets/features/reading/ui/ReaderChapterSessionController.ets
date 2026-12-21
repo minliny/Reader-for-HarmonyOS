@@ -1077,7 +1077,7 @@ export class ReaderChapterSessionController {
     if (selection.stopTts) this.ctx.renderState.published.suppressInitialUnverifiedPersist = false;
     this.ctx.shared.directoryOps.selectAnchor(
       selection.chapterIndex,
-      selection.chapterOffset ?? 0,
+      selection.chapterOffset,
       selection.requireChapterStart,
       selection.stopTts,
       selection.requestedProgress,

@@ -52,6 +52,10 @@ const { readingChapterLayoutMap } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingSurfaceLayoutMap.ts');
 const { lastVisibleReadingScalar, resolveReadingChapterOpeningAnchor } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingFirstPageOpening.ts');
+const { ReaderDeferredChapterSelection } =
+  await import('../../entry/src/main/ets/features/reading/presentation/ReaderChapterSelectionOwner.ts');
+const { resolveReaderControlCatalogSelection } =
+  await import('../../entry/src/main/ets/features/reading/presentation/ReaderControlSelectionRouting.ts');
 hooks.deregister();
 
 // Multi-screen previous chapter containing supplementary-plane characters (surrogate pairs) and trailing whitespace.
@@ -79,8 +83,8 @@ function makeController(options: {
   const prevMap = readingChapterLayoutMap(prevChapter);
   const expectedEndOffset = lastVisibleReadingScalar(prevChapter.content, prevMap);
   const measured: Array<{ chapterIndex: number; scalar: number; progress: number }> = [];
-  const deferredSelections: unknown[] = [];
-  const directoryOpens: Array<{ chapterIndex: number; offset: number; requestedProgress?: number }> = [];
+  const deferredSelections: InstanceType<typeof ReaderDeferredChapterSelection>[] = [];
+  const directoryOpens: InstanceType<typeof ReaderDeferredChapterSelection>[] = [];
   let savedOffset = -1;
   const window = new ReadingChapterWindow();
   window.configure('local', 'b', [0, 1]);
@@ -163,12 +167,28 @@ function makeController(options: {
           selection: { ticket: undefined, recover() {}, reset() {} },
           selectAnchor: (
             chapterIndex: number,
-            chapterOffset: number,
-            _requireStart: boolean,
-            _stopTts: boolean,
+            chapterOffset: number | undefined,
+            requireStart: boolean,
+            stopTts: boolean = true,
             requestedProgress?: number,
+            controlOwnerRevision: number = -2,
+            closeControlOnCommit: boolean = true,
+            refreshContent: boolean = false,
+            positionContext?: unknown,
+            ttsOwner?: unknown,
           ) => {
-            directoryOpens.push({ chapterIndex, offset: chapterOffset, requestedProgress });
+            directoryOpens.push(new ReaderDeferredChapterSelection(
+              chapterIndex,
+              chapterOffset,
+              requireStart,
+              stopTts,
+              requestedProgress,
+              controlOwnerRevision,
+              closeControlOnCommit,
+              refreshContent,
+              positionContext as never,
+              ttsOwner as never,
+            ));
           },
         },
         directoryJumpProof: { admit: (chapter: unknown) => chapter },
@@ -267,20 +287,77 @@ test('[GREEN-CONTROL] real previousChapter() during page-turn settlement is resc
   assert.equal(deferred.chapterOffset, undefined, 'openChapterByIndex preserves undefined offset on deferral (NEW-A1-15)');
   assert.equal(deferred.requestedProgress, 1);
 
-  // Settlement finishes: replay via applyDeferredChapterSelection -> directory selection path.
+  // Settlement finishes: replay via applyDeferredChapterSelection -> real selectAnchor -> openDirectorySelection.
   s.renderState.pageTurn.pageTurnSettlementActive = false;
   s.controller.applyDeferredChapterSelection(deferred as never);
   assert.equal(s.directoryOpens.length, 1);
-  assert.equal(s.directoryOpens[0].requestedProgress, 1);
+  const replayed = s.directoryOpens[0];
+  assert.equal(replayed.chapterOffset, undefined, 'applyDeferredChapterSelection must preserve undefined offset');
+  assert.equal(replayed.requestedProgress, 1);
 
-  // Replay through real openDirectorySelection -> loadAndPresentChapter using actual current selectionToken.
-  s.controller.openDirectorySelection(deferred as never, 1, s.getSelectionToken());
+  // Replay through real openDirectorySelection -> loadAndPresentChapter using the real ReaderDeferredChapterSelection.
+  s.controller.openDirectorySelection(replayed, 1, s.getSelectionToken());
   await sleep(30);
   const last = s.measured.at(-1);
   assert.equal(last?.chapterIndex, 0);
   assert.equal(
     last?.scalar,
     s.expectedEndOffset,
-    `L353 should rescue deferred previousChapter() requestedProgress=1 back to ${s.expectedEndOffset} (actual=${last?.scalar})`,
+    `replayed deferred previousChapter() requestedProgress=1 must land at ${s.expectedEndOffset} (actual=${last?.scalar})`,
   );
+});
+
+test('[GREEN-CONTROL] approximate catalog seek preserves undefined offset through selectAnchor -> openDirectorySelection -> resolveReadingChapterOpeningAnchor', async () => {
+  const s = makeController({ pageTurnSettlementActive: false });
+  const toc = [{ index: 0, title: '第 1 章', downloadState: 'unknown' as const }];
+  const resolved = resolveReaderControlCatalogSelection(
+    { kind: 'approximate', position: 0, chapterProgress: 0.5 },
+    toc,
+  );
+  assert.ok(resolved !== undefined);
+  assert.equal(resolved.chapterIndex, 0);
+  assert.equal(resolved.chapterOffset, undefined);
+  assert.equal(resolved.requestedProgress, 0.5);
+
+  const directAnchor = resolveReadingChapterOpeningAnchor(
+    s.prevChapter,
+    s.prevMap,
+    undefined,
+    resolved.chapterOffset,
+    resolved.requestedProgress,
+  );
+  assert.ok(directAnchor.offset > 0 && directAnchor.offset < s.expectedEndOffset,
+    `expected mid-chapter scalar offset, got ${directAnchor.offset}`);
+
+  const selectAnchor = (s.controller as unknown as {
+    ctx: { shared: { directoryOps: { selectAnchor: (
+      chapterIndex: number,
+      chapterOffset: number | undefined,
+      requireStart: boolean,
+      stopTts?: boolean,
+      requestedProgress?: number,
+      controlOwnerRevision?: number,
+      closeControlOnCommit?: boolean,
+    ) => void } } };
+  }).ctx.shared.directoryOps.selectAnchor;
+  selectAnchor(
+    resolved.chapterIndex,
+    resolved.chapterOffset,
+    resolved.requireChapterStart,
+    true,
+    resolved.requestedProgress,
+    -2,
+    resolved.closeControlOnCommit,
+  );
+  assert.equal(s.directoryOpens.length, 1);
+  const request = s.directoryOpens[0];
+  assert.equal(request.chapterOffset, undefined);
+  assert.equal(request.requestedProgress, 0.5);
+
+  s.controller.openDirectorySelection(request, 1, s.getSelectionToken());
+  await sleep(30);
+  const last = s.measured.at(-1);
+  assert.equal(last?.chapterIndex, 0);
+  assert.equal(last?.scalar, directAnchor.offset);
+  assert.ok((last?.scalar ?? 0) > 0);
 });
