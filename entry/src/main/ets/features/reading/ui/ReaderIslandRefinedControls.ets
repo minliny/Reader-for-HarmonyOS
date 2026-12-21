@@ -580,6 +580,7 @@ export struct ReaderIslandTimerMoreRow {
       wrap: FlexWrap.Wrap,
       justifyContent: FlexAlign.SpaceBetween,
       alignItems: ItemAlign.Center,
+      alignContent: FlexAlign.Center,
       space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) },
     }) {
       this.action(true);

@@ -762,7 +762,7 @@ export const journeys = {
       route: 'detail', all: [removeBook],
     });
     await ui.tap('打开移除书架确认', removeBook, {
-      route: 'detail', all: [text('移出书架'), text(/^确定将“ReaderNewNovel”从书架移除吗/), { type: 'Text', text: '移除' }],
+      route: 'detail', all: [text('移出书架'), text(/^移除“ReaderNewNovel”（1 本书）？书源、阅读进度和已缓存正文将保留/), { type: 'Text', text: '移除' }],
     });
     await ui.tap('确认移除并等待入架状态复位', { type: 'Text', text: '移除' }, {
       route: 'detail', all: [addBook], none: [text('移出书架'), removeBook], modalOpen: false,

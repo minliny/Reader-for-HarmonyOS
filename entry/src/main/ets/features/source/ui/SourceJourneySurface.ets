@@ -1687,7 +1687,10 @@ export struct SourceJourneySurface {
     if (!this.current()) return false;
     if (this.login !== undefined) { this.closeLogin(); return true; }
     if (this.pendingDelete !== undefined) { this.closeDeleteConfirm(); return true; }
-    if (this.grouping.quickGroupCreateOpen) { this.closeQuickGroupCreate(); return true; }
+    if (this.grouping.quickGroupCreateOpen) {
+      if (!this.busy) this.closeQuickGroupCreate();
+      return true;
+    }
     if (this.editingGroup !== undefined) {
       if (!this.busy) this.closeGroupEditor();
       return true;
@@ -3632,7 +3635,7 @@ export struct SourceJourneySurface {
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-filter-group-create:${this.identity}`,
           overlayChromeOwner: 'source-journey',
-          onDismiss: (): void => this.closeQuickGroupCreate(),
+          onDismiss: (): void => { if (!this.busy) this.closeQuickGroupCreate(); },
           content: (width: number, height: number): void => {
             this.quickGroupDialog({ width, height });
           },
@@ -3664,7 +3667,7 @@ export struct SourceJourneySurface {
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-group-edit:${this.identity}`,
           overlayChromeOwner: 'source-groups',
-          onDismiss: (): void => this.closeGroupEditor(),
+          onDismiss: (): void => { if (!this.busy) this.closeGroupEditor(); },
           content: (width: number, height: number): void => {
             this.groupEditDialog({ width, height });
           },

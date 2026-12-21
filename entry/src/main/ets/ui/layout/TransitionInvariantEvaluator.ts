@@ -294,7 +294,7 @@ function launchRule(input: ReaderTransitionObservation, frames: ReaderTransition
     launchFlightRule(input.launchGeometry, readerLaunchPlaybackGlyphId(input.action), frames, result));
 }
 
-function sameLaunchBounds(actor: ReaderTransitionNode, expected: ReaderLaunchMotionBounds): boolean {
+function sameLaunchBounds(actor: ReaderLaunchMotionBounds, expected: ReaderLaunchMotionBounds): boolean {
   return !excessive(actor.x, expected.x) && !excessive(actor.y, expected.y) &&
     !excessive(actor.width, expected.width) && !excessive(actor.height, expected.height);
 }
