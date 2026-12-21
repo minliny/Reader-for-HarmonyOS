@@ -166,6 +166,29 @@ async function reveal(ui, selector, scroll, name, directions = 'up',
   return false;
 }
 
+const playbackScroll = name => ({ ...moduleId(name), type: 'Scroll' });
+
+async function revealPlayback(ui, scroll, targets, name, directions = ['up', 'down']) {
+  const fixed = ui.checkFixedControls();
+  const whole = frame => frame && frame.visible.every((edge, i) => edge === frame.natural[i]);
+  const ready = () => {
+    fixed();
+    return whole(ui.layoutFrame(...targets)) && targets.every(target => whole(ui.layoutFrame(target)));
+  };
+  const first = ui.layoutFrame(...targets);
+  if (!await reveal(ui, targets[0], scroll, name, directions, {
+    isRevealed: ready, avoid: { type: 'Slider', within: scroll },
+  })) throw Error(`${name}无法完整滚入控制栏可见范围`);
+  ui.note(`${name}完整可见且控制栏轮廓与导航稳定`, { first, final: ui.layoutFrame(...targets) });
+}
+
+async function revealPlaybackTimerRow(ui, scroll, timer, more) {
+  const actions = [timer, more].map(key => ({
+    ...enabled(key), type: 'Button', clickable: 'true', hitTestBehavior: 'HitTestMode.Default', within: scroll,
+  }));
+  await revealPlayback(ui, scroll, actions, '定时与更多', 'up');
+}
+
 const sourceCheckReport = id('reader-source-v9-check-sheet');
 const closeSourceCheck = { type: 'Button', id: 'reader-source-v9-check-close', clickable: 'true', within: sourceCheckReport };
 const sourceCheckAction = label => ({
@@ -1077,10 +1100,8 @@ export const journeys = {
         { type: 'Text', text: /第 02 个检查位置/u, within: readingStage }],
       none: [readerDirectoryContent, controlTopBar],
     });
-    const tts = moduleId('tts');
-    const scroll = { type: 'Scroll', within: tts };
-    const revealTts = (selector, name) =>
-      reveal(ui, selector, scroll, name, 'up', { avoid: { type: 'Slider', within: tts } });
+    const tts = playbackScroll('tts');
+    const revealTts = (selector, name) => revealPlayback(ui, tts, [selector], name);
     const toggle = transport('tts', 'toggle');
     const next = transport('tts', 'next');
     const previous = transport('tts', 'previous');
@@ -1095,6 +1116,7 @@ export const journeys = {
       route: 'reading', all: [tts, toggle, stopDisabled], none: [stop],
       requiredRules: ['R13', 'R14'], features: ['tts-transport'], screenCapture: true,
     });
+    await revealPlaybackTimerRow(ui, tts, 'reader-control-tts-timer-cycle', 'reader-control-tts-more-button');
     const rate = { ...enabled('reader-control-tts-rate-slider'), type: 'Slider', within: tts };
     const rateValue = { type: 'Text', text: /^\d\.\d\d×$/, within: tts };
     await revealTts(rate, '朗读设置');
@@ -1105,13 +1127,12 @@ export const journeys = {
     });
     let availableVoice = true;
     const moreTtsButton = enabled('reader-control-tts-more-button');
-    const ttsDetails = id('reader-control-module-tts-details');
-    const detailsScroll = { type: 'Scroll', within: ttsDetails };
+    const ttsDetails = playbackScroll('tts-details');
     await revealTts(moreTtsButton, '更多设置');
     await ui.tap('打开朗读更多设置', moreTtsButton, {
       route: 'reading', all: [ttsDetails], modalOpen: true,
     });
-    await reveal(ui, action('15 分钟'), detailsScroll, '定时停止', 'up', { avoid: { type: 'Slider', within: ttsDetails } });
+    await reveal(ui, action('15 分钟'), ttsDetails, '定时停止', 'up', { avoid: { type: 'Slider', within: ttsDetails } });
     await ui.tap('选择 15 分钟定时停止，核对选中项', action('15 分钟'), {
       route: 'reading', all: [selected(action('15 分钟'))],
     });
@@ -1119,7 +1140,7 @@ export const journeys = {
     for (const [field, title] of [['voice', '音色选项'], ['engine', '语音引擎'], ['language', '朗读语言'],
       ['session', '音频会话'], ['failure', '不可用处理']]) {
       const trigger = choiceRow(field);
-      await reveal(ui, trigger, detailsScroll, '音频配置', 'up', { avoid: { type: 'Slider', within: ttsDetails } });
+      await reveal(ui, trigger, ttsDetails, '音频配置', 'up', { avoid: { type: 'Slider', within: ttsDetails } });
       await ui.tap(`打开${title}并核对首帧与完整内容`, trigger, {
         route: 'reading', all: [picker, { ...text(title), within: picker }, { ...closeTtsOverlay, within: picker }],
         requiredRules: ['R9', 'R10', 'R13'], transition: surface(picker.id), screenCapture: true,
@@ -1154,9 +1175,15 @@ export const journeys = {
       }
     }
     if (!availableVoice) return;
-    await ui.key('关闭朗读更多设置并回到朗读播放区', 'Back', {
-      route: 'reading', all: [tts, toggle, stopDisabled], none: [ttsDetails],
-    });
+    const closeDetails = async playing => {
+      await ui.key('关闭朗读更多设置', 'Back', { route: 'reading', all: [tts], none: [ttsDetails] });
+      const target = playing ? stop : toggle;
+      await revealPlayback(ui, tts, [target], playing ? '停止朗读控件' : '朗读播放控件', 'down');
+      await ui.wait('核对返回后的朗读控制状态', {
+        route: 'reading', all: playing ? [tts, stop] : [tts, toggle, stopDisabled], none: [ttsDetails],
+      });
+    };
+    await closeDetails(false);
     await ui.tap('启动朗读并验证单所有者变身', toggle, {
       ...steadyReader(mode), all: [...steadyReader(mode).all, ...capsuleState('朗读', true)],
       none: [tts], transition: launch('tts'), filmstrip: true,
@@ -1172,14 +1199,12 @@ export const journeys = {
       route: 'reading', all: [ttsDetails], modalOpen: true,
     });
     const seek = { ...enabled('reader-control-tts-seek-slider'), type: 'Slider', within: ttsDetails };
-    await reveal(ui, seek, detailsScroll, '朗读播放区', 'up', { avoid: { type: 'Slider', within: ttsDetails } });
+    await reveal(ui, seek, ttsDetails, '朗读播放区', 'up', { avoid: { type: 'Slider', within: ttsDetails } });
     if (!ui.has(seek)) ui.block('当前章未暴露可操作的逐句定位滑块，无法在有限窗口内触发自动跨章');
     await ui.slideTo('跳至最后一句，等待真实朗读跨章且正文不闪烁', seek, 1, {
       route: 'reading', all: [ttsDetails], transition: chapterAdvance('reader-chapter-local'), filmstrip: true,
     });
-    await ui.key('关闭朗读更多设置并回到朗读控制停止', 'Back', {
-      route: 'reading', all: [tts, stop], none: [ttsDetails],
-    });
+    await closeDetails(true);
     await ui.tap('停止朗读，核对启用态返回不可用', stop, {
       route: 'reading', all: [toggle, stopDisabled], none: [stop],
       requiredRules: ['R14'], features: ['tts-transport'], screenCapture: true,
@@ -1188,7 +1213,7 @@ export const journeys = {
 
   async J10(ui) {
     const mode = await openLocalReader(ui);
-    const auto = moduleId('autoPage');
+    const auto = playbackScroll('autoPage');
     const toggle = transport('auto-page', 'toggle');
     const stop = transport('auto-page', 'stop');
     const stopDisabled = transport('auto-page', 'stop', false);
@@ -1204,10 +1229,12 @@ export const journeys = {
       route: 'reading', all: [auto, toggle, stopDisabled, next], none: [stop],
       requiredRules: ['R14'], features: ['auto-page-transport'], screenCapture: true,
     });
-    await reveal(ui, speed, { type: 'Scroll', within: auto }, '自动翻页模块');
+    await revealPlaybackTimerRow(ui, auto, 'reader-control-auto-page-timer-cycle', 'reader-control-auto-page-more');
+    await revealPlayback(ui, auto, [speed], '自动翻页模块', ['down', 'up']);
     await ui.slideTo('把自动翻页间隔调到下限并回读', speed, 0, {
       route: 'reading', all: [speed, speedValue],
     });
+    await revealPlayback(ui, auto, [toggle], '自动翻页播放控件', 'down');
     await ui.tap('启动自动翻页并采集飞行动效', toggle, {
       ...steadyReader(mode), all: [...steadyReader(mode).all, ...capsuleState('自动翻页', true)], none: [auto],
       transition: [launch('autoPage'), chapterAdvance('reader-chapter-local')], filmstrip: true,

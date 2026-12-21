@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { applyVmJourneyProfile, journeySupportedDimensions, journeys, sourceSwitchJourneys } from './lib/vm-journey-cases.mjs';
-import { auditDumpLayout } from './lib/layout-size-budget-audit.mjs';
+import { auditDumpLayout, treesStructurallyStable } from './lib/layout-size-budget-audit.mjs';
 import { renderVisualReview } from './lib/vm-visual-review.mjs';
 import { filterProfilesForJourney, isCleanMeasuredLayoutReport, journeyFocusWindow, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions,
   nativeInputMethodVisible, observedLayoutFeaturesProblem, records, shareReports, sizeBudgetReceiptProblem,
@@ -98,6 +98,18 @@ export function matchingNodes(root, selector) {
     selector.label === undefined ? [] : buttonLabels(node.node)) &&
     scopeChecks.every(check => check(node)) &&
     excludedScopeChecks.every(check => !check(node)));
+}
+
+// Compare the native layout before clipping with what actually survived every scroll viewport.
+export function commonLayoutFrame(root, selectors) {
+  const matches = selectors.map(selector => matchingNodes(root, selector));
+  if (!matches.length || matches.some(nodes => nodes.length !== 1)) return undefined;
+  const [first, ...others] = matches.map(([node]) => node);
+  const target = others.length === 0 ? first.attrs :
+    first.parents.findLast(parent => others.every(node => node.parents.includes(parent)));
+  const visible = nativeNodes(root).find(node => node.attrs === target)?.bounds;
+  const natural = nativeBounds(target?.origBounds);
+  return visible && natural ? { visible, natural } : undefined;
 }
 
 export function findForbiddenJourneyNodes(root, selectors) {
@@ -414,6 +426,14 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
         .map(({ attrs, bounds }) => [attrs.type, attrs.id, attrs.originalText || attrs.text, bounds]));
     },
     density: () => sampleDensity,
+    layoutFrame: (...selectors) => commonLayoutFrame(root, selectors),
+    checkFixedControls: () => {
+      const opened = root;
+      return () => {
+        const { stable, drifts } = treesStructurallyStable(opened, root);
+        demand(stable, `控制栏轮廓或导航随内容滚动: ${drifts.join(', ')}`);
+      };
+    },
     visibleFrame: selector => {
       const matches = matchingNodes(root, selector);
       return matches.length === 1 ? matches[0].bounds : undefined;

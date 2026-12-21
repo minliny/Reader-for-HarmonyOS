@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findForbiddenJourneyNodes, matchingNodes } from '../vm-journeys.mjs';
+import { commonLayoutFrame, findForbiddenJourneyNodes, matchingNodes } from '../vm-journeys.mjs';
 import { applyVmJourneyProfile, checkPublicSourceReport, journeys, readerTopBarEdgesAligned } from './vm-journey-cases.mjs';
 
 test('reader top bar evidence requires two visible 44vp actions contained by their edge slots', () => {
@@ -15,6 +15,36 @@ test('reader top bar evidence requires two visible 44vp actions contained by the
   assert.equal(readerTopBarEdgesAligned({ ...frames, back: [112, 164, 238, 290], more: [1042, 164, 1168, 290] }), false);
   assert.equal(readerTopBarEdgesAligned({ ...frames, more: undefined }), false);
   assert.equal(readerTopBarEdgesAligned({ ...frames, density: undefined }), false);
+});
+
+test('the native timer row cannot extend past an enclosing scroll viewport', () => {
+  const actions = [{ id: 'timer' }, { id: 'more' }];
+  const node = (type, bounds, children = []) => ({
+    attributes: { type, bounds, origBounds: bounds, visible: 'true' }, children,
+  });
+  const buttons = actions.map((action, index) => ({
+    attributes: { ...action, type: 'Button', bounds: index === 0 ? '[12,49][40,58]' : '[50,49][88,58]' },
+  }));
+  const layout = type => node('Stack', '[0,0][100,100]', [
+    node('Scroll', '[0,0][100,60]', [node(type, '[10,45][90,70]', buttons)]),
+  ]);
+  const clipped = { visible: [10, 45, 90, 60], natural: [10, 45, 90, 70] };
+  assert.deepEqual(commonLayoutFrame(layout('Flex'), actions), clipped);
+  assert.deepEqual(commonLayoutFrame(layout('Row'), actions), clipped);
+});
+
+test('native action visibility must use the action and its scroll viewport, including after a scroll', () => {
+  const action = { id: 'timer', within: { type: 'Scroll', id: 'reader-control-module-tts' } };
+  const layout = (bounds, origBounds) => ({
+    attributes: { type: 'Scroll', id: action.within.id, bounds: '[0,0][100,60]' },
+    children: [{ attributes: { id: 'timer', type: 'Button', bounds, origBounds } }],
+  });
+  const natural = [12, 35, 40, 55];
+  assert.deepEqual(commonLayoutFrame(layout('[12,35][40,45]', '[12,35][40,55]'), [action]),
+    { visible: [12, 35, 40, 45], natural });
+  assert.deepEqual(commonLayoutFrame(layout('[12,35][40,55]', '[12,35][40,55]'), [action]),
+    { visible: natural, natural });
+  assert.equal(commonLayoutFrame(layout('[12,65][40,85]', '[12,65][40,85]'), [action]), undefined);
 });
 
 const shelfActionId = label => `reader-detail-shelf-action:${label}`;
@@ -1068,4 +1098,112 @@ test('J13 checkPublicSourceReport rejects raw technical error dumping when colla
   };
   await runCheck(good);
   await assert.rejects(() => runCheck(rawDump));
+});
+
+for (const [journey, name] of [['J9', 'tts'], ['J10', 'autoPage']]) {
+  test(`${journey} reaches both ends of the actual quick Scroll, rejecting clipping and moving navigation`, async () => {
+    const module = { type: 'Scroll', id: 'reader-control-module-' + name };
+    const done = Error('reached the slider');
+    const run = async fault => {
+      let atEnd = false;
+      let checkedAfterSwipe = false;
+      const ui = {
+        profile: {},
+        environment: () => ({ fontScale: 2 }),
+        observedReadingMode() {}, tap() {}, wait() {}, note() {},
+        has: target => target.type !== 'List',
+        value: () => '1.00×',
+        layoutFrame(...targets) {
+          const timer = targets.some(t => /timer-cycle|more/.test(t.id));
+          if (timer && fault === 'blocked') {
+            const blocked = { attributes: {
+              type: 'Button', id: targets[0].id, enabled: 'true', clickable: 'true', hitTestBehavior: 'HitTestMode.None',
+              bounds: '[0,0][50,30]', origBounds: '[0,0][50,30]',
+            } };
+            return commonLayoutFrame({ attributes: { ...module, bounds: '[0,0][50,60]' }, children: [blocked] }, [targets[0]]);
+          }
+          const visible = timer === atEnd && !(fault === 'clip' && targets.length === 1 && timer);
+          return { visible: [0, 0, 50, visible ? 30 : 15], natural: [0, 0, 50, 30] };
+        },
+        checkFixedControls: () => () => {
+          if (!atEnd) return;
+          if (fault === 'moved') throw Error('navigation moved');
+          checkedAfterSwipe = true;
+        },
+        scrollPosition: () => String(atEnd),
+        swipe(_description, viewport, direction, _outcome, { avoid }) {
+          assert.deepEqual(viewport, module);
+          assert.equal(avoid.type, 'Slider');
+          atEnd = direction === 'up';
+        },
+        slideTo() {
+          assert.ok(checkedAfterSwipe);
+          assert.equal(atEnd, false);
+          throw done;
+        },
+      };
+      await journeys[journey](ui);
+    };
+    await assert.rejects(run('none'), error => error === done);
+    await assert.rejects(run('clip'), /定时与更多/);
+    await assert.rejects(run('blocked'), /定时与更多/);
+    await assert.rejects(run('moved'), /navigation moved/);
+  });
+}
+
+test('J9 returns from both settings visits with the quick list still scrolled to its last row', async () => {
+  let atEnd = false;
+  let details = false;
+  let visits = 0;
+  let restores = 0;
+  const actions = [];
+  const ui = {
+    profile: {}, environment: () => ({ fontScale: 2 }),
+    observedReadingMode() {}, note() {}, slideTo() {}, audition: () => true,
+    checkFixedControls: () => () => {},
+    value: () => '1.00×',
+    has: target => target.type !== 'List' && !(target.text instanceof RegExp) &&
+      !(target.label === '15 分钟' && details),
+    layoutFrame(...targets) {
+      const bottom = targets.some(t => /timer-cycle|more/.test(t.id));
+      if (bottom !== atEnd) return undefined;
+      return { visible: [0, 0, 50, 30], natural: [0, 0, 50, 30] };
+    },
+    scrollPosition: () => String(atEnd),
+    swipe(_step, viewport, direction) {
+      if (details) {
+        assert.deepEqual(viewport, { type: 'Scroll', id: 'reader-control-module-tts-details' });
+        details = false;
+        return;
+      }
+      assert.equal(viewport.id, 'reader-control-module-tts');
+      atEnd = direction === 'up';
+    },
+    key(_step, _key, outcome) {
+      visits++;
+      assert.ok(atEnd);
+      assert.deepEqual(outcome.all.map(t => t.id), ['reader-control-module-tts']);
+      assert.equal(outcome.none[0].id, 'reader-control-module-tts-details');
+    },
+    wait(_step, outcome) {
+      if (!visits) return;
+      assert.equal(atEnd, false);
+      assert.ok(outcome.all.some(t => t.id === 'reader-control-tts-transport-stop' &&
+        t.enabled === String(visits === 2)));
+      restores++;
+    },
+    tap(_step, target) {
+      if (target.id === 'reader-control-tts-more-button') {
+        assert.equal(atEnd, true);
+        details = visits === 0;
+      }
+      if (/^reader-control-tts-transport-(toggle|stop)$/.test(target.id)) {
+        assert.equal(atEnd, false);
+        actions.push(target.id);
+      }
+    },
+  };
+  await journeys.J9(ui);
+  assert.equal(restores, 2);
+  assert.deepEqual(actions, ['reader-control-tts-transport-toggle', 'reader-control-tts-transport-stop']);
 });

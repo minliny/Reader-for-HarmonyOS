@@ -169,6 +169,7 @@
         "required": true,
         "maxGap": 26,
         "minGap": 0,
+        "quickSlotToNavTouch": 15,
         "maxSlotInsetDiff": 2,
         "severity": "BLOCK"
       }

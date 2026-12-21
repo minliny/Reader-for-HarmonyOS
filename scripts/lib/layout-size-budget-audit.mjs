@@ -642,8 +642,14 @@ function auditQuickModuleGroup(nodes, dock, host, moduleNode, moduleSpec, fontSc
     const timerCtrl = requiredControls[2][1];
     const moreCtrl = requiredControls[3][1];
     const playbackVp = validLayoutVp(playbackCtrl);
+    const sliderVp = validLayoutVp(sliderCtrl);
     const timerVp = validLayoutVp(timerCtrl);
     const moreVp = validLayoutVp(moreCtrl);
+    if (sliderVp && playbackVp && timerVp && moreVp &&
+      (playbackVp.y2 > sliderVp.y1 + GEOMETRY_TOLERANCE_VP ||
+       sliderVp.y2 > Math.min(timerVp.y1, moreVp.y1) + GEOMETRY_TOLERANCE_VP)) {
+      failures.push('playback, slider and timer controls overlap or are out of order');
+    }
     const row3Inner = timerCtrl && moreCtrl
       ? timerCtrl.ancestors.findLast(a =>
         moreCtrl.ancestors.includes(a) &&
@@ -669,6 +675,13 @@ function auditQuickModuleGroup(nodes, dock, host, moduleNode, moduleSpec, fontSc
     const fitsWithoutScroll = scrollContentHeight === undefined || !innerScroll
       ? true
       : scrollContentHeight <= innerScroll.vp.height + GEOMETRY_TOLERANCE_VP;
+    if (fitsWithoutScroll && innerScroll) {
+      for (const [label, ctrl] of requiredControls) {
+        if (ctrl && (!sameBounds(ctrl.vp, validLayoutVp(ctrl)) || !encloses(innerScroll.vp, ctrl.vp))) {
+          failures.push(`${label} control is clipped despite enough room in the viewport`);
+        }
+      }
+    }
     if (fontScale <= 1.05 && innerScroll && timerVp && moreVp &&
       timerCtrl.ancestors.includes(group) && moreCtrl.ancestors.includes(group) && fitsWithoutScroll) {
       const tailGap = row3Vp ? (group.vp.y2 - row3Vp.y2) : (group.vp.y2 - Math.max(timerVp.y2, moreVp.y2));
@@ -787,6 +800,16 @@ function auditQuickBottomGapRule(rule, nodes, checks, violations) {
     if (groupToNavTouch > maxGap) failures.push(`frame->navTouch=${groupToNavTouch}vp > ${maxGap}vp`);
     if (navToDockBottom < -GEOMETRY_TOLERANCE_VP) failures.push(`nav escapes dock bottom (${navToDockBottom}vp)`);
     if (unifiedSpec) {
+      for (const button of navButtons) {
+        const gap = button.vp.y1 - slot.vp.y2;
+        if (!Number.isFinite(rule.quickSlotToNavTouch) ||
+          Math.abs(gap - rule.quickSlotToNavTouch) > GEOMETRY_TOLERANCE_VP) {
+          failures.push(`${button.id} gap from slot ${round1(gap)}vp, expected ${rule.quickSlotToNavTouch}±${GEOMETRY_TOLERANCE_VP}vp`);
+        }
+      }
+      if (circles.some(({ circle }) => circle.vp.y1 - navCircleTop > GEOMETRY_TOLERANCE_VP)) {
+        failures.push('visible navigation circles are not aligned');
+      }
       if (slotBottomSlack > maxSlotInsetDiff) {
         failures.push(`frame bottom lifted above slot by ${slotBottomSlack}vp (max ${maxSlotInsetDiff}vp)`);
       } else if (slotBottomSlack < -maxSlotInsetDiff) {

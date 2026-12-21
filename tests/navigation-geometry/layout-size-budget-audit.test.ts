@@ -979,6 +979,40 @@ test('replay of real R6 native 1280x2832 dump geometry flags AutoPage and TTS wh
   }
 });
 
+function quickControl(tree, id) {
+  if (tree.attributes.id === id) return tree;
+  for (const child of tree.children) {
+    const found = quickControl(child, id);
+    if (found) return found;
+  }
+}
+
+for (const module of ['tts', 'autoPage']) {
+  test(`quick ${module} rejects a clipped action even if the rest of the timer row fits`, () => {
+    const tree = unifiedQuickModuleTree(module);
+    const timer = quickControl(tree, module === 'tts'
+      ? 'reader-control-tts-timer-cycle' : 'reader-control-auto-page-timer-cycle');
+    timer.attributes.origBounds = timer.attributes.bounds;
+    timer.attributes.bounds = node('Button', '', [39, 635, 145, 642]).attributes.bounds;
+    auditRule(auditDumpLayout(tree), 'readerControl.quickContentGroup', false);
+  });
+
+  test(`quick ${module} rejects a slider that overlaps the timer`, () => {
+    const tree = unifiedQuickModuleTree(module);
+    const slider = quickControl(tree, module === 'tts' ? 'reader-control-tts-rate-slider' : 'reader-auto-speed-slider');
+    slider.attributes.bounds = node('Slider', '', [105, 630, 300, 664]).attributes.bounds;
+    auditRule(auditDumpLayout(tree), 'readerControl.quickContentGroup', false);
+  });
+}
+
+test('a single misplaced navigation button cannot hide behind the other three', () => {
+  const tree = unifiedQuickModuleTree('autoPage');
+  const button = quickControl(tree, 'reader-control-entry-tts');
+  button.attributes.bounds = node('Button', '', [107, 715, 182, 779]).attributes.bounds;
+  button.children[0].attributes.bounds = node('Stack', '', [123, 724, 165, 766]).attributes.bounds;
+  auditRule(auditDumpLayout(tree), 'readerControl.quickToDockDeadGap', false);
+});
+
 test('single-fault quick control panel counterexamples all FAIL and equivalent refactored layout PASSes', () => {
   // 1. Bottom lifted 40vp (leaving dead void above nav)
   const lifted40 = auditDumpLayout(unifiedQuickModuleTree('autoPage', { groupBounds: [25, 486, 340, 650] }));
@@ -987,6 +1021,7 @@ test('single-fault quick control panel counterexamples all FAIL and equivalent r
   assert.match(lifted40.violations.find(v => v.ruleId === 'readerControl.quickToDockDeadGap').actual, /lifted above slot by 40vp/);
 
   // 2. Nav moved down (gap > 26vp)
+  auditRule(auditDumpLayout(unifiedQuickModuleTree('autoPage', { navY: 715 })), 'readerControl.quickToDockDeadGap', false);
   const navMovedDown = auditDumpLayout(unifiedQuickModuleTree('autoPage', { navY: 722 }));
   auditRule(navMovedDown, 'readerControl.quickToDockDeadGap', false);
   assert.match(navMovedDown.violations.find(v => v.ruleId === 'readerControl.quickToDockDeadGap').actual, /> 26vp/);
