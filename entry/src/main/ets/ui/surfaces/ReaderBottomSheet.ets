@@ -245,7 +245,9 @@ export struct ReaderBottomSheet {
     if (typeof READER_LAYOUT_DEBUG_BUILD !== 'boolean' || !READER_LAYOUT_DEBUG_BUILD) return;
     const active = this.mounted && this.visible;
     const presented = this.mounted && (this.coverVisible || this.coverReady || this.nativeSheetVisible);
-    publishReaderLayoutModal(this.layoutModalId, active, presented, this.closeDurationMs());
+    let windowId: number | undefined = undefined;
+    try { windowId = this.getUIContext().getWindowId(); } catch (_) { windowId = undefined; }
+    publishReaderLayoutModal(this.layoutModalId, active, presented, this.closeDurationMs(), windowId);
   }
 
   private closeDurationMs(): number {

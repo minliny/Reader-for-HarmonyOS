@@ -358,10 +358,18 @@ struct Index {
     return false;
   }
 
+  private currentWindowId(): number | undefined {
+    try {
+      return this.getUIContext().getWindowId();
+    } catch (_) {
+      return undefined;
+    }
+  }
+
   private activeRouteModalPresented(): boolean {
     void this.layoutInvariantRevision;
     if (this.rootTitleBarOverlayPresented()) return true;
-    const layoutModals = readerOwnedLayoutModals();
+    const layoutModals = readerOwnedLayoutModals(this.currentWindowId());
     for (let index = 0; index < layoutModals.length; index += 1) {
       if (layoutModals[index].active || layoutModals[index].intercepts) return true;
     }
@@ -449,7 +457,7 @@ struct Index {
     this.arkWebCapturesInput = false;
     this.sourceBackPreview.clearAll();
     this.sourceBackPreviewRevision += 1;
-    ReaderWindowCoordinator.setReaderChromeAllowed(false);
+    ReaderWindowCoordinator.setReaderChromeAllowed(false, this.currentWindowId());
     this.journeys.retireOpening();
     this.readerParentAnimated = false;
     this.readingMotion.clear();

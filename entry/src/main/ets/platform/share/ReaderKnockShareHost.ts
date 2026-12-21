@@ -12,6 +12,7 @@ export interface ReaderKnockSharePayload {
 
 class ReaderKnockShareRuntime {
   payload: ReaderKnockSharePayload | undefined = undefined;
+  owner: object | undefined = undefined;
   foreground: boolean = true;
   listener: ((target: harmonyShare.SharableTarget) => void) | undefined = undefined;
 }
@@ -28,13 +29,23 @@ export class ReaderKnockShareHost {
     ReaderKnockShareHost.syncRegistration();
   }
 
-  static setPayload(payload: ReaderKnockSharePayload | undefined): void {
+  static setPayload(payload: ReaderKnockSharePayload | undefined, owner?: object): void {
+    if (payload === undefined && owner !== undefined &&
+      ReaderKnockShareHost.runtime.owner !== undefined && ReaderKnockShareHost.runtime.owner !== owner) {
+      return;
+    }
     ReaderKnockShareHost.runtime.payload = payload;
+    ReaderKnockShareHost.runtime.owner = payload === undefined ? undefined : owner;
     ReaderKnockShareHost.syncRegistration();
   }
 
-  static clear(): void {
+  static clear(owner?: object): void {
+    if (owner !== undefined &&
+      ReaderKnockShareHost.runtime.owner !== undefined && ReaderKnockShareHost.runtime.owner !== owner) {
+      return;
+    }
     ReaderKnockShareHost.runtime.payload = undefined;
+    ReaderKnockShareHost.runtime.owner = undefined;
     ReaderKnockShareHost.unregister();
   }
 

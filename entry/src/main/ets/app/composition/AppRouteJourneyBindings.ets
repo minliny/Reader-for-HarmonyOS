@@ -1449,7 +1449,7 @@ export class AppRouteJourneyBindings {
             author: payload.bookAuthor ?? '',
             coverUrl: '',
             intro: '',
-            contentKind: 'text',
+            contentKind: payload.contentKind,
           },
           sourceName: this.sourceDisplayName(payload.sourceId),
         }, 'bookshelf', undefined, undefined, payload.chapterIndex);

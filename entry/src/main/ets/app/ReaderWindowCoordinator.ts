@@ -525,7 +525,12 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.chromeCoordinator.requestAppChrome();
   }
 
-  static setReaderChromeAllowed(allowed: boolean): void {
+  static setReaderChromeAllowed(allowed: boolean, expectedWindowId?: number): void {
+    if (expectedWindowId !== undefined &&
+      ReaderWindowCoordinator.state.mainWindowId !== undefined &&
+      ReaderWindowCoordinator.state.mainWindowId !== expectedWindowId) {
+      return;
+    }
     ReaderWindowCoordinator.state.readerChromeActive = allowed;
     ReaderWindowCoordinator.chromeCoordinator.setReaderChromeAllowed(allowed);
     if (allowed) {

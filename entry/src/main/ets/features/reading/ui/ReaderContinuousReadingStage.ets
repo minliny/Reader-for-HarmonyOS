@@ -148,13 +148,14 @@ export struct ReaderContinuousReadingStage {
   onManualInteraction: () => void = (): void => {};
   onPointerStart: (pointerId: number) => boolean = (_pointerId: number): boolean => true;
   onPointerEnd: (pointerId: number) => void = (_pointerId: number): void => {};
-  onScrollerReady: (scroller: Scroller | undefined) => void =
-    (_scroller: Scroller | undefined): void => {};
-  onProgrammaticScrollReady: (begin: (() => void) | undefined) => void =
-    (_begin: (() => void) | undefined): void => {};
+  onScrollerReady: (scroller: Scroller | undefined, mountToken?: object) => void =
+    (_scroller: Scroller | undefined, _mountToken?: object): void => {};
+  onProgrammaticScrollReady: (begin: (() => void) | undefined, mountToken?: object) => void =
+    (_begin: (() => void) | undefined, _mountToken?: object): void => {};
 
-  onAnchorSamplerReady: (sample: (() => void) | undefined) => void =
-    (_sample: (() => void) | undefined): void => {};
+  onAnchorSamplerReady: (sample: (() => void) | undefined, mountToken?: object) => void =
+    (_sample: (() => void) | undefined, _mountToken?: object): void => {};
+  private mountToken: object | undefined = undefined;
   private listScroller: Scroller = new Scroller();
   private fragmentDataSource: ContinuousFragmentDataSource = new ContinuousFragmentDataSource();
   private renderFrame: ReaderContinuousRenderFrame | undefined = undefined;
@@ -184,21 +185,25 @@ export struct ReaderContinuousReadingStage {
 
   aboutToAppear(): void {
     this.mounted = true;
-    this.onAnchorSamplerReady((): void => this.reportCurrentVisibleRange());
+    const token = new Object();
+    this.mountToken = token;
+    this.onAnchorSamplerReady((): void => this.reportCurrentVisibleRange(), token);
     registerReaderFonts(this.getUIContext().getFont());
     this.onContentRevisionChanged();
-    this.onProgrammaticScrollReady((): void => this.beginProgrammaticScroll());
+    this.onProgrammaticScrollReady((): void => this.beginProgrammaticScroll(), token);
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
     this.listAttached = false;
+    const token = this.mountToken;
+    this.mountToken = undefined;
     this.viewport.retireInitialReceipt();
     this.viewport.retireImageAnchor();
-    this.onAnchorSamplerReady(undefined);
+    this.onAnchorSamplerReady(undefined, token);
     this.resetTouch();
-    this.onScrollerReady(undefined);
-    this.onProgrammaticScrollReady(undefined);
+    this.onScrollerReady(undefined, token);
+    this.onProgrammaticScrollReady(undefined, token);
     this.programmaticScrollPending = false;
     this.viewport.clearParagraphPositions();
     this.releaseInitialParagraph();
@@ -758,7 +763,7 @@ export struct ReaderContinuousReadingStage {
     if (!this.mounted || identity !== this.listMountIdentity) return;
     this.listAttached = true;
     this.tryApplyInitialScroll(this.viewport.initialGeneration);
-    this.onScrollerReady(this.listScroller);
+    this.onScrollerReady(this.listScroller, this.mountToken);
     this.reportViewportAfterLayout();
   }
 
@@ -811,7 +816,7 @@ export struct ReaderContinuousReadingStage {
     this.viewport.clearParagraphPositions();
     this.prepareInitialAnchor(frame);
     this.listAttached = false;
-    this.onScrollerReady(undefined);
+    this.onScrollerReady(undefined, this.mountToken);
     this.renderFrame = frame;
     // The old native List keeps its own rows and Scroller until disposal.
     this.fragmentDataSource = new ContinuousFragmentDataSource(this.continuousListItems());

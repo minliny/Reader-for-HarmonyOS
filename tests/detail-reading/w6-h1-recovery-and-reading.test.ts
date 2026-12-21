@@ -135,7 +135,7 @@ const hooksC = registerStrictHarmonyHooks({
       'export class ReaderWindowCoordinator { static metrics() { return { windowRect: { width: 390, height: 844 }, gestureInsets: { left: 0, right: 0, bottom: 0 }, navigationInsets: { left: 0, right: 0, bottom: 0 } }; } static isTabletDevice() { return false; } static requestAppWindowPolicy() { return Promise.resolve(); } static requestReaderWindowPolicy() { return Promise.resolve(); } static requestOverlayChrome() {} static requestReaderChrome() {} } export class ReaderWindowChromeStyle {} export class ReaderWindowPolicy {} export class ReaderWindowPolicyOwner {}',
     '/ReaderFonts': 'export function prepareReaderFontFamily() { return Promise.resolve(); } export function readerFontFamilyReady() { return true; }',
     '/ReaderThemeRegistry': 'export function readerThemeDefinition() { return { scheme: "day" }; }',
-    '/ReaderPageChromeModel': 'export function setReaderTopInfoSuppressed() {}',
+    '/ReaderPageChromeModel': 'export function setReaderTopInfoSuppressed() {} export function releaseReaderTopInfoSuppressed() {}',
     '/ReaderAppearanceGateway':
       'export class ReaderAppearanceGateway { ' +
       'currentRevision() { return globalThis.__w6AppearanceRevision ?? 3; } ' +
@@ -906,9 +906,9 @@ test('ReaderReadingSurfaceHost mounts recovery overlay only for explicit request
   assert.match(overlay, /onTtsConfigurationNoticeAction: \(generation: number\): void =>/);
   assert.match(overlay, /this\.actors!\.playback\.retryTtsConfigurationRecovery\(generation\)/);
 
-  const continuous = sliceBetween(host, 'onScrollerReady: (scroller: Scroller | undefined)', 'layout: this.actors!.viewport.layoutSnapshot()');
-  assert.match(continuous, /onAnchorSamplerReady: \(sample: \(\(\) => void\) \| undefined\): void => \{/);
-  assert.match(continuous, /this\.actors!\.viewport\.bindContinuousAnchorSampler\(sample\)/);
+  const continuous = sliceBetween(host, 'onScrollerReady: (scroller: Scroller | undefined, mountToken?: object)', 'layout: this.actors!.viewport.layoutSnapshot()');
+  assert.match(continuous, /onAnchorSamplerReady: \(sample: \(\(\) => void\) \| undefined,\s*mountToken\?: object\): void => \{/);
+  assert.match(continuous, /this\.actors!\.viewport\.bindContinuousAnchorSampler\(sample,\s*mountToken\)/);
 });
 
 test('loading/progress focus ids and recovery overlay callbacks are wired with generation guards', () => {
@@ -1012,7 +1012,7 @@ test('ReaderShell passes onRetryCatalog to directory and forwards onOpenDownload
 test('viewport/session controller wiring covers anchor sampler, appearance generation, and gesture dialogOpen', () => {
   const viewport = source('features/reading/ui/ReaderViewportAndPrefsController.ets');
   assert.match(viewport, /private continuousAnchorSampler: \(\(\) => void\) \| undefined = undefined;/);
-  assert.match(viewport, /bindContinuousAnchorSampler\(sample: \(\(\) => void\) \| undefined\): void \{/);
+  assert.match(viewport, /bindContinuousAnchorSampler\(sample: \(\(\) => void\) \| undefined,\s*mountToken\?: object\): void \{/);
   assert.match(viewport, /sampleContinuousAnchor\(\): void \{/);
   const visibleScalar = sliceBetween(viewport, 'private visibleScalar(): number {', 'applyDeferredWindowSettings');
   assert.match(visibleScalar, /if \(render\.continuousActive\(\)\) \{\s*this\.sampleContinuousAnchor\(\);/);

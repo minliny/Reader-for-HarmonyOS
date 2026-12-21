@@ -408,6 +408,9 @@ export class SourceCheckSession {
   private logsExpandedId: string = '';
   private cfgOpen: boolean = false;
   private viewProjection: SourceCheckProjectionOptions | undefined = undefined;
+  private viewProjectionOwner: SourceCheckSessionListener | undefined = undefined;
+  private readonly listenerProjections: Map<SourceCheckSessionListener, SourceCheckProjectionOptions> =
+    new Map<SourceCheckSessionListener, SourceCheckProjectionOptions>();
   private lastRunDisposition: SourceCheckRunDisposition = 'idle';
   private lastStopReason: SourceCheckStopReason | undefined = undefined;
   private inFlightCancelledCount: number = 0;
@@ -612,11 +615,15 @@ export class SourceCheckSession {
   attachView(listener?: SourceCheckSessionListener, projection?: SourceCheckProjectionOptions): SourceCheckSessionSnapshot {
     if (!this.retired) {
       this.presentationAttached = true;
-      if (projection !== undefined) {
-        this.viewProjection = projection;
-      }
       if (listener !== undefined) {
         this.listeners.add(listener);
+        if (projection !== undefined) {
+          this.listenerProjections.set(listener, projection);
+          this.viewProjection = projection;
+          this.viewProjectionOwner = listener;
+        }
+      } else if (projection !== undefined) {
+        this.viewProjection = projection;
       }
     }
     const snap = this.snapshot(projection ?? this.viewProjection);
@@ -629,9 +636,26 @@ export class SourceCheckSession {
   detachView(listener?: SourceCheckSessionListener): SourceCheckSessionSnapshot {
     if (listener !== undefined) {
       this.listeners.delete(listener);
+      this.listenerProjections.delete(listener);
+      if (this.listeners.size > 0) {
+        this.presentationAttached = true;
+        if (this.viewProjectionOwner === listener) {
+          let nextOwner: SourceCheckSessionListener | undefined = undefined;
+          let nextProjection: SourceCheckProjectionOptions | undefined = undefined;
+          this.listenerProjections.forEach((value: SourceCheckProjectionOptions, key: SourceCheckSessionListener): void => {
+            nextOwner = key;
+            nextProjection = value;
+          });
+          this.viewProjectionOwner = nextOwner;
+          this.viewProjection = nextProjection;
+        }
+        return this.snapshot(this.viewProjection);
+      }
     }
     this.presentationAttached = false;
     this.viewProjection = undefined;
+    this.viewProjectionOwner = undefined;
+    this.listenerProjections.clear();
     return this.snapshot();
   }
 

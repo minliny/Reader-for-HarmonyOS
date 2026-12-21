@@ -72,7 +72,11 @@ export class ReaderEditingVisibility {
   capacity: ReaderEditingCapacity = 'geometry-unknown';
 
   mount(host: ReaderEditingHost): void { this.host = host; this.refresh(); }
-  unmount(): void { this.host = undefined; this.dismiss(); }
+  unmount(host?: ReaderEditingHost): void {
+    if (host !== undefined && this.host !== host) return;
+    this.host = undefined;
+    this.dismiss();
+  }
   focus(target: ReaderEditingTarget): void {
     if (this.target !== target) { this.generation += 1; this.pending = false; this.dirty = false; }
     this.target = target; this.refresh();

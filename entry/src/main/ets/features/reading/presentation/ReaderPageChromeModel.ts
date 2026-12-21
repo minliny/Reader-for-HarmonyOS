@@ -52,20 +52,43 @@ export class ReaderPageOrdinal {
   }
 }
 
-export function setReaderTopInfoSuppressed(suppressed: boolean): void {
+function readChromeOwner(key: string): object | undefined {
   try {
-    AppStorage.setOrCreate<boolean>('readerTopInfoSuppressed', suppressed);
+    return AppStorage.get<object | undefined>(key);
+  } catch (_) {
+    /* Non-ArkUI host tests do not mount AppStorage. */
+    return undefined;
+  }
+}
+
+function writeChromeValue<T>(key: string, value: T): void {
+  try {
+    AppStorage.setOrCreate<T>(key, value);
   } catch (_) {
     /* Non-ArkUI host tests do not mount AppStorage. */
   }
 }
 
-export function setReaderSessionChromeOverlayActive(active: boolean): void {
-  try {
-    AppStorage.setOrCreate<boolean>('readerSessionChromeOverlayActive', active);
-  } catch (_) {
-    /* Non-ArkUI host tests do not mount AppStorage. */
-  }
+export function setReaderTopInfoSuppressed(suppressed: boolean, owner?: object): void {
+  if (owner !== undefined) writeChromeValue<object | undefined>('readerTopInfoSuppressedOwner', owner);
+  writeChromeValue<boolean>('readerTopInfoSuppressed', suppressed);
+}
+
+export function releaseReaderTopInfoSuppressed(owner: object): void {
+  if (readChromeOwner('readerTopInfoSuppressedOwner') !== owner) return;
+  writeChromeValue<object | undefined>('readerTopInfoSuppressedOwner', undefined);
+  writeChromeValue<boolean>('readerTopInfoSuppressed', false);
+}
+
+export function setReaderSessionChromeOverlayActive(active: boolean, owner?: object): void {
+  if (owner !== undefined) writeChromeValue<object | undefined>('readerSessionChromeOverlayOwner', owner);
+  writeChromeValue<boolean>('readerSessionChromeOverlayActive', active);
+}
+
+export function releaseReaderSessionChromeOverlayActive(owner: object): void {
+  if (readChromeOwner('readerSessionChromeOverlayOwner') !== owner) return;
+  writeChromeValue<object | undefined>('readerSessionChromeOverlayOwner', undefined);
+  writeChromeValue<boolean>('readerSessionChromeOverlayActive', false);
 }
 
 export function formatReaderPageProgress(percent: number): string {

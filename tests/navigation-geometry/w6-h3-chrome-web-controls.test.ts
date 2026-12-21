@@ -184,7 +184,7 @@ test('W6-H3 Index blocks edge back gestures while route or wide-settings modals 
   assert.match(index, /private activeRouteModalPresented\(\): boolean/);
   assert.match(index, /this\.navigationOwner\.canSwitchSettingsPane\(this\.journeys\.currentReadingRuntime\(\)\)/);
   assert.match(index, /this\.rootTitleBarOverlayPresented\(\)/);
-  assert.match(index, /readerOwnedLayoutModals\(\)/);
+  assert.match(index, /readerOwnedLayoutModals\(this\.currentWindowId\(\)\)/);
   assert.match(index, /private appRouteBackGestureDecision\(\): BackGesturePreviewDecision/);
   assert.match(index, /private appRouteBackGestureEnabled\(\): boolean \{\s*return this\.appRouteBackGestureDecision\(\)\.allowInteractivePreview;/);
   assert.match(index, /backGestureEnabled: this\.appRouteBackGestureEnabled\(\),/);

@@ -111,7 +111,7 @@ const hooks = registerStrictHarmonyHooks({
     '../platform/ReaderDocumentPickerActivity': 'export class ReaderDocumentPickerActivity { static bind() {} static setForeground() {} static destroy() {} }',
     '../../../app/ReaderBrightnessWriter': 'export class ReaderBrightnessWriter { reset() {} }',
     '../../../ui/foundation/ReaderFonts': 'export async function prepareReaderFontFamily() {} export function readerFontFamilyReady() { return true; }',
-    '../presentation/ReaderPageChromeModel': 'export class ReaderPageChromeSnapshot {} export function setReaderTopInfoSuppressed(suppressed) { globalThis.__readerTestDeps?.onTopInfoSuppressed?.(suppressed); }',
+    '../presentation/ReaderPageChromeModel': 'export class ReaderPageChromeSnapshot {} export function setReaderTopInfoSuppressed(suppressed) { globalThis.__readerTestDeps?.onTopInfoSuppressed?.(suppressed); } export function releaseReaderTopInfoSuppressed() { globalThis.__readerTestDeps?.onTopInfoSuppressed?.(false); }',
     '../application/ReaderAppearanceGateway': 'export class ReaderAppearanceGateway { constructor() { return globalThis.__readerTestDeps.makeAppearanceGateway(); } }',
     '../application/ReaderChineseConversionGateway': 'export class ReaderChineseConversionGateway {}',
     '../application/ReadingMeasurementPipeline': 'export function readingGestureInset(floor, gesture, nav) { return Math.max(floor, gesture, nav); }',

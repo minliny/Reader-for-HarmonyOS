@@ -35,13 +35,18 @@ export struct ReaderWebDavConfigPage {
   onBusy: (busy: boolean, abortable?: boolean) => void = (_busy: boolean, _abortable?: boolean): void => {};
   @State private busy: boolean = false;
   @State private busyAbortable: boolean = false;
+  private busyOwned: boolean = false;
   @State private paneOriginX: number = -1;
   @State private paneWidthVp: number = -1;
 
   aboutToDisappear(): void {
+    const shouldRelease = this.current && this.busyOwned;
     this.busy = false;
     this.busyAbortable = false;
-    this.onBusy(false, false);
+    this.busyOwned = false;
+    if (shouldRelease) {
+      this.onBusy(false, false);
+    }
   }
 
   @Builder
@@ -60,6 +65,7 @@ export struct ReaderWebDavConfigPage {
         onBusy: (busy: boolean, abortable?: boolean): void => {
           this.busy = busy;
           this.busyAbortable = abortable === true;
+          this.busyOwned = busy;
           this.onBusy(busy, abortable);
         },
         onSaved: (): void => { if (this.current) this.onSaved(); } });
@@ -135,12 +141,18 @@ export struct WebDavConfigurationForm {
   @State private action: 'test' | 'save' | undefined = undefined;
   private mounted: boolean = false;
   private revision: number = 0;
+  private busyOwned: boolean = false;
   private cancelPendingTest: ((notify: boolean, cancelledRevision?: number) => void) | undefined = undefined;
   private readonly gateway: SyncGateway = new SyncGateway();
   private readonly feedback: ReaderTransientFeedback = new ReaderTransientFeedback();
 
   aboutToAppear(): void { this.mounted = true; if (this.formActive) void this.load(++this.revision); }
   aboutToDisappear(): void { this.mounted = false; this.retire(); }
+
+  private publishBusy(busy: boolean, abortable: boolean = false): void {
+    this.busyOwned = busy;
+    this.onBusy(busy, abortable);
+  }
 
   private retire(): void {
     if (this.mounted && this.formActive) { void this.load(++this.revision); return; }
@@ -155,14 +167,16 @@ export struct WebDavConfigurationForm {
     this.password = '';
     this.backupPassword = '';
     this.feedback.reset();
-    this.onBusy(false, false);
+    if (this.busyOwned) {
+      this.publishBusy(false, false);
+    }
   }
 
   private current(revision: number): boolean { return this.mounted && this.formActive && this.revision === revision; }
 
   private async load(revision: number): Promise<void> {
     this.loading = true;
-    this.onBusy(true, false);
+    this.publishBusy(true, false);
     this.savedUrl = '';
     this.savedUser = '';
     this.hasSavedBackupPassword = false;
@@ -184,7 +198,7 @@ export struct WebDavConfigurationForm {
     } finally {
       if (this.current(revision)) {
         this.loading = false;
-        this.onBusy(false, false);
+        this.publishBusy(false, false);
       }
     }
   }
@@ -209,7 +223,7 @@ export struct WebDavConfigurationForm {
     this.action = undefined;
     const notify = this.cancelPendingTest;
     this.cancelPendingTest = undefined;
-    this.onBusy(false, false);
+    this.publishBusy(false, false);
     notify?.(true, cancelledRevision);
   }
 
@@ -219,7 +233,7 @@ export struct WebDavConfigurationForm {
     const revision = ++this.revision;
     const current = (): boolean => this.current(revision);
     this.action = action;
-    this.onBusy(true, action === 'test');
+    this.publishBusy(true, action === 'test');
     this.feedback.reset();
     let saved = false;
     let message = '操作未完成，请重试';
@@ -265,7 +279,7 @@ export struct WebDavConfigurationForm {
     }
     if (testCancelled || !current()) return;
     this.action = undefined;
-    this.onBusy(false, false);
+    this.publishBusy(false, false);
     if (saved) {
       this.password = '';
       this.backupPassword = '';

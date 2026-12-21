@@ -244,8 +244,8 @@ test('J10 selection token, turn guards, manual pause, paused capsule, and lifecy
     /clearTimeout\(this\.bookmarkUnavailableTimer\);[\s\S]*this\.bookmarkUnavailableOwner = '';\s*this\.ctx\.renderState\.overlay\.bookmarkUnavailableMessage = '';/);
   assert.match(lifecycleBody(expSrc, 'retireRenderStage', String.raw`cleanup: \(\) => void`),
     /this\.afterRenderStageDetached = cleanup;\s*if \(retiring\) return;\s*this\.pageTurn\.bridge\.releaseContent\(\);\s*const attached = this\.renderStageAttached;\s*this\.pageTurnState\.renderStageVisible = false;\s*if \(!attached\) this\.finishRenderStageRetirement\(\);/);
-  assert.match(surfaceSrc, /if \(this\.pageTurn\.renderStageVisible\) \{[\s\S]*?\.onAttach\(\(\): void => this\.view!\.onRenderStageAttached\(\)\)\s*\.onDisAppear\(\(\): void => this\.view!\.onRenderStageDetached\(\)\);/);
-  assert.match(expSrc, /onRenderStageDetached: \(\): void => \{\s*this\.renderStageAttached = false;\s*this\.finishRenderStageRetirement\(\);/);
+  assert.match(surfaceSrc, /if \(this\.pageTurn\.renderStageVisible\) \{[\s\S]*?\.onAttach\([\s\S]*?onRenderStageAttached\(token\)/);
+  assert.match(expSrc, /onRenderStageDetached: \(token\?: number\): void => \{[\s\S]*?this\.renderStageAttached = false;[\s\S]*?this\.finishRenderStageRetirement\(\);/);
   assert.match(lifecycleBody(expSrc, 'finishRenderStageRetirement'),
     /const cleanup = this\.afterRenderStageDetached;\s*this\.afterRenderStageDetached = undefined;\s*cleanup\?\.\(\);\s*\};\s*void this\.pageTurn\.bridge\.refreshTextures\(\)\.then\(release, release\);/);
   assert.match(expSrc, /@Watch\(['"]onAppForegroundChanged['"]\)/);

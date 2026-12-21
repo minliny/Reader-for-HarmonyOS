@@ -214,6 +214,7 @@ export struct SettingsPage {
   @State private remoteRequestPending: boolean = false;
   @State private remoteRequestAbortable: boolean = false;
   @State private webdavBusy: boolean = false;
+  private webdavBusyOpening: number = 0;
   @State private configRevision: number = 0;
   @State private restoreRevision: number = 0;
   private license: LicenseDocument = LICENSES[0];
@@ -276,7 +277,10 @@ export struct SettingsPage {
     this.clearAppearanceSwitchCooldown();
     this.versionTapCount = 0;
     this.versionTapTimestamp = 0;
-    if (this.subpage === 'webdav') this.webdavBusy = false;
+    if (this.subpage === 'webdav') {
+      this.webdavBusyOpening += 1;
+      this.webdavBusy = false;
+    }
     this.subpage = 'root';
     this.syncSubrouteMotion(this.route());
     this.alerts.retire();
@@ -444,7 +448,11 @@ export struct SettingsPage {
     if (route === 'settings-webdav-config') {
       ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(), embeddedWide: this.embeddedWide,
         headerTopSafeInset: this.headerTopSafeInset, secondaryChrome, editingHost: this.editing, onBack: (): void => this.back(),
-        onBusy: (busy: boolean, abortable?: boolean): void => { this.webdavBusy = busy && abortable !== true; },
+        onBusy: (busy: boolean, abortable?: boolean): void => {
+          const opening = this.webdavBusyOpening;
+          if (!this.current() || this.subpage !== 'webdav' || opening !== this.webdavBusyOpening) return;
+          this.webdavBusy = busy && abortable !== true;
+        },
         onSaved: (): void => {
           if (this.current() && this.subpage === 'webdav') { this.configRevision += 1; this.popSubpage(); this.notice('WebDAV 配置已保存'); }
         } });

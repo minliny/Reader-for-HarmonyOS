@@ -123,8 +123,8 @@ export interface ReaderMountedReadingSceneView {
   readonly sourceSwitchVisible: () => boolean;
   readonly chapterSelectionToken: () => number;
   readonly inputRevision: () => number;
-  readonly onRenderStageAttached: () => void;
-  readonly onRenderStageDetached: () => void;
+  readonly onRenderStageAttached: (token?: number) => void;
+  readonly onRenderStageDetached: (token?: number) => void;
   readonly textSelectionAllowed: () => boolean;
   readonly quoteCard: ReaderQuoteCardAction;
   readonly selectionActivity: (owner: string, active: boolean) => void;
@@ -182,6 +182,9 @@ export struct ReaderMountedReadingScene {
   private isContinuousActive(): boolean {
     return readerRenderStageKind(this.chrome.readerSettingsSnapshot.navigationMode, this.hasContinuousContent()) === 'continuous';
   }
+
+  private renderStageMountToken: number = 0;
+  private activeRenderStageToken: number = 0;
 
   private effectiveStatusBarVisible(): boolean {
     return !readerEffectiveHideStatusBar(
@@ -426,14 +429,14 @@ export struct ReaderMountedReadingScene {
       },
       contentRevision: this.pageTurn.continuousRenderRevision,
       frameProvider: (): ReaderContinuousRenderFrame => this.actors!.pageChrome.continuousRenderFrame(),
-      onProgrammaticScrollReady: (begin: (() => void) | undefined): void => {
-        this.actors!.pageChrome.bindContinuousProgrammaticScroll(begin);
+      onProgrammaticScrollReady: (begin: (() => void) | undefined, mountToken?: object): void => {
+        this.actors!.pageChrome.bindContinuousProgrammaticScroll(begin, mountToken);
       },
-      onScrollerReady: (scroller: Scroller | undefined): void => {
-        this.actors!.pageChrome.bindContinuousScroller(scroller);
+      onScrollerReady: (scroller: Scroller | undefined, mountToken?: object): void => {
+        this.actors!.pageChrome.bindContinuousScroller(scroller, mountToken);
       },
-      onAnchorSamplerReady: (sample: (() => void) | undefined): void => {
-        this.actors!.viewport.bindContinuousAnchorSampler(sample);
+      onAnchorSamplerReady: (sample: (() => void) | undefined, mountToken?: object): void => {
+        this.actors!.viewport.bindContinuousAnchorSampler(sample, mountToken);
       },
       layout: this.actors!.viewport.layoutSnapshot(),
       appearance: this.actors!.viewport.appearanceSnapshot(),
@@ -669,8 +672,16 @@ export struct ReaderMountedReadingScene {
         }
         .width('100%')
         .height('100%')
-        .onAttach((): void => this.view!.onRenderStageAttached())
-        .onDisAppear((): void => this.view!.onRenderStageDetached());
+        .onAttach((): void => {
+          const token = ++this.renderStageMountToken;
+          this.activeRenderStageToken = token;
+          this.view!.onRenderStageAttached(token);
+        })
+        .onDisAppear((): void => {
+          const token = this.activeRenderStageToken;
+          this.activeRenderStageToken = 0;
+          this.view!.onRenderStageDetached(token);
+        });
       }
 
       if (this.expandedLayout && !this.isContinuousActive()) {

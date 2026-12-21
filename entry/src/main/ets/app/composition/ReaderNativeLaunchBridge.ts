@@ -9,6 +9,7 @@ export interface NativeLaunchBookSummary {
   readonly bookId: string;
   readonly title: string;
   readonly author: string;
+  readonly contentKind?: 'text' | 'manga' | 'audio';
 }
 
 export interface NativeLaunchDispatchPort {
@@ -36,6 +37,8 @@ export class ReaderNativeLaunchBridge {
   private lastShareKey: string = '';
   private continuationLookup: NativeContinuationLookup | undefined;
 
+  private readonly ownerToken: object = new Object();
+
   mount(port: NativeLaunchDispatchPort): void {
     this.dispose();
     this.unsubShortcut = ReaderAppShortcutHost.subscribe((): void => this.dispatchPending(port));
@@ -50,8 +53,8 @@ export class ReaderNativeLaunchBridge {
     this.unsubContinuation = undefined;
     this.continuationLookup = undefined;
     this.lastShareKey = '';
-    ReaderKnockShareHost.setPayload(undefined);
-    ReaderContinuationState.setActive(undefined);
+    ReaderKnockShareHost.setPayload(undefined, this.ownerToken);
+    ReaderContinuationState.setActive(undefined, this.ownerToken);
   }
 
   syncActiveReading(
@@ -62,28 +65,43 @@ export class ReaderNativeLaunchBridge {
     if ((route !== 'reading' && route !== 'detail') || book === undefined || book.title.trim().length === 0) {
       if (this.lastShareKey.length > 0) {
         this.lastShareKey = '';
-        ReaderKnockShareHost.setPayload(undefined);
-        ReaderContinuationState.setActive(undefined);
+        ReaderKnockShareHost.setPayload(undefined, this.ownerToken);
+        ReaderContinuationState.setActive(undefined, this.ownerToken);
       }
       return;
     }
     const normalizedChapter = chapterIndex >= 0 ? chapterIndex : undefined;
-    const key = `${route}:${book.sourceId}:${book.bookId}:${normalizedChapter ?? -1}:${book.title}:${book.author}`;
+    const contentKind = book.contentKind === 'text' || book.contentKind === 'manga' || book.contentKind === 'audio'
+      ? book.contentKind
+      : undefined;
+    const key = `${route}:${book.sourceId}:${book.bookId}:${normalizedChapter ?? -1}:${book.title}:${book.author}:${contentKind ?? ''}`;
     if (key === this.lastShareKey) return;
     this.lastShareKey = key;
-    ReaderContinuationState.setActive({
-      version: 1,
-      sourceId: book.sourceId,
-      bookId: book.bookId,
-      chapterIndex: normalizedChapter,
-      bookTitle: book.title,
-      bookAuthor: book.author.trim().length > 0 ? book.author : undefined,
-    });
+    if (contentKind !== undefined) {
+      ReaderContinuationState.setActive({
+        version: 1,
+        sourceId: book.sourceId,
+        bookId: book.bookId,
+        chapterIndex: normalizedChapter,
+        bookTitle: book.title,
+        bookAuthor: book.author.trim().length > 0 ? book.author : undefined,
+        contentKind,
+      }, this.ownerToken);
+    } else {
+      ReaderContinuationState.setActive({
+        version: 1,
+        sourceId: book.sourceId,
+        bookId: book.bookId,
+        chapterIndex: normalizedChapter,
+        bookTitle: book.title,
+        bookAuthor: book.author.trim().length > 0 ? book.author : undefined,
+      }, this.ownerToken);
+    }
     ReaderKnockShareHost.setPayload({
       title: book.title,
       subtitle: book.author.trim().length > 0 ? book.author : undefined,
       text: book.author.trim().length > 0 ? `《${book.title}》 · ${book.author}` : `《${book.title}》`,
-    });
+    }, this.ownerToken);
   }
 
   dispatchPending(port: NativeLaunchDispatchPort): void {
@@ -92,13 +110,18 @@ export class ReaderNativeLaunchBridge {
     if (shortcut !== undefined) {
       if (shortcut === 'continueReading' && !port.shelfReady()) return;
       const previous = ReaderContinuationState.peekIncoming();
-      ReaderAppShortcutHost.consume();
       let admitted = false;
+      let settledWithoutTarget = false;
       if (shortcut === 'search') admitted = port.openSearch();
       else if (shortcut === 'importLocal') admitted = port.openImport();
       else {
         const target = port.continueReadingBook();
         if (target !== undefined) admitted = port.openShelfBook(target);
+        else settledWithoutTarget = true;
+      }
+      if (admitted || settledWithoutTarget) {
+        // Consume the shortcut only after admission succeeds (or shelf authoritatively has no continueReading book).
+        if (ReaderAppShortcutHost.peek() === shortcut) ReaderAppShortcutHost.consume();
       }
       if (admitted) {
         // Only an accepted launcher action supersedes the handoff it replaced.

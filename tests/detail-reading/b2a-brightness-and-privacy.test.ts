@@ -90,7 +90,7 @@ const hooks = registerStrictHarmonyHooks({
     './ReaderThemeHost': 'export class ReaderThemeHost {}',
     '../../../ui/platform/ReaderNativeAlertWindow': 'export class ReaderNativeAlertWindow { static isPresented() { return false; } }',
     '../../../ui/foundation/ReaderFonts': 'export async function prepareReaderFontFamily() {} export function readerFontFamilyReady() { return true; }',
-    '../presentation/ReaderPageChromeModel': 'export class ReaderPageChromeSnapshot {} export function setReaderTopInfoSuppressed() {}',
+    '../presentation/ReaderPageChromeModel': 'export class ReaderPageChromeSnapshot {} export function setReaderTopInfoSuppressed() {} export function releaseReaderTopInfoSuppressed() {}',
     '../application/ReaderAppearanceGateway': 'export class ReaderAppearanceGateway { subscribeSaveState() { return () => {}; } }',
     '../application/ReaderChineseConversionGateway': 'export class ReaderChineseConversionGateway {}',
     '../application/ReadingMeasurementPipeline': 'export function readingGestureInset(f, g, n) { return Math.max(f, g, n); }',

@@ -208,13 +208,30 @@ export function publishReaderTransientFeedbackFromHost(message: string, duration
     const previous = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY) ??
       createReaderTransientToastState();
     const generation = Number.isSafeInteger(previous.generation) ? previous.generation + 1 : 1;
+    const previousText = transientTextRegistration;
+    const previousAction = transientActionRegistration;
+    transientTextRegistration = undefined;
     transientActionRegistration = undefined;
-    AppStorage.setOrCreate<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY, {
-      visible: true, generation, title: '', message: normalized, duration, key, tone: 'info',
-      mark: '', actionLabel: '',
-    });
+    try {
+      AppStorage.setOrCreate<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY, {
+        visible: true, generation, title: '', message: normalized, duration, key, tone: 'info',
+        mark: '', actionLabel: '',
+      });
+    } catch (error) {
+      if (transientTextRegistration === undefined) transientTextRegistration = previousText;
+      if (transientActionRegistration === undefined) transientActionRegistration = previousAction;
+      throw error;
+    }
     hostPublishedKey = key;
     hostPublishedAt = now;
+    if (previousText !== undefined) {
+      const published = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
+      if (published?.visible === true && published.generation === generation) {
+        notifyTransientTextRetired(previousText);
+      } else if (transientTextRegistration === undefined) {
+        transientTextRegistration = previousText;
+      }
+    }
     return true;
   } catch (_) { return false; }
 }
