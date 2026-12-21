@@ -209,6 +209,10 @@ export class BookTurnPresentationSession implements BookTurnTextureCache<image.P
     }
   }
 
+  confirmNativeEvent(event: number, generation: number, detail: number): void {
+    this.onNativeEvent(event, generation, detail);
+  }
+
   private onNativeEvent(event: number, generation: number, detail: number): void {
     if (this.ownership !== 'active') return;
     // A new EGL surface has no resident textures; READY must revoke old uploads too.
@@ -667,7 +671,7 @@ export class BookTurnNativeBridge<TPrepared> {
         this.onNativeEvent(new BookTurnNativeEvent(BOOK_TURN_EVENT_TERMINAL_RELEASED, generation, 0));
         return;
       case 'slots-ack':
-        this.onNativeEvent(new BookTurnNativeEvent(BOOK_TURN_EVENT_SLOTS_COMMITTED, generation, 0));
+        this.session.confirmNativeEvent(BOOK_TURN_EVENT_SLOTS_COMMITTED, generation, 0);
         this.armDeadline(generation);
         return;
       case 'cleanup-surface':
