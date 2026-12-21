@@ -314,17 +314,17 @@ test('R31: Core readback failure and partial multi-book batch both stay unknown 
     assert.equal(readbackErr?.facts.canRetry, true);
     assert.equal(owner.canMutate(), false);
 
-    // Case B: only 1 of 2 pending books is present -> pass 1 returns unknown while narrowing remaining targets,
-    // and pass 2 settles the remaining absent book to undispatched cleanly without permanent unknown lock.
+    // Case B: only 1 of 2 pending books is present and the persisted transactionId has no terminal receipt ->
+    // per SPEC_2 §4.2 #1, both passes stay unknown instead of falsely settling to undispatched.
     failShelfRead = false;
     const partial = await owner.reconcile(owner.current().generation, defaultFilter, () => true);
     assert.equal(partial?.receipt.confirmation, 'unknown');
     assert.equal(owner.canMutate(), false);
-    const settledRemaining = await owner.reconcile(owner.current().generation, defaultFilter, () => true);
-    assert.equal(settledRemaining?.receipt.confirmation, 'undispatched');
-    assert.equal(owner.canMutate(), true);
+    const stillUnknown = await owner.reconcile(owner.current().generation, defaultFilter, () => true);
+    assert.equal(stillUnknown?.receipt.confirmation, 'unknown');
+    assert.equal(owner.canMutate(), false);
 
-    // Case C: existedBeforeImport=true settles to confirmed when readable on shelf without permanent unknown lock.
+    // Case C: per SPEC_2 §4.2 #5, existedBeforeImport=true cannot be confirmed solely from shelf existence.
     const existedBookId = 'existed-book-1';
     await seedRealLocalBook(cli, filesDir, existedBookId, 'Existing Book');
     await writeFile(
@@ -333,8 +333,8 @@ test('R31: Core readback failure and partial multi-book batch both stay unknown 
       'utf8',
     );
     await owner.recoverRemoval(defaultFilter, () => true);
-    assert.equal(owner.current().receipt?.receipt.confirmation, 'confirmed');
-    assert.equal(owner.canMutate(), true);
+    assert.equal(owner.current().receipt?.receipt.confirmation, 'unknown');
+    assert.equal(owner.canMutate(), false);
   } finally {
     await cli?.close();
     await rm(dir, { recursive: true, force: true });
@@ -502,7 +502,12 @@ test('S-P0-2 (real Core): undispatched local-import reconcile verifies local_boo
         released,
         getUIAbilityContext: () => ({ filesDir }),
         supportsCoreCapability: () => false,
-        releaseLocalBookAsset: async (bookId: string) => {
+        releaseLocalBookAsset: async (
+          bookId: string,
+          _originalLibrary?: () => boolean,
+          beforeUnlink?: () => Promise<boolean>,
+        ) => {
+          if (beforeUnlink !== undefined && !(await beforeUnlink())) return;
           released.push(bookId);
           const hash = bookId.replace(/^local:/, '');
           await rm(join(booksDir, `${hash}.source`), { force: true });
