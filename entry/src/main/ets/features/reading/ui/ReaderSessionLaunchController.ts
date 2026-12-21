@@ -1,4 +1,5 @@
-import { sampleReaderSessionLaunch } from './ReaderSessionLaunchPresentation.ts';
+import { READER_SESSION_LAUNCH_DURATION_MS, READER_SESSION_LAUNCH_FLIGHT_MS,
+  sampleReaderSessionLaunch } from './ReaderSessionLaunchPresentation.ts';
 import type { ReaderSessionLaunchCurves, ReaderSessionLaunchGeometry, ReaderSessionLaunchSample } from './ReaderSessionLaunchPresentation';
 import type { ReaderSessionCapsuleState } from './ReaderSessionCapsuleModel';
 
@@ -107,11 +108,17 @@ export class ReaderSessionLaunchController {
     const value = this.current;
     if (value === undefined || !this.isCurrent(generation)) return value;
     if (value.sourceTransfer !== 'presenting' || !Number.isFinite(monotonicTimeMs)) return value;
+    if (this.presentationStartMs !== undefined && monotonicTimeMs <= this.lastTimeMs) return value;
     this.lastTimeMs = Math.max(this.lastTimeMs, monotonicTimeMs);
     // The first scheduled frame owns time zero. Native retirement can finish well
     // before the first drawable frame when startup or layout occupies the UI thread.
     this.presentationStartMs ??= this.lastTimeMs;
-    const sample = sampleReaderSessionLaunch((this.lastTimeMs - this.presentationStartMs) / this.timeScale,
+    const elapsed = (this.lastTimeMs - this.presentationStartMs) / this.timeScale;
+    // Frame callbacks rarely land exactly at 220 ms. Publish the round pose
+    // once on crossing, then resume the original clock, including its deadline.
+    const landing = value.sample.timeMs < READER_SESSION_LAUNCH_FLIGHT_MS &&
+      elapsed >= READER_SESSION_LAUNCH_FLIGHT_MS && elapsed < READER_SESSION_LAUNCH_DURATION_MS;
+    const sample = sampleReaderSessionLaunch(landing ? READER_SESSION_LAUNCH_FLIGHT_MS : elapsed,
       value.geometry, this.curves, this.reducedMotion);
     this.current = { ...value, sample };
     return this.current;

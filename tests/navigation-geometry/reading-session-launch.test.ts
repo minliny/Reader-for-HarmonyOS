@@ -206,6 +206,30 @@ test('a delayed first presentation frame still starts the nonlinear flight at th
   assert.ok(Math.abs(expanded.proxyLeft + expanded.proxyWidth - point.proxyLeft - point.proxyWidth) < 0.001);
 });
 
+test('a frame straddling the flight boundary presents the dot before expansion without shifting the finish', () => {
+  const controller = new ReaderSessionLaunchController(curves);
+  const { generation, geometry } = startSourceTransfer(controller, 100);
+  assert.equal(controller.confirmSourceTransfer(generation, 116, true, false), 'retireSource');
+  assert.equal(controller.confirmSourceTransfer(generation, 132, true, true), 'present');
+  const sample = (elapsed: number) => controller.advance(generation, 148 + elapsed)!.sample;
+  assert.equal(sample(0).expansion, 0);
+  assert.ok(sample(204).proxyWidth > 24);
+  // A 31 ms interval crosses 220 ms without ever ticking at exactly 220.
+  const dot = sample(235);
+  assert.equal(dot.proxyWidth, 24);
+  assert.equal(dot.proxyHeight, 24);
+  assert.equal(dot.proxyLeft, geometry.dotLeft);
+  assert.equal(dot.canonicalSurfaceOpacity, 1);
+  assert.equal(dot.leadingOpacity, 0);
+  assert.equal(sample(235).expansion, 0);
+  assert.equal(sample(231).expansion, 0);
+  const expanded = sample(251);
+  assert.ok(expanded.proxyWidth > 24);
+  assert.ok(Math.abs(expanded.proxyLeft + expanded.proxyWidth - (dot.proxyLeft + 24)) < 0.001);
+  assert.equal(sample(379).finished, false);
+  assert.equal(sample(380).finished, true);
+});
+
 test('a missing or stale native transfer cannot block playback or resume a cancelled launch', () => {
   const controller = new ReaderSessionLaunchController(curves);
   const old = startSourceTransfer(controller, 200, true);
@@ -1010,6 +1034,19 @@ test('production beginSessionCapsuleMorph drives frames via postFrameCallback an
     const flightSample = fixture.renderState.overlay.sessionLaunch!.sample;
     assert.equal(flightSample.phase, 'flight');
     assert.equal(flightSample.footerOpacity, 0);
+
+    // At 235ms the first frame across the boundary must show only the round surface.
+    now = 8267;
+    const landingCb = fixture.frameCallbacks.shift();
+    assert.ok(landingCb, 'expected landing via postFrameCallback');
+    landingCb();
+    const landing = fixture.renderState.overlay.sessionLaunch!.sample;
+    assert.equal(landing.proxyWidth, 24);
+    assert.equal(landing.proxyHeight, 24);
+    assert.equal(landing.canonicalSurfaceOpacity, 1);
+    assert.equal(landing.leadingOpacity, 0);
+    assert.equal(landing.pauseOpacity, 0);
+    assert.equal(fixture.renderState.overlay.sessionLaunchFooterOpacity, 0);
 
     // At 260ms (expand phase, 220..380ms): footer expands monotonically with the capsule.
     now = 8292;

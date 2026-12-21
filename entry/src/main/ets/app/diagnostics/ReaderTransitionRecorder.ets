@@ -5,9 +5,9 @@ import { readerMotionNowMs } from '../../ui/foundation/ReaderMotionClock';
 import { readerTransitionsEnabled } from '../../ui/foundation/ReaderTransitionSignals';
 import { evaluateTransitionInvariants, READER_LAUNCH_LEADING, READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADING_LABEL,
   READER_LAUNCH_PROXY, READER_LAUNCH_SHARP, READER_LAUNCH_SHARP_SCALE, READER_LAUNCH_SOURCE_CLIP,
-  readerLaunchPlaybackGlyphId, resolveTransitionSampleWindowMs }
+  readerLaunchPlaybackGlyphId, readerLaunchSourceGroupId, resolveTransitionSampleWindowMs }
   from '../../ui/layout/TransitionInvariantEvaluator';
-import type { ReaderLaunchMotionGeometry, ReaderLaunchSourceClip, ReaderTransitionEvaluation, ReaderTransitionFrame, ReaderTransitionKind, ReaderTransitionNode,
+import type { ReaderLaunchMotionBounds, ReaderLaunchMotionGeometry, ReaderLaunchSourceClip, ReaderTransitionEvaluation, ReaderTransitionFrame, ReaderTransitionKind, ReaderTransitionNode,
   ReaderTransitionObservation } from '../../ui/layout/TransitionInvariantEvaluator';
 import { readerWindowMetrics } from '../../ui/foundation/ReaderWindowEnvironment';
 
@@ -102,6 +102,9 @@ export class ReaderTransitionRecorder {
       startMs: readerMotionNowMs(), frames: [] };
     // The publisher still owns the mounted native origin in this callback.
     // The next native frame may already have applied the target body.
+    if (request.launchGeometry !== undefined) {
+      request.launchGeometry.sourceGroup = this.readLaunchSourceGroup(request.nodes[0]);
+    }
     if (request.originChapterIndex !== undefined) {
       try { recording.frames.push(this.read(this.context(), request, 0)); }
       catch (_) { recording.frames.push({ atMs: 0, nodes: [], unreadableIds: request.nodes }); }
@@ -109,6 +112,26 @@ export class ReaderTransitionRecorder {
     this.active.set(request.scope, recording);
     hilog.info(0x5244, 'Reader', 'READER_TRANSITION_BEGIN %{public}d', sequence);
     this.schedule();
+  }
+
+  private readLaunchSourceGroup(sourceId: string): ReaderLaunchMotionBounds | undefined {
+    const groupId = readerLaunchSourceGroupId(sourceId);
+    if (groupId === undefined) return undefined;
+    try {
+      const context = this.context();
+      // Use this source's actual ancestor, never a different mounted copy of the group.
+      let owner = context.getAttachedFrameNodeById(sourceId);
+      for (let depth = 0; owner !== null && depth < 64; depth += 1) {
+        if (owner.isDisposed() || !owner.isAttached()) return undefined;
+        if (owner.getId() === groupId) {
+          const group = this.readNode(context, groupId, owner);
+          if (!group.visible) return undefined;
+          return { x: group.x, y: group.y, width: group.width, height: group.height };
+        }
+        owner = owner.getParent();
+      }
+    } catch (_) { return undefined; }
+    return undefined;
   }
 
   retire(): void {

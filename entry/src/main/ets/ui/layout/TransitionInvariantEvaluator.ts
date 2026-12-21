@@ -41,8 +41,19 @@ export interface ReaderLaunchMotionBounds {
 export interface ReaderLaunchMotionGeometry {
   source: ReaderLaunchMotionBounds;
   dot: ReaderLaunchMotionBounds;
-  /** Optional full quick content-group bounds so T3 rejects using the whole 3-row card as the launch source. */
+  /** Required for a quick launch. Full-panel playback has no three-row group. */
   sourceGroup?: ReaderLaunchMotionBounds;
+}
+
+export function readerLaunchSourceGroupId(sourceActorId: string): string | undefined {
+  if (sourceActorId === 'reader-session-morph-quickAutoPage') return 'reader-control-auto-page-content-group';
+  if (sourceActorId === 'reader-session-morph-quickTts') return 'reader-control-tts-content-group';
+  return undefined;
+}
+
+function validSourceGroup(group: ReaderLaunchMotionBounds | undefined): boolean {
+  return group !== undefined && group !== null && group.width > 0 && group.height > 0 &&
+    [group.x, group.y, group.width, group.height].every(Number.isFinite);
 }
 
 export function readerTransitionLaunchNodes(sourceActorId: string): string[] {
@@ -316,7 +327,7 @@ function launchFlightRule(geometry: ReaderLaunchMotionGeometry | undefined, play
   let sawPaintedCapsule = false;
   let sawProxyStart = false;
   const targetRight = geometry.dot.x + geometry.dot.width;
-  const hasValidSourceGroup = geometry.sourceGroup !== undefined && geometry.sourceGroup.height > 0;
+  const hasValidSourceGroup = validSourceGroup(geometry.sourceGroup);
   if (hasValidSourceGroup &&
     (sameLaunchBounds(geometry.source, geometry.sourceGroup!) ||
       geometry.source.height >= geometry.sourceGroup!.height * 0.9)) {
@@ -344,9 +355,16 @@ function launchFlightRule(geometry: ReaderLaunchMotionGeometry | undefined, play
       return true;
     }
     const surface = node(frame, READER_LAUNCH_SURFACE);
-    if (node(frame, READER_LAUNCH_SOURCE)?.visible === true || (!arrived && surface?.visible === true &&
-      (surface.width > geometry.dot.width + TOLERANCE_VP || surface.height > geometry.dot.height + TOLERANCE_VP))) {
+    if (node(frame, READER_LAUNCH_SOURCE)?.visible === true) {
       result.violations.push({ rule: 'T3', code: 'launch-playback-card-visible', frame: index });
+      return true;
+    }
+    if (!arrived && surface?.visible === true &&
+      (surface.width > geometry.dot.width + TOLERANCE_VP || surface.height > geometry.dot.height + TOLERANCE_VP)) {
+      const docked = sameLaunchBounds(surface, proxy) && !excessive(proxy.x + proxy.width, targetRight) &&
+        !excessive(proxy.y, geometry.dot.y) && !excessive(proxy.height, geometry.dot.height);
+      result.violations.push({ rule: 'T3', frame: index,
+        code: docked ? 'launch-expansion-without-observed-dot' : 'launch-playback-card-visible' });
       return true;
     }
     if (!arrived &&
@@ -467,7 +485,10 @@ export function evaluateTransitionInvariants(input: ReaderTransitionObservation,
   const hasUnreadable = frames.some((frame: ReaderTransitionFrame): boolean => frame.unreadableIds.length > 0);
   const observed = input.kind === 'surface' ? surfaceRule(input, frames, result) : input.kind === 'route' ?
     routeRule(input, frames, result, completed) : input.kind === 'launch' ? launchRule(input, frames, result) : chapterRule(input, frames, result);
-  if (observed && (!hasUnreadable || result.violations.length > 0)) result.observedRules.push(rule);
+  if (input.kind === 'launch' && !input.staticMotion && !input.launchHandoff &&
+    readerLaunchSourceGroupId(input.nodes[0]) !== undefined && !validSourceGroup(input.launchGeometry?.sourceGroup)) {
+    result.missing.push('T3:launch-source-group-unobserved');
+  } else if (observed && (!hasUnreadable || result.violations.length > 0)) result.observedRules.push(rule);
   else result.missing.push(rule + (hasUnreadable ? ':native-frame-unreadable' : ':required-actor-unobserved'));
   return result;
 }

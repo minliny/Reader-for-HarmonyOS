@@ -160,6 +160,19 @@ test('T3 rejects a separate playback card painted during the flight', () => {
   assert.deepEqual(result.violations, [{ rule: 'T3', frame: 3, code: 'launch-playback-card-visible' }]);
 });
 
+test('T3 distinguishes a docked expansion without a witnessed dot from a leftover playback card', () => {
+  const input = { ...request('launch', 'autoPage', readerTransitionLaunchNodes('source')), launchGeometry };
+  const { source, first, sharp, contents, before, moving, dot, dotSurface, expanded, capsuleSurface } = launchActors('autoPage');
+  // J10 missed the 24vp pose. The last moving proxy was 26.49vp wide and the next
+  // capsule was already 29.65vp wide. Neither frame contained a separate card.
+  const near = { ...dot, x: 277.65, y: 737.43, width: 26.49, height: 24.45 };
+  const growing = { ...dot, x: 274.35, width: 29.65 };
+  const surface = { ...dotSurface, x: growing.x, width: growing.width };
+  const result = evaluateTransitionInvariants(input, samples([source], [first, sharp], before, moving,
+    [near, dotSurface], [growing, surface, ...contents], [expanded, capsuleSurface, ...contents]));
+  assert.deepEqual(result.violations, [{ rule: 'T3', frame: 5, code: 'launch-expansion-without-observed-dot' }]);
+});
+
 test('T3 distinguishes the moving round surface from an early wide surface or a missing painted dot', () => {
   const input = { ...request('launch', 'tts', readerTransitionLaunchNodes('source')), launchGeometry };
   const { source, first, dot, expanded, sharp, contents, dotSurface, capsuleSurface, before, moving } = launchActors();
@@ -277,6 +290,24 @@ test('T3 handoff witnesses the returning live card and permits the separate cano
     [{ rule: 'T3', frame: 1, code: 'source-and-proxy-visible' }]);
   assert.deepEqual(evaluateTransitionInvariants(input, samples([proxy, sharp], [proxy, sharp, pause], [proxy, live])).violations,
     [{ rule: 'T3', frame: 1, code: 'sharp-and-capsule-content-overlap' }]);
+});
+
+test('T3 requires measured group bounds for both quick launch origins even when every other frame is correct', () => {
+  for (const mode of ['autoPage', 'tts'] as const) {
+    const id = mode === 'autoPage' ? 'reader-session-morph-quickAutoPage' : 'reader-session-morph-quickTts';
+    const input = request('launch', mode, readerTransitionLaunchNodes(id));
+    const { source, first, sharp, contents, before, moving, dot, dotSurface, expanded, capsuleSurface } = launchActors(mode);
+    const frames = samples([{ ...source, id }], [first, sharp], before, moving,
+      [dot, dotSurface], [expanded, capsuleSurface, ...contents]);
+    const group = { ...launchGeometry.source, height: 285 };
+    for (const sourceGroup of [undefined, { ...group, height: 0 }, { ...group, width: NaN }]) {
+      const result = evaluateTransitionInvariants({ ...input, launchGeometry: { ...launchGeometry, sourceGroup } }, frames);
+      assert.deepEqual(result.missing, ['T3:launch-source-group-unobserved']);
+      assert.deepEqual(result.observedRules, []);
+    }
+    assert.deepEqual(evaluateTransitionInvariants({ ...input, launchGeometry: { ...launchGeometry, sourceGroup: group } }, frames),
+      { observedRules: ['T3'], violations: [], missing: [] });
+  }
 });
 
 test('T3 rejects using the full 3-row quick content group as the launch source', () => {
