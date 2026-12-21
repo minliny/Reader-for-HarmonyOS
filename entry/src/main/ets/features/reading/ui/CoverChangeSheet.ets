@@ -105,6 +105,7 @@ export struct CoverChangeSheet {
   @State private urlPillPressPointer: number = -1;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private session: CoverChangeSession | undefined = undefined;
+  private bookIdentity: string = '';
   private mounted: boolean = false;
 
   aboutToAppear(): void {
@@ -152,8 +153,19 @@ export struct CoverChangeSheet {
     return this.canUseGlass() && this.urlPillWidthVp > 0;
   }
 
+  private currentBookIdentity(): string {
+    return `${this.book.sourceId}\u0000${this.book.bookId}`;
+  }
+
   private onBookChanged(): void {
-    this.transientFeedback.reset();
+    const nextIdentity = this.currentBookIdentity();
+    if (nextIdentity !== this.bookIdentity) {
+      this.bookIdentity = nextIdentity;
+      this.transientFeedback.reset();
+      this.originalFailed = false;
+      this.loadedImageKeys = {};
+      this.urlPillPressPointer = -1;
+    }
     this.session?.updateBook({
       sourceId: this.book.sourceId,
       bookId: this.book.bookId,
@@ -166,6 +178,7 @@ export struct CoverChangeSheet {
   private ensureSession(): void {
     if (this.session !== undefined || this.ports === undefined) return;
     const ports = this.ports;
+    this.bookIdentity = this.currentBookIdentity();
     this.session = new CoverChangeSession(
       {
         sourceId: this.book.sourceId,
@@ -259,43 +272,49 @@ export struct CoverChangeSheet {
   }
 
   private async selectOriginal(): Promise<void> {
-    if (this.session === undefined || this.snapshot.applyingKey.length > 0) return;
+    const session = this.session;
+    if (session === undefined || this.snapshot.applyingKey.length > 0) return;
     if (this.isOriginalActive()) {
       this.onRequestClose();
       return;
     }
-    const outcome = await this.session.apply({
+    const identity = this.currentBookIdentity();
+    const outcome = await session.apply({
       sourceId: this.book.sourceId,
       bookId: this.book.bookId,
       customCoverUrl: null,
       customCoverSourceId: null,
     }, '__original__');
+    if (!this.mounted || !this.visible || this.session !== session || this.currentBookIdentity() !== identity) return;
     if (outcome === 'applied') {
       // 3B rule: NO success toast.
       this.onRequestClose();
     } else if (outcome === 'failed') {
-      this.showSaveErrorToast();
+      this.showSaveErrorToast(identity, session);
     }
   }
 
   private async selectDefaultCover(): Promise<void> {
-    if (this.session === undefined || this.snapshot.applyingKey.length > 0) return;
+    const session = this.session;
+    if (session === undefined || this.snapshot.applyingKey.length > 0) return;
     if (this.isDefaultCoverActive()) {
       this.onRequestClose();
       return;
     }
+    const identity = this.currentBookIdentity();
     const targetUrl = this.originalUrl() !== undefined ? COVER_CHANGE_DEFAULT_SENTINEL_URL : null;
-    const outcome = await this.session.apply({
+    const outcome = await session.apply({
       sourceId: this.book.sourceId,
       bookId: this.book.bookId,
       customCoverUrl: targetUrl,
       customCoverSourceId: null,
     }, '__default__');
+    if (!this.mounted || !this.visible || this.session !== session || this.currentBookIdentity() !== identity) return;
     if (outcome === 'applied') {
       // 3B rule: NO success toast.
       this.onRequestClose();
     } else if (outcome === 'failed') {
-      this.showSaveErrorToast();
+      this.showSaveErrorToast(identity, session);
     }
   }
 
@@ -330,37 +349,41 @@ export struct CoverChangeSheet {
   }
 
   private async selectCandidate(index: number): Promise<void> {
-    if (this.session === undefined || this.snapshot.applyingKey.length > 0) return;
+    const session = this.session;
+    if (session === undefined || this.snapshot.applyingKey.length > 0) return;
     const candidate = this.snapshot.candidates[index];
     if (candidate === undefined) return;
     const resolution = this.cardResolution(candidate.coverUrl);
     if (resolution.state === 'failed') {
       this.clearLoadedImageKey(candidate.coverUrl);
-      this.session.retryCard(candidate);
+      session.retryCard(candidate);
       return;
     }
     if (resolution.state !== 'ready') return;
-    const outcome = await this.session.apply({
+    const identity = this.currentBookIdentity();
+    const outcome = await session.apply({
       sourceId: this.book.sourceId,
       bookId: this.book.bookId,
       customCoverUrl: candidate.coverUrl,
       customCoverSourceId: candidate.sourceId,
     }, candidate.coverUrl);
+    if (!this.mounted || !this.visible || this.session !== session || this.currentBookIdentity() !== identity) return;
     if (outcome === 'applied') {
       // 3B rule: NO success toast.
       this.onRequestClose();
     } else if (outcome === 'failed') {
-      this.showSaveErrorToast();
+      this.showSaveErrorToast(identity, session);
     }
   }
 
-  private showSaveErrorToast(): void {
+  private showSaveErrorToast(identity: string, session: CoverChangeSession): void {
     this.transientFeedback.show(() => this.getUIContext(), {
       message: '封面保存失败，请重试',
       tone: 'error',
       duration: READER_FEEDBACK_BRIEF_MS,
       key: `cover-change-save-failed:${this.book.sourceId}:${this.book.bookId}`,
-    }, (): boolean => this.mounted && this.visible);
+    }, (): boolean => this.mounted && this.visible && this.session === session &&
+      this.currentBookIdentity() === identity);
   }
 
   private cardResolution(key: string): CoverCardResolution {

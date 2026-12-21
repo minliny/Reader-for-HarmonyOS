@@ -29,6 +29,7 @@ import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { ReadingEntryHost, type DirectoryPositionProjection, type ReadingEntryLease, type ReadingEntryMembership,
   type BookAcquisitionDetailProjection, type ReadingEntryLifecycleSnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds } from '../application/ReadingEntryLifecycle';
 import type { CoverCommitReceipt } from '../application/CoverChangeGateway';
+import type { CoverCommitTarget } from '../application/CoverChangeSession';
 
 const DOMAIN = 0x5244;
 
@@ -889,8 +890,16 @@ export class ReadingEntryPresentation {
     return host.recoverCachedChapter(this.scopeId, error, current);
   }
 
-  applyCoverReceipt(owner: ReaderRuntimeOwner, receipt: CoverCommitReceipt): void {
-    this.currentHost(owner).applyUpdatedCover(receipt);
+  applyCoverReceipt(owner: ReaderRuntimeOwner, receipt: CoverCommitReceipt, target: CoverCommitTarget): void {
+    if (!target || target.sourceId.trim().length === 0 || target.bookId.trim().length === 0) {
+      return;
+    }
+    const host = this.currentHost(owner);
+    const currentBook = host.snapshot().book;
+    if (currentBook === undefined || currentBook.sourceId !== target.sourceId || currentBook.bookId !== target.bookId) {
+      return;
+    }
+    host.applyUpdatedCover(receipt);
   }
 
   refreshMangaPosition(): void {

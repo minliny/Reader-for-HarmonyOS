@@ -38,6 +38,11 @@ export interface CoverCandidateResolveResult {
   readonly transferId?: string;
 }
 
+export interface CoverCommitTarget {
+  readonly sourceId: string;
+  readonly bookId: string;
+}
+
 export interface CoverChangeScenePorts {
   discover(
     query: CoverDiscoveryQuery,
@@ -52,7 +57,8 @@ export interface CoverChangeScenePorts {
     isCurrent: () => boolean,
   ): Promise<CoverCandidateResolveResult>;
   releaseDecodedCover(transferId: string): void;
-  onCoverUpdated(receipt: CoverCommitReceipt): void;
+  onCoverUpdated(receipt: CoverCommitReceipt, target?: CoverCommitTarget): void;
+  onCommittedShelfRefresh?(target: CoverCommitTarget, receipt?: CoverCommitReceipt): void;
   openSourceManagement?: () => void;
   pasteClipboard?: (
     authorized: boolean,
@@ -135,7 +141,37 @@ export class CoverChangeSession {
   }
 
   updateBook(book: CoverChangeBookIdentity): void {
+    if (this.disposed) return;
+    if (book.sourceId === this.book.sourceId && book.bookId === this.book.bookId) {
+      this.book = book;
+      return;
+    }
     this.book = book;
+    this.sessionEpoch += 1;
+    this.discoveryCancelled = true;
+    this.discoveryGeneration += 1;
+    this.clearApplyTimer();
+    this.applyingKey = '';
+    this.showApplySpinner = false;
+    this.phase = 'idle';
+    this.candidates = [];
+    this.completedSources = 0;
+    this.totalSources = 0;
+    this.queue = [];
+    this.visibleKeys.clear();
+    const toRelease: string[] = [];
+    this.cardStates.forEach((entry: CoverCardResolution): void => {
+      if (entry.transferId !== undefined) {
+        toRelease.push(entry.transferId);
+      }
+    });
+    this.cardStates.clear();
+    for (const transferId of toRelease) {
+      this.ports.releaseDecodedCover(transferId);
+    }
+    // Retain inFlight entries until their native decode promises settle so
+    // concurrency never exceeds COVER_CHANGE_DECODE_CONCURRENCY_MAX.
+    this.emit();
   }
 
   snapshot(): CoverChangeSnapshot {
@@ -170,7 +206,7 @@ export class CoverChangeSession {
   }
 
   stop(): void {
-    if (this.phase !== 'searching') return;
+    if (this.disposed || this.phase !== 'searching') return;
     this.discoveryCancelled = true;
     this.discoveryGeneration += 1;
     this.phase = this.candidates.length > 0 ? 'ready' : 'empty';
@@ -178,6 +214,7 @@ export class CoverChangeSession {
   }
 
   setVisibleKeys(keys: string[]): void {
+    if (this.disposed) return;
     this.visibleKeys = new Set<string>(keys);
     // Cancel pending queued work for scrolled-out cards and keep decoded URIs only for visible/active cards.
     this.queue = this.queue.filter((candidate: CoverCandidateView): boolean => this.visibleKeys.has(candidate.coverUrl));
@@ -186,7 +223,7 @@ export class CoverChangeSession {
       if (this.visibleKeys.has(key) || this.applyingKey === key) return;
       if (entry.state === 'loading' || entry.state === 'decoding') {
         this.bumpCardGeneration(key);
-        this.inFlight.delete(key);
+        // Keep inFlight until the underlying decode promise settles (D2-2.3).
         this.cardStates.set(key, { state: 'idle' });
       } else if (entry.transferId !== undefined) {
         toRelease.push(entry.transferId);
@@ -201,6 +238,7 @@ export class CoverChangeSession {
   }
 
   enqueueCandidate(candidate: CoverCandidateView): void {
+    if (this.disposed) return;
     const key = candidate.coverUrl;
     if (!candidate.needsDecode) {
       const existing = this.cardStates.get(key);
@@ -217,7 +255,6 @@ export class CoverChangeSession {
     if (existing !== undefined && (existing.state === 'ready' || existing.state === 'loading' || existing.state === 'decoding')) {
       return;
     }
-    if (this.inFlight.has(key)) return;
     if (!this.queue.some((item: CoverCandidateView): boolean => item.coverUrl === key)) {
       this.queue.push(candidate);
     }
@@ -225,6 +262,7 @@ export class CoverChangeSession {
   }
 
   markCardLoaded(key: string): void {
+    if (this.disposed) return;
     const current = this.cardStates.get(key);
     if (current === undefined || current.state === 'ready') return;
     this.cardStates.set(key, { ...current, state: 'ready' });
@@ -232,6 +270,7 @@ export class CoverChangeSession {
   }
 
   markCardFailed(key: string): void {
+    if (this.disposed) return;
     const current = this.cardStates.get(key);
     if (current?.transferId !== undefined) {
       this.ports.releaseDecodedCover(current.transferId);
@@ -241,6 +280,7 @@ export class CoverChangeSession {
   }
 
   retryCard(candidate: CoverCandidateView): void {
+    if (this.disposed) return;
     const key = candidate.coverUrl;
     if (this.visibleKeys.size > 0) this.visibleKeys.add(key);
     const existing = this.cardStates.get(key);
@@ -248,7 +288,7 @@ export class CoverChangeSession {
       this.ports.releaseDecodedCover(existing.transferId);
     }
     this.bumpCardGeneration(key);
-    this.inFlight.delete(key);
+    // Keep inFlight until the underlying decode promise settles (D2-2.3).
     this.queue = this.queue.filter((item: CoverCandidateView): boolean => item.coverUrl !== key);
     if (!candidate.needsDecode) {
       this.cardStates.set(key, { state: 'ready', displayUrl: candidate.coverUrl });
@@ -264,6 +304,7 @@ export class CoverChangeSession {
   async apply(input: CoverCommitInput, key: string): Promise<'applied' | 'failed' | 'busy'> {
     if (this.disposed || this.applyingKey.length > 0) return 'busy';
     const epoch = this.sessionEpoch;
+    const target: CoverCommitTarget = { sourceId: input.sourceId, bookId: input.bookId };
     this.applyingKey = key;
     this.showApplySpinner = false;
     this.clearApplyTimer();
@@ -277,16 +318,20 @@ export class CoverChangeSession {
     try {
       receipt = await this.ports.commit(input);
     } catch (_) {
+      if (this.disposed || epoch !== this.sessionEpoch) return 'busy';
       return 'failed';
     } finally {
-      this.clearApplyTimer();
-      if (epoch === this.sessionEpoch) {
+      if (!this.disposed && epoch === this.sessionEpoch) {
+        this.clearApplyTimer();
         this.applyingKey = '';
         this.showApplySpinner = false;
         this.emit();
       }
     }
-    if (this.disposed || epoch !== this.sessionEpoch) return 'busy';
+    if (this.disposed || epoch !== this.sessionEpoch) {
+      this.ports.onCommittedShelfRefresh?.(target, receipt);
+      return 'busy';
+    }
     // Stop remaining discovery only after commit succeeds so a failed save never pauses search.
     if (this.phase === 'searching') {
       this.discoveryCancelled = true;
@@ -294,7 +339,7 @@ export class CoverChangeSession {
       this.phase = this.candidates.length > 0 ? 'ready' : 'empty';
       this.emit();
     }
-    this.ports.onCoverUpdated(receipt);
+    this.ports.onCoverUpdated(receipt, target);
     return 'applied';
   }
 
@@ -305,7 +350,6 @@ export class CoverChangeSession {
     this.discoveryGeneration += 1;
     this.clearApplyTimer();
     this.queue = [];
-    this.inFlight.clear();
     this.cardStates.forEach((entry: CoverCardResolution): void => {
       if (entry.transferId !== undefined) {
         this.ports.releaseDecodedCover(entry.transferId);
@@ -390,12 +434,15 @@ export class CoverChangeSession {
   }
 
   private pumpQueue(): void {
+    if (this.disposed) return;
     while (this.inFlight.size < COVER_CHANGE_DECODE_CONCURRENCY_MAX && this.queue.length > 0) {
-      const next = this.queue.shift();
-      if (next === undefined) break;
+      if (this.visibleKeys.size > 0) {
+        this.queue = this.queue.filter((item: CoverCandidateView): boolean => this.visibleKeys.has(item.coverUrl));
+      }
+      const nextIndex = this.queue.findIndex((item: CoverCandidateView): boolean => !this.inFlight.has(item.coverUrl));
+      if (nextIndex < 0) break;
+      const next = this.queue.splice(nextIndex, 1)[0];
       const key = next.coverUrl;
-      if (this.inFlight.has(key)) continue;
-      if (this.visibleKeys.size > 0 && !this.visibleKeys.has(key)) continue;
       const gen = this.bumpCardGeneration(key);
       const epoch = this.sessionEpoch;
       this.inFlight.set(key, gen);
@@ -436,6 +483,7 @@ export class CoverChangeSession {
       if (this.inFlight.get(key) === generation) {
         this.inFlight.delete(key);
       }
+      if (this.disposed) return;
       this.emit();
       this.pumpQueue();
     }

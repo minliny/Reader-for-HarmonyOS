@@ -40,7 +40,7 @@ import { readerInteractiveSafeTop, readerInteractiveSafeLeft,
 import { DetailClippedCover, DetailCoverHeroStage } from './DetailCoverHeroStage';
 import { CoverChangeSheet } from './CoverChangeSheet';
 import { CoverUrlInputDialog } from './CoverUrlInputDialog';
-import { type CoverChangeScenePorts } from '../application/CoverChangeSession';
+import { type CoverChangeScenePorts, type CoverCommitTarget } from '../application/CoverChangeSession';
 import {
   COVER_CHANGE_CANCEL_DRAG_VP,
   COVER_CHANGE_LONG_PRESS_MS,
@@ -178,6 +178,8 @@ export struct LocalBookDetail {
   @State private coverUrlApplying: boolean = false;
   private coverSheetLease: string = '';
   private coverSheetRevision: number = 0;
+  private coverChangeEpoch: number = 0;
+  private coverUrlApplyGeneration: number = 0;
   private coverPressStartX: number = 0;
   private coverPressStartY: number = 0;
   private coverPressActive: boolean = false;
@@ -230,8 +232,10 @@ export struct LocalBookDetail {
     this.onDirectoryFocusIdentityChanged();
     const identity = this.detailScrollIdentity();
     if (identity !== this.shownBookIdentity) {
+      const hadShownBook = this.shownBookIdentity.length > 0;
       const previousCoverUrl = this.observedCoverUrl;
       this.shownBookIdentity = identity;
+      if (hadShownBook) this.retireCoverChange();
       this.heroScrollOffset = 0;
       if (this.heroLayoutActive) {
         try { this.heroScroller.scrollEdge(Edge.Top); }
@@ -1238,6 +1242,7 @@ export struct LocalBookDetail {
   }
 
   private closeCoverChangeSheet(): void {
+    this.coverUrlApplyGeneration += 1;
     this.coverUrlDialogOpen = false;
     this.coverUrlApplying = false;
     this.coverSheetVisible = false;
@@ -1246,6 +1251,7 @@ export struct LocalBookDetail {
   private finishCoverChangeSheet(): void {
     if (this.coverSheetVisible) return;
     const lease = this.coverSheetLease;
+    this.coverUrlApplyGeneration += 1;
     this.coverSheetLease = '';
     this.coverSheetMounted = false;
     this.coverUrlDialogOpen = false;
@@ -1256,6 +1262,8 @@ export struct LocalBookDetail {
 
   private retireCoverChange(): void {
     const lease = this.coverSheetLease;
+    this.coverChangeEpoch += 1;
+    this.coverUrlApplyGeneration += 1;
     this.coverPressActive = false;
     this.coverPressDragged = false;
     this.clearCoverPressFeedback(false);
@@ -1284,28 +1292,37 @@ export struct LocalBookDetail {
   private async applyManualCoverUrl(url: string): Promise<void> {
     const ports = this.coverChangePorts;
     if (ports === undefined || this.coverUrlApplying) return;
+    const identity = this.detailScrollIdentity();
+    const target: CoverCommitTarget = { sourceId: this.book.sourceId, bookId: this.book.bookId };
+    const epoch = this.coverChangeEpoch;
+    const generation = ++this.coverUrlApplyGeneration;
+    const isViewCurrent = (): boolean => this.mounted && epoch === this.coverChangeEpoch &&
+      generation === this.coverUrlApplyGeneration && this.detailScrollIdentity() === identity;
     this.coverUrlApplying = true;
     try {
       const receipt = await ports.commit({
-        sourceId: this.book.sourceId,
-        bookId: this.book.bookId,
+        sourceId: target.sourceId,
+        bookId: target.bookId,
         customCoverUrl: url,
         customCoverSourceId: null,
       });
-      if (!this.mounted) return;
-      ports.onCoverUpdated(receipt);
+      if (!isViewCurrent()) {
+        ports.onCommittedShelfRefresh?.(target, receipt);
+        return;
+      }
+      ports.onCoverUpdated(receipt, target);
       this.coverUrlApplying = false;
       this.coverUrlDialogOpen = false;
       this.coverSheetVisible = false;
     } catch (_) {
-      if (!this.mounted) return;
+      if (!isViewCurrent()) return;
       this.coverUrlApplying = false;
       this.transientFeedback.show(() => this.getUIContext(), {
         message: '封面保存失败，请重试',
         tone: 'error',
         duration: READER_FEEDBACK_BRIEF_MS,
         key: 'cover-change-save-failed',
-      }, (): boolean => this.mounted && (this.coverUrlDialogOpen || this.coverSheetVisible));
+      }, (): boolean => isViewCurrent() && (this.coverUrlDialogOpen || this.coverSheetVisible));
     }
   }
 

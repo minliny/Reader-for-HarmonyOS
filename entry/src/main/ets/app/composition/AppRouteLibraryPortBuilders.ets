@@ -1,13 +1,14 @@
 import { FrameCallback } from '@kit.ArkUI';
 import type { BookshelfDetailPresentation, BookshelfManagementPresentation, BookshelfMutationPresentation, BookshelfMutationScope, BookshelfProjectionScene, BookshelfReadPorts, BookshelfReadPresentation, BookshelfDetailReturnFocus } from '../../features/bookshelf/presentation/BookshelfPresentations';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
+import { registerLibraryActivationCacheReset } from '../ReaderLibraryActivationRegistry';
 import type { ShelfBook, BookshelfState } from '../ReaderCoreGatewayTypes';
 import { LOCAL_IMPORT_PRESENTATION_KEY, type BookshelfDataState, type BookshelfFilter, type BookshelfProjectionSnapshot } from '../../features/bookshelf/application/BookshelfFlowGateway';
 import type { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
 import type { BookshelfNamedSource } from '../../common/BookshelfSourceNameProjection';
 import type { BookshelfDetailScenePorts, BookshelfSceneDestination, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
 import { CoverChangeGateway, type CoverCommitInput, type CoverCommitReceipt, type CoverDiscoveryQuery, type CoverDiscoveryResult, type CoverDiscoverySource, type CoverDiscoveryUpdate } from '../../features/reading/application/CoverChangeGateway';
-import type { CoverCandidateResolveResult, CoverChangeScenePorts } from '../../features/reading/application/CoverChangeSession';
+import type { CoverCandidateResolveResult, CoverChangeScenePorts, CoverCommitTarget } from '../../features/reading/application/CoverChangeSession';
 import type { CoverCandidateView } from '../../common/reading/CoverChangePolicy';
 import { classifyReaderSource, readerSourceCategoryIsReadable } from '../../common/ReaderSourceCategory';
 import { ReaderClipboardDraftPaste, readerClipboardPasteMessage, type ReaderClipboardPasteProblem } from '../../platform/clipboard/ReaderClipboardHost';
@@ -554,8 +555,52 @@ function readEnabledSources(raw: Object | undefined, contentKind: string | undef
   return sources;
 }
 
+interface TrackedOwnerActivation {
+  readonly owner: ReaderRuntimeOwner;
+  readonly state: { generation: number };
+  readonly dispose: () => void;
+}
+
+interface CoverCommitOrigin {
+  readonly owner: ReaderRuntimeOwner;
+  readonly activation: TrackedOwnerActivation;
+  readonly activationGeneration: number;
+  readonly sourceId: string;
+  readonly bookId: string;
+}
+
 function buildCoverChangeScenePorts(host: DetailScenePortHost): CoverChangeScenePorts {
   const draftPaste = new ReaderClipboardDraftPaste();
+  let trackedActivation: TrackedOwnerActivation | undefined = undefined;
+  const receiptOrigins = new WeakMap<CoverCommitReceipt, CoverCommitOrigin>();
+  const ensureActivation = (owner: ReaderRuntimeOwner): TrackedOwnerActivation => {
+    if (trackedActivation !== undefined && trackedActivation.owner === owner) {
+      return trackedActivation;
+    }
+    trackedActivation?.dispose();
+    const state: { generation: number } = { generation: 0 };
+    const dispose = registerLibraryActivationCacheReset((): void => {
+      state.generation += 1;
+    }, owner);
+    const tracked: TrackedOwnerActivation = { owner, state, dispose };
+    trackedActivation = tracked;
+    return tracked;
+  };
+  const resolveSameLibraryOrigin = (
+    receipt: CoverCommitReceipt | undefined,
+    target: CoverCommitTarget | undefined,
+  ): CoverCommitOrigin | undefined => {
+    const origin = receipt !== undefined ? receiptOrigins.get(receipt) : undefined;
+    if (origin === undefined) return undefined;
+    if (target !== undefined && (origin.sourceId !== target.sourceId || origin.bookId !== target.bookId)) {
+      return undefined;
+    }
+    if (host.currentReadingRuntime() !== origin.owner) return undefined;
+    if (trackedActivation !== origin.activation || origin.activation.state.generation !== origin.activationGeneration) {
+      return undefined;
+    }
+    return origin;
+  };
   const gatewayFor = (): CoverChangeGateway | undefined => {
     const owner = host.currentReadingRuntime();
     if (owner === undefined) return undefined;
@@ -575,9 +620,22 @@ function buildCoverChangeScenePorts(host: DetailScenePortHost): CoverChangeScene
       return gateway.discover(query, sources, onProgress, shouldCancel);
     },
     commit: async (input: CoverCommitInput): Promise<CoverCommitReceipt> => {
-      const gateway = gatewayFor();
-      if (gateway === undefined) throw new Error('COVER_CHANGE_RUNTIME_UNAVAILABLE');
-      return gateway.commit(input);
+      const owner = host.currentReadingRuntime();
+      if (owner === undefined) throw new Error('COVER_CHANGE_RUNTIME_UNAVAILABLE');
+      const activation = ensureActivation(owner);
+      const activationGeneration = activation.state.generation;
+      const gateway = new CoverChangeGateway({
+        request: (method, params, options) => owner.request(method, params, options),
+      });
+      const receipt = await gateway.commit(input);
+      receiptOrigins.set(receipt, {
+        owner,
+        activation,
+        activationGeneration,
+        sourceId: input.sourceId,
+        bookId: input.bookId,
+      });
+      return receipt;
     },
     listEnabledSources: async (contentKind: string | undefined, shouldCancel: () => boolean): Promise<CoverDiscoverySource[]> => {
       const owner = host.currentReadingRuntime();
@@ -613,11 +671,18 @@ function buildCoverChangeScenePorts(host: DetailScenePortHost): CoverChangeScene
         void owner.coverDecodeGateway.release(transferId).catch((): void => {});
       }
     },
-    onCoverUpdated: (receipt: CoverCommitReceipt): void => {
-      const owner = host.currentReadingRuntime();
-      if (owner !== undefined) {
-        host.readingEntry.applyCoverReceipt(owner, receipt);
-      }
+    onCoverUpdated: (receipt: CoverCommitReceipt, target?: CoverCommitTarget): void => {
+      const origin = resolveSameLibraryOrigin(receipt, target);
+      if (origin === undefined) return;
+      host.readingEntry.applyCoverReceipt(origin.owner, receipt, {
+        sourceId: origin.sourceId,
+        bookId: origin.bookId,
+      });
+      host.refreshBookshelf();
+    },
+    onCommittedShelfRefresh: (target: CoverCommitTarget, receipt?: CoverCommitReceipt): void => {
+      const origin = resolveSameLibraryOrigin(receipt, target);
+      if (origin === undefined) return;
       host.refreshBookshelf();
     },
     openSourceManagement: (): void => host.openSourceManagement(),

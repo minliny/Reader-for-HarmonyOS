@@ -14,9 +14,21 @@ interface CoverDecodeRecord {
   bytes: number;
 }
 
+/** Summary of a bounded orphan cleanup pass over `reader-cover-decode-v1`. */
+export interface CoverDecodeCleanupResult {
+  readonly removed: number;
+  readonly retained: number;
+  readonly failed: number;
+}
+
 const MAX_RECORDS = 16;
 const CHUNK = 1024 * 1024;
 const NO_ENTRY = 13900002;
+const ORPHAN_FILE_PATTERN = /^(?:cover-(?:[a-z0-9]+-[a-z0-9]+-)?\d+\.bin|\.cover-tmp-(?:[a-z0-9]+-[a-z0-9]+-)?\d+)$/;
+
+function createStoreInstanceToken(): string {
+  return `${Date.now().toString(36)}-${Math.floor(Math.random() * 0x100000000).toString(36)}`;
+}
 
 function isMissingFile(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
@@ -55,9 +67,11 @@ async function ensureDirectory(path: string): Promise<void> {
  * complete byte stream is written, fsynced and atomically renamed.
  */
 export class CoverDecodeTransferStore {
+  private readonly instanceToken: string = createStoreInstanceToken();
   private directory: string = '';
   private sequence: number = 0;
   private records: Map<string, CoverDecodeRecord> = new Map<string, CoverDecodeRecord>();
+  private activePaths: Set<string> = new Set<string>();
 
   configure(directory: string): void {
     const trimmed = directory.trim();
@@ -79,23 +93,30 @@ export class CoverDecodeTransferStore {
     if (!current()) throw new Error('COVER_DECODE_CANCELLED');
     const directory = this.directory;
     const serial = ++this.sequence;
-    const path = `${directory}/cover-${serial}.bin`;
-    const temporary = `${directory}/.cover-tmp-${serial}`;
-    await ensureDirectory(directory);
-    await this.writeAtomic(path, temporary, bytes, current);
-    if (!current()) {
-      await unlinkIfPresent(path).catch((): void => { /* Cancelled cover bytes are disposable. */ });
-      throw new Error('COVER_DECODE_CANCELLED');
+    const path = `${directory}/cover-${this.instanceToken}-${serial}.bin`;
+    const temporary = `${directory}/.cover-tmp-${this.instanceToken}-${serial}`;
+    this.activePaths.add(temporary);
+    this.activePaths.add(path);
+    try {
+      await ensureDirectory(directory);
+      await this.writeAtomic(path, temporary, bytes, current);
+      if (!current()) {
+        await unlinkIfPresent(path).catch((): void => { /* Cancelled cover bytes are disposable. */ });
+        throw new Error('COVER_DECODE_CANCELLED');
+      }
+      const previous = this.records.get(transferId);
+      if (previous !== undefined) this.records.delete(transferId);
+      const record: CoverDecodeRecord = { transferId, fileUri: `file://${path}`, filePath: path, bytes: bytes.length };
+      this.records.set(transferId, record);
+      if (previous !== undefined) {
+        await unlinkIfPresent(previous.filePath).catch((): void => { /* Replaced cover bytes are disposable. */ });
+      }
+      this.trim();
+      return { fileUri: record.fileUri, bytes: record.bytes };
+    } finally {
+      this.activePaths.delete(temporary);
+      this.activePaths.delete(path);
     }
-    const previous = this.records.get(transferId);
-    if (previous !== undefined) this.records.delete(transferId);
-    const record: CoverDecodeRecord = { transferId, fileUri: `file://${path}`, filePath: path, bytes: bytes.length };
-    this.records.set(transferId, record);
-    if (previous !== undefined) {
-      await unlinkIfPresent(previous.filePath).catch((): void => { /* Replaced cover bytes are disposable. */ });
-    }
-    this.trim();
-    return { fileUri: record.fileUri, bytes: record.bytes };
   }
 
   private async writeAtomic(path: string, temporary: string, bytes: Uint8Array, current: () => boolean): Promise<void> {
@@ -171,6 +192,59 @@ export class CoverDecodeTransferStore {
     for (const record of records) {
       void unlinkIfPresent(record.filePath).catch((): void => { /* Cover cache files are rebuildable. */ });
     }
+  }
+
+  /** Removes stale `cover-*.bin` and `.cover-tmp-*` orphans while retaining active writes, live records, and unknown entries. */
+  async cleanupOrphans(shouldCancel: () => boolean = (): boolean => false): Promise<CoverDecodeCleanupResult> {
+    const directory = this.directory;
+    if (directory.length === 0 || shouldCancel()) {
+      return { removed: 0, retained: 0, failed: 0 };
+    }
+    let names: string[];
+    try {
+      names = await fileIo.listFile(directory);
+    } catch (error) {
+      if (isMissingFile(error)) return { removed: 0, retained: 0, failed: 0 };
+      throw error;
+    }
+    let removed = 0;
+    let retained = 0;
+    let failed = 0;
+    for (let i = 0; i < names.length; i += 1) {
+      if (shouldCancel() || this.directory !== directory) break;
+      const name = names[i];
+      if (!ORPHAN_FILE_PATTERN.test(name)) {
+        retained += 1;
+        continue;
+      }
+      const fullPath = `${directory}/${name}`;
+      if (this.isProtectedPath(fullPath)) {
+        retained += 1;
+        continue;
+      }
+      try {
+        const stat = await statIfPresent(fullPath);
+        if (stat === undefined) continue;
+        if (stat.isFile() !== true || this.isProtectedPath(fullPath) || shouldCancel() || this.directory !== directory) {
+          retained += 1;
+          continue;
+        }
+        await unlinkIfPresent(fullPath);
+        removed += 1;
+      } catch (_) {
+        failed += 1;
+      }
+    }
+    return { removed, retained, failed };
+  }
+
+  private isProtectedPath(fullPath: string): boolean {
+    if (this.activePaths.has(fullPath)) return true;
+    let found = false;
+    this.records.forEach((record: CoverDecodeRecord): void => {
+      if (record.filePath === fullPath) found = true;
+    });
+    return found;
   }
 
   private trim(): void {
