@@ -1430,29 +1430,85 @@ export const journeys = {
     });
     await ui.key('回到书架以进入在线书正文', 'Back', bookshelfReady);
     await search(ui, SHELF_NOVEL, true);
-    await ui.tap('从搜索结果打开在线书详情', searchRow(SHELF_NOVEL), {
-      route: 'detail', all: [readBook, text(SHELF_NOVEL)],
+    // The public online book can start at offset zero or retain a previous journey's position.
+    // Opening and closing the source picker alone must never advance or reset that position.
+    const meta = id('reader-detail-reading-meta');
+    const onlinePosition = /^第 (?:1 \/ 2 章 · 0|[12] \/ 2 章 · (?:<1|[1-9]\d?|100))%$/u;
+    const advancedPosition = /^第 2 \/ 2 章 · (?:<1|[1-9]\d?|100)%$/u;
+    const readPosition = pattern => {
+      const value = ui.value(meta);
+      if (!pattern.test(value)) throw Error(`在线详情缺少唯一有效的章节与进度 ${value}`);
+      return value;
+    };
+    const onlineDetail = (chapter, position) => ({
+      route: 'detail', screenCapture: true,
+      all: [text(SHELF_NOVEL), { ...readBook, label: '继续阅读' },
+        { id: 'reader-detail-reading-label', text: '正在阅读' },
+        { id: 'reader-detail-reading-title', text: chapter === 1 ? FIRST_REMOTE_CHAPTER : SECOND_REMOTE_CHAPTER },
+        { ...meta, text: position }],
+      none: [{ ...readBook, label: '开始阅读' }],
     });
-    await ui.tap('进入在线书的真实正文', readBook, { route: 'reading', all: [readingStage], modalOpen: false });
+    const onlineBody = chapter => ({
+      route: 'reading', modalOpen: false,
+      all: [readingStage, { text: chapter === 1 ? FIRST_REMOTE_CHAPTER : SECOND_REMOTE_CHAPTER, within: readingStage },
+        { type: 'Text', text: new RegExp(`在线正文校验编号 ${chapter}。`, 'u'), within: readingStage }],
+      none: [readerDirectoryContent, controlTopBar],
+    });
+    await ui.tap('从搜索结果打开在线书详情', searchRow(SHELF_NOVEL), {
+      route: 'detail', all: [readBook, text(SHELF_NOVEL), { ...meta, text: onlinePosition }],
+    });
+    const before = readPosition(onlinePosition);
+    const chapter = before.startsWith('第 2 ') ? 2 : 1;
+    const chapterStart = onlineBody(chapter);
+    const paragraph = number => ({ type: 'Text', text: new RegExp(`第 ${number} 段。`, 'u'), within: readingStage });
+    // A resumed page can start below the title. The two chapters share the same
+    // numbered paragraphs, so check the chapter independently in the control bar.
+    const canResumeMidPage = before !== '第 1 / 2 章 · 0%';
+    await ui.tap('进入在线书的真实正文', readBook, canResumeMidPage ? {
+      ...chapterStart, all: [readingStage], any: [chapterStart.all[2], paragraph('[0-9]+')],
+    } : chapterStart);
+    const pageAnchor = ui.has(chapterStart.all[2]) ? undefined :
+      Array.from({ length: 32 }, (_, i) => paragraph(i + 1)).find(target => ui.has(target));
+    if (!pageAnchor && !ui.has(chapterStart.all[2])) throw Error('在线正文缺少可回读的段落锚点');
     const trigger = enabled(/^reader-source-trigger:.*"reader-control(?:-short)?"\]$/u);
-    await ui.tap('显示在线书的换源入口', readingStage, { route: 'reading', all: [trigger] });
+    await ui.tap('显示在线书的换源入口', readingStage, {
+      route: 'reading', all: [trigger, controlTitle(chapter === 1 ? FIRST_REMOTE_CHAPTER : SECOND_REMOTE_CHAPTER)],
+    });
     await ui.tap('打开正文换源并核对正文仍在阅读路由', trigger, {
       route: 'reading', all: [switchClose], requiredRules: ['R9', 'R10'],
     });
     await ui.tap('关闭正文换源并恢复原触点', switchClose, { route: 'reading', all: [trigger], none: [switchClose] });
     await ui.key('收起换源后的阅读控制', 'Back', { route: 'reading', all: [readingStage], none: [trigger] });
-    await ui.key('回到在线书详情', 'Back', {
-      route: 'detail',
-      all: [
-        { ...readBook, label: '继续阅读' },
-        { id: 'reader-detail-reading-label', text: '正在阅读' },
-        { id: 'reader-detail-reading-meta', text: /^第 [1-9]\d* \/ [1-9]\d* 章 · (?:<1|[1-9]\d*)%$/u },
-      ],
-      none: [
-        { ...readBook, label: '开始阅读' },
-        { id: 'reader-detail-reading-meta', text: /· 0%$/u },
-      ],
-    });
+    await ui.key('回到在线书详情', 'Back', onlineDetail(chapter, before));
+    await ui.tap('重新进入在线正文以验证进度推进', readBook, pageAnchor ?
+      { ...chapterStart, all: [readingStage, pageAnchor] } : chapterStart);
+    const tree = { ...id('reader-control-directory-tree'), within: readerDirectoryContent };
+    const selectChapter = async number => {
+      const title = number === 1 ? FIRST_REMOTE_CHAPTER : SECOND_REMOTE_CHAPTER;
+      const row = { text: title, within: [tree, { type: 'ListItem' }] };
+      await controls(ui, 'directory');
+      await ui.wait(`等待在线目录显示 ${title}`, { route: 'reading', all: [tree, row], modalOpen: true });
+      await ui.tap(`选择 ${title} 并核对唯一正文`, row, { ...onlineBody(number), screenCapture: true });
+    };
+    const reopenFromDisk = async (number, position) => {
+      await ui.coldRestart('冷重启后从书架重查在线进度', bookshelfHome);
+      await search(ui, SHELF_NOVEL, true);
+      await ui.tap('重开详情核对原进度', searchRow(SHELF_NOVEL), onlineDetail(number, position));
+      await ui.tap('继续阅读应恢复原章正文', readBook, onlineBody(number));
+    };
+    if (chapter === 2) {
+      // Read the first chapter back before advancing. Otherwise a stale second-chapter
+      // record from a previous run could also satisfy both persistence checks below.
+      await selectChapter(1);
+      await ui.key('核对第一章起点已回写，排除沿用旧第二章进度', 'Back', onlineDetail(1, '第 1 / 2 章 · 0%'));
+      await reopenFromDisk(1, '第 1 / 2 章 · 0%');
+    }
+    await selectChapter(2);
+    await ui.key('推进到第二章后核对非零进度', 'Back', onlineDetail(2, advancedPosition));
+    const advanced = readPosition(advancedPosition);
+    ui.note('在线书进度前后对照', { before, advanced });
+    await reopenFromDisk(2, advanced);
+    await ui.key('回到详情确认续读位置仍保留', 'Back', onlineDetail(2, advanced));
     await ui.key('回到搜索', 'Back', { route: 'search', all: [searchField] });
     await ui.key('回到书架', 'Back', bookshelfHome);
     await revealShelfItem(ui, text(LOCAL_TXT));

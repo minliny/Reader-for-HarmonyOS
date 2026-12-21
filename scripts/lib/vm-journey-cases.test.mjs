@@ -1064,6 +1064,100 @@ test('J12 matches Button child Text via label and rejects U01 0% / 开始阅读 
   await assert.rejects(() => runJ12Back(detailFrame('继续阅读', '正在阅读', '第 1 / 0 章 · 1%')));
 });
 
+test('J12 online compares the opening position, requires a real advance and reads back after restart', async () => {
+  const first = '第 1 / 2 章 · 0%';
+  const second = '第 2 / 2 章 · 50%';
+  const node = (type, attrs, children = []) =>
+    ({ attributes: { type, bounds: '[0,0][1280,2832]', visible: 'true', ...attrs }, children });
+  const detail = (meta, resume) => node('root', {}, [
+    node('Text', { text: 'ReaderShelfNovel' }),
+    node('Button', { id: 'reader-detail-primary-action', enabled: 'true' }, [
+      node('Text', { text: resume ? '继续阅读' : '开始阅读' }),
+    ]),
+    node('Text', { id: 'reader-detail-reading-label', text: resume ? '正在阅读' : '尚未开始' }),
+    node('Text', { id: 'reader-detail-reading-meta', text: meta }),
+    node('Text', { id: 'reader-detail-reading-title', text: meta.startsWith('第 2') ? '第二章 校验' : '第一章 启程' }),
+  ]);
+  async function run({ before = first, after = before, reset = first, persistedReset = first, advanced = second, reopened = advanced,
+    resume = true, wrongBody = false, midPage = false, changedPage = false } = {}) {
+    const checked = new Error('completed online detail checks');
+    const selected = [];
+    let current, returns = 0, restarts = 0, resumed = false, resetChecked = false;
+    const check = (phase, outcome, frame) => {
+      current = frame;
+      for (const selector of outcome.all ?? []) assert.ok(matchingNodes(frame, selector).length, phase);
+      for (const selector of outcome.none ?? []) assert.equal(matchingNodes(frame, selector).length, 0, phase);
+    };
+    const ui = {
+      profile: {},
+      environment: () => ({ fontScale: 1, reducedMotion: true }),
+      has: selector => selector.within?.id === 'reader-reading-stage'
+        ? matchingNodes(current, selector).length > 0
+        : selector.id !== 'reader-control-more' && selector.id !== 'reader-reading-interaction-host-continuous',
+      value: selector => current && matchingNodes(current, selector)[0]?.attrs.text,
+      visibleFrame() {}, observedReadingMode() {}, note() {},
+      async input() {}, async swipe() {}, async wait() {},
+      async coldRestart() { restarts++; },
+      async tap(_step, selector, outcome) {
+        if (outcome.route === 'detail' && selector.id instanceof RegExp && selector.id.test('reader-search-result:readershelfnovel')) {
+          if (restarts && selected.at(-1) === '第一章 启程') {
+            check('persisted reset', outcome, detail(persistedReset, true));
+          } else {
+            check(restarts ? 'reopened' : 'initial', outcome, detail(restarts ? reopened : before, restarts || before !== first));
+          }
+        }
+        if (['第一章 启程', '第二章 校验'].includes(selector.text)) selected.push(selector.text);
+        if (current && (selector.id === 'reader-detail-primary-action' || selected.includes(selector.text))) {
+          if (restarts && selector.id === 'reader-detail-primary-action') resumed = true;
+          const chapter = selected.at(-1) ?? (before.startsWith('第 2') ? '第二章 校验' : '第一章 启程');
+          const number = chapter === '第二章 校验' && !wrongBody ? 2 : 1;
+          const paragraph = changedPage && returns ? 9 : 6;
+          check('body', outcome, node('Column', { id: 'reader-reading-stage' }, midPage && !selected.length ? [
+            node('Text', { text: '第 ' + paragraph + ' 段。用同一份公开内容验证目录、阅读、切换书源和退出后的书架状态。' }),
+          ] : [
+            node('Text', { text: chapter }),
+            node('Text', { text: 'Reader 公开验证章节。在线正文校验编号 ' + number + '。' }),
+          ]));
+        }
+      },
+      async key(_step, _key, outcome) {
+        if (outcome.route !== 'detail' || !current) return;
+        if (selected.length === 1 && selected[0] === '第一章 启程') {
+          check('reset', outcome, detail(reset, true));
+          resetChecked = true;
+          return;
+        }
+        if (++returns === 1) check('unchanged', outcome, detail(after, resume));
+        if (returns === 2) check('advanced', outcome, detail(advanced, true));
+        if (returns === 3) {
+          check('recheck', outcome, detail(reopened, true));
+          throw checked;
+        }
+      },
+    };
+    try { await journeys.J12(ui); } catch (error) { if (error !== checked) throw error; }
+    assert.equal(returns, 3);
+    assert.equal(restarts, before === second ? 2 : 1);
+    assert.equal(resumed, true);
+    assert.equal(resetChecked, before === second);
+    assert.deepEqual(selected, before === second ? ['第一章 启程', '第二章 校验'] : ['第二章 校验']);
+  }
+  await run();
+  await run({ before: second });
+  await run({ before: '第 1 / 2 章 · <1%' });
+  await run({ before: '第 1 / 2 章 · 9%', midPage: true });
+  await assert.rejects(run({ before: '第 1 / 2 章 · 9%', midPage: true, changedPage: true }), /body/);
+  await assert.rejects(run({ after: second }), /unchanged/);
+  await assert.rejects(run({ before: second, after: first }), /unchanged/);
+  await assert.rejects(run({ before: second, reset: second }), /reset/);
+  await assert.rejects(run({ before: second, persistedReset: second }), /persisted reset/);
+  await assert.rejects(run({ resume: false }), /unchanged/);
+  await assert.rejects(run({ wrongBody: true }), /body/);
+  await assert.rejects(run({ advanced: first }), /advanced/);
+  await assert.rejects(run({ advanced: '第 2 / 2 章 · 0%' }), /advanced/);
+  await assert.rejects(run({ reopened: '第 2 / 2 章 · 51%' }), /reopened/);
+});
+
 test('J13 checkPublicSourceReport rejects raw technical error dumping when collapsed', async () => {
   const node = (type, attributes = {}, children = []) =>
     ({ attributes: { type, bounds: '[0,0][1280,2832]', visible: 'true', ...attributes }, children });
