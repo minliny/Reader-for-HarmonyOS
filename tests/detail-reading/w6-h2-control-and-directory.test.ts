@@ -107,6 +107,30 @@ test('control dock geometry reserves the grabber, module viewport and navigation
     READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - (READER_ISLAND_PLAYBACK_TARGET - READER_ISLAND_PLAYBACK_EDGE_DIAMETER) / 2);
 });
 
+test('auto page and tts quick tabs preserve strip/row heights, dynamic divider spacing and playback control sizes', () => {
+  const refined = readSource('ReaderIslandRefinedControls.ets');
+  const stripHeightMatch = /export const READER_ISLAND_C1_STRIP_HEIGHT = (\d+);/.exec(refined);
+  const rowHeightMatch = /export const READER_ISLAND_REFINED_ROW_HEIGHT = (\d+);/.exec(refined);
+  assert.ok(stripHeightMatch && rowHeightMatch, 'missing island row dimension constants');
+  assert.equal(Number(stripHeightMatch[1]), 76);
+  assert.equal(Number(rowHeightMatch[1]), 50);
+
+  const playbackBtn = block(refined, /struct ReaderIslandPlaybackControlButton \{/, /export struct ReaderIslandC1PlaybackStrip \{/);
+  assert.match(playbackBtn, /return this\.kind === 'toggle' \? 42 : this\.kind === 'stop' \? 28 : READER_ISLAND_PLAYBACK_EDGE_DIAMETER;/);
+
+  const autoPage = readSource('ReaderControlAutoPageIslandSection.ets');
+  const autoPageRows = block(autoPage, /private islandRows\(\) \{/, /\n  \}\n/);
+  assert.match(autoPageRows, /Column\(\{ space: this\.rowSpacing\(\) \}\)/);
+  assert.match(autoPageRows, /Divider\(\)\.strokeWidth\(READER_ISLAND_ROW_DIVIDER_HEIGHT\)/);
+  assert.match(autoPageRows, /\.constraintSize\(\{ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT \}\)/);
+  assert.match(autoPage, /readerIslandRowSpacing\(this\.availableHeight, READER_ISLAND_C1_STRIP_HEIGHT,\s*READER_ISLAND_REFINED_ROW_HEIGHT, false\)/);
+
+  const tts = readSource('ReaderControlTtsContent.ets');
+  const ttsRows = block(tts, /private quickIslandRows\(\) \{/, /\n  \}\n/);
+  assert.match(ttsRows, /Column\(\{ space: this\.rowSpacing\(\) \}\)/);
+  assert.match(tts, /readerIslandRowSpacing\(this\.contentHeight \?\? 0, READER_ISLAND_C1_STRIP_HEIGHT,\s*READER_ISLAND_REFINED_ROW_HEIGHT, hasError\)/);
+});
+
 test('all four quick secondary modules share ReaderControlQuickModuleFrame with zero inner card borders', () => {
   const frameSrc = readSource('ReaderControlQuickModuleFrame.ets');
   // ArkUI .border() already insets the child Scroll; duplicating .padding(TOK_BORDER_W) double-insets and clips row 3.
