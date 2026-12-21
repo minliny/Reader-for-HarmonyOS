@@ -222,8 +222,8 @@ struct Index {
     this.directoryReturnTarget = snapshot.directoryReturnTarget;
     this.settingsSection = snapshot.settingsSection;
     this.route = snapshot.route;
+    ReaderWindowCoordinator.setDetailChromeAllowed(snapshot.route === 'detail');
     if (routeChanged) {
-      ReaderWindowCoordinator.setDetailChromeAllowed(snapshot.route === 'detail');
       ReaderWindowCoordinator.pruneStaleAppOverlayChrome();
     }
     if (routeChanged && fromReader !== toReader) {
@@ -343,6 +343,7 @@ struct Index {
 
   aboutToAppear(): void {
     ReaderWindowCoordinator.setReaderChromeAllowed(retainedReaderRoute(this.route, this.directoryReturnTarget) !== undefined);
+    ReaderWindowCoordinator.setDetailChromeAllowed(this.route === 'detail');
     this.unsubscribeNativeAlert = ReaderNativeAlertWindow.subscribe((): void => {
       this.nativeAlertPresented = ReaderNativeAlertWindow.isPresented();
     });

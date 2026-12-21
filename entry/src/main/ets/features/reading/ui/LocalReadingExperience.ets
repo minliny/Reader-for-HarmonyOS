@@ -936,6 +936,7 @@ export struct ReadingExperience {
         else this.chapterSession.previousChapter();
       },
       expandChapter: (chapter): void => { void this.chapterSession.expandEntryWindow(chapter); },
+      requestCatalog: (): void => this.chapterSession.scheduleCatalog(),
       manualInteraction: (): void => this.playbackAndControl.manualInteraction(),
       retirePagedInput: (): void => this.pageTurn.retirePointer(),
       requestBack: (): boolean => this.playbackAndControl.requestBack(),

@@ -62,6 +62,7 @@ import { readingParagraphBoundaryMode, type ReadingParagraphBoundaryMode } from 
 import type { ReaderProgressProducerIntent, ReadingExitSpeech, ReadingProgressIdentity } from '../application/ReadingProgressCoordinator';
 import type { ReaderTtsProgressCommit } from '../application/ReaderTtsSessionCoordinator';
 import { ReadingSessionGateway, type ReadingSessionSource } from '../application/ReadingSessionGateway';
+import type { ReadingSessionOpenIntent } from '../application/ReadingSessionContracts';
 import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
@@ -116,6 +117,16 @@ export interface ReaderChapterEffects {
   readonly sampleContinuousAnchor?: () => void;
 }
 
+interface ReaderChapterSessionDeps {
+  readonly openGateway?: (intent: ReadingSessionOpenIntent,
+    runtime: ReadingGatewayRuntime) => Promise<ReadingSessionGateway | undefined>;
+  readonly createGateway?: (sourceId: string, bookId: string, source: ReadingSessionSource,
+    runtime: ReadingGatewayRuntime) => ReadingSessionGateway;
+  readonly readFirstFrame?: (runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,
+    chapterIndex: number | undefined, isCurrent: () => boolean, mode: ReadingParagraphBoundaryMode,
+    positionContext?: RemoteReadingPositionContext) => Promise<ReadingEntrySnapshot | undefined>;
+}
+
 /** Owns session mount/unmount lifecycle, entry hydration, chapter acquisition, TOC navigation and progress persistence. */
 export class ReaderChapterSessionController {
   private readonly ctx: ReaderChapterSessionInputs;
@@ -147,13 +158,15 @@ export class ReaderChapterSessionController {
   private readonly entryPreferences: ReaderChapterEntryPreferences;
   private readonly cancelLaunch: () => void;
   private readonly effects: ReaderChapterEffects;
+  private readonly sessionDeps?: ReaderChapterSessionDeps;
 
   constructor(ctx: ReaderChapterSessionInputs, preferences: ReaderChapterEntryPreferences, cancelLaunch: () => void,
-    effects: ReaderChapterEffects) {
+    effects: ReaderChapterEffects, sessionDeps?: ReaderChapterSessionDeps) {
     this.ctx = ctx;
     this.entryPreferences = preferences;
     this.cancelLaunch = cancelLaunch;
     this.effects = effects;
+    this.sessionDeps = sessionDeps;
     this.hydration = new ReadingEntryHydrationCoordinator(
       {
         isSessionActive: (lifecycle: number): boolean => this.mountedState && lifecycle === this.lifecycleToken,
@@ -745,7 +758,9 @@ export class ReaderChapterSessionController {
           if (isCurrent()) this.ctx.route.onRemoteSessionReady(session);
         },
       };
-      const gateway = new ReadingSessionGateway(sourceId, bookId, source, this.ctx.shared.replaceRuntime);
+      const gateway = this.sessionDeps?.createGateway !== undefined
+        ? this.sessionDeps.createGateway(sourceId, bookId, source, this.ctx.shared.replaceRuntime)
+        : new ReadingSessionGateway(sourceId, bookId, source, this.ctx.shared.replaceRuntime);
       candidateGateway = gateway;
       let anchorOffset = 0;
       let anchorProgress = 0;
@@ -758,7 +773,7 @@ export class ReaderChapterSessionController {
         navigationMode: settings.navigationMode,
         isCurrent,
         windowIsCurrent: (): boolean => ReaderWindowCoordinator.metrics().revision === metrics.revision,
-        read: (chapterIndex, isCurrent, context) => readPreparedReadingEntrySnapshot(
+        read: (chapterIndex, isCurrent, context) => (this.sessionDeps?.readFirstFrame ?? readPreparedReadingEntrySnapshot)(
           this.ctx.shared.replaceRuntime as ReadingGatewayRuntime,
           sourceId,
           bookId,
@@ -774,8 +789,8 @@ export class ReaderChapterSessionController {
             return false;
           }
           gateway.admitPreparedEntry(snapshot);
-          candidateInstalled = true;
           this.installGateway(gateway, { sourceId, bookId }, lifecycle);
+          candidateInstalled = true;
           return true;
         },
         publish: (entry): void => {
@@ -878,7 +893,7 @@ export class ReaderChapterSessionController {
           if (!current()) return;
           if (this.gateway !== undefined) return;
           const runtime: ReadingGatewayRuntime = this.ctx.shared.replaceRuntime as ReadingGatewayRuntime;
-          const opened = await ReadingSessionGateway.open({
+          const opened = await (this.sessionDeps?.openGateway ?? ReadingSessionGateway.open)({
             sourceId,
             bookId,
             remoteSession: this.ctx.route.remoteSession(),

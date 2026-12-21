@@ -539,11 +539,12 @@ export class ReaderPageTurnController {
   }
 
   private interruptSpeculativeReverseForForward(direction: ReaderPageTurnDirection): void {
-    // Only interrupt active/pending measurement; leave an idle in-flight loadAdjacent alive
-    // so rollback can resume it and promotion retires it (preserving a05 deferral invariants).
+    // Only interrupt active/pending measurement or reverse activePreparation; leave an idle in-flight
+    // loadAdjacent alive so rollback can resume it and promotion retires it (preserving a05 deferral invariants).
     const work = this.ctx.renderState.published.paginationWork;
     if (direction === 'next' && this.hasOnlySpeculativeReversePreparation() &&
-      (work.activeChapter !== undefined || work.pendingAdjacentJob !== undefined)) {
+      (this.activePreparation?.direction === 'previous' ||
+        work.activeChapter !== undefined || work.pendingAdjacentJob !== undefined)) {
       this.interruptAdjacentMeasurement();
     }
   }

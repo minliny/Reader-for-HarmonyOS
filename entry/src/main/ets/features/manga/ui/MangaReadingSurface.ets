@@ -72,6 +72,8 @@ import {
   resolveMangaBoundaryPullThreshold,
   resolveMangaBoundaryTurnDirection,
   resolveMangaContinuousActivePage,
+  resolveMangaRetryTargetTile,
+  shouldClearMangaExplicitContinuousPage,
   resolveMangaContinuousAnchorY,
   resolveMangaContinuousRelayoutRange,
   resolveMangaContinuousTileWindow,
@@ -942,22 +944,31 @@ export struct MangaReadingSurface {
     }
   }
 
+  private shortContinuousMaxScrollVp(): number | undefined {
+    if (this.viewportHeight <= 0 || this.continuousRows.length === 0) return undefined;
+    let total = 0;
+    const limit = this.viewportHeight + 4.01;
+    for (let i = 0; i < this.continuousRows.length; i += 1) {
+      total += this.rowDisplayHeight(this.continuousRows[i]);
+      if (total > limit) return undefined;
+    }
+    return Math.max(0, total - this.viewportHeight);
+  }
+
   private syncContinuousScrollTarget(yOffset: number): void {
-    if (this.pendingAnchorRestore !== undefined || this.explicitContinuousPage === undefined) return;
-    if (this.explicitContinuousPage < this.firstVisiblePage || this.explicitContinuousPage > this.lastVisiblePage) {
+    if (shouldClearMangaExplicitContinuousPage({
+      firstVisiblePage: this.firstVisiblePage,
+      lastVisiblePage: this.lastVisiblePage,
+      explicitPage: this.explicitContinuousPage,
+      explicitScrollY: this.explicitContinuousScrollY,
+      yOffset,
+      isAtEnd: this.readIsAtEnd(),
+      pendingAnchorRestore: this.pendingAnchorRestore !== undefined,
+      maxScrollExtent: this.shortContinuousMaxScrollVp(),
+    })) {
       this.explicitContinuousPage = undefined;
       this.explicitContinuousScrollY = undefined;
       this.pendingContinuousSavePage = undefined;
-      return;
-    }
-    if (this.explicitContinuousScrollY !== undefined) {
-      const delta = Math.abs(yOffset - this.explicitContinuousScrollY);
-      const scrolledToStart = yOffset <= 0.5 && this.explicitContinuousScrollY > 0.5 && !this.readIsAtEnd();
-      if (delta > 4 || scrolledToStart) {
-        this.explicitContinuousPage = undefined;
-        this.explicitContinuousScrollY = undefined;
-        this.pendingContinuousSavePage = undefined;
-      }
     }
   }
 
@@ -1073,30 +1084,27 @@ export struct MangaReadingSurface {
   }
 
   private retryTargetTile(): MangaTileKey {
-    if (this.failedTileKey.length > 0) {
-      const failed = this.parseTileKey(this.failedTileKey);
-      if (failed !== undefined && (this.activeTiles.has(this.failedTileKey) ||
-        (this.usesContinuousFlow() ? failed.page >= this.firstVisiblePage && failed.page <= this.lastVisiblePage :
-          failed.page === this.ordinal(this.revision)))) {
-        return failed;
+    const activeTileKeys: string[] = [];
+    this.activeTiles.forEach((key: string): void => { activeTileKeys.push(key); });
+    const visibleRowKeys: MangaTileKey[] = [];
+    if (this.usesContinuousFlow() && this.continuousRows.length > 0) {
+      const first = Math.max(0, Math.min(this.continuousRows.length - 1, this.firstVisibleRowIndex));
+      const last = Math.max(first, Math.min(this.continuousRows.length - 1, this.lastVisibleRowIndex));
+      for (let i = first; i <= last; i += 1) {
+        visibleRowKeys.push({ page: this.continuousRows[i].page, region: this.continuousRows[i].region });
       }
     }
-    const activeKeys: MangaTileKey[] = [];
-    this.activeTiles.forEach((key: string): void => {
-      const parsed = this.parseTileKey(key);
-      if (parsed !== undefined) activeKeys.push(parsed);
+    return resolveMangaRetryTargetTile({
+      continuous: this.usesContinuousFlow(),
+      displayedOrdinal: this.ordinal(this.revision),
+      firstVisiblePage: this.firstVisiblePage,
+      lastVisiblePage: this.lastVisiblePage,
+      failedTileKey: this.failedTileKey,
+      activeTileKeys,
+      preferredTile: this.preferredActiveTile(),
+      visibleRowKeys,
+      tileErrorOf: (page: number, region: number): string => this.tileError(page, region, this.revision),
     });
-    activeKeys.sort((a: MangaTileKey, b: MangaTileKey): number => a.page !== b.page ? a.page - b.page : a.region - b.region);
-    for (const tile of activeKeys) {
-      if (this.tileError(tile.page, tile.region, this.revision).length > 0) return tile;
-    }
-    if (this.usesContinuousFlow()) {
-      const visibleError = this.controller?.visiblePages().find((row): boolean =>
-        row.ordinal >= this.firstVisiblePage && row.ordinal <= this.lastVisiblePage && (row.error?.length ?? 0) > 0);
-      if (visibleError !== undefined) return { page: visibleError.ordinal, region: 0 };
-    }
-    const preferred = this.preferredActiveTile();
-    return { page: preferred?.page ?? this.ordinal(this.revision), region: Math.max(0, preferred?.region ?? 0) };
   }
 
   private ensureUpcomingContinuousFacts(controller: MangaSessionController, startPage: number, count: number): void {
@@ -1799,12 +1807,12 @@ export struct MangaReadingSurface {
     }
     if (Math.abs(event.offsetX) > 3 || Math.abs(event.offsetY) > 3) {
       this.panMoved = true;
-      if (Math.abs(event.offsetY) > 3 && this.usesContinuousFlow() && this.zoom <= 1 &&
-        this.pendingAnchorRestore === undefined && this.explicitContinuousPage !== undefined) {
-        this.explicitContinuousPage = undefined;
-        this.explicitContinuousScrollY = undefined;
-        this.pendingContinuousSavePage = undefined;
-      }
+    }
+    if (Math.abs(event.offsetY) > 1 && this.usesContinuousFlow() && this.zoom <= 1 &&
+      this.pendingAnchorRestore === undefined && this.explicitContinuousPage !== undefined) {
+      this.explicitContinuousPage = undefined;
+      this.explicitContinuousScrollY = undefined;
+      this.pendingContinuousSavePage = undefined;
     }
     if (this.zoom > 1) {
       if (this.canAct()) this.clampPan(this.panStartX + event.offsetX);

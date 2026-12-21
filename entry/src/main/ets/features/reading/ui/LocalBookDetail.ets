@@ -832,18 +832,22 @@ export struct LocalBookDetail {
     if (this.mounted) this.syncDetailChrome();
   }
 
+  private detailChromeRouteActive(): boolean {
+    return this.detailIsTopRoute && ReaderWindowCoordinator.isDetailChromeAllowed() &&
+      this.directoryFocusContext !== 'directory' && !ReaderWindowCoordinator.isReaderChromeActive();
+  }
+
   private ownsDetailChrome(identity: string = this.detailScrollIdentity()): boolean {
     return this.mounted && this.appForeground && this.narrowHero() && this.secondaryNativeTitle() &&
-      this.detailIsTopRoute && ReaderWindowCoordinator.isDetailChromeAllowed() &&
-      this.directoryFocusContext !== 'directory' && !ReaderWindowCoordinator.isReaderChromeActive() &&
-      this.detailScrollIdentity() === identity &&
+      this.detailChromeRouteActive() && this.detailScrollIdentity() === identity &&
       (this.acceptsDetailInput() || (this.directoryFocusContext === 'inactive' && this.statusOnHeroBackdrop));
   }
 
   private syncDetailChrome(): void {
     const identity = this.detailScrollIdentity();
     const active = this.ownsDetailChrome(identity);
-    const coveredByOverlay = this.detailIsTopRoute && this.directoryFocusContext === 'inactive' && this.statusOnHeroBackdrop;
+    const coveredByOverlay = this.detailChromeRouteActive() &&
+      this.directoryFocusContext === 'inactive' && this.statusOnHeroBackdrop;
     // Keep system bars transparent (uncovered detail already did) so overlay scrims avoid an opaque white nav band.
     const transparentSystemBars = true;
     const key = active ? JSON.stringify([identity, this.statusOnHeroBackdrop, this.appThemeScheme, coveredByOverlay]) : '';

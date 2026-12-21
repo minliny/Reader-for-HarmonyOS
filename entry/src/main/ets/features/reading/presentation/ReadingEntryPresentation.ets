@@ -539,14 +539,14 @@ export class ReadingEntryPresentation {
   }
 
   private publishCommittedChapter(owner: ReaderRuntimeOwner, chapterIndex: number, chapterTitle: string,
-    onChapterChanged: () => void, readProgress?: number, chapterProgress?: number): void {
+    onChapterChanged: () => void): void {
     const sameChapter = chapterIndex === this.directoryCurrentChapterIndex;
     if (!sameChapter) onChapterChanged();
     this.setDirectoryPosition(
       chapterIndex,
       chapterTitle,
-      readProgress ?? (sameChapter ? this.directoryReadProgress : -1),
-      chapterProgress ?? (sameChapter ? this.directoryChapterProgress : -1),
+      sameChapter ? this.directoryReadProgress : -1,
+      sameChapter ? this.directoryChapterProgress : -1,
     );
     this.protectReadingChapter(owner, chapterIndex);
     if (this.contentKind === 'manga') this.mangaCommittedRequestGeneration = this.mangaChapterRequestGeneration;
@@ -691,16 +691,10 @@ export class ReadingEntryPresentation {
     const savedChapterIndex = saved?.readingPosition?.chapterIndex ?? saved?.currentChapterIndex;
     const savedReadProgress = typeof saved?.readProgress === 'number' && Number.isFinite(saved.readProgress) && saved.readProgress >= 0
       ? saved.readProgress : -1;
-    const retainedSavedReadProgress = (chapterIndex: number, chapterProgress: number, chapterOffset?: number): number => {
+    const retainedSavedReadProgress = (chapterIndex: number, chapterProgress: number): number => {
       if (chapterIndex < 0 || savedReadProgress < 0 || savedChapterIndex !== chapterIndex) return -1;
-      if (savedReadProgress === 0 && chapterProgress > 0) return -1;
-      // Fresh intra-chapter progress from Core supersedes a shelf snapshot unless the exact position matches.
-      if (Number.isFinite(chapterProgress) && chapterProgress >= 0) {
-        const savedOffset = saved?.readingPosition?.chapterOffset;
-        const sameExactPosition = chapterOffset !== undefined && savedOffset !== undefined &&
-          saved?.readingPosition?.chapterIndex === chapterIndex && savedOffset === chapterOffset;
-        if (!sameExactPosition) return -1;
-      }
+      // Core's fresh intra-chapter progress always supersedes the shelf snapshot (ShelfBook lacks progressRevision/layout identity).
+      if (Number.isFinite(chapterProgress) && chapterProgress >= 0) return -1;
       return savedReadProgress;
     };
     if (this.directoryCurrentChapterIndex < 0) {
@@ -716,7 +710,7 @@ export class ReadingEntryPresentation {
       .then((restored: DirectoryPositionProjection | undefined): void => {
         if (current() && restored !== undefined && (restored.chapterIndex >= 0 || this.directoryCurrentChapterIndex < 0)) {
           publishChapter(restored.chapterIndex,
-            retainedSavedReadProgress(restored.chapterIndex, restored.chapterProgress, restored.chapterOffset),
+            retainedSavedReadProgress(restored.chapterIndex, restored.chapterProgress),
             restored.chapterIndex >= 0 ? restored.chapterProgress : -1);
         }
       }).catch((): void => { /* Keep the exact shelf projection when the display read is unavailable. */ });

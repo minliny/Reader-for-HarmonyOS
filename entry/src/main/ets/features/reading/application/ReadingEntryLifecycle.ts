@@ -124,7 +124,6 @@ export interface ReadingEntryMembership {
 export interface DirectoryPositionProjection {
   chapterIndex: number;
   chapterProgress: number;
-  chapterOffset?: number;
 }
 
 export interface ReadingEntryLease {
@@ -531,8 +530,7 @@ export class ReadingEntryHost {
     const state = await new ReadingPositionGateway(this.runtime).read({ sourceId, bookId }, current);
     if (!current()) return undefined;
     return state.kind === 'restored'
-      ? { chapterIndex: state.progress.chapterIndex, chapterProgress: state.progress.chapterProgress,
-          chapterOffset: state.progress.chapterOffset }
+      ? { chapterIndex: state.progress.chapterIndex, chapterProgress: state.progress.chapterProgress }
       : { chapterIndex: -1, chapterProgress: -1 };
   }
 

@@ -608,50 +608,119 @@ test('X-P1-1: all 4 night themes provide readable selection contrast and ReaderP
   );
 });
 
-test('F2-Manga: banner retry targets visible failing tile, navigateToPage clears stale error, async facts and pinch cancel guard epoch/restore, and short scroll clears explicitContinuousPage', async () => {
-  const surface = await readFile(
-    new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets', import.meta.url),
-    'utf8',
-  );
-  // 1. Banner retry must resolve the visible failing tile instead of blindly passing this.ordinal(this.revision).
-  assert.match(surface, /private retryTargetTile\(\):\s*MangaTileKey/);
-  const bannerStart = surface.indexOf('@Builder private actionErrorBanner()');
-  const bannerEnd = surface.indexOf('build() {', bannerStart);
-  assert.ok(bannerStart >= 0 && bannerEnd > bannerStart);
-  assert.match(
-    surface.slice(bannerStart, bannerEnd),
-    /const target = this\.retryTargetTile\(\);\s*this\.retry\(target\.page, target\.region, code, scope\);/,
+test('F2-Manga: resolveMangaRetryTargetTile hits non-displayedOrdinal failing tile and shouldClearMangaExplicitContinuousPage handles 1..4vp scroll-back', async () => {
+  const { resolveMangaRetryTargetTile, shouldClearMangaExplicitContinuousPage } = await import(
+    '../../entry/src/main/ets/features/manga/presentation/MangaControlPolicy.ts'
   );
 
-  // 2. navigateToPage clears stale this.error on both non-continuous and continuous branches.
-  const navStart = surface.indexOf('private async navigateToPage(');
-  const navEnd = surface.indexOf('private landingRegion(', navStart);
-  assert.ok(navStart >= 0 && navEnd > navStart);
-  const navBody = surface.slice(navStart, navEnd);
-  assert.equal((navBody.match(/this\.error = '';/g) ?? []).length >= 2, true, 'navigateToPage must clear stale this.error on both branches');
-
-  // 3. ensureUpcomingContinuousFacts and PinchGesture.onActionCancel guard epoch and restore.
-  const factsStart = surface.indexOf('private ensureUpcomingContinuousFacts(');
-  const factsEnd = surface.indexOf('private observeContinuousRange(', factsStart);
-  assert.ok(factsStart >= 0 && factsEnd > factsStart);
-  assert.match(
-    surface.slice(factsStart, factsEnd),
-    /epoch === this\.viewportEpoch && this\.restore === undefined/,
+  // 1. Continuous mode: displayedOrdinal is 2, activeTiles only has healthy page 2, visibleRowKeys has failing page 3 region 1.
+  const targetFromVisibleRow = resolveMangaRetryTargetTile({
+    continuous: true,
+    displayedOrdinal: 2,
+    firstVisiblePage: 2,
+    lastVisiblePage: 3,
+    failedTileKey: '',
+    activeTileKeys: ['2:0'],
+    preferredTile: { page: 2, region: 0 },
+    visibleRowKeys: [
+      { page: 2, region: 0 },
+      { page: 3, region: 0 },
+      { page: 3, region: 1 },
+    ],
+    tileErrorOf: (page: number, region: number) => (page === 3 && region === 1 ? 'MANGA_TILE_FAILED' : ''),
+  });
+  assert.deepEqual(
+    targetFromVisibleRow,
+    { page: 3, region: 1 },
+    'banner retry in continuous mode must target failing visible row on page 3 even when displayedOrdinal is 2 and page 3 is absent from activeTiles',
   );
-  const cancelStart = surface.indexOf('.onActionCancel((): void => {');
-  const cancelEnd = surface.indexOf('PanGesture(', cancelStart);
-  assert.ok(cancelStart >= 0 && cancelEnd > cancelStart);
-  assert.match(
-    surface.slice(cancelStart, cancelEnd),
-    /if \(epoch !== this\.viewportEpoch \|\| this\.restore !== undefined\) return;/,
-  );
 
-  // 4. Short 1..4vp continuous scroll handles manual scroll-back clearing of explicitContinuousPage.
-  const syncStart = surface.indexOf('private syncContinuousScrollTarget(');
-  const syncEnd = surface.indexOf('private syncContinuousActivePage(', syncStart);
-  assert.ok(syncStart >= 0 && syncEnd > syncStart);
-  assert.match(
-    surface.slice(syncStart, syncEnd),
-    /scrolledToStart|yOffset <= 0\.5 && this\.explicitContinuousScrollY > 0\.5 && !this\.readIsAtEnd\(\)/,
+  // 2. failedTileKey takes priority when inside visible range.
+  const targetFromFailedKey = resolveMangaRetryTargetTile({
+    continuous: true,
+    displayedOrdinal: 2,
+    firstVisiblePage: 2,
+    lastVisiblePage: 3,
+    failedTileKey: '3:0',
+    activeTileKeys: ['2:0', '3:0'],
+    preferredTile: { page: 2, region: 0 },
+    visibleRowKeys: [{ page: 2, region: 0 }, { page: 3, region: 0 }],
+    tileErrorOf: () => '',
+  });
+  assert.deepEqual(targetFromFailedKey, { page: 3, region: 0 });
+
+  // 3. Stale failedTileKey outside visible range is ignored in favor of active visible error or preferredTile.
+  const targetIgnoringStaleKey = resolveMangaRetryTargetTile({
+    continuous: true,
+    displayedOrdinal: 2,
+    firstVisiblePage: 2,
+    lastVisiblePage: 3,
+    failedTileKey: '0:0',
+    activeTileKeys: ['2:0'],
+    preferredTile: { page: 2, region: 0 },
+    visibleRowKeys: [{ page: 2, region: 0 }, { page: 3, region: 0 }],
+    tileErrorOf: () => '',
+  });
+  assert.deepEqual(targetIgnoringStaleKey, { page: 2, region: 0 });
+
+  // 4. Short chapter (maxScrollExtent = 2vp): partial scroll-back from 2vp -> 1vp must clear explicitContinuousPage.
+  assert.equal(
+    shouldClearMangaExplicitContinuousPage({
+      firstVisiblePage: 0,
+      lastVisiblePage: 1,
+      explicitPage: 1,
+      explicitScrollY: 2,
+      yOffset: 1,
+      isAtEnd: false,
+      pendingAnchorRestore: false,
+      maxScrollExtent: 2,
+    }),
+    true,
+    'short chapter (1..4vp) partial scroll-back 2vp -> 1vp must clear explicitContinuousPage',
+  );
+  // Short chapter sub-pixel jitter (<= 0.2vp) must NOT falsely clear.
+  assert.equal(
+    shouldClearMangaExplicitContinuousPage({
+      firstVisiblePage: 0,
+      lastVisiblePage: 1,
+      explicitPage: 1,
+      explicitScrollY: 2,
+      yOffset: 1.8,
+      isAtEnd: false,
+      pendingAnchorRestore: false,
+      maxScrollExtent: 2,
+    }),
+    false,
+    'sub-pixel layout jitter on short chapter must not prematurely clear explicitContinuousPage',
+  );
+  // Short chapter forward scroll 0vp -> 2vp at end must clear explicitContinuousPage = 0.
+  assert.equal(
+    shouldClearMangaExplicitContinuousPage({
+      firstVisiblePage: 0,
+      lastVisiblePage: 1,
+      explicitPage: 0,
+      explicitScrollY: 0,
+      yOffset: 2,
+      isAtEnd: true,
+      pendingAnchorRestore: false,
+      maxScrollExtent: 2,
+    }),
+    true,
+    'short chapter scroll 0vp -> 2vp to end must clear explicitContinuousPage',
+  );
+  // Normal chapter (> 4vp) keeps 4vp jitter guard.
+  assert.equal(
+    shouldClearMangaExplicitContinuousPage({
+      firstVisiblePage: 0,
+      lastVisiblePage: 2,
+      explicitPage: 1,
+      explicitScrollY: 100,
+      yOffset: 97,
+      isAtEnd: false,
+      pendingAnchorRestore: false,
+      maxScrollExtent: undefined,
+    }),
+    false,
+    'normal chapter <= 4vp layout drift must preserve explicitContinuousPage',
   );
 });

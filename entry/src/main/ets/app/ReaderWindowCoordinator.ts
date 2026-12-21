@@ -192,7 +192,7 @@ class ReaderWindowCoordinatorState {
   chromeRequestedEpoch: number = -1;
   chromeFlushRunning: boolean = false;
   readerChromeActive: boolean = false;
-  detailChromeAllowed: boolean = true;
+  detailChromeAllowed: boolean = false;
   readonly overlayStyles: Map<string, ReaderOverlayStyleRecord> = new Map();
   appliedStatusBarContentColor: string = '';
   appOrientation: window.Orientation = window.Orientation.UNSPECIFIED;
@@ -247,7 +247,7 @@ export class ReaderWindowCoordinator {
     ReaderDocumentPickerActivity.bind(properties.id);
     ReaderDocumentPickerActivity.setForeground(AppStorage.get<boolean>('readerAppForeground') !== false);
     ReaderWindowCoordinator.state.desiredWindowPolicyOwner = 'app';
-    ReaderWindowCoordinator.state.detailChromeAllowed = true;
+    ReaderWindowCoordinator.state.detailChromeAllowed = false;
     ReaderWindowCoordinator.state.topSafeAreaRevealPending = true;
     ReaderWindowCoordinator.state.topSafeAreaAwaitingWrite = true;
     ReaderWindowCoordinator.state.bottomSafeAreaRevealPending = true;
@@ -310,7 +310,7 @@ export class ReaderWindowCoordinator {
       catch (_error) { /* A destroyed window has no surviving keyboard policy. */ }
     }
     ReaderWindowCoordinator.state.appKeyboardAvoidMode = undefined;
-    ReaderWindowCoordinator.state.detailChromeAllowed = true;
+    ReaderWindowCoordinator.state.detailChromeAllowed = false;
     ReaderWindowCoordinator.state.desiredReaderWindowOwner = undefined;
     if (win !== undefined && ReaderWindowCoordinator.state.windowSizeListener !== undefined) {
       try { win.off('windowSizeChange', ReaderWindowCoordinator.state.windowSizeListener); } catch (_error) { /* Teardown ignores detached window listener. */ }

@@ -65,6 +65,7 @@ export interface ReaderContinuousReadingEffects {
   readonly finishScrollTurn: (direction?: ReaderPageTurnDirection) => void;
   readonly changeChapter: (direction: ReaderPageTurnDirection) => void;
   readonly expandChapter: (chapter: ReadingSessionChapter) => void;
+  readonly requestCatalog?: () => void;
   readonly manualInteraction: () => void;
   readonly retirePagedInput: () => void;
   readonly requestBack: () => boolean;
@@ -663,8 +664,11 @@ export class ReaderPageChromeAndContinuousController {
     }
     if (chapter !== undefined &&
       this.ctx.shared.chapterWindow.adjacentChapterIndex(chapter.chapterIndex, direction === 'next' ? 1 : -1) === undefined) {
-      if (this.ctx.renderState.published.catalogPending || this.ctx.renderState.session?.entryCatalogLoadFailed === true) {
-        return { kind: 'busy' };
+      const catalogPending = this.ctx.renderState.published.catalogPending;
+      const catalogFailed = this.ctx.renderState.session?.entryCatalogLoadFailed === true;
+      if (catalogPending || catalogFailed) {
+        if (catalogFailed) this.effects.requestCatalog?.();
+        return { kind: 'preparing' };
       }
       return undefined;
     }
