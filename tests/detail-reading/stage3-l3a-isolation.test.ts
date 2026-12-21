@@ -449,6 +449,13 @@ test('L3A A1-12: ReadingCommitPresentation.retire() passes sessionToken through 
     assert.equal((observedTokens[1] as { isActive: () => boolean }).isActive(), true);
     assert.equal(runtimeRetireCalls, 0, 'ReadingCommitPresentation.retire() must never call runtime-level retire()');
     assert.equal(globalDeepRetireCalls, 0, 'ReadingCommitPresentation.retire() must never call global retireDeepReading()');
+
+    // A ReadingCommitPresentation that never initiated reader-owned prefetch (token === undefined)
+    // must also never call global retireDeepReading() when retired.
+    const idleCommit = makePresentation(makeSession('src-c', 'book-commit-idle'));
+    idleCommit.retire();
+    assert.equal(runtimeRetireCalls, 0, 'idle ReadingCommitPresentation.retire() must never call runtime-level retire()');
+    assert.equal(globalDeepRetireCalls, 0, 'idle ReadingCommitPresentation.retire() must never call global retireDeepReading()');
   } finally {
     sharedHost.observeReading = origObserve;
     sharedHost.prefetch = origPrefetch;

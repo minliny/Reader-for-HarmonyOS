@@ -87,9 +87,8 @@ export class ReadingCommitPresentation {
     const token = this.prefetchSessionToken;
     this.prefetchSessionHost = undefined;
     this.prefetchSessionToken = undefined;
-    if (owner !== undefined && this.ports.ownsRuntime(owner)) {
-      if (token !== undefined) ReadingPrefetchHost.forRuntime(owner).retireSession(token);
-      else ReadingPrefetchHost.forRuntime(owner).retireDeepReading();
+    if (token !== undefined && owner !== undefined && this.ports.ownsRuntime(owner)) {
+      ReadingPrefetchHost.forRuntime(owner).retireSession(token);
     }
   }
 
