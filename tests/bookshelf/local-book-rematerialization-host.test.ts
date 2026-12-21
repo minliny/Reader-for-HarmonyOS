@@ -64,6 +64,9 @@ function recoveryRig() {
     async request(method: string, _params: unknown, options?: { canDispatch?: () => boolean; shouldCancel?: () => boolean }) {
       await owner.beforeDispatch(method);
       if (options?.canDispatch?.() === false || options?.shouldCancel?.() === true) throw new Error('not dispatched');
+      if (method === 'bookshelf.get') {
+        return { data: { book: { sourceId: 'local', bookId: 'book-a', title: 'Novel', author: 'A', addedAt: 1, sortIndex: 0 } } };
+      }
       calls.push(method);
       await owner.afterDispatch(method);
       if (method === 'import.parse') return { data: { preview: { summary: { integrity: { schemaVersion: 1, readability: 'complete' } } } } };

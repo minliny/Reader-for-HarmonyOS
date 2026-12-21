@@ -6,6 +6,86 @@ export const READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE = 'reader-bookshelf-local
 export interface PendingLocalImportTargetRecord {
   bookId: string;
   existedBeforeImport: boolean;
+  existedBeforeImportUnknown?: boolean;
+  transactionId?: string;
+}
+
+export type ImportTransactionQueryDecision =
+  | 'omitted'
+  | 'committed_with_token'
+  | 'committed_without_token'
+  | 'rolled_back'
+  | 'finalized'
+  | 'invalid'
+  | 'unavailable';
+
+export interface ExpectedImportTransactionIdentity {
+  expectedSourceId?: string;
+  expectedBookId?: string;
+  expectedJournalSha256?: string;
+}
+
+/**
+ * Classify `import.transaction.query(transactionId)` per SPEC_2 §4.2 (all 7 branches).
+ * Missing/omitted receipt, committed (with or without rollbackToken), malformed/wrong
+ * identity, and unavailable errors are all strictly distinct from `finalized`.
+ */
+export function classifyImportTransactionQueryResponse(
+  data: JsonObject | undefined,
+  expectedTransactionId: string,
+  expectedIdentity?: ExpectedImportTransactionIdentity,
+): ImportTransactionQueryDecision {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    return 'invalid';
+  }
+  const receipt = data['receipt'];
+  if (receipt === undefined || receipt === null) {
+    return 'omitted';
+  }
+  if (typeof receipt !== 'object' || Array.isArray(receipt)) {
+    return 'invalid';
+  }
+  const rec = receipt as JsonObject;
+  if (rec['transactionId'] !== expectedTransactionId) {
+    return 'invalid';
+  }
+  if (expectedIdentity?.expectedSourceId !== undefined && rec['sourceId'] !== expectedIdentity.expectedSourceId) {
+    return 'invalid';
+  }
+  if (expectedIdentity?.expectedBookId !== undefined && rec['bookId'] !== expectedIdentity.expectedBookId) {
+    return 'invalid';
+  }
+  if (expectedIdentity?.expectedJournalSha256 !== undefined && rec['journalSha256'] !== expectedIdentity.expectedJournalSha256) {
+    return 'invalid';
+  }
+  const status = rec['status'];
+  if (status === 'finalized') {
+    return 'finalized';
+  }
+  if (status === 'rolledBack') {
+    return 'rolled_back';
+  }
+  if (status === 'committed') {
+    const token = rec['rollbackToken'];
+    if (token === undefined || token === null) {
+      return 'committed_without_token';
+    }
+    if (typeof token === 'object' && !Array.isArray(token)) {
+      const envelope = token as JsonObject;
+      const body = envelope['token'];
+      if (envelope['kind'] === 'localBook' &&
+        typeof body === 'object' && body !== null && !Array.isArray(body)) {
+        const bodyRecord = body as JsonObject;
+        const journal = bodyRecord['journal'];
+        const journalValid = typeof journal === 'object' && journal !== null && !Array.isArray(journal);
+        if (bodyRecord['transactionId'] === expectedTransactionId && journalValid) {
+          return 'committed_with_token';
+        }
+      }
+    }
+    return 'invalid';
+  }
+  return 'invalid';
 }
 
 export function parsePendingLocalImportTargets(raw: string): PendingLocalImportTargetRecord[] | undefined {
@@ -19,10 +99,18 @@ export function parsePendingLocalImportTargets(raw: string): PendingLocalImportT
         typeof (item as { bookId?: unknown }).bookId === 'string' &&
         (item as { bookId: string }).bookId.length > 0 &&
         typeof (item as { existedBeforeImport?: unknown }).existedBeforeImport === 'boolean') {
-        valid.push({
+        const record: PendingLocalImportTargetRecord = {
           bookId: (item as PendingLocalImportTargetRecord).bookId,
           existedBeforeImport: (item as PendingLocalImportTargetRecord).existedBeforeImport,
-        });
+        };
+        if ((item as { existedBeforeImportUnknown?: unknown }).existedBeforeImportUnknown === true) {
+          record.existedBeforeImportUnknown = true;
+        }
+        const txId = (item as { transactionId?: unknown }).transactionId;
+        if (typeof txId === 'string' && txId.length > 0) {
+          record.transactionId = txId;
+        }
+        valid.push(record);
       }
     }
     return valid;

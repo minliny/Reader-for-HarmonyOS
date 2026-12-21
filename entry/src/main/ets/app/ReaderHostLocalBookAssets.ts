@@ -563,10 +563,15 @@ export class ReaderHostLocalBookAssets {
     catch (_) { await this.stageRecoveryFor(directory); }
   }
 
-  async assertLocalBookImportReady(input: LocalBookInput): Promise<void> {
+  async assertLocalBookImportReady(input: LocalBookInput, reservedFinalizeCount: number = 0): Promise<void> {
     const hash = this.requireLocalBookHash(input.bookId);
     const path = this.requireLocalBookStagePath(input, hash);
     await this.assertRecoveredOriginal(this.localBookStageDirectory(), hash, path);
+    const pendingFinalizes = await this.readPendingLocalImportFinalizes();
+    if (pendingFinalizes.length + Math.max(0, reservedFinalizeCount) >=
+      ReaderHostLocalBookAssets.PendingLocalImportFinalizeMaxEntries) {
+      throw new Error('pending local import finalize queue is full');
+    }
   }
 
   private async assertRecoveredOriginal(directory: string, hash: string, ownPath?: string): Promise<void> {

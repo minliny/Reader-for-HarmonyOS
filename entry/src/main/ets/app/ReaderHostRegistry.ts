@@ -72,7 +72,7 @@ export interface ReaderLocalBookHost {
   selectLocalBookUris(canOpenPicker: () => boolean): Promise<string[] | undefined>;
   stageSelectedLocalBookUri(uri: string): Promise<LocalBookPreparation>;
   prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation>;
-  assertLocalBookImportReady?(input: LocalBookInput): Promise<void>;
+  assertLocalBookImportReady?(input: LocalBookInput, reservedFinalizeCount?: number): Promise<void>;
   commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit>;
   retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined>;
   discardLocalBookInput(input: LocalBookInput): Promise<void>;

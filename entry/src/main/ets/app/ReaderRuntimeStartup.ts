@@ -8,7 +8,12 @@ import {
   type ReaderCoreStorageProbe,
 } from '@reader/core-harmony';
 import { errorMessageOf } from '../common/ErrorMessage';
-import { verifyLocalBookOriginalReclaimable } from '../common/LocalBookImportContracts';
+import {
+  classifyImportTransactionQueryResponse,
+  verifyLocalBookOriginalReclaimable,
+  type ExpectedImportTransactionIdentity,
+  type ImportTransactionQueryDecision,
+} from '../common/LocalBookImportContracts';
 import {
   isManagedLibraryStorageFormat,
   readerCoreStartupConfig,
@@ -213,14 +218,31 @@ export async function recoverPendingLocalImportFinalizes(
       }
     } catch (error) {
       if (shouldCancel()) break;
-      // The original finalize may have committed Core's journal before its
-      // reply was lost. A subsequent retry then returns the deterministic
-      // "journal unavailable" validation error; that is an idempotent
-      // success for this cleanup queue, not a reason to retry forever.
-      if (isAlreadyFinalizedLocalImportError(error)) {
+      // Never treat error text ("local book journal unavailable") as finalized
+      // without corroborating via import.transaction.query(transactionId).
+      const decision = await queryImportTransactionDecision(
+        runtime,
+        entry.transactionId,
+        shouldCancel,
+        {
+          expectedSourceId: 'local',
+          expectedBookId: extractExpectedBookId(entry.rollbackToken),
+        },
+      );
+      if (shouldCancel()) break;
+      if (decision === 'finalized') {
         try {
           await host.localBooks.removePendingLocalImportFinalize(entry.transactionId);
           finalized += 1;
+        } catch (_) {
+          deferred += 1;
+        }
+        continue;
+      }
+      if (decision === 'rolled_back') {
+        // Rolled back is settled (no finalize to perform), NOT a finalized success.
+        try {
+          await host.localBooks.removePendingLocalImportFinalize(entry.transactionId);
         } catch (_) {
           deferred += 1;
         }
@@ -344,20 +366,35 @@ function isLocalBookNotMaterializedError(error: unknown, bookId: string): boolea
   return sourceId === 'local' && detailBookId === bookId && chapterIndex === undefined;
 }
 
-function isAlreadyFinalizedLocalImportError(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) {
-    return false;
+export {
+  classifyImportTransactionQueryResponse,
+  type ExpectedImportTransactionIdentity,
+  type ImportTransactionQueryDecision,
+};
+
+function extractExpectedBookId(rollbackToken: JsonObject): string | undefined {
+  const token = rollbackToken['token'];
+  if (typeof token !== 'object' || token === null || Array.isArray(token)) return undefined;
+  const journal = (token as JsonObject)['journal'];
+  if (typeof journal !== 'object' || journal === null || Array.isArray(journal)) return undefined;
+  const bookId = (journal as JsonObject)['bookId'];
+  return typeof bookId === 'string' && bookId.length > 0 ? bookId : undefined;
+}
+
+async function queryImportTransactionDecision(
+  runtime: ReaderCoreRuntime,
+  transactionId: string,
+  shouldCancel: () => boolean,
+  expectedIdentity?: ExpectedImportTransactionIdentity,
+): Promise<ImportTransactionQueryDecision> {
+  try {
+    const result = await runtime.request(
+      'import.transaction.query',
+      { transactionId },
+      { timeoutMs: readerCoreRequestTimeoutMs('import.finalize'), shouldCancel },
+    );
+    return classifyImportTransactionQueryResponse(result.data, transactionId, expectedIdentity);
+  } catch (_) {
+    return 'unavailable';
   }
-  const event = (error as { event?: unknown })['event'];
-  if (typeof event !== 'object' || event === null) {
-    return false;
-  }
-  const structured = (event as { error?: unknown })['error'];
-  if (typeof structured !== 'object' || structured === null) {
-    return false;
-  }
-  const code = (structured as { code?: unknown })['code'];
-  const message = (structured as { message?: unknown })['message'];
-  return code === 'INVALID_PARAMS' && typeof message === 'string' &&
-    message.includes('local book journal unavailable');
 }

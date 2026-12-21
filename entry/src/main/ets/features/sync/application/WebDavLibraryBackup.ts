@@ -314,6 +314,7 @@ export class WebDavLibraryBackup {
     const versionResources = await this.parseListing(listing);
     await this.sweepOrphanBookVersions(bookSha256, versionResources);
     const corruptVersions: string[] = [];
+    let verifiedGoodId: string | undefined;
     for (const resource of versionResources) {
       const tail = this.relativeEntryTail(base, object(resource)['href']);
       if (tail === undefined) continue;
@@ -328,15 +329,21 @@ export class WebDavLibraryBackup {
             corruptVersions.push(match[1]);
             continue;
           }
-          if (corruptVersions.length > 0) {
-            await this.cleanupCorruptBookVersions(versions, corruptVersions, match[1]);
+          if (verifiedGoodId === undefined) {
+            verifiedGoodId = match[1];
           }
-          onVerification?.('contentVerified');
-          return match[1];
+          continue;
         }
         onVerification?.('metadataReused');
         return match[1];
       }
+    }
+    if (verifiedGoodId !== undefined) {
+      if (corruptVersions.length > 0) {
+        await this.cleanupCorruptBookVersions(versions, corruptVersions, verifiedGoodId);
+      }
+      onVerification?.('contentVerified');
+      return verifiedGoodId;
     }
 
     const verifiedSha = await recoveryVisitFile(originalPath, async (): Promise<void> => {},

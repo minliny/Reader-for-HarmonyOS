@@ -358,8 +358,30 @@ export class LocalRecoveryGateway {
   }
 
   async discardCandidate(): Promise<void> {
-    this.candidateSha256 = undefined;
-    if (LocalRecoveryGateway.active.get(this.directory)?.busy !== true) await this.unlink(this.candidatePath());
+    const directory = this.directory;
+    const state = LocalRecoveryGateway.directoryState(directory);
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      this.candidateSha256 = undefined;
+      const pendingCleanup = state.cleanup;
+      if (pendingCleanup !== undefined) {
+        await pendingCleanup.catch((): void => {
+          hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway prior cleanup failed before discarding candidate');
+        });
+      }
+      const stillIdle = (): boolean => this.preview === undefined && this.candidateSha256 === undefined;
+      if (!stillIdle()) return;
+      await this.unlink(this.candidatePath());
+      // When no restore journal or quarantined journal owns pending.readerbackup, discard the
+      // single-slot staging package as well; when either exists, always keep it (S-P0-3).
+      if (stillIdle() && !(await this.pending()) && !(await this.hasQuarantinedJournal())) {
+        await this.unlink(this.packagePath());
+      }
+    } finally {
+      state.busy = false;
+      LocalRecoveryGateway.releaseIfIdle(directory, state);
+    }
   }
 
   exportPackage(passphrase: string, current: () => boolean): Promise<LocalRecoveryOutcome> {
@@ -930,6 +952,10 @@ export class LocalRecoveryGateway {
           this.checkCurrent(current);
           await this.saveJournal(journal);
         }
+        // When result === 'alreadyFinalized' and journal.postApplyLiveDb is already saved,
+        // SPEC_2 §5 forbids blindly overwriting it with a newly observed snapshot because
+        // library.resource.restore.status does not expose writeGeneration to exclude unrelated
+        // user writes; physical rollback instead fails closed via physicalRestoreLiveProofStale.
       }
     }
     await authorize?.();

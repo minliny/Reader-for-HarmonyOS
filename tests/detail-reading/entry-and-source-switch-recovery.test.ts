@@ -79,7 +79,7 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
       if (method === 'bookshelf.get') {
         return {
           data: {
-            book: { sourceId: 'local', bookId: 'local-migr-book', title: 'TestNovel', author: 'A', addedAt: 1 },
+            book: { sourceId: 'local', bookId: 'local-migr-book', title: 'TestNovel', author: 'A', addedAt: 1, sortIndex: 0 },
             originalExpectation: { state: 'present' },
           },
         };

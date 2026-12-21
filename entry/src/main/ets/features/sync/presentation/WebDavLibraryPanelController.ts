@@ -99,6 +99,11 @@ function formatLibraryOutcomeNotice(outcome: SyncLibraryBackupResult): string {
     }
     return parts.join('；');
   }
+  if (outcome.state === 'cleanupFailed') {
+    const base = MESSAGES.get('cleanupFailed') ?? '远端旧包清理未完成，请重试';
+    const detail = outcome.cleanupDetail?.trim() ?? '';
+    return detail.length > 0 ? `${base}：${detail}` : base;
+  }
   return MESSAGES.get(outcome.state) ?? 'WebDAV 操作未完成，请重试';
 }
 
