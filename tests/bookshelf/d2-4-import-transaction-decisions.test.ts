@@ -115,7 +115,8 @@ test('D2-4: classifyImportTransactionQueryResponse covers all 7 SPEC_2 §4.2 bra
       sourceId: 'remote-src',
       bookId: 'b1',
       status: 'committed',
-      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 }, journalSha256: 'abc' } },
+      journalSha256: 'abc',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 } } },
     },
   }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedJournalSha256: 'abc' }), 'invalid',
     'non-local sourceId must be rejected');
@@ -125,7 +126,8 @@ test('D2-4: classifyImportTransactionQueryResponse covers all 7 SPEC_2 §4.2 bra
       sourceId: 'local',
       bookId: 'b-other',
       status: 'committed',
-      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 }, journalSha256: 'abc' } },
+      journalSha256: 'abc',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 } } },
     },
   }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedJournalSha256: 'abc' }), 'invalid',
     'mismatched bookId must be rejected');
@@ -134,32 +136,34 @@ test('D2-4: classifyImportTransactionQueryResponse covers all 7 SPEC_2 §4.2 bra
       transactionId: tx,
       sourceId: 'local',
       bookId: 'b1',
-      libraryId: 'lib-other',
       status: 'finalized',
-    },
-  }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedLibraryId: 'lib-1' }), 'invalid',
-    'mismatched libraryId must be rejected');
-  assert.equal(classifyImportTransactionQueryResponse({
-    receipt: {
-      transactionId: tx,
-      sourceId: 'local',
-      bookId: 'b1',
-      status: 'committed',
-      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 }, journalSha256: 'wrong' } },
+      journalSha256: 'wrong',
     },
   }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedJournalSha256: 'abc' }), 'invalid',
-    'mismatched journalSha256 must be rejected');
+    'mismatched outer journalSha256 on finalized receipt must be rejected');
   assert.equal(classifyImportTransactionQueryResponse({
     receipt: {
       transactionId: tx,
       sourceId: 'local',
       bookId: 'b1',
-      libraryId: 'lib-1',
       status: 'committed',
-      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 }, journalSha256: 'abc' } },
+      journalSha256: 'wrong',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 } } },
     },
-  }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedLibraryId: 'lib-1', expectedJournalSha256: 'abc' }),
-    'committed_with_token');
+  }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedJournalSha256: 'abc' }), 'invalid',
+    'mismatched outer journalSha256 on committed receipt must be rejected');
+  assert.equal(classifyImportTransactionQueryResponse({
+    receipt: {
+      transactionId: tx,
+      sourceId: 'local',
+      bookId: 'b1',
+      status: 'committed',
+      journalSha256: 'abc',
+      rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 } } },
+    },
+  }, tx, { expectedSourceId: 'local', expectedBookId: 'b1', expectedJournalSha256: 'abc' }),
+    'committed_with_token',
+    'real Core wire shape (outer journalSha256, no libraryId) must be accepted');
   assert.equal(classifyImportTransactionQueryResponse({
     receipt: 'not-an-object' as never,
   }, tx), 'invalid');
@@ -170,7 +174,7 @@ test('D2-4: recoverPendingLocalImportFinalizes never clears pending entry on jou
   const tx = 'local-import-tx-journal-unavail';
   const entry = {
     transactionId: tx,
-    rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1 } } },
+    rollbackToken: { kind: 'localBook', token: { transactionId: tx, journal: { version: 1, bookId: 'b1' } } },
   };
 
   const scenarios: Array<{
@@ -222,7 +226,7 @@ test('D2-4: recoverPendingLocalImportFinalizes never clears pending entry on jou
       name: 'finalized matching tx',
       queryImpl: async () => ({
         type: 'result', protocolVersion: 1, requestId: 'q', deliveryId: 'd',
-        data: { receipt: { transactionId: tx, status: 'finalized' } },
+        data: { receipt: { transactionId: tx, sourceId: 'local', bookId: 'b1', status: 'finalized', journalSha256: 'sha' } },
       }),
       expectRemoved: true,
     },
@@ -230,9 +234,25 @@ test('D2-4: recoverPendingLocalImportFinalizes never clears pending entry on jou
       name: 'rolledBack matching tx',
       queryImpl: async () => ({
         type: 'result', protocolVersion: 1, requestId: 'q', deliveryId: 'd',
-        data: { receipt: { transactionId: tx, status: 'rolledBack' } },
+        data: { receipt: { transactionId: tx, sourceId: 'local', bookId: 'b1', status: 'rolledBack', journalSha256: 'sha' } },
       }),
       expectRemoved: true,
+    },
+    {
+      name: 'wrong sourceId must not be removed',
+      queryImpl: async () => ({
+        type: 'result', protocolVersion: 1, requestId: 'q', deliveryId: 'd',
+        data: { receipt: { transactionId: tx, sourceId: 'remote', bookId: 'b1', status: 'finalized', journalSha256: 'sha' } },
+      }),
+      expectRemoved: false,
+    },
+    {
+      name: 'wrong bookId must not be removed',
+      queryImpl: async () => ({
+        type: 'result', protocolVersion: 1, requestId: 'q', deliveryId: 'd',
+        data: { receipt: { transactionId: tx, sourceId: 'local', bookId: 'b-other', status: 'finalized', journalSha256: 'sha' } },
+      }),
+      expectRemoved: false,
     },
   ];
 

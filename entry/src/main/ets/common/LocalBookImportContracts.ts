@@ -22,7 +22,6 @@ export type ImportTransactionQueryDecision =
 export interface ExpectedImportTransactionIdentity {
   expectedSourceId?: string;
   expectedBookId?: string;
-  expectedLibraryId?: string;
   expectedJournalSha256?: string;
 }
 
@@ -56,7 +55,7 @@ export function classifyImportTransactionQueryResponse(
   if (expectedIdentity?.expectedBookId !== undefined && rec['bookId'] !== expectedIdentity.expectedBookId) {
     return 'invalid';
   }
-  if (expectedIdentity?.expectedLibraryId !== undefined && rec['libraryId'] !== expectedIdentity.expectedLibraryId) {
+  if (expectedIdentity?.expectedJournalSha256 !== undefined && rec['journalSha256'] !== expectedIdentity.expectedJournalSha256) {
     return 'invalid';
   }
   const status = rec['status'];
@@ -79,9 +78,7 @@ export function classifyImportTransactionQueryResponse(
         const bodyRecord = body as JsonObject;
         const journal = bodyRecord['journal'];
         const journalValid = typeof journal === 'object' && journal !== null && !Array.isArray(journal);
-        const shaValid = expectedIdentity?.expectedJournalSha256 === undefined ||
-          bodyRecord['journalSha256'] === expectedIdentity.expectedJournalSha256;
-        if (bodyRecord['transactionId'] === expectedTransactionId && journalValid && shaValid) {
+        if (bodyRecord['transactionId'] === expectedTransactionId && journalValid) {
           return 'committed_with_token';
         }
       }

@@ -178,7 +178,6 @@ export class LocalBookImportGateway {
         items.push(item);
         if (item.state === 'success') {
           imported += 1;
-          if (item.cleanupDeferred === true) reservedFinalizeCount += 1;
         } else if (item.failure?.code === 'recoveryPending') {
           reservedFinalizeCount += 1;
         }
@@ -343,7 +342,12 @@ export class LocalBookImportGateway {
           if (status === 'readable' && !target.existedBeforeImport && target.existedBeforeImportUnknown !== true) {
             if (tokenObj !== undefined) {
               try {
-                await this.requestImport('import.finalize', { rollbackToken: tokenObj }, current);
+                const finalizedResult = await this.requestImport('import.finalize', { rollbackToken: tokenObj }, current);
+                if (finalizedResult.data['kind'] !== 'localBook' ||
+                  this.requiredObject(finalizedResult.data, 'data')['finalized'] !== true) {
+                  unresolved.push(target);
+                  continue;
+                }
                 this.rollbackTokenMap().delete(target.transactionId);
                 confirmedCount += 1;
                 continue;

@@ -358,21 +358,29 @@ export class LocalRecoveryGateway {
   }
 
   async discardCandidate(): Promise<void> {
-    this.candidateSha256 = undefined;
     const directory = this.directory;
-    const state = LocalRecoveryGateway.active.get(directory);
-    if (state?.busy === true) return;
-    if (state?.cleanup !== undefined) {
-      await state.cleanup.catch((): void => {
-        hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway prior cleanup failed before discarding candidate');
-      });
-    }
-    if (LocalRecoveryGateway.active.get(directory)?.busy === true) return;
-    await this.unlink(this.candidatePath());
-    // When no restore journal or quarantined journal owns pending.readerbackup, discard the
-    // single-slot staging package as well; when either exists, always keep it (S-P0-3).
-    if (!(await this.pending()) && !(await this.hasQuarantinedJournal())) {
-      await this.unlink(this.packagePath());
+    const state = LocalRecoveryGateway.directoryState(directory);
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      this.candidateSha256 = undefined;
+      const pendingCleanup = state.cleanup;
+      if (pendingCleanup !== undefined) {
+        await pendingCleanup.catch((): void => {
+          hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway prior cleanup failed before discarding candidate');
+        });
+      }
+      const stillIdle = (): boolean => this.preview === undefined && this.candidateSha256 === undefined;
+      if (!stillIdle()) return;
+      await this.unlink(this.candidatePath());
+      // When no restore journal or quarantined journal owns pending.readerbackup, discard the
+      // single-slot staging package as well; when either exists, always keep it (S-P0-3).
+      if (stillIdle() && !(await this.pending()) && !(await this.hasQuarantinedJournal())) {
+        await this.unlink(this.packagePath());
+      }
+    } finally {
+      state.busy = false;
+      LocalRecoveryGateway.releaseIfIdle(directory, state);
     }
   }
 

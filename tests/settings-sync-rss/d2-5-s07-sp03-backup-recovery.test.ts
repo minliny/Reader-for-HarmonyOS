@@ -194,3 +194,42 @@ test('D2-5.1: runLibraryOperation and runAutoLibraryBackup refuse to start while
     state.sweeping = false;
   }
 });
+
+test('S-P0-3: discardCandidate skips unlink while busy and after a new preview arrives during prior cleanup', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sp03-toctou-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const gw = new LocalRecoveryGateway(undefined, { filesDir: dir } as never);
+  const recDir = (gw as unknown as { directory: string }).directory;
+  await mkdir(recDir, { recursive: true });
+  const cand = join(recDir, 'candidate.readerbackup');
+  const pkg = join(recDir, 'pending.readerbackup');
+  await writeFile(cand, 'cand', 'utf8');
+  await writeFile(pkg, 'pkg', 'utf8');
+
+  const dirState = (LocalRecoveryGateway as unknown as {
+    directoryState: (d: string) => { busy: boolean; cleanup?: Promise<void> };
+    releaseIfIdle: (d: string, s: { busy: boolean; cleanup?: Promise<void> }) => void;
+  }).directoryState(recDir);
+
+  // Case 1: busy operation owns directory — discardCandidate must bail out without deleting anything.
+  dirState.busy = true;
+  (gw as unknown as { candidateSha256?: string }).candidateSha256 = 'keep-sha';
+  await gw.discardCandidate();
+  assert.equal(existsSync(cand), true);
+  assert.equal(existsSync(pkg), true);
+  assert.equal((gw as unknown as { candidateSha256?: string }).candidateSha256, 'keep-sha');
+  dirState.busy = false;
+
+  // Case 2: new preview is staged while prior cleanup is awaited — discardCandidate must abort before unlink.
+  let releaseCleanup!: () => void;
+  dirState.cleanup = new Promise<void>((resolve) => { releaseCleanup = resolve; });
+  const discarding = gw.discardCandidate();
+  assert.equal(dirState.busy, true, 'discardCandidate must hold state.busy across async cleanup and unlink');
+  (gw as unknown as { preview?: unknown }).preview = { version: 1 };
+  releaseCleanup();
+  await discarding;
+  assert.equal(dirState.busy, false, 'discardCandidate must release state.busy in finally');
+  assert.equal(existsSync(cand), true, 'new preview must prevent candidate unlink');
+  assert.equal(existsSync(pkg), true, 'new preview must prevent pending.readerbackup unlink');
+});

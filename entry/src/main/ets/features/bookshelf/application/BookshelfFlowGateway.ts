@@ -972,11 +972,15 @@ export class BookshelfOperationOwner {
     const recoveryPendingTargets: PendingLocalImportTarget[] = [];
     let readbackAttempted = false;
     const persistTransactionId = async (bookId: string, transactionId: string): Promise<void> => {
-      if (!ownsState()) return;
+      if (!ownsState()) {
+        throw new Error('local import owner changed before persisting transactionId');
+      }
       for (const target of targets) {
         if (target.bookId === bookId) target.transactionId = transactionId;
       }
-      if (ownsState()) await this.savePendingImportTargets(targets);
+      if (!ownsState() || !(await this.savePendingImportTargets(targets))) {
+        throw new Error('failed to persist local import transactionId');
+      }
     };
     const refreshCommittedStreaming = async (unknownMessage: string): Promise<void> => {
       if (!ownsState() || !streamingMode || importedTotal <= 0 || readbackAttempted) return;

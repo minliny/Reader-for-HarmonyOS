@@ -220,7 +220,15 @@ export async function recoverPendingLocalImportFinalizes(
       if (shouldCancel()) break;
       // Never treat error text ("local book journal unavailable") as finalized
       // without corroborating via import.transaction.query(transactionId).
-      const decision = await queryImportTransactionDecision(runtime, entry.transactionId, shouldCancel);
+      const decision = await queryImportTransactionDecision(
+        runtime,
+        entry.transactionId,
+        shouldCancel,
+        {
+          expectedSourceId: 'local',
+          expectedBookId: extractExpectedBookId(entry.rollbackToken),
+        },
+      );
       if (shouldCancel()) break;
       if (decision === 'finalized') {
         try {
@@ -364,10 +372,20 @@ export {
   type ImportTransactionQueryDecision,
 };
 
+function extractExpectedBookId(rollbackToken: JsonObject): string | undefined {
+  const token = rollbackToken['token'];
+  if (typeof token !== 'object' || token === null || Array.isArray(token)) return undefined;
+  const journal = (token as JsonObject)['journal'];
+  if (typeof journal !== 'object' || journal === null || Array.isArray(journal)) return undefined;
+  const bookId = (journal as JsonObject)['bookId'];
+  return typeof bookId === 'string' && bookId.length > 0 ? bookId : undefined;
+}
+
 async function queryImportTransactionDecision(
   runtime: ReaderCoreRuntime,
   transactionId: string,
   shouldCancel: () => boolean,
+  expectedIdentity?: ExpectedImportTransactionIdentity,
 ): Promise<ImportTransactionQueryDecision> {
   try {
     const result = await runtime.request(
@@ -375,7 +393,7 @@ async function queryImportTransactionDecision(
       { transactionId },
       { timeoutMs: readerCoreRequestTimeoutMs('import.finalize'), shouldCancel },
     );
-    return classifyImportTransactionQueryResponse(result.data, transactionId);
+    return classifyImportTransactionQueryResponse(result.data, transactionId, expectedIdentity);
   } catch (_) {
     return 'unavailable';
   }

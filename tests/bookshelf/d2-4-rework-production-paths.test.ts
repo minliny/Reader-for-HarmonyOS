@@ -287,3 +287,144 @@ test('D2-4.3: rematerializeRetainedLocalBook aborts before persist when book is 
   assert.equal(ok, false);
   assert.equal(persistCalls, 0, 'must NOT resurrect a book removed during parse');
 });
+
+test('D2-4.4: importPreparedSelections does not double-count cleanupDeferred items already persisted in pending-finalize queue', async () => {
+  const seenReserved: number[] = [];
+  let persistedQueueEntries = 0;
+  let lastParsedBookId = '';
+  const owner = {
+    live: true,
+    admitsDirectoryState: () => true,
+    currentLibraryActivationChecker: () => () => true,
+    localBooks: {
+      assertLocalBookImportReady: async (_input: unknown, reserved: number = 0) => {
+        seenReserved.push(reserved);
+        if (persistedQueueEntries + reserved >= 8) {
+          throw new Error('pending local import finalize queue is full');
+        }
+      },
+      commitLocalBookInput: async (input: { bookId: string; stagedPath: string }) => ({ bookId: input.bookId, path: input.stagedPath }),
+      discardLocalBookInput: async () => {},
+      releaseActiveLocalBookStage: () => {},
+      rollbackLocalBookAsset: async () => {},
+    },
+    enqueuePendingLocalImportFinalize: async () => {
+      persistedQueueEntries += 1;
+    },
+    request: async (method: string, params: Record<string, unknown>) => {
+      if (method === 'import.parse') {
+        lastParsedBookId = ((params['input'] as Record<string, unknown>)['bookId']) as string;
+        return makeOkEvent({ preview: { summary: { integrity: { schemaVersion: 1, readability: 'complete' } } } });
+      }
+      if (method === 'import.persist') {
+        return makeOkEvent({
+          persisted: { kind: 'localBook', data: { book: { bookId: lastParsedBookId, title: 'T', author: 'A' } } },
+          rollbackToken: { kind: 'localBook', token: { transactionId: params['transactionId'], journal: { version: 1 } } },
+        });
+      }
+      if (method === 'bookshelf.add') {
+        return makeOkEvent({ sourceId: 'local', bookId: lastParsedBookId, created: true, addedAt: 1 });
+      }
+      if (method === 'import.finalize') {
+        throw new Error('finalize unavailable');
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+
+  const gateway = new LocalBookImportGateway(owner as never);
+  const hash1 = '1'.repeat(64);
+  const hash2 = '2'.repeat(64);
+  const batch = await gateway.importPreparedSelections([
+    { state: 'ready', input: { bookId: `local:${hash1}`, fileName: '1.txt', stagedPath: '/tmp/1.txt', contentHash: hash1, sizeBytes: 10 } },
+    { state: 'ready', input: { bookId: `local:${hash2}`, fileName: '2.txt', stagedPath: '/tmp/2.txt', contentHash: hash2, sizeBytes: 10 } },
+  ]);
+
+  assert.equal(batch.items[0].state, 'success');
+  assert.equal(batch.items[0].cleanupDeferred, true);
+  assert.equal(persistedQueueEntries, 2);
+  assert.deepEqual(seenReserved, [0, 0], 'persisted cleanupDeferred item must NOT also increment reservedFinalizeCount');
+});
+
+test('D2-4.1: importPreparedSelections aborts before import.persist when onTransactionId throws', async () => {
+  const hash = 'f'.repeat(64);
+  const bookId = `local:${hash}`;
+  let persistCalls = 0;
+  const owner = {
+    live: true,
+    admitsDirectoryState: () => true,
+    currentLibraryActivationChecker: () => () => true,
+    localBooks: {
+      assertLocalBookImportReady: async () => {},
+      commitLocalBookInput: async () => { throw new Error('must not commit'); },
+      discardLocalBookInput: async () => {},
+      releaseActiveLocalBookStage: () => {},
+      rollbackLocalBookAsset: async () => {},
+    },
+    enqueuePendingLocalImportFinalize: async () => {},
+    request: async (method: string) => {
+      if (method === 'import.parse') {
+        return makeOkEvent({ preview: { summary: { integrity: { schemaVersion: 1, readability: 'complete' } } } });
+      }
+      if (method === 'import.persist') {
+        persistCalls += 1;
+        throw new Error('must not dispatch import.persist when transactionId persistence fails');
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+
+  const gateway = new LocalBookImportGateway(owner as never);
+  const batch = await gateway.importPreparedSelections(
+    [{ state: 'ready', input: { bookId, fileName: 'f.txt', stagedPath: '/tmp/f.txt', contentHash: hash, sizeBytes: 10 } }],
+    undefined,
+    false,
+    undefined,
+    async () => { throw new Error('failed to persist local import transactionId'); },
+  );
+
+  assert.equal(persistCalls, 0);
+  assert.equal(batch.failed, 1);
+  assert.notEqual(batch.items[0].failure?.code, 'recoveryPending');
+});
+
+test('D2-4.1: reconcilePendingImportDetailed keeps committed target unresolved when import.finalize returns finalized=false', async () => {
+  const bookId = `local:${'9'.repeat(64)}`;
+  const owner = {
+    live: true,
+    request: async (method: string, params: Record<string, unknown>) => {
+      if (method === 'bookshelf.get') {
+        return makeOkEvent({
+          book: { sourceId: 'local', bookId, title: 'T', author: 'A', addedAt: 1, sortIndex: 0 },
+        });
+      }
+      if (method === 'local_book.toc') {
+        return makeOkEvent({ sourceId: 'local', bookId, toc: [{ index: 0, title: 'Ch1', url: 'u1' }] });
+      }
+      if (method === 'import.transaction.query') {
+        const txId = params['transactionId'] as string;
+        return makeOkEvent({
+          receipt: {
+            transactionId: txId,
+            sourceId: 'local',
+            bookId,
+            status: 'committed',
+            journalSha256: 'abc',
+            rollbackToken: { kind: 'localBook', token: { transactionId: txId, journal: { version: 1 } } },
+          },
+        });
+      }
+      if (method === 'import.finalize') {
+        return makeOkEvent({ kind: 'localBook', data: { finalized: false } });
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+
+  const gateway = new LocalBookImportGateway(owner as never);
+  const result = await gateway.reconcilePendingImportDetailed([
+    { bookId, existedBeforeImport: false, transactionId: 'tx-not-finalized' },
+  ]);
+  assert.equal(result.confirmation, 'unknown');
+  assert.equal(result.unresolvedTargets.length, 1);
+});
