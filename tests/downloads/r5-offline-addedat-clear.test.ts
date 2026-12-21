@@ -492,30 +492,39 @@ test('X-P1-10-F3: clearBook withdraws active manga/text download coroutines and 
     ],
   };
 
-  // (a) protectedVersions > 0 from gateway.clearBook MUST preserve coordinator job & queue.
+  // (a) protectedVersions > 0 from real operateManga('deleteDownloads') -> mangaActions.deleteSelectedDownloads
+  // MUST preserve coordinator job & queue.
   const protectedHost = new ReadingOfflineHost({
     ownsRuntime: () => true,
     gateway: {
-      clearBook: async () => ({ removedVersions: 1, protectedVersions: 1 }),
+      clearBook: async () => {},
       loadProjection: async () => session.entries as LocalReadingTocEntry[],
       loadDirectoryProjection: async () => session.entries as LocalReadingTocEntry[],
     } as never,
+    mangaActions: {
+      deleteSelectedDownloads: async () => ({ removedVersions: 1, protectedVersions: 1 }),
+    } as never,
     coordinator,
   });
-  await protectedHost.clearBook({
-    session,
-    current: () => true,
-    currentEntries: () => session.entries as LocalReadingTocEntry[],
-    emitEntries: () => {},
-  });
+  await protectedHost.operateManga(
+    'deleteDownloads',
+    0,
+    {
+      session,
+      current: () => true,
+      currentEntries: () => session.entries as LocalReadingTocEntry[],
+      emitEntries: () => {},
+    },
+    [{ chapterIndex: 0, chapterId: ch0Url, manifestVersion: 'v1' }],
+  );
   assert.ok(coordinator.job(sourceId, bookId) !== undefined, 'protectedVersions > 0 must NOT wipe active download job');
   assert.equal(persisted.has(`${sourceId}:${bookId}`), true, 'protectedVersions > 0 must NOT delete persisted queue');
 
-  // (b) Unprotected clearBook (removedVersions: 1, protectedVersions: 0) MUST signal withdraw + cancelActiveRange on active item.
+  // (b) Unprotected clearBook (void return matching ReadingOfflineGateway.clearBook) MUST signal withdraw + cancelActiveRange.
   const clearHost = new ReadingOfflineHost({
     ownsRuntime: () => true,
     gateway: {
-      clearBook: async () => ({ removedVersions: 1, protectedVersions: 0 }),
+      clearBook: async () => {},
       loadProjection: async () => session.entries as LocalReadingTocEntry[],
       loadDirectoryProjection: async () => session.entries as LocalReadingTocEntry[],
     } as never,

@@ -257,28 +257,34 @@ test('X-P1-10-F3: notifyMangaBookChanged aborts in-flight manga/text work and Re
       entries: [0, 1].map(index => ({ index, title: `Ch ${index}`, url: `https://example.test/ch${index}`, navigable: true, variables: [] })),
     };
 
-    // Protected outcome MUST keep job & queue alive.
+    // Protected outcome MUST flow through real operateManga('deleteDownloads') -> mangaActions.deleteSelectedDownloads.
     const protectedHost = new ReadingOfflineHost({
       ownsRuntime: () => true,
       gateway: {
-        clearBook: async () => ({ removedVersions: 1, protectedVersions: 1 }),
+        clearBook: async () => {},
         loadProjection: async () => session.entries,
         loadDirectoryProjection: async () => session.entries,
       } as never,
+      mangaActions: {
+        deleteSelectedDownloads: async () => ({ removedVersions: 1, protectedVersions: 1 }),
+      } as never,
       coordinator: mangaCoordinator,
     });
-    await protectedHost.clearBook({
-      session: session as never, current: () => true, currentEntries: () => session.entries as never, emitEntries: () => {},
-    });
+    await protectedHost.operateManga(
+      'deleteDownloads',
+      0,
+      { session: session as never, current: () => true, currentEntries: () => session.entries as never, emitEntries: () => {} },
+      [{ chapterIndex: 0, chapterId: 'https://example.test/ch0', manifestVersion: 'v1' }],
+    );
     assert.ok(mangaCoordinator.job(mangaBook.sourceId, mangaBook.bookId) !== undefined,
-      'protectedVersions > 0 must preserve coordinator download job');
+      'protectedVersions > 0 from deleteSelectedDownloads must preserve coordinator download job');
     assert.equal(persisted.has('ms1:mb1'), true, 'protectedVersions > 0 must preserve persisted queue');
 
-    // Unprotected outcome MUST abort active coroutine immediately.
+    // Unprotected clearBook (void return matching ReadingOfflineGateway.clearBook) MUST abort active coroutine immediately.
     const unprotectedHost = new ReadingOfflineHost({
       ownsRuntime: () => true,
       gateway: {
-        clearBook: async () => ({ removedVersions: 1, protectedVersions: 0 }),
+        clearBook: async () => {},
         loadProjection: async () => session.entries,
         loadDirectoryProjection: async () => session.entries,
       } as never,
@@ -304,6 +310,76 @@ test('X-P1-10-F3: notifyMangaBookChanged aborts in-flight manga/text work and Re
     mangaRelease.resolve();
     delete offlineHooks.prefetchSelectedChapter;
     await mangaCoordinator.close();
+  }
+
+  // --- Scenario 1b: In-flight queue save must finish strictly BEFORE notifyMangaBookChanged deletes persisted queue ---
+  const raceOrder: string[] = [];
+  const saveEntered = Promise.withResolvers<void>();
+  const releaseSave = Promise.withResolvers<void>();
+  const racePersisted = new Map<string, { sourceId: string; bookId: string; addedAt: number; remainingIndexes: number[] }>();
+  let blockNextSave = false;
+  const raceStore = {
+    loadPendingQueueEntry: async () => undefined,
+    savePendingQueueEntry: async (entry: { sourceId: string; bookId: string; addedAt: number; remainingIndexes: number[] }) => {
+      if (blockNextSave) {
+        blockNextSave = false;
+        raceOrder.push('save:start');
+        saveEntered.resolve();
+        await releaseSave.promise;
+        racePersisted.set(`${entry.sourceId}:${entry.bookId}`, { ...entry, remainingIndexes: [...entry.remainingIndexes] });
+        raceOrder.push('save:end');
+        return;
+      }
+      racePersisted.set(`${entry.sourceId}:${entry.bookId}`, { ...entry, remainingIndexes: [...entry.remainingIndexes] });
+    },
+    removePendingQueueEntry: async (sid: string, bid: string) => {
+      raceOrder.push('remove');
+      racePersisted.delete(`${sid}:${bid}`);
+    },
+  };
+  const raceBook: ShelfBook = { sourceId: 'rs1', bookId: 'rb1', title: 'Race', author: 'A', contentKind: 'manga', addedAt: 102 };
+  const raceRuntime = createDownloadRuntimePortFixture({
+    getUIAbilityContext: () => ({ filesDir: '' }),
+    request: async (method: string) => {
+      if (method === 'cache.book.status') {
+        return result(1, {
+          sourceId: raceBook.sourceId, bookId: raceBook.bookId, tocAvailable: true, catalogVersion: 'cat-v1',
+          chapters: [0, 1].map(index => ({ chapterIndex: index, title: `Ch ${index}`, url: `https://example.test/ch${index}`, state: 'missing' })) as unknown as JsonObject[],
+        });
+      }
+      if (method === 'cache.download.operation.query') return result(2, { head: null, receipt: null, canResumeOriginal: false });
+      return result(3, {});
+    },
+  }, {
+    downloads: { getDownloadStorageGateway: () => raceStore, waitForDownloadStorageIdle: async () => {} },
+  });
+  const ch0Done = Promise.withResolvers<void>();
+  offlineHooks.prefetchSelectedChapter = async () => {
+    await ch0Done.promise;
+    return { completedChapters: 1, failedChapters: 0 };
+  };
+  readerForegroundWork(raceRuntime).setForeground(true);
+  const raceCoordinator = new SharedDownloadCoordinator(raceRuntime as never, () => true, async () => [raceBook]);
+  try {
+    await raceCoordinator.submitBook(raceBook, [0, 1], undefined, { expectedCatalogVersion: 'cat-v1' });
+    blockNextSave = true;
+    ch0Done.resolve();
+    await saveEntered.promise;
+    let notifyResolved = false;
+    const notifyPromise = raceCoordinator
+      .notifyMangaBookChanged(raceBook, 'deleteDownloads', undefined, { removedVersions: 1, protectedVersions: 0 })
+      .then(() => { notifyResolved = true; });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(notifyResolved, false, 'notifyMangaBookChanged must wait for in-flight queue save to drain');
+    releaseSave.resolve();
+    await notifyPromise;
+    assert.deepEqual(raceOrder, ['save:start', 'save:end', 'remove'], 'remove must run strictly after in-flight save settles');
+    assert.equal(racePersisted.has('rs1:rb1'), false, 'in-flight save must never resurrect deleted queue entry');
+  } finally {
+    ch0Done.resolve();
+    releaseSave.resolve();
+    delete offlineHooks.prefetchSelectedChapter;
+    await raceCoordinator.close();
   }
 
   // --- Scenario 2: In-flight TEXT range ---

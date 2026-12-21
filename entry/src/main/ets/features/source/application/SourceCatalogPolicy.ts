@@ -692,18 +692,33 @@ export interface SourceFilterSheetLayout {
   readonly listMaxHeight: number;
 }
 
-/** Bounds the source filter sheet and its virtualized group List to viewport, safe bottom, and font scale. */
+const SOURCE_FILTER_SHEET_INLINE_GAP = 12;
+const SOURCE_FILTER_SHEET_INLINE_FOOTER_TOP_PADDING = 8;
+const SOURCE_FILTER_SHEET_DOCKED_FOOTER_TOP_PADDING = 12;
+const SOURCE_FILTER_SHEET_FOOTER_BUTTON_HEIGHT = 44;
+
+/** Bounds the source filter sheet and its virtualized group List to viewport, safe bottom, font scale, and IME state. */
 export function resolveSourceFilterSheetLayout(
   viewportHeight: number,
   bottomSafeInset: number,
   fontScale: number,
+  keyboardVisible: boolean = false,
 ): SourceFilterSheetLayout {
   const safeHeight = Number.isFinite(viewportHeight) && viewportHeight > 0 ? Math.floor(viewportHeight) : 780;
   const safeBottom = Math.max(16, Number.isFinite(bottomSafeInset) && bottomSafeInset > 0 ? Math.floor(bottomSafeInset) : 0);
   const scale = Number.isFinite(fontScale) ? Math.max(1, Math.min(1.4, fontScale)) : 1;
   const reservedChrome = Math.round(320 * scale) + safeBottom + 2;
+  const dockedFooterReserve = Math.round(
+    (SOURCE_FILTER_SHEET_DOCKED_FOOTER_TOP_PADDING + SOURCE_FILTER_SHEET_FOOTER_BUTTON_HEIGHT) * scale,
+  );
+  // Inline footer lives inside Column({ space: 12 }) with unscaled top padding 8.
+  const inlineFooterReserve =
+    SOURCE_FILTER_SHEET_INLINE_GAP +
+    SOURCE_FILTER_SHEET_INLINE_FOOTER_TOP_PADDING +
+    Math.round(SOURCE_FILTER_SHEET_FOOTER_BUTTON_HEIGHT * scale);
+  const inlineExtra = keyboardVisible ? Math.max(0, inlineFooterReserve - dockedFooterReserve) : 0;
   const maxSurfaceHeight = Math.min(safeHeight, Math.max(reservedChrome + 96, Math.round(safeHeight * 0.78)));
-  const listMaxHeight = Math.max(0, Math.min(360, maxSurfaceHeight - reservedChrome));
+  const listMaxHeight = Math.max(0, Math.min(360, maxSurfaceHeight - reservedChrome - inlineExtra));
   return { maxSurfaceHeight, listMaxHeight };
 }
 

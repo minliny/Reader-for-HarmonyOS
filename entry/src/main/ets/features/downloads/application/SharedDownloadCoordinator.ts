@@ -127,6 +127,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   private readonly work: Map<string, Work> = new Map();
   private readonly listeners: Set<(state: SharedDownloadCoordinatorSnapshot) => void> = new Set();
   private readonly mutations: Map<string, Promise<void>> = new Map();
+  private readonly queueOps: Map<string, Promise<void>> = new Map();
   private readonly recoveringChapters: Map<string, DownloadChapterIdentity> = new Map();
   private restoreWork?: Promise<void>;
   private restoreEpoch: number = 0;
@@ -279,37 +280,54 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     return undefined;
   }
 
+  private enqueueQueueOp(key: string, operation: () => Promise<void>): Promise<void> {
+    const run = (this.queueOps.get(key) ?? Promise.resolve()).then(operation, operation);
+    const tail = run.then((): void => {}, (): void => {});
+    this.queueOps.set(key, tail);
+    void tail.then((): void => {
+      if (this.queueOps.get(key) === tail) this.queueOps.delete(key);
+    });
+    return run;
+  }
+
   private async syncPersistedQueue(item: Work, current: () => boolean): Promise<void> {
-    const store = this.pendingQueueStore();
-    if (store === undefined || !current()) return;
-    try {
-      if (item.remaining.length === 0) {
-        await store.removePendingQueueEntry(item.job.sourceId, item.job.bookId);
-        return;
+    const key = item.job.key;
+    if (this.pendingQueueStore() === undefined || !current() || item.stopped || this.work.get(key) !== item) return;
+    await this.enqueueQueueOp(key, async (): Promise<void> => {
+      const store = this.pendingQueueStore();
+      if (store === undefined || !current() || item.stopped || this.work.get(key) !== item) return;
+      try {
+        if (item.remaining.length === 0) {
+          await store.removePendingQueueEntry(item.job.sourceId, item.job.bookId);
+          return;
+        }
+        await store.savePendingQueueEntry({
+          sourceId: item.job.sourceId,
+          bookId: item.job.bookId,
+          addedAt: item.job.book.addedAt,
+          contentKind: item.session.contentKind ?? item.job.book.contentKind,
+          catalogVersion: item.session.catalogVersion,
+          title: item.job.book.title,
+          author: item.job.book.author,
+          remainingIndexes: item.remaining.slice(),
+        });
+      } catch (error) {
+        console.warn(`Download queue persistence unavailable: ${diagnosticCodeOf(errorMessageOf(error))}`);
       }
-      await store.savePendingQueueEntry({
-        sourceId: item.job.sourceId,
-        bookId: item.job.bookId,
-        addedAt: item.job.book.addedAt,
-        contentKind: item.session.contentKind ?? item.job.book.contentKind,
-        catalogVersion: item.session.catalogVersion,
-        title: item.job.book.title,
-        author: item.job.book.author,
-        remainingIndexes: item.remaining.slice(),
-      });
-    } catch (error) {
-      console.warn(`Download queue persistence unavailable: ${diagnosticCodeOf(errorMessageOf(error))}`);
-    }
+    });
   }
 
   private async clearPersistedQueue(sourceId: string, bookId: string, current: () => boolean): Promise<void> {
-    const store = this.pendingQueueStore();
-    if (store === undefined || !current()) return;
-    try {
-      await store.removePendingQueueEntry(sourceId, bookId);
-    } catch (error) {
-      console.warn(`Download queue cleanup unavailable: ${diagnosticCodeOf(errorMessageOf(error))}`);
-    }
+    const key = downloadKey(sourceId, bookId);
+    await this.enqueueQueueOp(key, async (): Promise<void> => {
+      const store = this.pendingQueueStore();
+      if (store === undefined || !current()) return;
+      try {
+        await store.removePendingQueueEntry(sourceId, bookId);
+      } catch (error) {
+        console.warn(`Download queue cleanup unavailable: ${diagnosticCodeOf(errorMessageOf(error))}`);
+      }
+    });
   }
 
   private async resolveQueueBook(book: ShelfBook, current: () => boolean): Promise<ShelfBook> {
@@ -333,30 +351,33 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     removedIndexes: ReadonlySet<number>,
     current: () => boolean,
   ): Promise<void> {
-    const store = this.pendingQueueStore();
-    if (store === undefined || !current()) return;
-    try {
-      const persisted = await store.loadPendingQueueEntry(book);
-      if (persisted === undefined || !current()) return;
-      const remainingIndexes = persisted.remainingIndexes.filter(index => !removedIndexes.has(index));
-      if (remainingIndexes.length === persisted.remainingIndexes.length) return;
-      if (remainingIndexes.length === 0) {
-        await store.removePendingQueueEntry(book.sourceId, book.bookId);
-        return;
+    const key = downloadKey(book.sourceId, book.bookId);
+    await this.enqueueQueueOp(key, async (): Promise<void> => {
+      const store = this.pendingQueueStore();
+      if (store === undefined || !current()) return;
+      try {
+        const persisted = await store.loadPendingQueueEntry(book);
+        if (persisted === undefined || !current()) return;
+        const remainingIndexes = persisted.remainingIndexes.filter(index => !removedIndexes.has(index));
+        if (remainingIndexes.length === persisted.remainingIndexes.length) return;
+        if (remainingIndexes.length === 0) {
+          await store.removePendingQueueEntry(book.sourceId, book.bookId);
+          return;
+        }
+        await store.savePendingQueueEntry({
+          sourceId: persisted.sourceId,
+          bookId: persisted.bookId,
+          addedAt: persisted.addedAt,
+          contentKind: persisted.contentKind,
+          catalogVersion: persisted.catalogVersion,
+          title: persisted.title,
+          author: persisted.author,
+          remainingIndexes,
+        });
+      } catch (error) {
+        console.warn(`Download queue prune unavailable: ${diagnosticCodeOf(errorMessageOf(error))}`);
       }
-      await store.savePendingQueueEntry({
-        sourceId: persisted.sourceId,
-        bookId: persisted.bookId,
-        addedAt: persisted.addedAt,
-        contentKind: persisted.contentKind,
-        catalogVersion: persisted.catalogVersion,
-        title: persisted.title,
-        author: persisted.author,
-        remainingIndexes,
-      });
-    } catch (error) {
-      console.warn(`Download queue prune unavailable: ${diagnosticCodeOf(errorMessageOf(error))}`);
-    }
+    });
   }
 
   private async loadPersistedQueue(book: ShelfBook): Promise<PendingDownloadQueueEntry | undefined> {

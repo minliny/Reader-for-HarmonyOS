@@ -2159,17 +2159,12 @@ export struct SourceJourneySurface {
   private groupFilterSheetLayout(): SourceFilterSheetLayout {
     this.metricsRevision;
     const viewport = readerBottomSheetViewport(ReaderWindowCoordinator.metrics());
-    return resolveSourceFilterSheetLayout(viewport.viewport.height, viewport.bottomSafeInset, this.fontScale);
-  }
-
-  private groupFilterListMaxHeight(): number {
-    const layout = this.groupFilterSheetLayout();
-    if (!this.editorKeyboardVisible()) return layout.listMaxHeight;
-    const scale = Number.isFinite(this.fontScale) ? Math.max(1, Math.min(1.4, this.fontScale)) : 1;
-    // Deduct the extra spacing added when the action row moves inline inside Column({ space: 12 })
-    // with top padding 8, and never enforce a 120vp floor that pushes the buttons off compact screens.
-    const inlineFooterExtra = Math.round(8 * scale);
-    return Math.max(0, layout.listMaxHeight - inlineFooterExtra);
+    return resolveSourceFilterSheetLayout(
+      viewport.viewport.height,
+      viewport.bottomSafeInset,
+      this.fontScale,
+      this.editorKeyboardVisible(),
+    );
   }
 
   private editorViewportHeight(): number {
@@ -3074,7 +3069,7 @@ export struct SourceJourneySurface {
           }
         }.width('100%')
           .constraintSize({
-            maxHeight: this.groupFilterListMaxHeight(),
+            maxHeight: this.groupFilterSheetLayout().listMaxHeight,
           })
           .cachedCount(8)
           .scrollBar(BarState.Auto)

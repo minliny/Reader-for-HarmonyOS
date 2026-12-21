@@ -641,14 +641,17 @@ test('U06-F3: multi-batch streaming import never re-persists committed batch 1 o
       throw new Error(`Unexpected RPC: ${method}`);
     },
   };
+  let ops1Message: string | undefined;
   const ops1 = new BookshelfOperationOwner(stagingFailOwner as never);
-  ops1.observe(1, () => {});
+  ops1.observe(1, (snapshot) => { ops1Message = snapshot?.importFailureMessage; });
   ops1.presentImport(1, () => true, () => true);
   await ops1.importFiles({ readingState: 'all', sourceKind: 'all' }, () => true, uris);
   assert.equal(persistCount, 2, 'batch 1 should have committed 2 files before batch 2 staging failed');
   assert.equal(existsSync(intentPath), false, 'committed batch 1 targets must NOT be rewritten into pending intent file');
   assert.ok(shelfListCount >= 1, `expected finalizeImportReadback (bookshelf.list) after batch 1 committed, got ${shelfListCount}`);
   assert.equal(ops1.canMutate(), true, 'clean batch 1 with pre-dispatch batch 2 failure must not lock shelf in unknown state');
+  assert.match(ops1Message ?? '', /已导入 2 本/);
+  assert.doesNotMatch(ops1Message ?? '', /待核对/);
 
   // Case 2: Batch 1 [A, B] commits cleanly; Batch 2 savePendingImportTargets returns false.
   // Must refresh bookshelf (finalizeImportReadback), not persist batch 1, and release chunk 2 staged files.
@@ -671,8 +674,9 @@ test('U06-F3: multi-batch streaming import never re-persists committed batch 1 o
       return stagingFailOwner.request(method, params);
     },
   };
+  let ops2Message: string | undefined;
   const ops2 = new BookshelfOperationOwner(intentFailBatch2Owner as never);
-  ops2.observe(1, () => {});
+  ops2.observe(1, (snapshot) => { ops2Message = snapshot?.importFailureMessage; });
   ops2.presentImport(1, () => true, () => true);
   const outcome2 = await ops2.importFiles({ readingState: 'all', sourceKind: 'all' }, () => true, uris);
   assert.equal(outcome2, undefined);
@@ -680,6 +684,36 @@ test('U06-F3: multi-batch streaming import never re-persists committed batch 1 o
   assert.ok(identityCalls >= 2);
   assert.ok(shelfListCount2 >= 1, `expected finalizeImportReadback (bookshelf.list) when batch 2 intent save fails after batch 1, got ${shelfListCount2}`);
   assert.equal(existsSync(intentPath), false, 'committed batch 1 targets must NOT remain in pending intent file');
+  assert.match(ops2Message ?? '', /已导入 2 本/);
+  assert.doesNotMatch(ops2Message ?? '', /待核对/);
   const remainingStages = existsSync(stageDir) ? (await readdir(stageDir)).filter((name) => name.endsWith('.source') || name.endsWith('.book')) : [];
   assert.deepEqual(remainingStages, [], 'batch 2 staged files must be released');
+
+  // Case 3: Batch 2 savePendingImportTargets returns false AND bookshelf.list throws inside finalizeImportReadback.
+  // Un-dispatched batch 2 targets must NEVER be written into pending intent file by catch().
+  let persistCount3 = 0;
+  let readbackThrew = false;
+  const readbackThrowOwner = {
+    ...stagingFailOwner,
+    localBooks: assets,
+    readLibraryBackupIdentity: async () => {
+      if (persistCount3 >= 2) return undefined;
+      return { libraryId: 'lib-u06-f3', writerInstanceId: 'writer-u06-f3' };
+    },
+    request: async (method: string, params: JsonObject) => {
+      if (method === 'import.persist') persistCount3 += 1;
+      if (method === 'bookshelf.list') {
+        readbackThrew = true;
+        throw new Error('simulated readback throw');
+      }
+      return stagingFailOwner.request(method, params);
+    },
+  };
+  const ops3 = new BookshelfOperationOwner(readbackThrowOwner as never);
+  ops3.observe(1, () => {});
+  ops3.presentImport(1, () => true, () => true);
+  await ops3.importFiles({ readingState: 'all', sourceKind: 'all' }, () => true, uris);
+  assert.equal(persistCount3, 2);
+  assert.equal(readbackThrew, true);
+  assert.equal(existsSync(intentPath), false, 'un-dispatched batch 2 targets must NOT be written when readback throws');
 });

@@ -416,7 +416,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
 
   isSurfaceCurrent(surface: ArkWebSurface): boolean {
     return this.surfaceLease?.surface === surface && !this.surfaceLease.retired &&
-      this.active?.surface === surface && !this.active.cancelled;
+      this.active?.surface === surface && !this.active.cancelled &&
+      this.active.nativeFailure === undefined;
   }
 
   /** Documents and explicitly approved dependencies are validated before loading.
@@ -425,7 +426,6 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   blockNetworkUrl(value: string, surface: ArkWebSurface, mainFrame: boolean, method?: string): boolean {
     if (!this.isSurfaceCurrent(surface)) return true;
     const job = this.active;
-    if (job?.nativeFailure !== undefined) return true;
     const disposition = arkWebUrlDisposition(value, job?.pinnedHost, mainFrame, job?.loadStarted !== true);
     const host = httpUrlHostname(value);
     if (host === undefined) return disposition !== 'allow' &&
@@ -466,7 +466,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   }
 
   private async admitInteractiveRedirect(job: ArkWebJob, surface: ArkWebSurface, targetUrl: string): Promise<void> {
-    if (!this.isSurfaceCurrent(surface) || this.active !== job || job.cancelled) return;
+    if (!this.isSurfaceCurrent(surface) || this.active !== job || job.cancelled || job.nativeFailure !== undefined) return;
     if (job.pendingRedirectUrls.get(targetUrl) === job.navigationGeneration) return;
     // Blocking the unpinned redirect and replacing the prior frame causes Chromium
     // to emit ERR_ABORTED (-3) for either the prior navigation or the pre-pin target.
@@ -483,14 +483,14 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     try {
       await this.pinDocumentTarget(job, targetUrl, true, surface, admissionGeneration);
       if (!this.isSurfaceCurrent(surface) || this.active !== job || job.cancelled ||
-        job.navigationGeneration !== admissionGeneration) return;
+        job.nativeFailure !== undefined || job.navigationGeneration !== admissionGeneration) return;
       this.beginNavigation(job, targetUrl, false);
       loadGeneration = job.navigationGeneration;
       job.prePinRedirectAbort = { url: targetUrl, generation: loadGeneration };
       surface.controller.loadUrl(targetUrl, job.headers);
     } catch (error) {
       if (this.isSurfaceCurrent(surface) && this.active === job && !job.cancelled &&
-        job.navigationGeneration === loadGeneration) {
+        job.nativeFailure === undefined && job.navigationGeneration === loadGeneration) {
         job.interactiveAdmissionGeneration = undefined;
         const errorCode = error instanceof NetworkEnvironmentError &&
           typeof error.details?.platformCode === 'number' &&
@@ -503,7 +503,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       if (job.pendingRedirectUrls.get(targetUrl) === admissionGeneration) {
         job.pendingRedirectUrls.delete(targetUrl);
       }
-      if (this.active === job && !job.cancelled && job.interactiveAdmissionGeneration === admissionGeneration) {
+      if (this.active === job && !job.cancelled && job.nativeFailure === undefined &&
+        job.interactiveAdmissionGeneration === admissionGeneration) {
         job.interactiveAdmissionGeneration = undefined;
         this.publishInteractivePresentation(job);
       }

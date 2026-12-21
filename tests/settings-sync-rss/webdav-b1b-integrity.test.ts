@@ -1254,6 +1254,33 @@ test('S07-F3: verifyContent deletes corrupt manifest only after good version com
   );
   assert.equal(reusedGood, goodEnc);
   assert.equal(remote.files.has(`${basePath}/${corruptEnc}.json`), false, 'corrupt manifest ahead of existing good version must be deleted');
+
+  // Step 4: DELETE failure (HTTP 500 and HTTP 405) on corrupt manifest must NOT be swallowed silently.
+  for (const status of [500, 405]) {
+    remote.files.clear();
+    remote.etags.clear();
+    remote.files.set(`${basePath}/${corruptEnc}.json`, new TextEncoder().encode(JSON.stringify(corruptManifest)));
+    remote.files.set(`${basePath}/${corruptEnc}/part-000.bin`, tamperedPart0);
+    remote.files.set(`${basePath}/${corruptEnc}/part-001.bin`, seedPart1);
+    remote.putStatus = undefined;
+    remote.deleteStatus = (p) => (p === `${basePath}/${corruptEnc}.json` ? status : undefined);
+    await assert.rejects(
+      () => client.publishBookArchive(bookSha, 'epub', bookPath, bookBytes.length, password, filesDir, undefined, { verifyContent: true }),
+      (err: unknown) => {
+        assert.equal((err as { reason?: string }).reason, 'cleanupFailed');
+        assert.match(err instanceof Error ? err.message : '', /回毒/);
+        assert.match(err instanceof Error ? err.message : '', /删除失败/);
+        return true;
+      },
+      `HTTP ${status} deleting corrupt manifest must reject with cleanupFailed`,
+    );
+    const committedGoodManifests = [...remote.files.keys()].filter(
+      (k) => k.startsWith(`${basePath}/`) && k.endsWith('.json') && k !== `${basePath}/${corruptEnc}.json`,
+    );
+    assert.ok(committedGoodManifests.length >= 1, 'new good manifest must remain committed before failing on stale delete');
+    assert.equal(remote.files.has(`${basePath}/${corruptEnc}/part-000.bin`), true,
+      'must not half-delete corrupt chunks while its manifest is still live');
+  }
 });
 
 test('S04-F3: hasBookArchive v4 verifies every chunk listed in manifest exists with matching length', async (t) => {

@@ -22,6 +22,7 @@ export const WEBDAV_META_ARCHIVE_MAX_BYTES = 1 * 1024 * 1024;
 export const WEBDAV_BOOK_CHUNK_BYTES = 1 * 1024 * 1024;
 
 const BOOK_MANIFEST_FORMAT = 'reader.webdav.book';
+const BOOK_PART_FILE_PATTERN = /^part-\d{3}\.bin$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const MAX_BOOK_MANIFEST_BYTES = 512 * 1024;
 const MAX_LIST_BYTES = 2 * 1024 * 1024;
@@ -60,7 +61,7 @@ export interface WebDavPublishBookOptions {
 export class WebDavLibraryBackupError extends Error {
   readonly reason: WebDavLibraryBackupFailure;
 
-  constructor(reason: WebDavLibraryBackupFailure) { super(reason); this.reason = reason; }
+  constructor(reason: WebDavLibraryBackupFailure, message?: string) { super(message ?? reason); this.reason = reason; }
 }
 
 export interface WebDavBackupEndpoint {
@@ -876,34 +877,44 @@ export class WebDavLibraryBackup {
     if (uniqueIds.length === 0) return;
     const deadline = Date.now() + WEBDAV_CLEANUP_TIMEOUT_MS;
     const isCleanupTimedOut = (): boolean => Date.now() >= deadline;
-    try {
-      await this.assertCleanupAuthorized();
-      for (const corruptId of uniqueIds) {
-        if (isCleanupTimedOut()) return;
-        // Delete the manifest first so subsequent PROPFINDs can never reuse the corrupt version.
-        await this.deletePathQuietly(`${versions}/${corruptId}.json`, deadline, isCleanupTimedOut);
-        if (isCleanupTimedOut()) return;
-        const versionDir = `${versions}/${corruptId}`;
-        try {
+    await this.assertCleanupAuthorized();
+    const failedManifests: string[] = [];
+    for (const corruptId of uniqueIds) {
+      const manifestPath = `${versions}/${corruptId}.json`;
+      try {
+        // Delete the manifest explicitly so subsequent PROPFINDs can never silently re-poison.
+        await this.executeCleanupDelete(manifestPath, deadline, isCleanupTimedOut, true);
+      } catch (error) {
+        failedManifests.push(corruptId);
+        console.warn(`[WebDavLibraryBackup] failed to delete corrupt manifest ${manifestPath}:`, error);
+        continue;
+      }
+      const versionDir = `${versions}/${corruptId}`;
+      try {
+        if (!isCleanupTimedOut()) {
           const chunkListing = await this.listResponse(this.subCollectionPath(versionDir));
           if (chunkListing['status'] === 207) {
             const chunkBase = checkedUrl(`${this.collection}/${versionDir}/`);
             for (const item of await this.parseListing(chunkListing)) {
-              if (isCleanupTimedOut()) return;
+              if (isCleanupTimedOut()) break;
               const partName = this.relativeEntryTail(chunkBase, object(item)['href']);
-              if (partName === undefined || !/^part-\d{3}\.bin$/.test(partName)) continue;
+              if (partName === undefined || !BOOK_PART_FILE_PATTERN.test(partName)) continue;
               await this.deletePathQuietly(`${versionDir}/${partName}`, deadline, isCleanupTimedOut);
             }
           }
-        } catch (_) {
-          /* Best-effort chunk enumeration failure must not mask the committed good version. */
         }
         if (!isCleanupTimedOut()) {
           await this.deletePathQuietly(`${versionDir}/`, deadline, isCleanupTimedOut);
         }
+      } catch (error) {
+        console.warn(`[WebDavLibraryBackup] best-effort cleanup of corrupt dir ${versionDir} failed:`, error);
       }
-    } catch (_) {
-      /* Best-effort cleanup of corrupt versions must never mask the committed good version. */
+    }
+    if (failedManifests.length > 0) {
+      throw new WebDavLibraryBackupError(
+        'cleanupFailed',
+        `新完好版本已提交，但旧损坏清单删除失败（${failedManifests.join(', ')}），存在回毒风险需重试清理`,
+      );
     }
   }
 
@@ -925,28 +936,35 @@ export class WebDavLibraryBackup {
   ): Promise<void> {
     try {
       if (deadline !== undefined && isCleanupTimedOut !== undefined) {
-        await this.cleanupDeleteRequest(relativePath, deadline, isCleanupTimedOut);
+        await this.executeCleanupDelete(relativePath, deadline, isCleanupTimedOut, false);
         return;
       }
       await this.request({
         url: `${this.collection}/${relativePath}`,
         method: 'DELETE',
       }, MAX_BOOK_MANIFEST_BYTES);
-    } catch (_) {
-      /* Servers returning 404/405/501/readOnly leave orphan reclamation to later sweeps. */
+    } catch (error) {
+      console.warn(`[WebDavLibraryBackup] best-effort DELETE failed for ${relativePath}:`, error);
     }
   }
 
-  private async cleanupDeleteRequest(
+  private async executeCleanupDelete(
     relativePath: string,
     deadline: number,
     isCleanupTimedOut: () => boolean,
+    strict: boolean,
   ): Promise<void> {
     const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) return;
+    if (remainingMs <= 0) {
+      if (strict) throw new Error(`DELETE timeout before dispatch for ${relativePath}`);
+      return;
+    }
     await this.assertCleanupAuthorized();
     const postAuthRemainingMs = deadline - Date.now();
-    if (postAuthRemainingMs <= 0 || isCleanupTimedOut()) return;
+    if (postAuthRemainingMs <= 0 || isCleanupTimedOut()) {
+      if (strict) throw new Error(`DELETE timeout after auth for ${relativePath}`);
+      return;
+    }
     const headers: JsonObject = {};
     if (this.authorization !== undefined) headers['Authorization'] = this.authorization;
     const outgoing: JsonObject = {
@@ -958,10 +976,22 @@ export class WebDavLibraryBackup {
     try {
       const request = HttpExecuteHost.instance.executeWebDav(
         this.baseUrl, outgoing, MAX_BOOK_MANIFEST_BYTES, isCleanupTimedOut, this.allowInsecureTls);
-      const timeout = new Promise<void>((resolve: () => void): void => {
-        timer = setTimeout(resolve, postAuthRemainingMs) as unknown as number;
+      if (!strict) {
+        const timeout = new Promise<void>((resolve: () => void): void => {
+          timer = setTimeout(resolve, postAuthRemainingMs) as unknown as number;
+        });
+        await Promise.race([request.catch((error: unknown): void => {
+          console.warn(`[WebDavLibraryBackup] best-effort cleanup DELETE failed for ${relativePath}:`, error);
+        }), timeout]);
+        return;
+      }
+      const timeout = new Promise<never>((_resolve, reject: (reason: Error) => void): void => {
+        timer = setTimeout((): void => reject(new Error(`DELETE timed out for ${relativePath}`)), postAuthRemainingMs) as unknown as number;
       });
-      await Promise.race([request.catch((): void => { /* Best-effort cleanup failure. */ }), timeout]);
+      const response = await Promise.race([request, timeout]);
+      if (response.status !== 200 && response.status !== 204 && response.status !== 404) {
+        throw new Error(`DELETE ${relativePath} returned HTTP ${response.status}`);
+      }
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
@@ -1032,7 +1062,7 @@ export class WebDavLibraryBackup {
           }
           if (partName.length === 0) continue;
           const partModified = parseLastModified(itemObj['lastModified']);
-          if (!/^part-\d{3}\.bin$/.test(partName) ||
+          if (!BOOK_PART_FILE_PATTERN.test(partName) ||
             partModified <= 0 || nowMs - partModified < WEBDAV_ORPHAN_VERSION_TTL_MS) {
             safeToSweep = false;
             break;
