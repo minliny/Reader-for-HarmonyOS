@@ -27,7 +27,7 @@ function assertArkTsOnlyTaskAllowed(entryTasks, task) {
 // An accidental IDE Run must fail before deployment can uninstall the app.
 // This is an invocation guard, not an authentication/security boundary.
 function assertCanonicalHapInvocation(tasks, cwd = process.cwd(), env = process.env) {
-  if (!tasks.some(isPackageTask)) return;
+  if (!tasks.some(isPackageTask)) return undefined;
   const stop = () => { throw new Error('Reader HAP packaging requires: node scripts/hap-pipeline.mjs build --class iteration. DevEco Run must not install shared or unsigned outputs.'); };
   try {
     if (!env.READER_HAP_PIPELINE_ROOT || realpathSync(cwd) !== realpathSync(env.READER_HAP_PIPELINE_ROOT)) stop();
@@ -40,6 +40,7 @@ function assertCanonicalHapInvocation(tasks, cwd = process.cwd(), env = process.
     if (!marker.token || marker.token !== env.READER_HAP_PIPELINE_TOKEN || marker.profileSha256 !== digest) stop();
     const identityDigest = createHash('sha256').update(readFileSync(resolve(cwd, '.reader-app-build.json'))).digest('hex');
     if (marker.appIdentitySha256 !== identityDigest) stop();
+    return marker;
   } catch (_) { stop(); }
 }
 
@@ -117,7 +118,10 @@ async function configureAppBuildIdentity(appContext, moduleContexts, ide, cwd = 
   const identity = await import(pathToFileURL(resolve(cwd, 'scripts/lib/app-build-identity.mjs')).href);
   let expected;
   if (env.READER_HAP_PIPELINE_ROOT || env.READER_HAP_PIPELINE_TOKEN) {
-    assertCanonicalHapInvocation(['assembleHap'], cwd, env);
+    const marker = assertCanonicalHapInvocation(['assembleHap'], cwd, env);
+    if (!['debug', 'release'].includes(marker.buildMode) || appContext.getBuildMode() !== marker.buildMode) {
+      throw new Error(`Reader HAP buildMode mismatch: expected ${marker.buildMode}, got ${appContext.getBuildMode()}`);
+    }
     expected = identity.validateAppBuildIdentity(JSON.parse(readFileSync(resolve(cwd, '.reader-app-build.json'), 'utf8')));
   } else {
     if (!ide) throw new Error('Reader IDE signing session is not configured');

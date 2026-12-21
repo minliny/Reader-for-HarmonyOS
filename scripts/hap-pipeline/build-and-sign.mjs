@@ -28,7 +28,7 @@ import { checkNativeInputs, generateAcceptanceProvenance, harmonySccacheEnv, nat
 import { BUNDLE_NAME, DEFAULT_SIGNING_PROFILE, beginBuildTracking, buildTimingBreakdown,
   capture, endBuildTracking, finishBuildAttempt, getActiveBuildAttempt, getActiveBuildTimings, gitRecord,
   isCleanArkTsCompileFailure, measureBuildStep, option, prepareDuringNativePreflight, recordBuildElapsed,
-  requiredOption, resolveHarmonyAbi, retentionLimit, run, runNativePreflightWorker } from './pipeline-runtime.mjs';
+  requiredOption, resolveBuildMode, resolveHarmonyAbi, retentionLimit, run, runNativePreflightWorker } from './pipeline-runtime.mjs';
 import { copySourceSandbox, incrementalDaemonToken, prepareHvigorWrapperTools, readWrapperTools,
   resolveSandboxDependencies, writeSandboxFile } from './sandbox-sync.mjs';
 import { assertIdeSigningUnchanged, bundledSourceEntry, composeSigningProfile, findBuiltHaps, freezeSigningMaterial,
@@ -43,6 +43,7 @@ import { APP_CONTENT_INPUTS, BUILD_INPUTS, CONTRACT_EVIDENCE_POLICY_INPUT, CORE_
 
 export {
   BUNDLE_NAME,
+  resolveBuildMode,
   resolveHarmonyAbi,
   isCleanArkTsCompileFailure,
   measureBuildStep,
@@ -113,14 +114,25 @@ function admittedHvigorVersion(hvigorw, cwd, env, cache, fingerprint) {
   return version;
 }
 
+export function assembleHapArgs(buildMode, incremental = false) {
+  const mode = resolveBuildMode(buildMode);
+  return [
+    'assembleHap', '--mode', 'module',
+    '-p', 'product=default', '-p', 'module=entry@default', '-p', `buildMode=${mode}`,
+    ...(incremental ? ['--parallel', '--incremental', '--daemon'] : ['--no-daemon', '--no-incremental']),
+  ];
+}
+
 function validateBuildOptions(options) {
-  const allowed = ['--class', '--channel', '--abi', '--core-profile', '--incremental', '--signing', '--keep-runs', '--artifact-root', '--contracts-scope', '--core-gate-receipt'];
+  const allowed = ['--class', '--channel', '--abi', '--build-mode', '--core-profile', '--incremental', '--signing', '--keep-runs', '--artifact-root', '--contracts-scope', '--core-gate-receipt'];
   for (const key of options.keys()) if (!allowed.includes(key)) fail(`unknown build argument: ${key}`, 2);
   if (options.has('--channel') && !['DEV', 'RC', 'REL'].includes(requiredOption(options, '--channel'))) fail('--channel must be DEV, RC or REL', 2);
+  const channel = option(options, '--channel', process.env.READER_APP_CHANNEL);
   resolveHarmonyAbi(option(options, '--abi', process.env.READER_HARMONY_ABI));
   const buildClass = option(options, '--class', 'iteration');
   if (!['iteration', 'acceptance'].includes(buildClass)) fail('--class must be iteration or acceptance', 2);
   if (buildClass === 'acceptance' && options.has('--incremental')) fail('--incremental is only supported for --class iteration', 2);
+  resolveBuildMode(option(options, '--build-mode', process.env.READER_HARMONY_BUILD_MODE), { buildClass, channel });
   const coreProfile = resolveCoreProfile(option(options, '--core-profile', process.env.READER_HARMONY_CORE_PROFILE));
   if (buildClass === 'acceptance' && coreProfile !== 'release') fail('acceptance requires the Core release Rust profile', 2);
   if (option(options, '--contracts-scope', 'none') !== 'none') {
@@ -232,7 +244,9 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
   const activeBuildAttempt = getActiveBuildAttempt();
   const activeBuildTimings = getActiveBuildTimings();
   const buildClass = option(options, '--class', 'iteration');
+  const channel = option(options, '--channel', process.env.READER_APP_CHANNEL);
   const abi = resolveHarmonyAbi(option(options, '--abi', process.env.READER_HARMONY_ABI));
+  const buildMode = resolveBuildMode(option(options, '--build-mode', process.env.READER_HARMONY_BUILD_MODE), { buildClass, channel });
   const coreProfile = resolveCoreProfile(option(options, '--core-profile', process.env.READER_HARMONY_CORE_PROFILE));
   const incremental = options.get('--incremental') === true;
   const nativeEnvironment = { ...process.env, READER_HARMONY_ABI: abi, READER_HARMONY_CORE_PROFILE: coreProfile };
@@ -289,8 +303,8 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
   let afterSnapshots;
   let preserveIncrementalCache = false;
   try {
-    const readAppIdentity = () => measureBuildStep('appIdentity', () => prepareAppIdentity(REPO_ROOT, APP_CONTENT_INPUTS, { abi,
-      channel: option(options, '--channel', process.env.READER_APP_CHANNEL), buildClass, signed: signingMode === 'local',
+    const readAppIdentity = () => measureBuildStep('appIdentity', () => prepareAppIdentity(REPO_ROOT, APP_CONTENT_INPUTS, { abi, buildMode,
+      channel, buildClass, signed: signingMode === 'local',
       precomputedRecords }));
     const readWorkspaceContract = () => measureBuildStep('workspaceContractBefore', () => workspaceContractSnapshot());
     const nativeArgs = measureBuildStep('nativePreflightArguments', () => [resolve(REPO_ROOT, 'tools/generate-build-provenance-manifest.mjs'),
@@ -393,11 +407,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     const expectedVendor = measureBuildStep('dependencies', () =>
       resolveSandboxDependencies(sandboxRoot, sandboxRepo, sourceBefore, incremental));
 
-    const buildArgs = [
-      'assembleHap', '--mode', 'module',
-      '-p', 'product=default', '-p', 'module=entry@default', '-p', 'buildMode=debug',
-      ...(incremental ? ['--parallel', '--incremental', '--daemon'] : ['--no-daemon', '--no-incremental']),
-    ];
+    const buildArgs = assembleHapArgs(buildMode, incremental);
     const buildCommand = `${hvigorw} ${buildArgs.join(' ')}`;
     const startedAt = new Date().toISOString();
     const wrapperTools = prepared?.wrapperTools ?? readWrapperTools(buildClass, incremental);
@@ -415,7 +425,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     const signingKey = Buffer.from(sha256Bytes(JSON.stringify([signingMode, signingBefore, effectiveProfile.sha256])));
     const sccacheEnv = harmonySccacheEnv(buildLease.env);
     const pipelineToken = incremental ? incrementalDaemonToken(sandboxRoot, {
-      abi, coreProfile, signing: signingKey.toString(), wrapperToolFingerprint,
+      abi, buildMode, coreProfile, signing: signingKey.toString(), wrapperToolFingerprint,
       sdkHome: resolveHarmonyTool('sdkHome', { cwd: REPO_ROOT }), toolchain: appIdentity.contentSnapshot.buildIdentityInputs.toolchain,
       jobs: buildLease.env.READER_BUILD_JOBS, cargo: buildLease.env.CARGO_BUILD_JOBS,
       cmake: buildLease.env.CMAKE_BUILD_PARALLEL_LEVEL, lowPriority: buildLease.env.READER_BUILD_LOW_PRIORITY === '1',
@@ -424,6 +434,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     activeBuildAttempt?.protect(pipelineToken);
     writeSandboxFile(pipelineMarker, Buffer.from(JSON.stringify({
       token: pipelineToken, profileSha256: effectiveProfile.sha256, appIdentitySha256: fileRecord(identityInputPath).sha256,
+      buildMode,
     })), 0o600);
     markerWritten = true;
     const pathKey = Object.keys(buildLease.env).find(key => key.toUpperCase() === 'PATH') || 'PATH';
@@ -437,6 +448,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
       [pathKey]: hvigorPath,
       ...sdkEnvironment,
       READER_HARMONY_ABI: abi,
+      READER_HARMONY_BUILD_MODE: buildMode,
       READER_HARMONY_CORE_PROFILE: coreProfile,
       HVIGOR_USER_HOME: hvigorUserHome,
       npm_config_cache: resolve(sandboxRoot, 'npm-cache'),
@@ -445,10 +457,18 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     };
     const outputDir = resolve(sandboxRepo, 'entry/build/default/outputs/default');
     const signingStamp = resolve(sandboxRoot, 'signing-input.sha256');
+    const buildModeStamp = resolve(sandboxRoot, 'build-mode.txt');
+    const buildModeBytes = Buffer.from(buildMode);
     if (incremental) {
       const stamp = lstatSync(signingStamp, { throwIfNoEntry: false });
       if (!stamp?.isFile() || !readFileSync(signingStamp).equals(signingKey)) {
         rmSync(resolve(outputDir, 'entry-default-signed.hap'), { force: true });
+      }
+      const modeStamp = lstatSync(buildModeStamp, { throwIfNoEntry: false });
+      if (!modeStamp?.isFile() || !readFileSync(buildModeStamp).equals(buildModeBytes)) {
+        for (const name of ['entry-default-signed.hap', 'entry-default-unsigned.hap']) {
+          rmSync(resolve(outputDir, name), { force: true });
+        }
       }
       writeSandboxFile(incompleteBuild, Buffer.from(`${process.pid}\n`), 0o600);
     }
@@ -478,7 +498,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     const hvigorFinished = performance.now();
     const finishedAt = new Date().toISOString();
     measureBuildStep('arktsCompiledLowering', () =>
-      runCompiledArkTsLoweringCheck({ rootDir: sandboxRepo, buildMode: 'debug' }));
+      runCompiledArkTsLoweringCheck({ rootDir: sandboxRepo, buildMode }));
     afterSnapshots = measureBuildStep('startSourceSnapshotsAfter', () => startRegularInputSnapshots([
       { repo: sandboxRepo, inputs: BUILD_INPUTS, label: 'Isolated build inputs' },
       { repo: REPO_ROOT, inputs: BUILD_INPUTS, label: 'Host build inputs' },
@@ -600,6 +620,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
       nativeProvenanceInputs: nativeProvenance.map(path => fileRecord(resolve(runDir, path), path)),
       runId,
       buildClass,
+      buildMode,
       incremental,
       coreProfile,
       requiredResourceProfile: 'full',
@@ -670,7 +691,10 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
       assertAppVersion(version, evidence.artifact.appVersion, 'HAP');
       return { ...evidence.artifact };
     }));
-    if (incremental) writeSandboxFile(signingStamp, signingKey, 0o600);
+    if (incremental) {
+      writeSandboxFile(signingStamp, signingKey, 0o600);
+      writeSandboxFile(buildModeStamp, buildModeBytes, 0o600);
+    }
     preserveIncrementalCache = false;
     const recoveryMarkerCleanupError = measureBuildStep('publish', () => publishVerifiedHapRun(runDir, publishedRunDir, () => {
       afterSnapshots.assertUnchanged();
@@ -688,6 +712,8 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
       appBuildId: appIdentity.expectedVersion.appBuildId,
       expectedVersion: appIdentity.expectedVersion,
       buildClass,
+      buildMode,
+      coreProfile,
       incremental,
       timingsMs: { pre: Math.round(hvigorStarted - buildStarted), hvigor: Math.round(hvigorFinished - hvigorStarted),
         post: Math.round(performance.now() - hvigorFinished) },

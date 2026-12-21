@@ -116,6 +116,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
 
 export const CORE_DEPENDENT_SCRIPTS_LIB_TESTS = new Set([
   'scripts/lib/foundation-contracts-har.test.mjs',
+  'scripts/lib/hap-build-mode.test.mjs',
   'scripts/lib/hap-delivery-evidence.test.mjs',
   'scripts/lib/hap-deploy-optimizations.test.mjs',
   'scripts/lib/hap-native-preparation.test.mjs',

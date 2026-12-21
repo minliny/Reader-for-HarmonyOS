@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { prepareAppIdentity } from './lib/app-build-context.mjs';
-import { build, option, requiredOption, resolveCoreProfile, resolveHarmonyAbi, retentionLimit, runNativePreflightWorker,
+import { build, option, requiredOption, resolveBuildMode, resolveCoreProfile, resolveHarmonyAbi, retentionLimit, runNativePreflightWorker,
   syncNative, syncSigning } from './hap-pipeline/build-and-sign.mjs';
 import { LOCAL_HDC_SERVER, REMOTE_VM_HDC_SERVER, discoverSingleConnectedTarget, inspectDeployment, installDeployment,
   parseConnectedTargets, resolveHdcServer, resolveManifestPath, seedPreverifiedManifest, startDeploymentPreflight,
@@ -31,6 +31,8 @@ export {
   latestHapInstallReceipt,
 } from './hap-pipeline/locks-and-retention.mjs';
 export {
+  assembleHapArgs,
+  resolveBuildMode,
   resolveHarmonyAbi,
   isCleanArkTsCompileFailure,
   run,
@@ -99,8 +101,8 @@ function parseOptions(argv) {
 function usage() {
   console.error(`Usage:
   node scripts/hap-pipeline.mjs identity [--channel DEV] [--abi arm64-v8a|x86_64] [--build-mode debug|release]
-  node scripts/hap-pipeline.mjs build [--class iteration|acceptance] [--incremental] [--channel DEV|RC|REL] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local|unsigned] [--keep-runs 10] [--core-gate-receipt <receipt.json>]
-  node scripts/hap-pipeline.mjs build-and-install [--class iteration] [--incremental] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local] [--target <exact>] --target-kind vm|physical [--vm-location remote|local] [--vm-log <log>] [--backup-storage] [--no-launch] [--keep-runs 10]
+  node scripts/hap-pipeline.mjs build [--class iteration|acceptance] [--incremental] [--channel DEV|RC|REL] [--abi arm64-v8a|x86_64] [--build-mode debug|release] [--core-profile release|smoke] [--signing auto|local|unsigned] [--keep-runs 10] [--core-gate-receipt <receipt.json>]
+  node scripts/hap-pipeline.mjs build-and-install [--class iteration] [--incremental] [--abi arm64-v8a|x86_64] [--build-mode debug|release] [--core-profile release|smoke] [--signing auto|local] [--target <exact>] --target-kind vm|physical [--vm-location remote|local] [--vm-log <log>] [--backup-storage] [--no-launch] [--keep-runs 10]
   node scripts/hap-pipeline.mjs prune [--artifact-root <directory>] [--keep-runs 10] [--apply]
   node scripts/hap-pipeline.mjs sync-signing [--profile <private-local-profile.json5>]
   node scripts/hap-pipeline.mjs sync-native [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [sync-core alias]
@@ -157,7 +159,7 @@ function resolveRemoteVmDeployOptions(options) {
 }
 
 function splitBuildAndInstallOptions(options) {
-  const buildAllowed = new Set(['--class', '--channel', '--abi', '--core-profile', '--incremental',
+  const buildAllowed = new Set(['--class', '--channel', '--abi', '--build-mode', '--core-profile', '--incremental',
     '--signing', '--keep-runs', '--artifact-root', '--contracts-scope']);
   const deployAllowed = new Set(['--target', '--target-kind', '--vm-location', '--vm-log', '--backup-storage', '--no-launch']);
   const buildOptions = new Map();
@@ -196,10 +198,12 @@ async function main() {
   const options = parseOptions(process.argv.slice(3));
   if (!['build', 'build-and-install'].includes(command) && options.has('--incremental')) fail('--incremental applies only to build', 2);
   if (command === 'identity') {
+    const channel = option(options, '--channel', process.env.READER_APP_CHANNEL);
+    const buildMode = resolveBuildMode(option(options, '--build-mode', process.env.READER_HARMONY_BUILD_MODE), { channel });
     const session = prepareAppIdentity(REPO_ROOT, APP_CONTENT_INPUTS, {
       abi: resolveHarmonyAbi(option(options, '--abi', process.env.READER_HARMONY_ABI)),
-      channel: option(options, '--channel', process.env.READER_APP_CHANNEL),
-      buildMode: option(options, '--build-mode', 'debug'),
+      channel,
+      buildMode,
     });
     console.log(JSON.stringify({ status: 'PLAN_ONLY', expectedVersion: session.expectedVersion,
       buildIdentityInputs: session.contentSnapshot.buildIdentityInputs, fileCount: session.contentSnapshot.files.length }));
@@ -241,6 +245,8 @@ async function main() {
       runId: verified.manifest.runId,
       appBuildId: verified.manifest.expectedVersion?.appBuildId,
       appIdentity: verified.manifest.expectedVersion ? 'PASS' : 'LEGACY_NOT_PRESENT',
+      buildMode: verified.manifest.buildMode,
+      coreProfile: verified.manifest.coreProfile,
       incremental: verified.manifest.incremental,
       contractsScope: verified.manifest.gates?.contracts?.scope,
       harmonyContracts: verified.manifest.gates?.harmonyContracts,

@@ -314,6 +314,51 @@ export function verifyAbiEvidence(directory, manifest, artifacts) {
   }
 }
 
+function commandBuildModes(buildCommand) {
+  const tokens = [];
+  const source = String(buildCommand ?? '');
+  let i = 0;
+  while (i < source.length) {
+    while (i < source.length && /\s/.test(source[i])) i += 1;
+    if (i >= source.length) break;
+    let token = '';
+    while (i < source.length && !/\s/.test(source[i])) {
+      const ch = source[i];
+      if (ch === '"' || ch === "'") {
+        const quote = ch;
+        i += 1;
+        const start = i;
+        while (i < source.length && source[i] !== quote) i += 1;
+        if (i >= source.length) fail('manifest buildCommand contains an unterminated quote');
+        token += source.slice(start, i);
+        i += 1;
+      } else {
+        token += ch;
+        i += 1;
+      }
+    }
+    tokens.push(token);
+  }
+  const modes = [];
+  for (let idx = 0; idx < tokens.length; idx += 1) {
+    const token = tokens[idx];
+    if (token === '-p' && idx + 1 < tokens.length && tokens[idx + 1].startsWith('buildMode=')) {
+      modes.push(tokens[idx + 1].slice('buildMode='.length));
+      idx += 1;
+    } else if (token.startsWith('-pbuildMode=')) {
+      modes.push(token.slice('-pbuildMode='.length));
+    }
+  }
+  return modes;
+}
+
+function assertManifestBuildModeValue(value, label) {
+  if (value !== 'debug' && value !== 'release') {
+    fail(`${label} must be debug or release`);
+  }
+  return value;
+}
+
 export function verifyAppIdentityEvidence(directory, manifest) {
   const controllerFile = resolve(directory, 'controller-snapshot.json');
   const requiresIdentity = existsSync(controllerFile) && JSON.parse(readFileSync(controllerFile, 'utf8')).files.some(
@@ -324,6 +369,17 @@ export function verifyAppIdentityEvidence(directory, manifest) {
   const ledger = JSON.parse(readFileSync(verifiedContractFile(directory, manifest.appReleaseLedger, 'app-release-ledger.json'), 'utf8'));
   verifyAppContentEvidence(snapshot, manifest.expectedVersion);
   if (snapshot.buildIdentityInputs.abi !== manifest.abi) fail('App identity and HAP ABI disagree');
+  if (manifest.buildMode !== undefined && snapshot.buildIdentityInputs.buildMode !== manifest.buildMode) {
+    fail('App identity and HAP buildMode disagree');
+  }
+  const buildModes = commandBuildModes(manifest.toolchain?.buildCommand);
+  if (buildModes.length !== 1) fail('App identity requires a unique toolchain buildCommand buildMode');
+  if (snapshot.buildIdentityInputs.buildMode !== buildModes[0]) {
+    fail('App identity and toolchain buildCommand buildMode disagree');
+  }
+  if (['RC', 'REL'].includes(manifest.expectedVersion.channel) && snapshot.buildIdentityInputs.buildMode !== 'release') {
+    fail('RC/REL app identity requires buildMode release');
+  }
   const expected = createAppBuildIdentity({ files: snapshot.files, buildIdentityInputs: snapshot.buildIdentityInputs,
     ledger, channel: manifest.expectedVersion.channel, buildClass: manifest.buildClass,
     signed: manifest.artifacts?.some(artifact => artifact.kind === 'signed') });
@@ -471,6 +527,20 @@ function validateManifestEnvelope(loaded) {
     const expectedKinds = manifest.buildClass === 'acceptance' ? ['signed', 'unsigned'] : [signingMode === 'local' ? 'signed' : 'unsigned'];
     if (!['local', 'unsigned'].includes(signingMode) || (manifest.buildClass === 'acceptance' && signingMode !== 'local') ||
         JSON.stringify(kinds) !== JSON.stringify(expectedKinds)) fail('manifest build class and artifact selection disagree');
+  }
+  const buildModes = commandBuildModes(manifest.toolchain?.buildCommand);
+  if (buildModes.length > 1) fail('manifest buildCommand contains duplicate buildMode arguments');
+  const commandBuildMode = buildModes[0];
+  if (commandBuildMode !== undefined) assertManifestBuildModeValue(commandBuildMode, 'manifest buildCommand buildMode');
+  if (manifest.buildMode !== undefined) {
+    assertManifestBuildModeValue(manifest.buildMode, 'manifest buildMode');
+    if (commandBuildMode !== manifest.buildMode) {
+      fail('manifest buildMode disagrees with toolchain buildCommand');
+    }
+  }
+  if (['RC', 'REL'].includes(manifest.expectedVersion?.channel)) {
+    if (manifest.buildMode !== 'release') fail('RC/REL manifest requires manifest.buildMode release');
+    if (commandBuildMode !== 'release') fail('RC/REL manifest requires toolchain buildCommand buildMode release');
   }
   // Historical runs omitted ABI and were exclusively arm64. Never infer it
   // from mutable environment or choose another architecture after publishing.

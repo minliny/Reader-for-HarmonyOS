@@ -45,6 +45,21 @@ export function resolveHarmonyAbi(value = 'arm64-v8a') {
   return value;
 }
 
+/** One explicit ArkTS buildMode follows Hvigor, lowering checks, and app identity independently from coreProfile and signing. */
+export function resolveBuildMode(value, { buildClass = 'iteration', channel } = {}) {
+  const releaseRequired = channel === 'RC' || channel === 'REL';
+  const resolved = value === undefined
+    ? (buildClass === 'acceptance' || releaseRequired ? 'release' : 'debug')
+    : value;
+  if (resolved !== 'debug' && resolved !== 'release') {
+    fail('--build-mode must be debug or release', 2);
+  }
+  if (releaseRequired && resolved !== 'release') {
+    fail('RC/REL builds require --build-mode release', 2);
+  }
+  return resolved;
+}
+
 /** Return true only when Hvigor exited cleanly from an ArkTS compile error without daemon or native/packaging failure. */
 export function isCleanArkTsCompileFailure(result) {
   if (!result || result.error !== undefined || (result.signal !== null && result.signal !== undefined)) return false;
