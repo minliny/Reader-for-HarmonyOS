@@ -576,8 +576,9 @@ test('M02: 3-page chapter with failed first page lets user turn to page 2 and lo
   const exitGuardMatch = /if\s*\(([^)]+)\)\s*return;/.exec(exitBody);
   assert.ok(exitGuardMatch, 'exit() guard clause must exist');
   assert.doesNotMatch(exitGuardMatch[1], /\bthis\.busy\b/, 'exit() guard must not swallow user exit while this.busy is true');
-  assert.match(exitBody, /const wasBusy = this\.busy;[\s\S]*if \(wasBusy\) \{[\s\S]*this\.onBack\(\);/,
-    'exit() must invoke onBack() immediately without awaiting busy work when wasBusy is true');
+  // TEST-0B-1: The legacy assertion requiring immediate onBack() whenever wasBusy is true conflicts with M4-1
+  // (non-write busy states are cancellable, while critical save/release must finish before onBack()).
+  // Full behavioral M4-1 red/green probes live in tests/probes/manga-exit-busy.probe.ts.
 });
 
 test('M03: descriptor renewal accepts new manifestVersion only when all pages match identically', async () => {

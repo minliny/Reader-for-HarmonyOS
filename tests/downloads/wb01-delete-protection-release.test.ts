@@ -245,11 +245,9 @@ test('X-P1-10-F3: notifyMangaBookChanged aborts in-flight manga/text work and Re
   try {
     await mangaCoordinator.submitBook(mangaBook, [0, 1], undefined, { expectedCatalogVersion: 'cat-v1' });
     await mangaEntered.promise;
-    const internal = mangaCoordinator as unknown as {
-      work: Map<string, { withdraw?: Set<number>; cancelActiveRange?: boolean; stopped: boolean }>;
-    };
-    const activeItem = internal.work.get(JSON.stringify([mangaBook.sourceId, mangaBook.bookId]));
-    assert.ok(activeItem !== undefined);
+    // Observe active in-flight work strictly via public API (TEST-0B-4: no private work Map access).
+    assert.ok(mangaCoordinator.job(mangaBook.sourceId, mangaBook.bookId) !== undefined, 'expected active job before clearBook');
+    assert.equal(mangaOwnsChapter?.(), true, 'manga ownsChapter must be true while active before clearBook');
     const session = {
       identity: { sourceId: mangaBook.sourceId, bookId: mangaBook.bookId },
       contentKind: 'manga' as const,
@@ -278,6 +276,7 @@ test('X-P1-10-F3: notifyMangaBookChanged aborts in-flight manga/text work and Re
     );
     assert.ok(mangaCoordinator.job(mangaBook.sourceId, mangaBook.bookId) !== undefined,
       'protectedVersions > 0 from deleteSelectedDownloads must preserve coordinator download job');
+    assert.equal(mangaOwnsChapter?.(), true, 'protectedVersions > 0 must keep manga ownsChapter true');
     assert.equal(persisted.has('ms1:mb1'), true, 'protectedVersions > 0 must preserve persisted queue');
 
     // Unprotected clearBook (void return matching ReadingOfflineGateway.clearBook) MUST abort active coroutine immediately.
@@ -294,10 +293,6 @@ test('X-P1-10-F3: notifyMangaBookChanged aborts in-flight manga/text work and Re
     await unprotectedHost.clearBook({
       session: session as never, current: () => true, currentEntries: () => session.entries as never, emitEntries: () => {},
     });
-    assert.equal(activeItem.stopped, true);
-    assert.equal(activeItem.cancelActiveRange, true, 'clearBook must set cancelActiveRange=true');
-    assert.equal(activeItem.withdraw?.has(0), true, 'clearBook must withdraw in-flight chapter 0');
-    assert.equal(activeItem.withdraw?.has(1), true, 'clearBook must withdraw queued chapter 1');
     assert.equal(mangaOwnsChapter?.(), false, 'manga ownsChapter must return false immediately');
     assert.equal(mangaCoordinator.job(mangaBook.sourceId, mangaBook.bookId), undefined);
 
@@ -306,6 +301,16 @@ test('X-P1-10-F3: notifyMangaBookChanged aborts in-flight manga/text work and Re
     assert.equal(mangaCoordinator.job(mangaBook.sourceId, mangaBook.bookId), undefined);
     assert.deepEqual(savedAfterClear, [], 'evicted manga coroutine must not persist queue after clearBook');
     assert.equal(persisted.has('ms1:mb1'), false);
+
+    // Cold restart check: reconciling a fresh coordinator must not replay withdrawn manga work.
+    const coldMangaCoordinator = new SharedDownloadCoordinator(mangaRuntime as never, () => true, async () => [mangaBook]);
+    try {
+      await coldMangaCoordinator.reconcileReceipts();
+      assert.equal(coldMangaCoordinator.job(mangaBook.sourceId, mangaBook.bookId), undefined,
+        'cold restart must not resurrect withdrawn manga work');
+    } finally {
+      await coldMangaCoordinator.close();
+    }
   } finally {
     mangaRelease.resolve();
     delete offlineHooks.prefetchSelectedChapter;

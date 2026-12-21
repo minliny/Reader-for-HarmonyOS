@@ -715,6 +715,27 @@ test('F2-Manga: resolveMangaRetryTargetTile hits non-displayedOrdinal failing ti
     [],
   );
 
+  // 4b. Same-page different-strip valid green control: when only active strip 2:6 failed alongside healthy 2:5,
+  // retry hits { page: 2, region: 6 } instead of preferredTile { page: 2, region: 5 }.
+  // Discriminating NEW-A2-M7 red probes (offscreen same-page strip 2:0 shadowing active 2:6, and
+  // ensureUpcomingContinuousFacts dropping a second viewport range) live in
+  // tests/probes/manga-strip-and-facts-refetch.probe.ts. Native rendering/touch remain UNVERIFIED.
+  assert.deepEqual(
+    resolveMangaRetryTargetTile({
+      continuous: true,
+      displayedOrdinal: 2,
+      firstVisiblePage: 2,
+      lastVisiblePage: 2,
+      failedTileKeys: ['2:6'],
+      activeTileKeys: ['2:5', '2:6'],
+      preferredTile: { page: 2, region: 5 },
+      visibleRowKeys: [{ page: 2, region: 5 }, { page: 2, region: 6 }],
+      tileErrorOf: (page: number, region: number) => (page === 2 && region === 6 ? 'MANGA_TILE_FAILED' : ''),
+    }),
+    { page: 2, region: 6 },
+    'same-page active failing strip 2:6 must be selected over healthy preferredTile 2:5',
+  );
+
   // 5. Short chapter (maxScrollExtent = 2vp): partial scroll-back from 2vp -> 1vp must clear explicitContinuousPage.
   assert.equal(
     shouldClearMangaExplicitContinuousPage({

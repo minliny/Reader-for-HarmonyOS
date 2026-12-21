@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { STRICT_HILOG_STUB, STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { STRICT_ARKTS_UTIL_STUB, STRICT_HILOG_STUB, STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const fontProbeState = {
   access: (_path: string): boolean => false,
@@ -13,6 +13,7 @@ const fontProbeState = {
 
 registerStrictHarmonyHooks({
   specifiers: {
+    '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
     '@ohos.arkui.UIContext': 'export class Font {}',
     '@ohos.graphics.text': `
       export default {
@@ -111,12 +112,12 @@ registerStrictHarmonyHooks({
     '/ReaderPostLayoutFrame': 'export class ReaderPostLayoutFrame {}',
     '/ReaderTtsCardLayout': 'export function resolveReaderTtsConfigCardLayout() { return {}; }',
     '/ReaderControlLayout': 'export function readerControlPlaybackSourceKind() { return "tts"; } export function resolveReaderPanelControlMetrics() { return { choiceVisualMinHeight: 36, switchRowMinHeight: 44, metricValueMinWidth: 44 }; }',
-    '/ReaderDirectoryPageCache': 'export const DIRECTORY_PAGE_SIZE = 50; export function sameDirectoryView() { return false; } export function cacheReaderDirectoryNavigationPage(_v, _o, p) { return p; } export function cachedDirectoryPage() { return undefined; }',
     '/ReaderScrollLayout': 'export const READER_TOP_BAR_HEIGHT_VP = 56; export const READER_TOP_FEATHER_VP = 12; export function readerFloatingFooterVeilPaint() { return {}; } export function readerTopFadeProgress() { return 0; } export function readerTopGradientBlurOptions() { return {}; } export class ReaderScrollLayout {} export function readerScrollDistanceFromTop() { return 0; } export function readerScrollEndOffset() { return 0; } export function readerScrollStartOffset() { return 0; }',
     '/ReaderRecoveryAction': 'export function ReaderRecoveryAction() {}',
     '/ReaderTransientFeedback': 'export class ReaderTransientFeedback { show() {} reset() {} } export const READER_FEEDBACK_EXTENDED_MS = 3000;',
     '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static current() { return undefined; } static directoryStateOwner() { return undefined; } }',
     '/ReaderDirectoryNavigation': `
+      const sharedDirectoryPages = new Map();
       export class ReaderDirectoryLocalPreparation {}
       export class ReaderDirectoryNavigationGateway {}
       export async function backfillRetainedReaderDirectoryNavigation() {}
@@ -126,6 +127,10 @@ registerStrictHarmonyHooks({
       export async function readerDirectoryNoteMissingNavigation() { return undefined; }
       export function readerDirectoryObserveScrollCommand() { return () => {}; }
       export function readerDirectoryObserveScrollIntent() { return () => {}; }
+      export function readerDirectoryPages(create) {
+        if (!sharedDirectoryPages.has('cache')) sharedDirectoryPages.set('cache', create());
+        return sharedDirectoryPages.get('cache');
+      }
       export function readerDirectorySaveViewportAnchor() {}
       export function readerDirectoryScopeKey(s, b) { return s + ':' + b; }
       export function readerDirectoryToggleCollapsed() {}
@@ -133,7 +138,7 @@ registerStrictHarmonyHooks({
     `,
     '/ReaderDirectoryProjection': 'export function readerDirectoryNavigationRowKey() { return ""; } export function resolveReaderDirectoryNavigationRowMetrics() { return { rowHeight: 44, titleMaxLines: 1 }; }',
     '/ReaderBookmarkProjection': 'export function readerDirectoryBookmarkMarkerState() { return { kind: "empty" }; }',
-    '/ReaderDirectoryNavigationDataSource': 'export const DIRECTORY_PAGE_SIZE = 50; export function ReaderDirectoryMangaEmptyState() {} export class ReaderDirectoryNavigationDataSource {} export function cacheReaderDirectoryNavigationPage() {} export function cachedDirectoryPage() {} export function collectChapterEntriesDiff() { return { next: new Map(), changed: new Set() }; } export function computeMangaAccessoryWidth() { return 0; } export function createMangaGridProjectionState() { return {}; } export function createMangaNodeDisplayCache() { return new WeakMap(); } export function formatMangaRowAccessibility() { return ""; } export function formatMangaStatusText() { return ""; } export function isDownloadStateVisualAllowed() { return false; } export function isMangaGridRowPlacement() { return false; } export function mangaGridPlacementForNode() { return undefined; } export function resetMangaGridProjectionState() {} export function resolveDirectoryPositionPlan() { return undefined; } export function resolveMangaCellBottom() { return 0; } export function resolveMangaCellLabelNumber() { return ""; } export function resolveMangaCellPartText() { return ""; } export function resolveMangaCellTop() { return 0; } export function resolveMangaContextTitle() { return ""; } export function resolveMangaDisplayProjection() { return { title: "" }; } export function resolveMangaGridIrregularIndexes() { return []; } export function resolveMangaGridSpanAt() { return 12; } export function resolvePositionStartExtraOffset() { return 0; } export function updateMangaGridProjection() {}',
+    '/ReaderDirectoryNavigationDataSource': 'export const DIRECTORY_PAGE_SIZE = 256; export function ReaderDirectoryMangaEmptyState() {} export class ReaderDirectoryNavigationDataSource {} export function cacheReaderDirectoryNavigationPage() {} export function cachedDirectoryPage() {} export function collectChapterEntriesDiff() { return { next: new Map(), changed: new Set() }; } export function computeMangaAccessoryWidth() { return 0; } export function createMangaGridProjectionState() { return {}; } export function createMangaNodeDisplayCache() { return new WeakMap(); } export function formatMangaRowAccessibility() { return ""; } export function formatMangaStatusText() { return ""; } export function isDownloadStateVisualAllowed() { return false; } export function isMangaGridRowPlacement() { return false; } export function mangaGridPlacementForNode() { return undefined; } export function resetMangaGridProjectionState() {} export function resolveDirectoryPositionPlan() { return undefined; } export function resolveMangaCellBottom() { return 0; } export function resolveMangaCellLabelNumber() { return ""; } export function resolveMangaCellPartText() { return ""; } export function resolveMangaCellTop() { return 0; } export function resolveMangaContextTitle() { return ""; } export function resolveMangaDisplayProjection() { return { title: "" }; } export function resolveMangaGridIrregularIndexes() { return []; } export function resolveMangaGridSpanAt() { return 12; } export function resolvePositionStartExtraOffset() { return 0; } export function updateMangaGridProjection() {}',
     '/MangaDirectoryVisual': 'export const MANGA_DIRECTORY_VISUAL = {}; export function mangaDirectoryColor() { return "#000"; } export function mangaDirectoryScale() { return 1; }',
     '/ReaderDirectoryChapterRow': 'export function ReaderDirectoryChapterRow() {}',
     '/ReaderButton': 'export function ReaderButton() {}',

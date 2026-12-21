@@ -782,8 +782,10 @@ test('L-P1-3: SettingsBackPolicy runs remoteBack before reading latest remoteBus
 
   const form = new WebDavConfigurationForm();
   const busyEvents: Array<[boolean, boolean | undefined]> = [];
+  let savedCount = 0;
   form.formActive = true;
   form.onBusy = (busy: boolean, abortable?: boolean) => { busyEvents.push([busy, abortable]); };
+  form.onSaved = () => { savedCount += 1; };
   form.aboutToAppear();
   await new Promise<void>((r) => setImmediate(r));
   busyEvents.length = 0;
@@ -803,38 +805,84 @@ test('L-P1-3: SettingsBackPolicy runs remoteBack before reading latest remoteBus
     'standalone cancelTest must emit cancel confirmation feedback',
   );
 
-  // Race check: cancel test #1, start test #2 immediately, reject test #1 late -> test #2 must stay cancellable
-  // and test #1 must NOT show a stale cancel toast over active test #2!
+  // Race check (TEST-0B-3 1:1 component assertions; multi-instance overlap remains UNVERIFIED pending native check):
+  // cancel test #1 releases parent busy, immediately starting test #2 re-engages abortable busy,
+  // late rejection of test #1 emits no stale toast and does not clear test #2 busy or cancel handler,
+  // and test #2 stays cancellable with its own cancel notice.
   const raceTest1 = Promise.withResolvers<{ ok: boolean; error: string }>();
   const raceTest2 = Promise.withResolvers<{ ok: boolean; error: string }>();
   let raceSeq = 0;
+  let raceCurrent1: (() => boolean) | undefined;
   let raceCurrent2: (() => boolean) | undefined;
   (globalThis as Record<string, unknown>).__r3TestConn = (cur: () => boolean) => {
     raceSeq += 1;
-    if (raceSeq === 1) return raceTest1.promise;
+    if (raceSeq === 1) {
+      raceCurrent1 = cur;
+      return raceTest1.promise;
+    }
     raceCurrent2 = cur;
     return raceTest2.promise;
   };
+  busyEvents.length = 0;
   const raceTask1 = form.submit('test');
+  assert.deepEqual(busyEvents, [[true, true]], 'test #1 must enter abortable busy');
   (form as { cancelTest: () => void }).cancelTest();
+  assert.equal(raceCurrent1?.(), false, 'cancelling test #1 must invalidate token #1');
+  assert.equal(form.action, undefined, 'cancelling test #1 must clear action');
+  assert.deepEqual(busyEvents.at(-1), [false, false], 'cancelling test #1 must release parent busy immediately');
+  busyEvents.length = 0;
   const raceTask2 = form.submit('test');
+  assert.deepEqual(busyEvents, [[true, true]], 'test #2 must re-enter abortable busy immediately');
   raceTest1.reject(new Error('late rejection from cancelled test 1'));
   await raceTask1;
   assert.deepEqual(
     (form as { feedback: { messages: Array<{ message: string }> } }).feedback.messages,
     [],
-    'stale cancel notice from test #1 must be suppressed once test #2 has started',
+    'stale cancel/failure notice from test #1 must be suppressed once test #2 has started',
   );
+  assert.deepEqual(busyEvents, [[true, true]], 'late failure from test #1 must not clear test #2 parent busy');
+  assert.equal(raceCurrent2?.(), true, 'late failure from test #1 must keep test #2 active');
   (form as { cancelTest: () => void }).cancelTest();
   assert.equal(raceCurrent2?.(), false, 'late rejection of test #1 must not clear test #2 cancel handler');
+  assert.equal(form.action, undefined, 'cancelling test #2 must clear action');
+  assert.deepEqual(busyEvents.at(-1), [false, false], 'cancelling test #2 must release parent busy');
   raceTest2.resolve({ ok: false, error: 'late 2' });
   await raceTask2;
+  assert.deepEqual(
+    (form as { feedback: { messages: Array<{ message: string }> } }).feedback.messages.map((m) => m.message),
+    ['已取消连接测试'],
+    'cancelling test #2 must still emit its own cancel confirmation feedback',
+  );
 
+  // Normal save after cancelled race remains non-abortable and unaffected.
   busyEvents.length = 0;
+  (form as { password: string; backupPassword: string }).password = 'pw-1';
+  (form as { password: string; backupPassword: string }).backupPassword = 'bp-1';
   const saveTask = form.submit('save');
-  assert.equal(busyEvents[0][0], true);
-  assert.notEqual(busyEvents[0][1], true, 'save must stay non-abortable');
+  assert.deepEqual(busyEvents, [[true, false]], 'save must stay non-abortable busy');
   pendingSave.resolve({ ok: true });
   await saveTask;
+  assert.deepEqual(busyEvents, [[true, false], [false, false]], 'save must release parent busy on completion');
+  assert.equal(savedCount, 1, 'normal save must invoke onSaved once');
+  assert.equal((form as { password: string }).password, '', 'save must clear password');
+  assert.equal((form as { backupPassword: string }).backupPassword, '', 'save must clear backupPassword');
+  assert.deepEqual((form as { feedback: { messages: Array<{ message: string }> } }).feedback.messages, []);
+
+  // Retire (formActive = false) cancels in-flight test cleanly without stale notice.
+  const retireTest = Promise.withResolvers<{ ok: boolean; error: string }>();
+  let retireCurrent: (() => boolean) | undefined;
+  (globalThis as Record<string, unknown>).__r3TestConn = (cur: () => boolean) => {
+    retireCurrent = cur;
+    return retireTest.promise;
+  };
+  busyEvents.length = 0;
+  const retireTask = form.submit('test');
+  form.formActive = false;
+  (form as { retire: () => void }).retire();
+  assert.equal(retireCurrent?.(), false, 'retire must invalidate in-flight test token');
+  assert.deepEqual(busyEvents.at(-1), [false, false], 'retire must release parent busy');
+  retireTest.resolve({ ok: false, error: 'after retire' });
+  await retireTask;
+  assert.deepEqual((form as { feedback: { messages: Array<{ message: string }> } }).feedback.messages, []);
   form.aboutToDisappear();
 });

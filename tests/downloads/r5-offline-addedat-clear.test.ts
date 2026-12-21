@@ -482,13 +482,10 @@ test('X-P1-10-F3: clearBook withdraws active manga/text download coroutines and 
   await coordinator.operate('resume', { book: stored, chapterIndexes: [0, 1] });
   await prefetchEntered.promise;
 
-  // Inspect active in-flight work item right before clearBook().
-  const internal = coordinator as unknown as {
-    work: Map<string, { withdraw?: Set<number>; cancelActiveRange?: boolean; stopped: boolean }>;
-  };
-  const key = JSON.stringify([sourceId, bookId]);
-  const activeWork = internal.work.get(key);
-  assert.ok(activeWork !== undefined, 'expected active work entry');
+  // Observe active in-flight work strictly via public API (TEST-0B-4: no private work Map access).
+  assert.ok(coordinator.job(sourceId, bookId) !== undefined, 'expected active job before clearBook');
+  assert.ok(capturedShouldCancel !== undefined, 'cache.book.prefetch must receive shouldCancel ownership guard');
+  assert.equal(capturedShouldCancel(), false, 'shouldCancel must be false while job is active before clearBook');
 
   const session: RemoteReadingSession = {
     identity: { sourceId, bookId },
@@ -534,13 +531,21 @@ test('X-P1-10-F3: clearBook withdraws active manga/text download coroutines and 
     [{ chapterIndex: 0, chapterId: ch0Url, manifestVersion: 'v1' }],
   );
   assert.ok(coordinator.job(sourceId, bookId) !== undefined, 'protectedVersions > 0 must NOT wipe active download job');
+  assert.equal(capturedShouldCancel(), false, 'protectedVersions > 0 must NOT cancel active prefetch');
   assert.equal(persisted.has(`${sourceId}:${bookId}`), true, 'protectedVersions > 0 must NOT delete persisted queue');
 
-  // (b) Unprotected clearBook (void return matching ReadingOfflineGateway.clearBook) MUST signal withdraw + cancelActiveRange.
+  // (b) Unprotected clearBook (void return matching ReadingOfflineGateway.clearBook) MUST cancel via public contract.
   const clearHost = new ReadingOfflineHost({
     ownsRuntime: () => true,
     gateway: {
-      clearBook: async () => {},
+      clearBook: async () => {
+        await cli.request('cache.clear', {
+          scope: 'book',
+          sourceId,
+          bookId,
+          expectedCatalogVersion: catalogVersion,
+        });
+      },
       loadProjection: async () => session.entries as LocalReadingTocEntry[],
       loadDirectoryProjection: async () => session.entries as LocalReadingTocEntry[],
     } as never,
@@ -553,13 +558,8 @@ test('X-P1-10-F3: clearBook withdraws active manga/text download coroutines and 
     currentEntries: () => session.entries as LocalReadingTocEntry[],
     emitEntries: () => {},
   });
-  assert.equal(activeWork.stopped, true, 'clearBook must mark active item stopped');
-  assert.equal(activeWork.cancelActiveRange, true, 'clearBook must set cancelActiveRange=true on active item');
-  assert.equal(activeWork.withdraw?.has(0), true, 'clearBook must add in-flight chapter 0 to item.withdraw');
-  assert.equal(activeWork.withdraw?.has(1), true, 'clearBook must add remaining chapter 1 to item.withdraw');
-  assert.ok(capturedShouldCancel !== undefined, 'cache.book.prefetch must receive shouldCancel ownership guard');
   assert.equal(capturedShouldCancel(), true, 'shouldCancel must immediately return true after clearBook');
-  assert.equal(coordinator.job(sourceId, bookId), undefined);
+  assert.equal(coordinator.job(sourceId, bookId), undefined, 'clearBook must remove active job from public view');
 
   // Release the in-flight prefetch and confirm 0 chapters are written back to queue or state.
   releasePrefetch.resolve();
@@ -567,4 +567,13 @@ test('X-P1-10-F3: clearBook withdraws active manga/text download coroutines and 
   assert.equal(coordinator.job(sourceId, bookId), undefined);
   assert.deepEqual(queueSavesAfterClear, [], 'no queue persistence may happen after clearBook');
   assert.equal(persisted.has(`${sourceId}:${bookId}`), false);
+
+  // Cold restart check: a fresh coordinator reconciling receipts must not replay withdrawn work.
+  const coldCoordinator = new SharedDownloadCoordinator(runtime, () => true, async () => [stored]);
+  try {
+    await coldCoordinator.reconcileReceipts();
+    assert.equal(coldCoordinator.job(sourceId, bookId), undefined, 'cold restart must not resurrect withdrawn work');
+  } finally {
+    await coldCoordinator.close();
+  }
 });
