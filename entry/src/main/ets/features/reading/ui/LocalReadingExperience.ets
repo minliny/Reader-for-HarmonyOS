@@ -796,7 +796,7 @@ export struct ReadingExperience {
       invalidateSpeechFollow: (detachManual?: boolean): void => this.playbackAndControl.invalidateSpeechFollow(detachManual),
       onPageTurnCommitted: (): void => this.playbackAndControl.onPageTurnCommitted(),
       openControl: (): void => this.playbackAndControl.openControl(),
-      stepContinuous: (direction) => this.pageChromeAndContinuous.stepContinuousPage(direction),
+      stepContinuous: (direction, origin) => this.pageChromeAndContinuous.stepContinuousPage(direction, undefined, origin === 'manual'),
       discardAdjacentMeasurement: (): void => this.pagination.interruptAdjacentMeasurement(),
       publishDestination: (prepared): void => this.pagination.publishPreparedDestination(prepared),
       prepareNeighbour: (target, direction, preparation, selection, lifecycle, ready, error): void =>
@@ -936,6 +936,7 @@ export struct ReadingExperience {
         else this.chapterSession.previousChapter();
       },
       expandChapter: (chapter): void => { void this.chapterSession.expandEntryWindow(chapter); },
+      requestCatalog: (): void => this.chapterSession.scheduleCatalog(),
       manualInteraction: (): void => this.playbackAndControl.manualInteraction(),
       retirePagedInput: (): void => this.pageTurn.retirePointer(),
       requestBack: (): boolean => this.playbackAndControl.requestBack(),
@@ -1028,7 +1029,7 @@ export struct ReadingExperience {
       if (action === 'back') this.playbackAndControl.requestBack();
       else if (action === 'toggleControls') this.playbackAndControl.openControl();
       else if (action === 'pageNext') this.pageTurn.request('next');
-      else if (action === 'scrollNext') this.pageChromeAndContinuous.stepContinuousPage('next', READER_SMART_GESTURE_VIEWPORT_FRACTION);
+      else if (action === 'scrollNext') this.pageChromeAndContinuous.stepContinuousPage('next', READER_SMART_GESTURE_VIEWPORT_FRACTION, true);
     },
     requestPageTurn: (direction): void => { this.pageTurn.request(direction); },
     onConversionChanged: (): void => {

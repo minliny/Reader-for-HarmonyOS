@@ -437,7 +437,7 @@ test('M03: resolvePageResourceIdentity prefers renewedBindings/renewedHead and s
 });
 
 test('M10: A -> B -> A and A -> B -> C -> D -> A keep/relaunch A backfill without reusing a dying promise', async () => {
-  const chapters = ['A', 'B', 'C', 'D'].map((name, index) => makeChapter(name, index, `v-${name}`, [`${name}-0`, `${name}-1`], true));
+  const chapters = ['A', 'B', 'C', 'D', 'E'].map((name, index) => makeChapter(name, index, `v-${name}`, [`${name}-0`, `${name}-1`], true));
   const gates = new Map<string, Array<() => void>>();
   const releaseGate = (key: string): boolean => {
     const queue = gates.get(key);
@@ -563,6 +563,20 @@ test('M10: A -> B -> A and A -> B -> C -> D -> A keep/relaunch A backfill withou
       await setImmediate();
     }
     assert.ok(completed.includes('v-A'), 'A must complete materialization after eviction and immediate re-entry');
+
+    // Case 3 (M10): E -> B -> trimOptionalAdjacentPreparation() -> E BEFORE dying promiseE settles must start a new backfill.
+    const chE = chapters[4];
+    await openWithNewClosure(chE); // E active (E:0 in flight, not completed)
+    await openWithNewClosure(chapters[1]); // B active, E paused by trim below
+    const eStartsBeforeTrim = started.filter((item) => item.chapterId === 'E' && item.page === 0).length;
+    assert.equal(eStartsBeforeTrim, 1, 'expected initial E:0 backfill before trim');
+    coord.trimOptionalAdjacentPreparation();
+    await openWithNewClosure({ ...chE }); // Re-enter E immediately while trimmed promiseE is still unsettled!
+    assert.equal(
+      started.filter((item) => item.chapterId === 'E' && item.page === 0).length,
+      eStartsBeforeTrim + 1,
+      'M10: re-entering E after trimOptionalAdjacentPreparation must start a fresh cache job instead of reusing cancelled promise',
+    );
   } finally {
     const closing = coord.close();
     const drainTimer = setInterval(drainAllGates, 5);

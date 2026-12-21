@@ -159,7 +159,7 @@ export interface ReaderPageTurnEffects {
   readonly invalidateSpeechFollow: (detachManual?: boolean) => void;
   readonly onPageTurnCommitted: () => void;
   readonly openControl: () => void;
-  readonly stepContinuous: (direction: ReaderPageTurnDirection) => ReaderPageTurnOutcome;
+  readonly stepContinuous: (direction: ReaderPageTurnDirection, origin?: ReaderPageTurnOrigin) => ReaderPageTurnOutcome;
   readonly discardAdjacentMeasurement: () => void;
   readonly publishDestination: (prepared: PreparedReaderPageTurn) => void;
   readonly prepareNeighbour: (target: ReaderPageTurnTarget, direction: ReaderPageTurnDirection,
@@ -535,16 +535,16 @@ export class ReaderPageTurnController {
   }
 
   private canAllowReadyForwardOverReverseSpeculation(direction?: ReaderPageTurnDirection): boolean {
-    return direction === 'next' && this.prepared('next') !== undefined &&
-      this.hasOnlySpeculativeReversePreparation();
+    return direction === 'next' && this.hasOnlySpeculativeReversePreparation();
   }
 
   private interruptSpeculativeReverseForForward(direction: ReaderPageTurnDirection): void {
-    // Only interrupt active/pending measurement; leave an idle in-flight loadAdjacent alive
-    // so rollback can resume it and promotion retires it (preserving a05 deferral invariants).
+    // Only interrupt active/pending measurement or reverse activePreparation; leave an idle in-flight
+    // loadAdjacent alive so rollback can resume it and promotion retires it (preserving a05 deferral invariants).
     const work = this.ctx.renderState.published.paginationWork;
     if (direction === 'next' && this.hasOnlySpeculativeReversePreparation() &&
-      (work.activeChapter !== undefined || work.pendingAdjacentJob !== undefined)) {
+      (this.activePreparation?.direction === 'previous' ||
+        work.activeChapter !== undefined || work.pendingAdjacentJob !== undefined)) {
       this.interruptAdjacentMeasurement();
     }
   }
@@ -1440,7 +1440,7 @@ export class ReaderPageTurnController {
       return { kind: 'busy' };
     }
     if (this.ctx.renderState.continuousActive()) {
-      return this.effects.stepContinuous(direction);
+      return this.effects.stepContinuous(direction, origin);
     }
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
       (this.ctx.renderState.published.paginationWork.busy &&
@@ -1507,6 +1507,7 @@ export class ReaderPageTurnController {
     const chapter = this.ctx.renderState.published.requireCurrentChapter();
     const lastScalar = lastVisibleReadingScalar(chapter.content, readingChapterLayoutMap(chapter));
     if (page.endScalar <= lastScalar) {
+      this.interruptSpeculativeReverseForForward('next');
       this.effects.measurePageAt(chapter, page.endScalar, playbackCurrent);
       return { kind: 'preparing' };
     }
@@ -1518,6 +1519,7 @@ export class ReaderPageTurnController {
       }
       return { kind: 'boundary', edge: 'end' };
     }
+    this.interruptSpeculativeReverseForForward('next');
     this.effects.openNextChapter(nextChapter, origin, autoGeneration);
     return { kind: 'started' };
   }

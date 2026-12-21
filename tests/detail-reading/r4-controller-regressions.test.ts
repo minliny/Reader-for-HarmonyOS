@@ -346,3 +346,375 @@ test('Group 5: stepContinuousPage("next") settle timer ends ReaderAutoPageCoordi
   await sleep(230);
   assert.equal(autoPage.snapshot().status, 'stopped', 'settle timer at book end must stop running continuous auto-page');
 });
+
+test('F2-S12: ReaderChapterSessionController releases idle progress owner when ensureSession is stale, install returns false, or installGateway throws', async () => {
+  const makeFixture = (opts: {
+    supportsPreparedEntry: boolean;
+    readFirstFrame?: () => Promise<unknown>;
+    openGateway?: () => Promise<unknown>;
+    createGateway?: () => unknown;
+    selectionToken: () => number;
+  }) => {
+    const controller = new ReaderChapterSessionController(
+      {
+        localSourceId: 'local',
+        renderState: {
+          published: {
+            mounted: true, ready: true, exiting: false, lifecycleGeneration: 1,
+            catalogPending: false, activeChapterIndex: 0, paginationWork: { busy: false },
+          },
+          chrome: { readerSettingsSnapshot: createDefaultReaderSettingsSnapshot() },
+          session: { phase: 'loading', entryCatalogLoading: false, entryCatalogLoadFailed: false },
+          overlay: {
+            readerRecoveryRequested: false,
+            failureCode: '',
+            readerRecoveryActionLabel: '重试',
+            readerRecoveryView: { message: '', visible: false, canRetry: false, generation: 0 },
+          },
+          pageTurn: {},
+          continuousActive: () => false,
+          syncLifecycle() {},
+        },
+        route: {
+          sourceId: () => 'local', bookId: () => 'b-s12', bookKind: () => 'txt',
+          chapterSelectionToken: opts.selectionToken,
+          matchesReaderIdentity: (s: string, b: string) => s === 'local' && b === 'b-s12',
+          remoteSession: () => undefined, remoteBookSeed: () => undefined,
+          sourceSwitchTransactionId: () => undefined,
+          resolveSourceSwitchTransactionId: async () => undefined,
+          onRemoteSessionReady() {},
+          requestedChapterIndex: () => undefined,
+          requestedBookmarkAnchor: () => undefined,
+          registerExit: () => () => {},
+          appForeground: () => true,
+          windowChromeActive: () => true,
+          isReaderIdentityCurrent: () => true,
+          entryPresentationProvider: () => undefined,
+          onSessionFailure() {},
+          onReadingFailure() {},
+        },
+        shared: {
+          replaceRuntime: {
+            supportsCoreCapability: () => opts.supportsPreparedEntry,
+            request: async () => ({}),
+          },
+          chapterWindow: new ReadingChapterWindow(),
+          exitProgress: { resetExitDelivery() {} },
+          directoryOps: { selection: { ticket: undefined, recover() {} } },
+          pageGeometry: { sessionPaginationLayoutSignature: () => 'sig' },
+          autoPage: { stop() {}, snapshot: () => ({ status: 'stopped', generation: 0 }) },
+          readingRecordHost: { begin() {}, pause() {}, flush() {} },
+        },
+      } as never,
+      {
+        admitCached: () => true,
+        fontReady: () => true,
+        loadAppearance: async () => {},
+        loadSettings: async () => {},
+        onChapterReady() {},
+        restartEntry() {},
+      } as never,
+      () => {},
+      {
+        resumePaging() {},
+        measureEntry() {},
+      } as never,
+      {
+        openGateway: opts.openGateway as never,
+        createGateway: opts.createGateway as never,
+        readFirstFrame: opts.readFirstFrame as never,
+      },
+    );
+    return controller;
+  };
+
+  // Case 1: openGateway returns after selectionToken changes -> released immediately without installing.
+  let released = 0;
+  let selectionToken = 1;
+  const controller1 = makeFixture({
+    supportsPreparedEntry: false,
+    selectionToken: () => selectionToken,
+    openGateway: async () => {
+      selectionToken += 1;
+      return {
+        observeRemoteSession: () => () => {},
+        releaseProgressOwnerIfIdle: () => { released += 1; },
+      };
+    },
+  });
+  controller1.beginMountSession();
+  controller1.finishMountSession();
+  await sleep(20);
+  assert.equal(released, 1, 'stale gateway returned by openGateway must call releaseProgressOwnerIfIdle()');
+
+  // Case 2: install() returns false inside restoreFirstFrame -> candidate gateway released immediately.
+  released = 0;
+  const controller2 = makeFixture({
+    supportsPreparedEntry: true,
+    selectionToken: () => 1,
+    createGateway: () => ({
+      pendingPresentedProgress: () => undefined,
+      admitPreparedEntry() {},
+      observeRemoteSession: () => () => {},
+      releaseProgressOwnerIfIdle: () => { released += 1; },
+    }),
+    readFirstFrame: async () => ({
+      isCurrent: () => false,
+      navigation: undefined,
+      progress: { kind: 'missing' },
+      chapter: {
+        sourceId: 'local', bookId: 'b-s12', chapterIndex: 0, chapterTitle: 'Ch 1',
+        content: '正文', contentVersion: 'v1', bodyVersion: 'b1', processingVersion: 'p1', images: [],
+      },
+    }),
+  });
+  controller2.beginMountSession();
+  controller2.finishMountSession();
+  await sleep(20);
+  assert.ok(released >= 1, 'candidate gateway must call releaseProgressOwnerIfIdle() when install() returns false');
+
+  // Case 3: installGateway() throws during previous remoteSessionSubscription cleanup -> candidate gateway MUST be released.
+  let secondReleased = 0;
+  let firstCall = true;
+  const controller3 = makeFixture({
+    supportsPreparedEntry: true,
+    selectionToken: () => 1,
+    createGateway: () => {
+      if (firstCall) {
+        firstCall = false;
+        return {
+          pendingPresentedProgress: () => undefined,
+          admitPreparedEntry() {},
+          observeRemoteSession: () => () => { throw new Error('UNSUBSCRIBE_FAILED'); },
+          releaseProgressOwnerIfIdle: () => {},
+        };
+      }
+      return {
+        pendingPresentedProgress: () => undefined,
+        admitPreparedEntry() {},
+        observeRemoteSession: () => () => {},
+        releaseProgressOwnerIfIdle: () => { secondReleased += 1; },
+      };
+    },
+    readFirstFrame: async () => ({
+      isCurrent: () => true,
+      resumeOnly: false,
+      navigation: { current: { index: 0, title: 'Ch 1', navigable: true } },
+      entries: [{ index: 0, title: 'Ch 1', navigable: true }],
+      progress: { kind: 'missing' },
+      chapter: {
+        sourceId: 'local', bookId: 'b-s12', chapterIndex: 0, chapterTitle: 'Ch 1',
+        content: '正文', contentVersion: 'v1', bodyVersion: 'b1', processingVersion: 'p1', images: [],
+      },
+    }),
+  });
+  controller3.beginMountSession();
+  controller3.finishMountSession();
+  await sleep(20);
+  // First gateway installed; now trigger a second mount whose installGateway() throws on old unsubscribe.
+  controller3.beginMountSession();
+  controller3.finishMountSession();
+  await sleep(20);
+  assert.equal(secondReleased, 1, 'candidate gateway must call releaseProgressOwnerIfIdle() if installGateway() throws before assigning this.gateway');
+});
+
+test('F2-AutoPage: no-animation forward turn without prepared next preempts speculative reverse preparation', () => {
+  const ch1 = {
+    sourceId: 'local', bookId: 'b', chapterIndex: 1, chapterTitle: 'Ch 2',
+    content: '正文'.repeat(40), contentVersion: 'v1', bodyVersion: 'b1', processingVersion: 'p1', images: [],
+  };
+  const ch1Key = 'local\u0000b\u00001\u0000v1';
+  const paginationWork: {
+    busy: boolean;
+    pendingAdjacentJob?: { direction: 'previous' | 'next' };
+    previousChapterMeasurement?: { prepareOnly: boolean };
+    activeChapter?: object;
+  } = {
+    busy: true,
+    pendingAdjacentJob: { direction: 'previous' },
+    previousChapterMeasurement: { prepareOnly: true },
+  };
+  const renderState = {
+    published: {
+      mounted: true, ready: true, exiting: false,
+      currentChapter: ch1,
+      currentPage: { startScalar: 0, endScalar: 10 },
+      paginationWork,
+      selectionPublished: () => true,
+      requireCurrentPage: () => ({ startScalar: 0, endScalar: 10 }),
+      requireCurrentChapter: () => ch1,
+      physicalPagination: { knownBoundary: () => undefined },
+    },
+    chrome: {
+      readerSettingsSnapshot: { ...createDefaultReaderSettingsSnapshot(), pageTurnAnimation: 'none' },
+      readerWindowPolicyPending: false,
+    },
+    pageTurn: {
+      pageTurnSettlementActive: false,
+      continuousRenderRevision: 0,
+      pageTurnInput: { phase: 'idle', rapidTurn: undefined },
+    },
+    session: { loadingChapterIndex: undefined, entryCatalogLoadFailed: false },
+    pageInteractionEnabled: () => true,
+    continuousActive: () => false,
+    isTtsFollowCurrent: () => false,
+  };
+  const window = new ReadingChapterWindow();
+  window.configure('local', 'b', [0, 1, 2]);
+  window.setCurrent(ch1 as never);
+  let discarded = 0;
+  let measured = 0;
+  const pageTurn = new ReaderPageTurnController(
+    {
+      localSourceId: 'local',
+      bookTurnComponentId: 'bt',
+      renderState,
+      route: {
+        sourceId: () => 'local', bookId: () => 'b', bookKind: () => 'txt',
+        chapterSelectionToken: () => 1, appForeground: () => true, reduceMotion: () => false,
+        matchesReaderIdentity: (s: string, b: string) => s === 'local' && b === 'b',
+        uiContext: () => ({ postFrameCallback() {}, animateTo(_p: unknown, fn: () => void) { fn(); } }),
+      },
+      shared: {
+        chapterWindow: window,
+        exitProgress: { writeActive: false, committed: undefined, acquireWrite: () => () => {} },
+        autoPage: { snapshot: () => ({ generation: 1, status: 'running' }), pageCommitted() {}, resumePendingTurn() {} },
+        directoryJumpProof: { forProgress: () => undefined, acknowledge() {} },
+        directoryOps: { notifyReadingReady() {} },
+        progressProducers: { continuousInFlight: false },
+        transientFeedback: { show() {} },
+        pageGeometry: {
+          sessionViewportWidth: () => 400, sessionViewportHeight: () => 800,
+          sessionLayout: () => ({ viewportWidth: 400, viewportHeight: 800 }),
+          sessionPaginationLayoutSignature: () => 'sig',
+          chapterKey: () => ch1Key,
+          existingChapterKey: () => ch1Key,
+        },
+      },
+    } as never,
+    () => {},
+    () => {},
+    () => {},
+    {
+      session: () => ({ canPersistPresentedProgress: () => true, runProgressCommitSerial: async (op: () => Promise<void>) => op(), loadProgress: async () => ({ kind: 'missing' }) }),
+      handoffPendingProgress() {},
+      onProgressConfirmed() {},
+      onChapterCommitted() {},
+      requestCatalog() {},
+      discardAdjacentMeasurement: () => {
+        discarded += 1;
+        paginationWork.previousChapterMeasurement = undefined;
+        paginationWork.pendingAdjacentJob = undefined;
+      },
+      measurePageAt: () => { measured += 1; },
+      openNextChapter() {},
+      invalidateSpeechFollow() {},
+    } as never,
+  );
+  assert.equal(pageTurn.canTurnPage('next'), true, 'no-animation forward auto-page must not be blocked by reverse speculation');
+  const outcome = pageTurn.perform('next', 'autoTimer', 1);
+  assert.notEqual(outcome.kind, 'busy', 'auto-page forward turn must not stall with busy during speculative reverse prep');
+  assert.equal(discarded, 1, 'forward auto-page turn must interrupt speculative reverse measurement');
+  assert.equal(measured, 1, 'forward auto-page turn must advance to measurePageAt');
+
+  // Review #4: when ONLY activePreparation.direction === 'previous' exists (no activeChapter / pendingAdjacentJob),
+  // forward auto-page must still interrupt and clear activePreparation.
+  discarded = 0;
+  measured = 0;
+  paginationWork.previousChapterMeasurement = undefined;
+  paginationWork.pendingAdjacentJob = undefined;
+  paginationWork.activeChapter = undefined;
+  paginationWork.busy = true;
+  (pageTurn as unknown as { activePreparation: { direction: 'previous' } | undefined }).activePreparation = { direction: 'previous' };
+  const outcome2 = pageTurn.perform('next', 'autoTimer', 1);
+  assert.notEqual(outcome2.kind, 'busy', 'reverse activePreparation alone must not stall forward auto-page');
+  assert.equal(discarded, 1, 'forward auto-page must interrupt reverse activePreparation even without activeChapter/pendingAdjacentJob');
+  assert.equal(measured, 1);
+  assert.equal(pageTurn.activePreparationValue(), undefined, 'reverse activePreparation must be cleared');
+});
+
+test('F2-ContinuousEdge: continuous auto-page must not call endAtBookEnd while catalogPending or entryCatalogLoadFailed', async () => {
+  for (const mode of ['catalogPending', 'entryCatalogLoadFailed'] as const) {
+    const window = new ReadingChapterWindow();
+    window.configure('local', 'b', [0]);
+    const ch0 = {
+      sourceId: 'local', bookId: 'b', chapterIndex: 0, chapterTitle: '末章暂未确认',
+      content: '正文', contentVersion: 'v1', bodyVersion: 'b1', processingVersion: 'p1', images: [],
+    };
+    const autoPage = new ReaderAutoPageCoordinator({
+      now: () => 0,
+      schedule: () => 1,
+      cancel: () => {},
+      active: () => true,
+      ready: () => true,
+      canResumeTurn: () => true,
+      turn: () => ({ kind: 'started' }),
+      changed: () => {},
+    });
+    autoPage.start();
+    let scrollCalls = 0;
+    let catalogRequests = 0;
+    const chromeCtrl = new ReaderPageChromeAndContinuousController(
+      {
+        renderState: {
+          published: {
+            mounted: true, ready: true, lifecycleGeneration: 1,
+            catalogPending: mode === 'catalogPending',
+            currentChapter: ch0,
+            continuousProjection: new ReaderContinuousReadingProjection(),
+            continuousVisibleScalar: 0,
+            pageTurnInput: { rapidTurn: undefined },
+          },
+          session: { entryCatalogLoadFailed: mode === 'entryCatalogLoadFailed' },
+          chrome: {},
+          pageTurn: { continuousRenderRevision: 0 },
+          continuousActive: () => true,
+        },
+        route: { sourceId: () => 'local', bookId: () => 'b', chapterSelectionToken: () => 1, isReaderIdentityCurrent: () => true },
+        shared: {
+          chapterWindow: window,
+          pageGeometry: { sessionViewportHeight: () => 800 },
+          autoPage,
+        },
+      } as never,
+      {} as never,
+      {} as never,
+      {
+        changeChapter: () => undefined,
+        expandChapter() {},
+        finishScrollTurn() {},
+        progressGateway: () => ({}),
+        recordProgress() {},
+        requestCatalog: () => { catalogRequests += 1; },
+      } as never,
+    );
+    chromeCtrl.bindContinuousScroller({
+      isAtEnd: () => scrollCalls > 0,
+      currentOffset: () => ({ yOffset: 500 }),
+      scrollBy: () => { scrollCalls += 1; },
+      scrollToIndex() {},
+    } as never);
+
+    chromeCtrl.stepContinuousPage('next');
+    await sleep(230);
+    assert.equal(
+      autoPage.snapshot().status,
+      'running',
+      `${mode}: settle timer must not stop continuous auto-page at an unconfirmed catalog edge`,
+    );
+    if (mode === 'entryCatalogLoadFailed') {
+      assert.equal(catalogRequests, 0, 'non-manual auto-page edge must NOT hammer requestCatalog() while entryCatalogLoadFailed');
+      // Repeated auto-page ticks must stay at 0 requestCatalog() calls and never stop via endAtBookEnd().
+      const repeatedAuto = chromeCtrl.stepContinuousPage('next', 0.85, false);
+      assert.equal(repeatedAuto.kind, 'busy', 'auto-page edge with failed catalog must return busy instead of preparing/hammering');
+      assert.equal(catalogRequests, 0, 'repeated non-manual edge attempts must not trigger requestCatalog()');
+      assert.equal(autoPage.snapshot().status, 'running');
+      // Manual retry at the boundary must trigger requestCatalog() once and return preparing.
+      const manualRetry = chromeCtrl.stepContinuousPage('next', 0.85, true);
+      assert.equal(manualRetry.kind, 'preparing', 'manual retry at failed catalog edge must enter preparing');
+      assert.equal(catalogRequests, 1, 'manual edge retry must trigger requestCatalog() exactly once');
+    } else {
+      assert.equal(catalogRequests, 0, 'catalogPending edge must wait without duplicate requestCatalog()');
+    }
+  }
+});

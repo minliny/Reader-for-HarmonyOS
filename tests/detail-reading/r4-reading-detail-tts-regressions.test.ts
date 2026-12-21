@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { setImmediate as delayImmediate } from 'node:timers/promises';
 import type { LocalReadingTocEntry } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
@@ -10,6 +11,7 @@ import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
+  STRICT_ARKUI_FRAME_CALLBACK_STUB,
   STRICT_ARKUI_WINDOW_METRICS_STUB,
   STRICT_BASIC_SERVICES_DEVICE_STUB,
   STRICT_CORE_NAPI_HOST_STUB,
@@ -28,7 +30,7 @@ const hooks = registerStrictHarmonyHooks({
   stripEtsDecorators: true,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
-    '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
+    '@kit.ArkUI': `${STRICT_ARKUI_FRAME_CALLBACK_STUB}\n${STRICT_ARKUI_WINDOW_METRICS_STUB}`,
     '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'sequence' }),
@@ -75,6 +77,9 @@ const hooks = registerStrictHarmonyHooks({
     '/SettingsRestoreDefaultsCoordinator': 'export function buildRestoreDefaultsSteps() { return []; } export function resetBookshelfAppStorageFilters() {}',
     '/ReaderMotionPolicy': 'export const READER_REDUCE_MOTION_STORAGE_KEY = "readerReduceMotion"; export const READER_SYSTEM_REDUCE_MOTION_STORAGE_KEY = "readerSystemReduceMotion";',
     '/ReaderSystemReduceMotion': 'export function watchReaderSystemReduceMotion() { return () => {}; }',
+    '/ReaderActionMenuSurface': 'export class ReaderMenuActionView {}',
+    '/ReaderActionIconResources': 'export function readerUiSymbol() { return ""; }',
+    '/ReaderShareActions': 'export function readerCanShareOriginal() { return false; }',
   },
   resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
 });
@@ -93,6 +98,9 @@ const { ReadingRenderState } = await import(
 
 const { ReadingSessionProgressOwner, readingSessionProgressOwner } = await import(
   '../../entry/src/main/ets/features/reading/application/ReadingSessionProgressOwner.ts'
+);
+const { detailReadingActionText } = await import(
+  '../../entry/src/main/ets/features/reading/ui/LocalBookDetailModel.ets'
 );
 
 const { ReadingSessionGateway } = await import(
@@ -307,7 +315,8 @@ test('U02: ReadingEntryPresentation propagates shelf readProgress and fresh chap
   assert.equal(entry.directoryReadProgress, -1);
   assert.equal(entry.directoryChapterProgress, 0.4);
 
-  // Positive shelf readProgress propagates when present on the matching chapter.
+  // Positive shelf readProgress is shown synchronously before Core resolves, superseded once Core returns fresh chapterProgress,
+  // and retained when Core reports chapterProgress unavailable (-1).
   const positiveEntry = new ReadingEntryPresentation();
   positiveEntry.book = { sourceId: 'local', sourceName: '本地', bookId: 'b2', title: '测试书2', author: '', contentKind: 'text' };
   positiveEntry.toc = toc;
@@ -315,7 +324,7 @@ test('U02: ReadingEntryPresentation propagates shelf readProgress and fresh chap
     downloads: { setDownloadReadingProtection() {} },
     __entryHost: {
       snapshot: () => ({ scopeId: 1 }),
-      loadDirectoryPosition: async () => ({ chapterIndex: 0, chapterProgress: 0.08 }),
+      loadDirectoryPosition: async () => ({ chapterIndex: 0, chapterOffset: 0, chapterProgress: 0.08 }),
       bindReader() {},
     },
   };
@@ -327,14 +336,46 @@ test('U02: ReadingEntryPresentation propagates shelf readProgress and fresh chap
     }] as never,
     () => true,
   );
-  assert.equal(positiveEntry.directoryReadProgress, 800);
+  assert.equal(positiveEntry.directoryReadProgress, 800, 'synchronous shelf projection must display positive readProgress before Core resolves');
   await delayImmediate();
-  assert.equal(positiveEntry.directoryReadProgress, 800);
+  assert.equal(positiveEntry.directoryReadProgress, -1, 'fresh Core chapterProgress must supersede shelf readProgress even when chapterOffset matches');
+  assert.equal(positiveEntry.directoryChapterProgress, 0.08);
   assert.equal(
     resolveDetailDirectorySummary({
       toc, manga: false, currentChapterIndex: positiveEntry.directoryCurrentChapterIndex,
-      readProgress: positiveEntry.directoryReadProgress,
-      chapterProgress: positiveEntry.directoryChapterProgress,
+      readProgress: positiveEntry.directoryReadProgress >= 0 ? positiveEntry.directoryReadProgress : undefined,
+      chapterProgress: positiveEntry.directoryChapterProgress >= 0 ? positiveEntry.directoryChapterProgress : undefined,
+    }).readingMetaText,
+    '第 1 / 10 章 · <1%',
+  );
+
+  // When Core reports chapterProgress unavailable (-1), positive shelf readProgress on matching chapter is retained.
+  const fallbackEntry = new ReadingEntryPresentation();
+  fallbackEntry.book = { sourceId: 'local', sourceName: '本地', bookId: 'b3', title: '测试书3', author: '', contentKind: 'text' };
+  fallbackEntry.toc = toc;
+  const fallbackOwner = {
+    downloads: { setDownloadReadingProtection() {} },
+    __entryHost: {
+      snapshot: () => ({ scopeId: 1 }),
+      loadDirectoryPosition: async () => ({ chapterIndex: 0, chapterProgress: -1 }),
+      bindReader() {},
+    },
+  };
+  fallbackEntry.projectDetailDirectoryPosition(
+    fallbackOwner as never,
+    [{
+      sourceId: 'local', bookId: 'b3', title: '测试书3', author: '', addedAt: 1,
+      currentChapterIndex: 0, readProgress: 800,
+    }] as never,
+    () => true,
+  );
+  await delayImmediate();
+  assert.equal(fallbackEntry.directoryReadProgress, 800);
+  assert.equal(
+    resolveDetailDirectorySummary({
+      toc, manga: false, currentChapterIndex: fallbackEntry.directoryCurrentChapterIndex,
+      readProgress: fallbackEntry.directoryReadProgress,
+      chapterProgress: fallbackEntry.directoryChapterProgress,
     }).readingMetaText,
     '第 1 / 10 章 · 8%',
   );
@@ -583,4 +624,259 @@ test('Group 6: ReaderControlGeometryHost.onBackdropTouch accepts pure TS touch i
     pointers: [{ id: 1, windowX: 120, windowY: 200 }],
   } as never);
   assert.equal(dismissed, 1, 'pure TS backdrop tap outside excluded rects must dismiss control panel');
+});
+
+test('F2-U02/U01: publishCommittedChapter preserves same-chapter progress, stale positive shelf readProgress never masks fresh chapterProgress, and retained detail re-projects on return', async () => {
+  const toc = Array.from({ length: 10 }, (_, idx) => chapterEntry(idx));
+  const owner = {
+    downloads: { setDownloadReadingProtection() {} },
+    __entryHost: {
+      snapshot: () => ({ scopeId: 1 }),
+      loadDirectoryPosition: async () => ({ chapterIndex: 0, chapterProgress: 0.8 }),
+      bindReader() {},
+    },
+  };
+
+  // (a) 10-chapter book, chapter 1 at 80% -> enter reading & commit same chapter -> must stay at 8% + 继续阅读 (never 0%).
+  const entryA = new ReadingEntryPresentation();
+  entryA.book = { sourceId: 'local', sourceName: '本地', bookId: 'f2-a', title: '书A', author: '', contentKind: 'text' };
+  entryA.toc = toc;
+  entryA.setDirectoryPosition(0, '第 1 章', -1, 0.8);
+  entryA.beginReading(owner as never, 0);
+  entryA.commitDirectoryChapter(owner as never, 0, '第 1 章', () => {});
+  assert.equal(entryA.directoryChapterProgress, 0.8, 'committing same chapter must not wipe directoryChapterProgress to -1');
+  entryA.finishReading(owner as never);
+  const summaryA = resolveDetailDirectorySummary({
+    toc, manga: false, currentChapterIndex: entryA.directoryCurrentChapterIndex,
+    readProgress: entryA.directoryReadProgress >= 0 ? entryA.directoryReadProgress : undefined,
+    chapterProgress: entryA.directoryChapterProgress >= 0 ? entryA.directoryChapterProgress : undefined,
+  });
+  assert.equal(summaryA.readingMetaText, '第 1 / 10 章 · 8%');
+  assert.equal(detailReadingActionText(entryA.book, true, entryA.directoryCurrentChapterIndex), '继续阅读');
+
+  // Switching to a different chapter must still clear the previous chapter's intra-chapter progress.
+  entryA.beginReading(owner as never, 1);
+  entryA.commitDirectoryChapter(owner as never, 1, '第 2 章', () => {});
+  assert.equal(entryA.directoryCurrentChapterIndex, 1);
+  assert.equal(entryA.directoryChapterProgress, -1, 'committing a different chapter must not carry over previous chapter progress');
+  assert.equal(entryA.directoryReadProgress, -1, 'committing a different chapter must not carry over previous whole-book progress');
+
+  // (b) Chapter 2 at 18% -> enter reading & commit same chapter -> exit back to retained detail -> stays 18% (never 10%).
+  const entryB = new ReadingEntryPresentation();
+  entryB.book = { sourceId: 'local', sourceName: '本地', bookId: 'f2-b', title: '书B', author: '', contentKind: 'text' };
+  entryB.toc = toc;
+  entryB.setDirectoryPosition(1, '第 2 章', 1800, 0.8);
+  entryB.beginReading(owner as never, 1);
+  entryB.commitDirectoryChapter(owner as never, 1, '第 2 章', () => {});
+  assert.equal(entryB.directoryReadProgress, 1800, 'committing same chapter must preserve whole-book readProgress');
+  assert.equal(entryB.directoryChapterProgress, 0.8, 'committing same chapter must preserve chapterProgress');
+  entryB.finishReading(owner as never);
+  const summaryB = resolveDetailDirectorySummary({
+    toc, manga: false, currentChapterIndex: entryB.directoryCurrentChapterIndex,
+    readProgress: entryB.directoryReadProgress >= 0 ? entryB.directoryReadProgress : undefined,
+    chapterProgress: entryB.directoryChapterProgress >= 0 ? entryB.directoryChapterProgress : undefined,
+  });
+  assert.equal(summaryB.readingMetaText, '第 2 / 10 章 · 18%');
+
+  // (c) Stale shelf readProgress=500 (5%) on same chapter must NOT mask fresh loadDirectoryPosition() chapterProgress=0.80 (8%),
+  // including when BOTH shelf and Core report chapterOffset === 0.
+  const entryC = new ReadingEntryPresentation();
+  entryC.book = { sourceId: 'local', sourceName: '本地', bookId: 'f2-c', title: '书C', author: '', contentKind: 'text' };
+  entryC.toc = toc;
+  const staleFivePercentBooks = [{
+    sourceId: 'local', bookId: 'f2-c', title: '书C', author: '', addedAt: 1,
+    currentChapterIndex: 0, readProgress: 500, readingPosition: { chapterIndex: 0, chapterOffset: 5000 },
+  }] as never;
+  entryC.projectDetailDirectoryPosition(owner as never, staleFivePercentBooks, () => true);
+  await delayImmediate();
+  assert.equal(entryC.directoryCurrentChapterIndex, 0);
+  assert.equal(entryC.directoryReadProgress, -1, 'stale shelf readProgress=500 must not mask fresh chapterProgress=0.80');
+  assert.equal(entryC.directoryChapterProgress, 0.8);
+  assert.equal(
+    resolveDetailDirectorySummary({
+      toc, manga: false, currentChapterIndex: entryC.directoryCurrentChapterIndex,
+      readProgress: entryC.directoryReadProgress >= 0 ? entryC.directoryReadProgress : undefined,
+      chapterProgress: entryC.directoryChapterProgress >= 0 ? entryC.directoryChapterProgress : undefined,
+    }).readingMetaText,
+    '第 1 / 10 章 · 8%',
+  );
+
+  // Also when BOTH shelf and Core have chapterOffset === 0 (reflow/stale-zero case from Spec review #1).
+  const entryCZero = new ReadingEntryPresentation();
+  entryCZero.book = { sourceId: 'local', sourceName: '本地', bookId: 'f2-c0', title: '书C0', author: '', contentKind: 'text' };
+  entryCZero.toc = toc;
+  const ownerZeroOffset = {
+    downloads: { setDownloadReadingProtection() {} },
+    __entryHost: {
+      snapshot: () => ({ scopeId: 1 }),
+      loadDirectoryPosition: async () => ({ chapterIndex: 0, chapterOffset: 0, chapterProgress: 0.8 }),
+      bindReader() {},
+    },
+  };
+  entryCZero.projectDetailDirectoryPosition(ownerZeroOffset as never, [{
+    sourceId: 'local', bookId: 'f2-c0', title: '书C0', author: '', addedAt: 1,
+    currentChapterIndex: 0, readProgress: 500, readingPosition: { chapterIndex: 0, chapterOffset: 0 },
+  }] as never, () => true);
+  await delayImmediate();
+  assert.equal(entryCZero.directoryReadProgress, -1, 'same chapterOffset=0 must NOT allow stale readProgress=500 to mask fresh chapterProgress=0.80');
+  assert.equal(entryCZero.directoryChapterProgress, 0.8);
+  assert.equal(
+    resolveDetailDirectorySummary({
+      toc, manga: false, currentChapterIndex: entryCZero.directoryCurrentChapterIndex,
+      readProgress: entryCZero.directoryReadProgress >= 0 ? entryCZero.directoryReadProgress : undefined,
+      chapterProgress: entryCZero.directoryChapterProgress >= 0 ? entryCZero.directoryChapterProgress : undefined,
+    }).readingMetaText,
+    '第 1 / 10 章 · 8%',
+  );
+
+  // Also with mismatched chapterOffset returned from Core.
+  const entryC2 = new ReadingEntryPresentation();
+  entryC2.book = { sourceId: 'local', sourceName: '本地', bookId: 'f2-c2', title: '书C2', author: '', contentKind: 'text' };
+  entryC2.toc = toc;
+  const ownerOffsetMismatch = {
+    downloads: { setDownloadReadingProtection() {} },
+    __entryHost: {
+      snapshot: () => ({ scopeId: 1 }),
+      loadDirectoryPosition: async () => ({ chapterIndex: 0, chapterOffset: 8000, chapterProgress: 0.8 }),
+      bindReader() {},
+    },
+  };
+  entryC2.projectDetailDirectoryPosition(ownerOffsetMismatch as never, [{
+    sourceId: 'local', bookId: 'f2-c2', title: '书C2', author: '', addedAt: 1,
+    currentChapterIndex: 0, readProgress: 500, readingPosition: { chapterIndex: 0, chapterOffset: 5000 },
+  }] as never, () => true);
+  await delayImmediate();
+  assert.equal(entryC2.directoryReadProgress, -1, 'mismatched chapterOffset must drop stale readProgress=500');
+  assert.equal(entryC2.directoryChapterProgress, 0.8);
+
+  // Unified savedChapterIndex fallback when readingPosition is absent and Core chapterProgress is unavailable (-1).
+  const entryC3 = new ReadingEntryPresentation();
+  entryC3.book = { sourceId: 'local', sourceName: '本地', bookId: 'f2-c3', title: '书C3', author: '', contentKind: 'text' };
+  entryC3.toc = toc;
+  const ownerUnavailableProgress = {
+    downloads: { setDownloadReadingProtection() {} },
+    __entryHost: {
+      snapshot: () => ({ scopeId: 1 }),
+      loadDirectoryPosition: async () => ({ chapterIndex: 1, chapterProgress: -1 }),
+      bindReader() {},
+    },
+  };
+  entryC3.projectDetailDirectoryPosition(ownerUnavailableProgress as never, [{
+    sourceId: 'local', bookId: 'f2-c3', title: '书C3', author: '', addedAt: 1,
+    currentChapterIndex: 1, readProgress: 1800,
+  }] as never, () => true);
+  await delayImmediate();
+  assert.equal(entryC3.directoryReadProgress, 1800, 'currentChapterIndex fallback must unify with readingPosition?.chapterIndex');
+
+  // Verify BookshelfDetailScene re-projects on return even when sourceBook identity did not change (U01/U02).
+  const bookshelfSource = await readFile(
+    new URL('../../entry/src/main/ets/features/bookshelf/ui/BookshelfScene.ets', import.meta.url),
+    'utf8',
+  );
+  assert.match(bookshelfSource, /private wasDetailActive:\s*boolean\s*=\s*false/);
+  assert.match(bookshelfSource, /const projectChapter\s*=\s*this\.sourceBook === undefined \|\| bookIdentity\(this\.sourceBook\) !== key \|\| !this\.wasDetailActive;/);
+});
+
+test('F2-U03/M11: detailIsTopRoute gates book-detail lease across pushed routes, Index updates route before pruning, and wide settings tab returns home', async () => {
+  const coordinator = ReaderWindowCoordinator as unknown as {
+    install: (win: unknown) => Promise<boolean>;
+    detach: () => void;
+    setDetailChromeAllowed?: (allowed: boolean) => void;
+    isDetailChromeAllowed?: () => boolean;
+    pruneStaleAppOverlayChrome: () => void;
+    isAppOverlayChromeActive: (token: string, leaseId: number) => boolean;
+    acquireAppOverlayChrome: (
+      token: string,
+      style: unknown,
+      ctx?: { owner?: string; mountId?: string; accepts?: () => boolean },
+    ) => { token: string; leaseId: number; isActive: () => boolean; release: () => void };
+  };
+  assert.equal(typeof coordinator.setDetailChromeAllowed, 'function', 'ReaderWindowCoordinator must expose setDetailChromeAllowed()');
+  assert.equal(typeof coordinator.isDetailChromeAllowed, 'function', 'ReaderWindowCoordinator must expose isDetailChromeAllowed()');
+
+  const prevAppStorage = (globalThis as Record<string, unknown>)['AppStorage'];
+  const storageMap = new Map<string, unknown>();
+  (globalThis as Record<string, unknown>)['AppStorage'] = {
+    get: (k: string) => storageMap.get(k),
+    setOrCreate: (k: string, v: unknown) => { storageMap.set(k, v); },
+  };
+  const win = makeFakeWindow();
+  await coordinator.install(win as never);
+  try {
+    assert.equal(
+      coordinator.isDetailChromeAllowed!(),
+      false,
+      'detailChromeAllowed must fail closed (false) on install until route === "detail" is published',
+    );
+    coordinator.setDetailChromeAllowed!(true);
+    const detailLease = coordinator.acquireAppOverlayChrome(
+      'book-detail:dark-pushed',
+      new ReaderWindowChromeStyle('#FF0F1110', 'light', '#FFECE8E0', '', true),
+      {
+        owner: 'book-detail',
+        mountId: 'dark-pushed',
+        accepts: () => coordinator.isDetailChromeAllowed!(),
+      },
+    );
+    await delayImmediate();
+    assert.equal(coordinator.isAppOverlayChromeActive(detailLease.token, detailLease.leaseId), true);
+
+    // SourceSwitchPanel over dark-cover detail (still route === 'detail'): light icons stay readable.
+    const switchSheetLease = coordinator.acquireAppOverlayChrome(
+      'bottom-sheet:source-switch',
+      new ReaderWindowChromeStyle('#80000000', 'dark', '#FF1D1B18', '', true),
+      { owner: 'bottom-sheet', mountId: 'source-switch', accepts: () => true },
+    );
+    await delayImmediate();
+    await delayImmediate();
+    assert.equal(
+      win.chromeWrites.at(-1)?.statusBarContentColor,
+      '#FFECE8E0',
+      'SourceSwitchPanel over dark-cover detail (still route === "detail") must preserve light status bar icons',
+    );
+    switchSheetLease.release();
+    await delayImmediate();
+
+    // Push downloads route -> detail lease must be pruned synchronously and status bar restored to app dark ink.
+    coordinator.setDetailChromeAllowed!(false);
+    coordinator.pruneStaleAppOverlayChrome();
+    await delayImmediate();
+    await delayImmediate();
+    assert.equal(
+      coordinator.isAppOverlayChromeActive(detailLease.token, detailLease.leaseId),
+      false,
+      'pushing downloads route must release book-detail status-bar lease immediately',
+    );
+    assert.ok(
+      win.chromeWrites.length > 0 && win.chromeWrites.at(-1)?.statusBarContentColor !== '#FFECE8E0',
+      'pruning book-detail lease on downloads route must restore app dark status bar ink',
+    );
+    assert.equal(coordinator.isDetailChromeAllowed!(), false);
+    detailLease.release();
+  } finally {
+    coordinator.detach();
+    assert.equal(coordinator.isDetailChromeAllowed!(), false, 'detach must reset detailChromeAllowed to false');
+    if (prevAppStorage === undefined) delete (globalThis as Record<string, unknown>)['AppStorage'];
+    else (globalThis as Record<string, unknown>)['AppStorage'] = prevAppStorage;
+  }
+
+  const indexSource = await readFile(
+    new URL('../../entry/src/main/ets/pages/Index.ets', import.meta.url),
+    'utf8',
+  );
+  const routeAssignIdx = indexSource.indexOf('this.route = snapshot.route;');
+  const syncAllowedIdx = indexSource.indexOf("ReaderWindowCoordinator.setDetailChromeAllowed(snapshot.route === 'detail');", routeAssignIdx);
+  const pruneIdx = indexSource.indexOf('ReaderWindowCoordinator.pruneStaleAppOverlayChrome();', routeAssignIdx);
+  assert.ok(routeAssignIdx >= 0 && syncAllowedIdx > routeAssignIdx && pruneIdx > syncAllowedIdx,
+    'Index.ets must assign this.route, unconditionally sync setDetailChromeAllowed, then pruneStaleAppOverlayChrome()');
+  // Ensure setDetailChromeAllowed is not nested inside if (routeChanged) { ... } immediately after this.route = snapshot.route;
+  assert.match(
+    indexSource.slice(routeAssignIdx, pruneIdx + 60),
+    /this\.route = snapshot\.route;\s*ReaderWindowCoordinator\.setDetailChromeAllowed\(snapshot\.route === 'detail'\);\s*if \(routeChanged\) \{\s*ReaderWindowCoordinator\.pruneStaleAppOverlayChrome\(\);/,
+  );
+  assert.match(
+    indexSource,
+    /this\.route !== 'settings'\s*\|\|\s*this\.settingsChildDestinationIdentity\.length > 0\s*\|\|\s*\(this\.settingsSection !== 'general'\s*&&\s*this\.settingsSection !== 'home'\)/,
+    'wide settings bottom tab must return to general from backup/about/child destination',
+  );
 });

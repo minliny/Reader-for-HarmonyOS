@@ -117,6 +117,7 @@ export struct LocalBookDetail {
   @Prop @Watch('onShelfMessageChanged') shelfMessage: string = '';
   @Prop @Watch('onDirectoryFocusIdentityChanged') admissionIdentity: string = '';
   @Prop @Watch('onDirectoryFocusContextChanged') directoryFocusContext: DetailDirectoryFocusContext = 'detail';
+  @Prop @Watch('onDetailTopRouteChanged') detailIsTopRoute: boolean = true;
   @Prop loadingMessage: string = '';
   @Prop @Watch('refreshCacheLabel') catalogBusy: boolean = false;
   @Prop @Watch('updateDetailContrast') headerTopSafeInset: number = -1;
@@ -827,17 +828,26 @@ export struct LocalBookDetail {
     this.statusOnHeroBackdrop = immersive && detailCoverUsesDarkBackdrop(this.heroScrollOffset, sheetTop, safeTop / 2);
   }
 
+  private onDetailTopRouteChanged(): void {
+    if (this.mounted) this.syncDetailChrome();
+  }
+
+  private detailChromeRouteActive(): boolean {
+    return this.detailIsTopRoute && ReaderWindowCoordinator.isDetailChromeAllowed() &&
+      this.directoryFocusContext !== 'directory' && !ReaderWindowCoordinator.isReaderChromeActive();
+  }
+
   private ownsDetailChrome(identity: string = this.detailScrollIdentity()): boolean {
     return this.mounted && this.appForeground && this.narrowHero() && this.secondaryNativeTitle() &&
-      this.directoryFocusContext !== 'directory' && !ReaderWindowCoordinator.isReaderChromeActive() &&
-      this.detailScrollIdentity() === identity &&
+      this.detailChromeRouteActive() && this.detailScrollIdentity() === identity &&
       (this.acceptsDetailInput() || (this.directoryFocusContext === 'inactive' && this.statusOnHeroBackdrop));
   }
 
   private syncDetailChrome(): void {
     const identity = this.detailScrollIdentity();
     const active = this.ownsDetailChrome(identity);
-    const coveredByOverlay = this.directoryFocusContext === 'inactive' && this.statusOnHeroBackdrop;
+    const coveredByOverlay = this.detailChromeRouteActive() &&
+      this.directoryFocusContext === 'inactive' && this.statusOnHeroBackdrop;
     // Keep system bars transparent (uncovered detail already did) so overlay scrims avoid an opaque white nav band.
     const transparentSystemBars = true;
     const key = active ? JSON.stringify([identity, this.statusOnHeroBackdrop, this.appThemeScheme, coveredByOverlay]) : '';

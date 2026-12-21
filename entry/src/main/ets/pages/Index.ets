@@ -195,7 +195,6 @@ struct Index {
     const incomingDetail = transition.incomingDetail, returningFromDetail = transition.returningFromDetail;
     ReaderWindowCoordinator.setReaderChromeAllowed(toReader);
     if (routeChanged) {
-      ReaderWindowCoordinator.pruneStaleAppOverlayChrome();
       const to = snapshot.route;
       if (to === 'source') this.sourceOpeningGeneration = snapshot.generation;
       else if (to === 'sourceTools') this.sourceToolsOpeningGeneration = snapshot.generation;
@@ -223,6 +222,10 @@ struct Index {
     this.directoryReturnTarget = snapshot.directoryReturnTarget;
     this.settingsSection = snapshot.settingsSection;
     this.route = snapshot.route;
+    ReaderWindowCoordinator.setDetailChromeAllowed(snapshot.route === 'detail');
+    if (routeChanged) {
+      ReaderWindowCoordinator.pruneStaleAppOverlayChrome();
+    }
     if (routeChanged && fromReader !== toReader) {
       const lane = returningFromDetail ? this.navigationOwner.returns.snapshot().readingOrigin : this.appRouteLane();
       this.updateReaderParentMotion(toReader, this.routeCoordinator.recordReaderParentLane(transition, lane));
@@ -340,6 +343,7 @@ struct Index {
 
   aboutToAppear(): void {
     ReaderWindowCoordinator.setReaderChromeAllowed(retainedReaderRoute(this.route, this.directoryReturnTarget) !== undefined);
+    ReaderWindowCoordinator.setDetailChromeAllowed(this.route === 'detail');
     this.unsubscribeNativeAlert = ReaderNativeAlertWindow.subscribe((): void => {
       this.nativeAlertPresented = ReaderNativeAlertWindow.isPresented();
     });
@@ -946,8 +950,12 @@ struct Index {
     if (tab === 'bookshelf') this.journeys.libraryJourney.returnToBookshelf(undefined, 'tab');
     else if (tab === 'discover') this.journeys.openDiscover(false, 'tab');
     else if (tab === 'settings') {
-      if (this.route !== 'settings') this.journeys.settingsNavigation.returnToSettings('general');
-      else if (this.settingsPresentation.snapshot.tapBottomScrollTop) this.settingsHomeScrollTopRequest += 1;
+      if (this.route !== 'settings' || this.settingsChildDestinationIdentity.length > 0 ||
+        (this.settingsSection !== 'general' && this.settingsSection !== 'home')) {
+        this.journeys.settingsNavigation.returnToSettings('general');
+      } else if (this.settingsPresentation.snapshot.tapBottomScrollTop) {
+        this.settingsHomeScrollTopRequest += 1;
+      }
     }
   }
 

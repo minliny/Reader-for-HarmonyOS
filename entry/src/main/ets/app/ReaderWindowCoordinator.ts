@@ -192,6 +192,7 @@ class ReaderWindowCoordinatorState {
   chromeRequestedEpoch: number = -1;
   chromeFlushRunning: boolean = false;
   readerChromeActive: boolean = false;
+  detailChromeAllowed: boolean = false;
   readonly overlayStyles: Map<string, ReaderOverlayStyleRecord> = new Map();
   appliedStatusBarContentColor: string = '';
   appOrientation: window.Orientation = window.Orientation.UNSPECIFIED;
@@ -246,6 +247,7 @@ export class ReaderWindowCoordinator {
     ReaderDocumentPickerActivity.bind(properties.id);
     ReaderDocumentPickerActivity.setForeground(AppStorage.get<boolean>('readerAppForeground') !== false);
     ReaderWindowCoordinator.state.desiredWindowPolicyOwner = 'app';
+    ReaderWindowCoordinator.state.detailChromeAllowed = false;
     ReaderWindowCoordinator.state.topSafeAreaRevealPending = true;
     ReaderWindowCoordinator.state.topSafeAreaAwaitingWrite = true;
     ReaderWindowCoordinator.state.bottomSafeAreaRevealPending = true;
@@ -308,6 +310,7 @@ export class ReaderWindowCoordinator {
       catch (_error) { /* A destroyed window has no surviving keyboard policy. */ }
     }
     ReaderWindowCoordinator.state.appKeyboardAvoidMode = undefined;
+    ReaderWindowCoordinator.state.detailChromeAllowed = false;
     ReaderWindowCoordinator.state.desiredReaderWindowOwner = undefined;
     if (win !== undefined && ReaderWindowCoordinator.state.windowSizeListener !== undefined) {
       try { win.off('windowSizeChange', ReaderWindowCoordinator.state.windowSizeListener); } catch (_error) { /* Teardown ignores detached window listener. */ }
@@ -434,6 +437,14 @@ export class ReaderWindowCoordinator {
     return ReaderWindowCoordinator.state.readerChromeActive;
   }
 
+  static setDetailChromeAllowed(allowed: boolean): void {
+    ReaderWindowCoordinator.state.detailChromeAllowed = allowed;
+  }
+
+  static isDetailChromeAllowed(): boolean {
+    return ReaderWindowCoordinator.state.detailChromeAllowed;
+  }
+
   static isAppOverlayChromeActive(token: string, leaseId: number): boolean {
     const record = ReaderWindowCoordinator.state.overlayStyles.get(token);
     if (record === undefined || record.leaseId !== leaseId) return false;
@@ -528,6 +539,7 @@ export class ReaderWindowCoordinator {
       if (!accepted) ReaderWindowCoordinator.state.overlayStyles.delete(token);
     }
     ReaderWindowCoordinator.chromeCoordinator.pruneStaleLeases();
+    ReaderWindowCoordinator.refreshOverlayForeground();
   }
 
   /**

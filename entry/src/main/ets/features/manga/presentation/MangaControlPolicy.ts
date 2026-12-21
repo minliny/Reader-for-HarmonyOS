@@ -502,6 +502,86 @@ export function resolveMangaContinuousActivePage(input: MangaContinuousActivePag
   return first;
 }
 
+interface MangaRetryTileCoord {
+  readonly page: number;
+  readonly region: number;
+}
+
+function parseMangaTileCoord(key: string): MangaRetryTileCoord | undefined {
+  const sep = key.indexOf(':');
+  if (sep <= 0 || sep >= key.length - 1) return undefined;
+  const page = Number(key.slice(0, sep));
+  const region = Number(key.slice(sep + 1));
+  if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(region) || region < 0) return undefined;
+  return { page, region };
+}
+
+/** Resolves the visible failing tile for banner Retry without relying on displayedOrdinal or single-page visiblePages(). */
+export function resolveMangaRetryTargetTile(input: {
+  readonly continuous: boolean;
+  readonly displayedOrdinal: number;
+  readonly firstVisiblePage: number;
+  readonly lastVisiblePage: number;
+  readonly failedTileKey: string;
+  readonly activeTileKeys: readonly string[];
+  readonly preferredTile?: MangaRetryTileCoord;
+  readonly visibleRowKeys?: readonly MangaRetryTileCoord[];
+  readonly tileErrorOf: (page: number, region: number) => string;
+}): MangaRetryTileCoord {
+  const inVisibleRange = (page: number): boolean => input.continuous
+    ? page >= input.firstVisiblePage && page <= input.lastVisiblePage
+    : page === input.displayedOrdinal;
+  if (input.failedTileKey.length > 0) {
+    const failed = parseMangaTileCoord(input.failedTileKey);
+    if (failed !== undefined && (input.activeTileKeys.includes(input.failedTileKey) || inVisibleRange(failed.page))) {
+      return failed;
+    }
+  }
+  const activeCoords: MangaRetryTileCoord[] = [];
+  for (const key of input.activeTileKeys) {
+    const parsed = parseMangaTileCoord(key);
+    if (parsed !== undefined) activeCoords.push(parsed);
+  }
+  activeCoords.sort((a, b): number => a.page !== b.page ? a.page - b.page : a.region - b.region);
+  for (const tile of activeCoords) {
+    if (input.tileErrorOf(tile.page, tile.region).length > 0) return tile;
+  }
+  if (input.continuous && input.visibleRowKeys !== undefined && input.visibleRowKeys.length > 0) {
+    const rows = input.visibleRowKeys.slice().sort((a, b): number => a.page !== b.page ? a.page - b.page : a.region - b.region);
+    for (const row of rows) {
+      if (input.tileErrorOf(row.page, row.region).length > 0) return row;
+    }
+  }
+  return {
+    page: input.preferredTile?.page ?? input.displayedOrdinal,
+    region: Math.max(0, input.preferredTile?.region ?? 0),
+  };
+}
+
+/** Clears an explicit continuous page lock when scrolling away, including short chapters with only 1..4vp scroll extent. */
+export function shouldClearMangaExplicitContinuousPage(input: {
+  readonly firstVisiblePage: number;
+  readonly lastVisiblePage: number;
+  readonly explicitPage: number | undefined;
+  readonly explicitScrollY: number | undefined;
+  readonly yOffset: number;
+  readonly isAtEnd: boolean;
+  readonly pendingAnchorRestore: boolean;
+  readonly maxScrollExtent?: number;
+}): boolean {
+  if (input.pendingAnchorRestore || input.explicitPage === undefined) return false;
+  if (input.explicitPage < input.firstVisiblePage || input.explicitPage > input.lastVisiblePage) return true;
+  if (input.explicitScrollY === undefined) return false;
+  const delta = Math.abs(input.yOffset - input.explicitScrollY);
+  if (delta > 4) return true;
+  if (input.yOffset <= 0.5 && input.explicitScrollY > 0.5 && !input.isAtEnd) return true;
+  if (input.maxScrollExtent !== undefined && input.maxScrollExtent > 0 && input.maxScrollExtent <= 4) {
+    if (delta >= 0.5) return true;
+    if (input.isAtEnd && input.explicitScrollY < input.maxScrollExtent - 0.5) return true;
+  }
+  return false;
+}
+
 export function resolveMangaContinuousAnchorY(
   scrollY: number,
   rowStartY: number,
