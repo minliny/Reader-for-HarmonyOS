@@ -186,6 +186,12 @@ interface ReadingDetailDecodedCover {
 }
 
 export class ReadingEntryHost {
+  static recoverRetainedLocalBook(runtime: ReaderRuntimeOwner, bookId: string,
+    current: () => boolean, title?: string): Promise<boolean> {
+    if (!current()) return Promise.resolve(false);
+    return new LocalBookImportGateway(runtime).rematerializeRetainedLocalBook(bookId, title);
+  }
+
   private static readonly hosts: WeakMap<ReaderRuntimeOwner, ReadingEntryHost> = new WeakMap();
   private readonly runtime: ReaderRuntimeOwner;
   private lease: ReadingEntryLease | undefined;
@@ -302,7 +308,7 @@ export class ReadingEntryHost {
     const attemptRematerialize = async (): Promise<boolean> => {
       if (attemptedRematerialize) return false;
       attemptedRematerialize = true;
-      return new LocalBookImportGateway(this.runtime).rematerializeRetainedLocalBook(selection.bookId, selection.title);
+      return ReadingEntryHost.recoverRetainedLocalBook(this.runtime, selection.bookId, current, selection.title);
     };
     const loadLocal = async (): Promise<void> => {
       while (current()) {
@@ -318,11 +324,11 @@ export class ReadingEntryHost {
           ...this.state,
           toc,
           catalogLoading: false,
-          loadingMessage: missing ? '待取得原书' : '',
-          verdict: missing ? 'contentUnavailable' : 'readable',
+          loadingMessage: toc.length === 0 ? LocalBookImportGateway.rematerializeFailureMessage(selection.bookId) : '',
+          verdict: toc.length === 0 ? 'contentUnavailable' : 'readable',
         };
         this.publish(scope, lease);
-        if (!missing) await this.projectDirectory(scope);
+        if (toc.length > 0) await this.projectDirectory(scope);
         return;
       }
     };

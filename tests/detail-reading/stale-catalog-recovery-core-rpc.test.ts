@@ -108,6 +108,8 @@ function preparedEntryData(current: ReadingSessionChapter, options: { chapterCou
 }
 
 async function createCatalogController(fixture: {
+  coldLocalGateway?: InstanceType<typeof ReadingSessionGateway>;
+  loadSettings?: () => Promise<void>;
   sourceId: string;
   bookId: string;
   current: ReadingSessionChapter;
@@ -180,6 +182,7 @@ async function createCatalogController(fixture: {
       exitProgress: { resetExitDelivery: () => undefined },
       readingRecordHost: { begin: () => undefined, retire: () => undefined },
       directoryOps: {
+        selection: { ticket: undefined },
         admitToc: (entries: LocalReadingTocEntry[], admit: (admitted: LocalReadingTocEntry[]) => void) => {
           calls.admitToc++;
           admit(entries);
@@ -193,6 +196,8 @@ async function createCatalogController(fixture: {
     },
   };
   const effects = {
+    beginChapterPresentation: () => {},
+    finishChapterPresentation: () => {},
     measureEntry: (chapter: ReadingSessionChapter) => {
       renderState.published.currentChapter = chapter;
     },
@@ -200,10 +205,10 @@ async function createCatalogController(fixture: {
     resumePaging: () => { calls.resumePaging++; },
   };
   const preferences = {
-    admitCached: () => true,
+    admitCached: () => fixture.coldLocalGateway === undefined,
     fontReady: () => true,
     loadAppearance: async () => undefined,
-    loadSettings: async () => undefined,
+    loadSettings: fixture.loadSettings ?? (async () => undefined),
     onChapterReady: () => undefined,
     restartEntry: () => undefined,
   };
@@ -212,6 +217,7 @@ async function createCatalogController(fixture: {
     preferences as never,
     () => undefined,
     effects as never,
+    fixture.coldLocalGateway === undefined ? undefined : { openGateway: async () => fixture.coldLocalGateway },
   );
   // Drive the public mount lifecycle so the controller itself creates the
   // gateway and admits the resume-only prepared entry through the real
@@ -226,6 +232,9 @@ async function createCatalogController(fixture: {
   assert.ok(controller.gatewayOrUndefined(),
     `real mount session must install its reading gateway: ${String(renderState.overlay.failureCode)}`);
   assert.equal(controller.mounted(), true);
+  if (fixture.coldLocalGateway !== undefined) {
+    return { controller, window, calls, renderState, gateway: controller.gatewayOrUndefined()! };
+  }
   assert.equal(renderState.published.catalogPending, true);
   assert.equal(calls.admitToc, 1, 'real mount must admit the prepared entry navigation once');
   assert.equal(renderState.published.currentChapter?.chapterIndex, current.chapterIndex);
@@ -1074,3 +1083,80 @@ test(
     }
   },
 );
+
+
+test('direct local resume reaches retained source recovery through the mounted chapter session', async () => {
+  const lookups: string[] = [];
+  const runtime = {
+    currentLibraryActivationChecker: () => () => true,
+    admitsDirectoryState: () => true,
+    localBooks: { retainedLocalBookSourcePath: async (id: string) => { lookups.push(id); return undefined; } },
+    request: async () => assert.fail('no import should be sent without a retained source'),
+  };
+  const { renderState } = await createCatalogController({
+    sourceId: 'local', bookId: 'local-cold', current: { chapterIndex: 0 } as ReadingSessionChapter,
+    runtime: runtime as never, coldLocalGateway: {
+      observeRemoteSession: () => () => {},
+      loadProgress: async () => ({ kind: 'missing' }),
+      loadToc: async () => { throw new Error('local_book_not_materialized'); },
+    } as never,
+  });
+  assert.deepEqual(lookups, ['local-cold'], renderState.overlay.failureCode);
+  assert.equal(renderState.session.phase, 'failed');
+  assert.match(renderState.overlay.failureHint, /原书/);
+});
+
+test('direct local resume cannot restore an identically named book in a replacement library', async () => {
+  const lookups: string[] = [];
+  let generation = 1;
+  const runtime = {
+    currentLibraryActivationChecker: () => { const initial = generation; return () => initial === generation; },
+    admitsDirectoryState: () => true,
+    localBooks: { retainedLocalBookSourcePath: async (id: string) => { lookups.push(id); return undefined; } },
+  };
+  const { renderState } = await createCatalogController({
+    sourceId: 'local', bookId: 'local-cold', current: { chapterIndex: 0 } as ReadingSessionChapter,
+    runtime: runtime as never, coldLocalGateway: {
+      observeRemoteSession: () => () => {},
+      loadProgress: async () => ({ kind: 'missing' }),
+      loadToc: async () => { generation++; throw new Error('local_book_not_materialized'); },
+    } as never,
+  });
+  assert.equal(generation, 2);
+  assert.deepEqual(lookups, []);
+  assert.equal(renderState.overlay.readerRecoveryView.visible, false);
+});
+
+for (const stage of ['waiting for layout', 'reading body', 'missing body'] as const) {
+  test('direct local resume with a valid catalog: ' + stage, async () => {
+    let generation = 1;
+    const lookups: string[] = [], requests: number[] = [];
+    const runtime = {
+      currentLibraryActivationChecker: () => { const initial = generation; return () => initial === generation; },
+      admitsDirectoryState: () => true,
+      localBooks: { retainedLocalBookSourcePath: async (id: string) => { lookups.push(id); return undefined; } },
+    };
+    const { renderState } = await createCatalogController({
+      sourceId: 'local', bookId: 'local-cold', current: { chapterIndex: 1 } as ReadingSessionChapter,
+      loadSettings: async () => { await drainTasks(); if (stage === 'waiting for layout') generation++; },
+      runtime: runtime as never, coldLocalGateway: {
+        observeRemoteSession: () => () => {},
+        captureEntryContentValidity: () => () => true,
+        loadProgress: async () => ({ kind: 'missing' }),
+        loadToc: async () => ({ entries: [{ index: 1, title: 'one', navigable: true }] }),
+        loadChapter: async (_id: string, index: number, current: () => boolean) => {
+          requests.push(index);
+          if (stage === 'missing body') throw new Error('local_book_not_materialized');
+          await drainTasks();
+          if (stage === 'reading body') generation++;
+          if (current()) throw new Error('retired library');
+          throw new Error('cancelled');
+        },
+      } as never,
+    });
+    assert.deepEqual(requests, stage === 'waiting for layout' ? [] : [1], renderState.overlay.failureCode);
+    assert.deepEqual(lookups, stage === 'missing body' ? ['local-cold'] : []);
+    assert.equal(renderState.overlay.readerRecoveryView.visible, stage === 'missing body');
+    if (stage !== 'missing body') assert.equal(generation, 2);
+  });
+}

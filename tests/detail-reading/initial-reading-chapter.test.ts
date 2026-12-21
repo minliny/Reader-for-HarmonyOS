@@ -110,7 +110,7 @@ function host(ports: TestInitialChapterOverrides = {}): ReadingInitialChapterPor
       activeGateway: ports.activeGateway ?? (() => defaultSession),
       ensureSession: ports.ensureSession ?? (async () => {}),
       retirePreparedSession: ports.retirePreparedSession ?? (() => {}),
-      rematerializeLocalBook: ports.rematerializeLocalBook,
+      rematerializeLocalBook: ports.rematerializeLocalBook ?? (async () => false),
     },
     layout: {
       loadAppearance: ports.loadAppearance ?? (async () => {}),
@@ -468,4 +468,45 @@ test('local reading rematerializes at most once per open across content retries 
     clearLocalBookRematerializeFailureMessage('book');
   }
   assert.equal(migrationError?.message, LOCAL_REMATERIALIZE_MIGRATION_MESSAGE);
+});
+
+test('local resume rereads progress and the directory together after restoring the source', async () => {
+  let restoredSource = false, reads = 0;
+  const opened: number[] = [];
+  const session = gateway({ loadProgress: async () => {
+    reads++;
+    return restored(restoredSource ? 5 : 8, 12);
+  } });
+  await loadInitialReading(12, host({
+    activeGateway: () => session,
+    loadToc: async () => restoredSource ? toc : { ...toc, entries: [] },
+    rematerializeLocalBook: async () => { restoredSource = true; return true; },
+    openInitialChapter: async request => { opened.push(request.chapterIndex); },
+  }));
+  assert.deepEqual(opened, [5]);
+  assert.equal(reads, 2);
+});
+
+test('local resume with an empty catalog and no retained file never opens a synthetic chapter', async () => {
+  const opened: number[] = [];
+  let failed: Error | undefined;
+  await loadInitialReading(12, host({
+    loadToc: async () => ({ ...toc, entries: [] }),
+    rematerializeLocalBook: async () => false,
+    openInitialChapter: async request => { opened.push(request.chapterIndex); },
+    fail: error => { failed = error; },
+  }));
+  assert.deepEqual(opened, []);
+  assert.equal(remoteReadingFailureKindOf(failed), 'LOCAL_BOOK_UNMATERIALIZED');
+});
+
+test('local resume loses publication rights on exit while retained source recovery is pending', async () => {
+  let active = true, failed = false;
+  await loadInitialReading(12, host({
+    isSelectionActive: () => active,
+    openInitialChapter: async () => { throw new Error('local_book_not_materialized'); },
+    rematerializeLocalBook: async () => { active = false; return true; },
+    fail: () => { failed = true; },
+  }));
+  assert.equal(failed, false);
 });

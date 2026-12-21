@@ -1061,6 +1061,7 @@ function createRealSessionHarness(options: {
     directoryJumpProof,
     quickSearchPublication: {},
     replaceRuntime: {
+      currentLibraryActivationChecker: () => () => true,
       getUIAbilityContext: () => ({ filesDir: '/tmp/a05-prefs' }),
     },
     readingRecordGateway: {},

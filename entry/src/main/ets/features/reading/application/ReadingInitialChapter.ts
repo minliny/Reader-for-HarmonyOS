@@ -43,7 +43,7 @@ interface ReadingInitialChapterSessionPort {
   readonly activeGateway: () => ReadingInitialEntryGateway;
   readonly ensureSession: (lifecycleToken: number, selectionToken: number, discardPreparedSession?: boolean) => Promise<void>;
   readonly retirePreparedSession: () => void;
-  readonly rematerializeLocalBook?: (isCurrent: () => boolean) => Promise<boolean>;
+  readonly rematerializeLocalBook: (isCurrent: () => boolean) => Promise<boolean>;
 }
 
 interface ReadingInitialChapterLayoutPort {
@@ -120,34 +120,14 @@ async function loadInitialChapter(
   const gateway = ports.session.activeGateway();
   const contentCurrent = gateway.captureEntryContentValidity?.();
   let attemptedRematerialize = rematerializeRetried;
-  const attemptRematerialize = async (): Promise<boolean> => {
-    if (attemptedRematerialize || ports.session.rematerializeLocalBook === undefined) return false;
-    attemptedRematerialize = true;
-    return await ports.session.rematerializeLocalBook(isCurrent) === true;
-  };
   const unmaterializedFailure = (): RemoteReadingSourceError => new RemoteReadingSourceError(
     'LOCAL_BOOK_UNMATERIALIZED', localBookRematerializeFailureMessage(ports.session.bookId()));
   try {
     if (gateway.loadEntrySnapshot !== undefined && !gateway.hasPendingSourceSwitch() &&
       await tryInitialEntrySnapshot(lifecycleToken, selectionToken, layoutReady, ports, isCurrent, gateway)) return;
     if (!isCurrent()) return;
-    const loadTocWithRecovery = async (): Promise<LocalReadingToc> => {
-      let toc: LocalReadingToc | undefined;
-      try { toc = await ports.catalog.loadToc(isCurrent); }
-      catch (error) { if (!ports.session.isLocal() || !isLocalBookUnmaterializedError(error)) throw error; }
-      if (toc !== undefined && (!ports.session.isLocal() || toc.entries.length !== 0)) return toc;
-      if (await attemptRematerialize() && isCurrent()) {
-        try {
-          const restored = await ports.catalog.loadToc(isCurrent);
-          if (restored.entries.length > 0) return restored;
-        } catch (error) { if (!isLocalBookUnmaterializedError(error)) throw error; }
-        throw unmaterializedFailure();
-      }
-      if (toc === undefined) throw unmaterializedFailure();
-      return toc;
-    };
     const [toc, loadedProgress] = await Promise.all([
-      loadTocWithRecovery(),
+      ports.catalog.loadToc(isCurrent),
       ports.session.activeGateway().loadProgress(ports.session.bookId(), isCurrent)
         .then((progress: LocalReadingProgressState): LocalReadingProgressState => {
           if (isCurrent()) ports.layout.trace('initial-progress', lifecycleToken);
@@ -155,6 +135,7 @@ async function loadInitialChapter(
         }),
     ]);
     if (!isCurrent()) return;
+    if (ports.session.isLocal() && toc.entries.length === 0) throw unmaterializedFailure();
     const pendingPresentation = ports.session.activeGateway().pendingPresentedProgress?.();
     const progress = pendingPresentation ?? loadedProgress;
     if (pendingPresentation !== undefined) ports.catalog.discardPreparedEntry?.();
@@ -185,12 +166,16 @@ async function loadInitialChapter(
   } catch (error) {
     if (!isCurrent()) return;
     const failure = error as Error;
-    if (ports.session.isLocal() && isLocalBookUnmaterializedError(failure)) {
-      if (!(await attemptRematerialize()) || !isCurrent()) {
-        ports.opening.fail(failure instanceof RemoteReadingSourceError && failure.kind === 'LOCAL_BOOK_UNMATERIALIZED' ?
-          failure : unmaterializedFailure(), lifecycleToken);
+    if (ports.session.isLocal() && (isLocalBookUnmaterializedError(failure) ||
+        (failure instanceof RemoteReadingSourceError && failure.kind === 'LOCAL_BOOK_UNMATERIALIZED'))) {
+      const recovered = !attemptedRematerialize && await ports.session.rematerializeLocalBook(isCurrent);
+      if (!isCurrent()) return;
+      if (!recovered) {
+        ports.opening.fail(unmaterializedFailure(), lifecycleToken);
         return;
       }
+      // Restoring the original can migrate saved positions. Reload progress together with the new catalog.
+      attemptedRematerialize = true;
     } else {
       if (contentCurrent?.() !== false || contentRetryCount >= 2 ||
         (failure instanceof RemoteReadingGatewayError && (failure.code === 'storageFailure' || failure.code === 'identityMismatch'))) {

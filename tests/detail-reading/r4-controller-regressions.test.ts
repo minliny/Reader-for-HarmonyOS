@@ -250,6 +250,7 @@ test('Group 5: ReaderChapterSessionController TTS chapter jumps preserve follow 
         matchesReaderIdentity: (s: string, b: string) => s === 'local' && b === 'b',
       },
       shared: {
+        replaceRuntime: { currentLibraryActivationChecker: () => () => true },
         chapterWindow: window,
         exitProgress: { resetExitDelivery() {} },
         directoryOps: { selection: { ticket: undefined, recover() {} } },
@@ -395,6 +396,7 @@ test('F2-S12: ReaderChapterSessionController releases idle progress owner when e
         },
         shared: {
           replaceRuntime: {
+            currentLibraryActivationChecker: () => () => true,
             supportsCoreCapability: () => opts.supportsPreparedEntry,
             request: async () => ({}),
           },

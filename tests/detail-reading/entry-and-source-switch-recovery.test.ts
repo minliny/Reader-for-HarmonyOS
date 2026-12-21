@@ -31,6 +31,7 @@ hooks.deregister();
 
 test('ReadingEntryHost runs at most one local rematerialize and one deferred directory projection per open', async (t) => {
   let parseCount = 0;
+  let emptyCatalog = false;
   let bookmarkQueryCount = 0;
   const snapshots: Array<{ loadingMessage: string; verdict: string }> = [];
   const owner = Owner.install({} as never);
@@ -84,6 +85,7 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
         };
       }
       if (method === 'local_book.toc') {
+        if (emptyCatalog) return { data: { sourceId: 'local', bookId: 'local-migr-book', toc: [] } };
         throw new ReaderCoreRequestError({
           protocolVersion: 1,
           requestId: 1,
@@ -151,6 +153,11 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
   assert.equal(parseCount, 2);
   assert.equal(entryHost.snapshot().book?.bookId, 'local-migr-book');
   assert.match(snapshots.at(-1)?.loadingMessage ?? '', /已保留原有阅读进度与书签/);
+  emptyCatalog = true;
+  await entryHost.retryCatalog();
+  assert.equal(parseCount, 3);
+  assert.equal(entryHost.snapshot().verdict, 'contentUnavailable');
+  assert.match(entryHost.snapshot().loadingMessage, /已保留原有阅读进度与书签/);
 });
 
 test('SourceSwitchHost.publicFailure maps NETWORK_ENVIRONMENT, SOURCE_UNAVAILABLE, POSITION_CONTEXT_STALE, and STORAGE_FAILED', () => {

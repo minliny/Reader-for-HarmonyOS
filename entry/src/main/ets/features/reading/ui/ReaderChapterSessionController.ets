@@ -65,7 +65,9 @@ import { ReadingSessionGateway, type ReadingSessionSource } from '../application
 import type { ReadingSessionOpenIntent } from '../application/ReadingSessionContracts';
 import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
-import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
+import { localBookRematerializeFailureMessage } from '../../../common/LocalBookImportContracts';
+import { ReadingEntryHost } from '../application/ReadingEntryLifecycle';
+import { isLocalBookUnmaterializedError, remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
 import type { ReaderChapterLoadSource } from '../presentation/ReaderChapterPresentationGate';
@@ -135,6 +137,7 @@ export class ReaderChapterSessionController {
   private gateway: ReadingSessionGateway | undefined = undefined;
   private gatewayIdentity: ReadingProgressIdentity | undefined = undefined;
   private mountedState: boolean = false;
+  private localActivation?: () => boolean;
   private exitingState: boolean = false;
   private playbackChapterSelection: ReadingPlaybackChapterSelection | undefined = undefined;
   private readyState: boolean = false;
@@ -169,17 +172,16 @@ export class ReaderChapterSessionController {
     this.sessionDeps = sessionDeps;
     this.hydration = new ReadingEntryHydrationCoordinator(
       {
-        isSessionActive: (lifecycle: number): boolean => this.mountedState && lifecycle === this.lifecycleToken,
+        isSessionActive: (lifecycle: number): boolean => this.currentMount(lifecycle),
         chapterWindow: this.ctx.shared.chapterWindow,
         catalog: {
           pending: (): boolean => this.ctx.renderState.published.catalogPending,
-          startRequest: () => ({
-            isCurrent: (): boolean => this.mountedState && this.ctx.route.isReaderIdentityCurrent(),
-            load: (): Promise<LocalReadingToc> => this.progressGateway().loadToc(
-              this.ctx.route.bookId(),
-              (): boolean => this.mountedState && this.ctx.route.isReaderIdentityCurrent(),
-            ),
-          }),
+          startRequest: () => {
+            const lifecycle = this.lifecycleToken;
+            const isCurrent = (): boolean => this.currentMount(lifecycle) && this.ctx.route.isReaderIdentityCurrent();
+            return { isCurrent, load: (): Promise<LocalReadingToc> => this.progressGateway().loadToc(
+              this.ctx.route.bookId(), isCurrent) };
+          },
           currentChapter: (): ReadingSessionChapter | undefined => this.ctx.renderState.published.currentChapter,
           resumeOnlyChapterIndex: (): number | undefined => this.resumeOnlyChapterIndex,
           verifyResumeChapter: (entries: LocalReadingTocEntry[], current: ReadingSessionChapter): 'verified' | 'resume-only' | 'mismatch' =>
@@ -264,7 +266,7 @@ export class ReaderChapterSessionController {
         visibleBody: (): boolean => this.ctx.renderState.pageTurn.visibleFragments.length > 0,
         ready: (): boolean => this.readyState,
         activeSelection: (lifecycle: number, selection: number): boolean =>
-          this.mountedState && lifecycle === this.lifecycleToken && selection === this.ctx.route.chapterSelectionToken(),
+          this.currentMount(lifecycle) && selection === this.ctx.route.chapterSelectionToken(),
         completing: (): boolean => this.ctx.renderState.published.paginationWork.busy,
         restartMeasurement: (): void => {
           const chapter = this.ctx.renderState.published.currentChapter;
@@ -340,7 +342,7 @@ export class ReaderChapterSessionController {
   }
 
   openDirectorySelection(request: ReaderDeferredChapterSelection, lifecycle: number, selection: number): void {
-    if (!this.mountedState || lifecycle !== this.lifecycleToken || selection !== this.ctx.route.chapterSelectionToken()) {
+    if (!this.currentMount(lifecycle) || selection !== this.ctx.route.chapterSelectionToken()) {
       return;
     }
     const origin = this.ctx.renderState.published.currentChapter;
@@ -442,7 +444,7 @@ export class ReaderChapterSessionController {
   showDirectoryRecovery(message: string, label?: string, retry?: () => void): void {
     const expectedLifecycle = this.lifecycleToken;
     this.retryCachedChapter = retry === undefined ? undefined : (): void => {
-      if (!this.mountedState || this.exitingState || this.lifecycleToken !== expectedLifecycle) return;
+      if (!this.currentMount(expectedLifecycle) || this.exitingState) return;
       retry();
     };
     this.ctx.renderState.overlay.readerRecoveryActionLabel = label !== undefined && label.trim().length > 0 ? label : '重试';
@@ -468,10 +470,20 @@ export class ReaderChapterSessionController {
 
   // ---- Mount & Unmount ----
 
+  private currentMount(lifecycle: number): boolean {
+    return this.mountedState && lifecycle === this.lifecycleToken && this.localActivation?.() !== false;
+  }
+
+  private activateMount(): void {
+    this.localActivation = this.ctx.route.sourceId() === this.ctx.localSourceId
+      ? this.ctx.shared.replaceRuntime.currentLibraryActivationChecker() : undefined;
+    this.mountedState = true;
+  }
+
   beginMountSession(): void {
     this.retryCachedChapter = undefined;
     this.lifecycleToken += 1;
-    this.mountedState = true;
+    this.activateMount();
     this.exitingState = false;
     this.ctx.renderState.published.suppressInitialUnverifiedPersist = false;
     this.ctx.shared.exitProgress.resetExitDelivery();
@@ -498,7 +510,7 @@ export class ReaderChapterSessionController {
     const lifecycle = this.lifecycleToken;
     this.hydration.beginMount(lifecycle, this.startupTraceId);
     const selection = this.ctx.route.chapterSelectionToken();
-    const current = (): boolean => this.mountedState && lifecycle === this.lifecycleToken &&
+    const current = (): boolean => this.currentMount(lifecycle) && !this.exitingState &&
       selection === this.ctx.route.chapterSelectionToken();
     void this.tryRestorePersistedFirstFrame(lifecycle).then(async (outcome: ReadingFirstBuild): Promise<void> => {
       if (outcome === 'unavailable' && current()) await loadInitialReading(lifecycle, this.initialChapterHost());
@@ -538,7 +550,7 @@ export class ReaderChapterSessionController {
   }
 
   resumeMountAfterIdentityChange(): void {
-    this.mountedState = true;
+    this.activateMount();
     this.ctx.renderState.session.mounted = true;
     this.syncPublishedLifecycle();
   }
@@ -553,7 +565,7 @@ export class ReaderChapterSessionController {
 
   syncReadingRecordClock(): void {
     const lifecycle = this.lifecycleToken;
-    const current = (): boolean => this.mountedState && !this.exitingState && lifecycle === this.lifecycleToken &&
+    const current = (): boolean => this.currentMount(lifecycle) && !this.exitingState &&
       this.ctx.route.appForeground() && this.ctx.route.windowChromeActive() && this.ctx.route.isReaderIdentityCurrent();
     if (current()) this.ctx.shared.readingRecordHost.begin(current);
     else this.ctx.shared.readingRecordHost.retire();
@@ -593,7 +605,7 @@ export class ReaderChapterSessionController {
   private captureWindowSelection(chapter: ReadingSessionChapter): () => boolean {
     const selection = this.ctx.route.chapterSelectionToken();
     const lifecycle = this.lifecycleToken;
-    return (): boolean => this.mountedState && lifecycle === this.lifecycleToken &&
+    return (): boolean => this.currentMount(lifecycle) &&
       selection === this.ctx.route.chapterSelectionToken() && this.ctx.route.isReaderIdentityCurrent() &&
       this.ctx.renderState.published.currentChapter === chapter;
   }
@@ -750,7 +762,7 @@ export class ReaderChapterSessionController {
       const sourceId = this.ctx.route.sourceId();
       const bookId = this.ctx.route.bookId();
       const selection = this.ctx.route.chapterSelectionToken();
-      const isCurrent = (): boolean => this.mountedState && lifecycle === this.lifecycleToken &&
+      const isCurrent = (): boolean => this.currentMount(lifecycle) && !this.exitingState &&
         selection === this.ctx.route.chapterSelectionToken() && this.ctx.route.matchesReaderIdentity(sourceId, bookId);
       const source: ReadingSessionSource = sourceId === this.ctx.localSourceId ? { kind: 'local' } : {
         kind: 'remote', session: this.ctx.route.remoteSession(), seed: this.ctx.route.remoteBookSeed(),
@@ -866,11 +878,15 @@ export class ReaderChapterSessionController {
   }
 
   private initialChapterHost(): ReadingInitialChapterPorts {
+    const sourceId = this.ctx.route.sourceId();
+    const bookId = this.ctx.route.bookId();
+    const active = (lc: number, sel: number): boolean =>
+      this.currentMount(lc) && !this.exitingState && sel === this.ctx.route.chapterSelectionToken() &&
+      this.ctx.route.matchesReaderIdentity(sourceId, bookId);
     return {
       selection: {
         token: (): number => this.ctx.route.chapterSelectionToken(),
-        isActive: (lc: number, sel: number): boolean =>
-          this.mountedState && lc === this.lifecycleToken && sel === this.ctx.route.chapterSelectionToken(),
+        isActive: active,
         hasFailed: (): boolean => this.ctx.renderState.session.phase === 'failed',
         target: (): InitialReadingSelection => ({
           chapterIndex: this.ctx.route.requestedChapterIndex(),
@@ -880,16 +896,15 @@ export class ReaderChapterSessionController {
           this.ctx.route.positionContextForScope(bookmark.positionScope, bookmark.chapterIndex, bookmark.chapterOffset, bookmark.directoryTargetProof),
       },
       session: {
-        bookId: (): string => this.ctx.route.bookId(),
-        isLocal: (): boolean => this.ctx.route.sourceId() === this.ctx.localSourceId,
+        bookId: (): string => bookId,
+        isLocal: (): boolean => sourceId === this.ctx.localSourceId,
+        rematerializeLocalBook: (current: () => boolean): Promise<boolean> =>
+          ReadingEntryHost.recoverRetainedLocalBook(this.ctx.shared.replaceRuntime, bookId, current),
         sourceSwitchRequested: (): boolean => (this.ctx.route.sourceSwitchTransactionId()?.length ?? 0) > 0,
         remoteSession: (): RemoteReadingSession | undefined => this.ctx.route.remoteSession(),
         activeGateway: () => this.progressGateway(),
         ensureSession: async (lc: number, sel: number): Promise<void> => {
-          const sourceId = this.ctx.route.sourceId();
-          const bookId = this.ctx.route.bookId();
-          const current = (): boolean => this.mountedState && lc === this.lifecycleToken &&
-            sel === this.ctx.route.chapterSelectionToken() && this.ctx.route.matchesReaderIdentity(sourceId, bookId);
+          const current = (): boolean => active(lc, sel);
           if (!current()) return;
           if (this.gateway !== undefined) return;
           const runtime: ReadingGatewayRuntime = this.ctx.shared.replaceRuntime as ReadingGatewayRuntime;
@@ -950,7 +965,7 @@ export class ReaderChapterSessionController {
   private async openInitialChapter(request: InitialReadingOpenRequest): Promise<void> {
     const lifecycleToken = request.lifecycleToken;
     await request.layoutReady;
-    if (!this.mountedState || lifecycleToken !== this.lifecycleToken ||
+    if (!this.currentMount(lifecycleToken) || this.exitingState || !this.ctx.route.isReaderIdentityCurrent() ||
       request.selectionToken !== this.ctx.route.chapterSelectionToken()) return;
     const restored = this.lastRestoredProgress;
     await this.loadAndPresentChapter(
@@ -960,7 +975,7 @@ export class ReaderChapterSessionController {
       lifecycleToken,
       request.positionContext,
       false,
-      restored,
+      restored, undefined, undefined, true,
     );
     if (this.lastRestoredProgress === restored) this.lastRestoredProgress = undefined;
   }
@@ -1107,8 +1122,7 @@ export class ReaderChapterSessionController {
     onError: (error: Error) => void,
   ): void {
     const isCurrent = (): boolean =>
-      this.mountedState &&
-      lifecycleToken === this.lifecycleToken &&
+      this.currentMount(lifecycleToken) &&
       selectionToken === this.ctx.route.chapterSelectionToken() &&
       this.ctx.route.isReaderIdentityCurrent();
     if (!isCurrent()) return;
@@ -1138,14 +1152,15 @@ export class ReaderChapterSessionController {
     restoredProgress?: LocalReadingProgressState,
     requestedProgress?: number,
     playback?: ReadingPlaybackChapterSelection,
+    initialOpening: boolean = false,
   ): Promise<void> {
+    if (!this.currentMount(lifecycleToken)) return;
     this.ctx.renderState.session.loadingChapterIndex = chapterIndex;
     const loadSource = this.ctx.route.sourceId() === this.ctx.localSourceId ? 'local' :
       this.ctx.shared.chapterWindow.get(chapterIndex) !== undefined && !refreshContent ? 'cache' : 'coldRemote';
     this.effects.beginChapterPresentation(chapterIndex, lifecycleToken, selectionToken, loadSource);
     const selectionCurrent = (): boolean =>
-      this.mountedState &&
-      lifecycleToken === this.lifecycleToken &&
+      this.currentMount(lifecycleToken) &&
       selectionToken === this.ctx.route.chapterSelectionToken() &&
       this.ctx.route.isReaderIdentityCurrent();
     const isCurrent = (): boolean => selectionCurrent() && !this.exitingState &&
@@ -1227,6 +1242,7 @@ export class ReaderChapterSessionController {
           if (!isCurrent()) return;
           this.effects.finishChapterPresentation(lifecycleToken, selectionToken);
           const err = error instanceof Error ? error : new Error(errorMessageOf(error));
+          if (initialOpening && loadSource === 'local' && isLocalBookUnmaterializedError(err)) throw err;
           if (err instanceof ChapterPayDeclinedError) {
             this.ctx.shared.directoryOps.selection.reset();
             this.ctx.renderState.session.loadingChapterIndex = undefined;
@@ -1261,7 +1277,7 @@ export class ReaderChapterSessionController {
         previousChapter.processingVersion !== openedChapter?.processingVersion);
     if (openedChapter !== undefined &&
       (openedChapter.positionMigration?.status === 'committed' || refreshedBodyVersion) &&
-      this.mountedState && !this.exitingState && lifecycleToken === this.lifecycleToken &&
+      this.currentMount(lifecycleToken) && !this.exitingState &&
       this.ctx.route.isReaderIdentityCurrent()) {
       const activeChapter = this.ctx.renderState.published.currentChapter;
       const versionMaterialized = activeChapter !== undefined &&
@@ -1425,7 +1441,7 @@ export class ReaderChapterSessionController {
       () => ({ sourceId: this.ctx.route.sourceId(), bookId: this.ctx.route.bookId() }),
       () => this.progressGateway(),
       (): boolean => this.mountedState,
-      (): boolean => this.mountedState && this.lifecycleGeneration() === lifecycle &&
+      (): boolean => this.currentMount(lifecycle) &&
         this.ctx.route.isReaderIdentityCurrent() && this.ctx.route.chapterSelectionToken() === selection,
       (stored: LocalReadingProgress): void => {
         if (proof !== undefined) {
@@ -1548,7 +1564,7 @@ export class ReaderChapterSessionController {
   }
 
   private onSessionFailure(error: Error, lifecycle: number, canRetry: boolean = true): void {
-    if (!this.mountedState || lifecycle !== this.lifecycleToken) return;
+    if (!this.currentMount(lifecycle)) return;
     this.retryCachedChapter = undefined;
     this.ctx.shared.autoPage.stop('lifecycle');
     const rawMessage = errorMessageOf(error);
@@ -1556,7 +1572,9 @@ export class ReaderChapterSessionController {
     const gatewayError = error instanceof RemoteReadingGatewayError ? error : undefined;
     const publicationFailure = gatewayError?.diagnostic?.chapterPublicationFailure;
     const recoveryHint = gatewayError?.diagnostic?.recoveryHint;
-    const hint = readingFailureHint(diagnosticCodeOf(rawMessage), kind, publicationFailure, recoveryHint);
+    const hint = kind === 'LOCAL_BOOK_UNMATERIALIZED' && this.ctx.route.sourceId() === this.ctx.localSourceId
+      ? localBookRematerializeFailureMessage(this.ctx.route.bookId())
+      : readingFailureHint(diagnosticCodeOf(rawMessage), kind, publicationFailure, recoveryHint);
     const terminal = publicationFailure === 'SOURCE_SWITCH_POSITION_PROTECTION' ||
       kind === 'SOURCE_UNAVAILABLE' || kind === 'LOCAL_BOOK_UNMATERIALIZED' ||
       (gatewayError !== undefined && (gatewayError.category === 'SOURCE_DISABLED' ||
