@@ -26,6 +26,7 @@ export const STATIC_HOST_TESTS = new Set([
   'tests/delivery/architecture-ratchet.test.ts',
   'tests/delivery/vm-journey-ui-ids.test.ts',
   'tests/detail-reading/b4c-fonts-directory-ime-tts-static.test.ts',
+  'tests/detail-reading/cover-change-contract.test.ts',
   'tests/detail-reading/directory-toolbar-geometry.test.ts',
   'tests/detail-reading/reader-auto-page-highlight.test.ts',
   'tests/detail-reading/reader-control-native-motion.test.ts',

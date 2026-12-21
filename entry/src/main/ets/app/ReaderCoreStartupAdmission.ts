@@ -36,7 +36,7 @@ type LegacyCoreStorageCapabilities = {
   externalFilesIncluded: false;
 };
 
-type ManagedLibraryStorageFormat = 'library47' | 'library48' | 'library49' | 'library50';
+type ManagedLibraryStorageFormat = 'library47' | 'library48' | 'library49' | 'library50' | 'library51';
 
 export type LegacyCoreStorageFormat = {
   format: 'legacy' | ManagedLibraryStorageFormat;
@@ -114,14 +114,15 @@ export function readerCoreStartupConfig(dataDirectory: string,
   const config: JsonObject = { dataDirectory };
   if (observation.requiresMigration && observation.explicitMigration !== null) {
     config['storageMigration'] = observation.explicitMigration;
-  } else if (observation.freshStorage) {
-    config['freshStorageFormat'] = 'library50';
+  } else {
+    config['freshStorageFormat'] = 'library51';
   }
   return config;
 }
 
 export function isManagedLibraryStorageFormat(format: unknown): format is ManagedLibraryStorageFormat {
-  return format === 'library47' || format === 'library48' || format === 'library49' || format === 'library50';
+  return format === 'library47' || format === 'library48' || format === 'library49' ||
+    format === 'library50' || format === 'library51';
 }
 
 export function requireCoreStorageFormat(value: unknown): LegacyCoreStorageFormat | undefined {

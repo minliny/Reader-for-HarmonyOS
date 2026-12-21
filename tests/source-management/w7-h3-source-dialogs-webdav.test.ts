@@ -296,7 +296,7 @@ test('#10 SourceJourneySurface: compact form dialogs, full-width segmented selec
   assert.match(surface, /\.onAreaChange\(\(_old: Area, next: Area\): void => \{\s*const width = readerPageAreaLength\(next\.width\);\s*const height = readerPageAreaLength\(next\.height\);\s*const originX = readerPageAreaLength\(next\.globalPosition\.x\);\s*const originY = readerPageAreaLength\(next\.globalPosition\.y\);/);
   for (const id of ['reader-source-v9-group-name', 'reader-source-filter-group-name']) {
     assert.match(surface,
-      new RegExp(`TextInput\\(\\{[^}]*\\}\\)\\s*\\.id\\('${id}'\\)\\s*\\.width\\('100%'\\)\\s*\\.height\\(resolveSourceControlHeight\\('formInput', this\\.fontScale\\)\\)`));
+      new RegExp(`TextInput\\(\\{[^}]*\\}\\)\\s*\\.id\\('${id}'\\)\\s*\\.enabled\\(!this\\.busy\\)\\s*\\.width\\('100%'\\)\\s*\\.height\\(resolveSourceControlHeight\\('formInput', this\\.fontScale\\)\\)`));
   }
   assert.match(surface,
     /TextInput\(\{ text: this\.subscriptions\.subscriptionName, placeholder: '请输入订阅名称' \}\)\s*\.enabled\(!this\.subscriptionEditorBusy\(\)\)\s*\.width\('100%'\)\s*\.height\(resolveSourceControlHeight\('formInput', this\.fontScale\)\)/);

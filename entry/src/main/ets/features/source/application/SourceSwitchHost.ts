@@ -55,6 +55,7 @@ export interface SourceSwitchSnapshot {
   failureMessage: string;
   pending?: SourceSwitchPendingTransaction;
   rollbackInFlight: boolean;
+  pendingCommand: boolean;
   write?: SourceSwitchWriteFact;
 }
 export interface PreviewChapterMatch {
@@ -162,7 +163,7 @@ export class SourceSwitchHost {
   private activePreviewTarget: { sourceId: string; bookId: string; match: PreviewChapterMatch } | undefined;
   private discoveryPublishTimer: number | undefined;
   private snapshot: SourceSwitchSnapshot = { scopeId: 0, visible: false, state: { kind: 'discovering' },
-    failureMessage: '', rollbackInFlight: false };
+    failureMessage: '', rollbackInFlight: false, pendingCommand: false };
 
   constructor(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
     this.runtime = runtime;
@@ -316,7 +317,8 @@ export class SourceSwitchHost {
   }
 
   stop(scopeId: number): void {
-    if (!this.currentScope(scopeId) || !this.snapshot.visible || this.busyOrUnknown()) return;
+    if (!this.currentScope(scopeId) || !this.snapshot.visible || this.busyOrUnknown() ||
+      this.snapshot.write?.readbackFailed === true || this.hasPendingCommand()) return;
     this.generation += 1; this.stopDiscovery();
     const state = this.snapshot.state;
     const skipped = state.kind === 'candidates' || state.kind === 'empty' ? state.skippedSources : undefined;
@@ -874,8 +876,13 @@ export class SourceSwitchHost {
     } finally { this.publishInterruptedDiscovery(generation, scopeId); }
   }
 
+  private hasPendingCommand(): boolean {
+    return this.context !== undefined && this.commandFor(this.identity()) !== undefined;
+  }
+
   private patch(value: Partial<SourceSwitchSnapshot>): void {
-    this.snapshot = { ...this.snapshot, ...value };
+    const next: SourceSwitchSnapshot = { ...this.snapshot, ...value };
+    this.snapshot = { ...next, pendingCommand: this.hasPendingCommand() };
   }
 
   private recordWrite(generation: number, action: 'commit' | 'rollback', evidence: ReaderWriteEvidence,
@@ -1078,6 +1085,7 @@ export class SourceSwitchHost {
         this.publish(); return;
       }
       this.patch({ rollbackInFlight: true });
+      this.publish();
       try {
         const restored = await this.shelf.loadShelfBook(write.restoredBook.sourceId, write.restoredBook.bookId, current);
         if (!this.admitted(generation)) return;
@@ -1218,6 +1226,7 @@ export class SourceSwitchHost {
   }
   private publish(duringRestore: boolean = false): void {
     if (!(duringRestore ? this.currentPage() : this.currentLease())) return;
+    this.snapshot = { ...this.snapshot, pendingCommand: this.hasPendingCommand() };
     // An observer failure must not turn a confirmed Core write into failure.
     try { this.lease?.changed(this.snapshot); } catch (error) { hilog.warn(0x5244, 'Reader', 'Source switch snapshot observer failed: %{private}s', errorMessageOf(error)); }
   }
@@ -1307,7 +1316,7 @@ export class SourceSwitchHost {
     this.failedIdentity = undefined;
     this.retire();
     this.snapshot = { scopeId: ++this.scopeGeneration, visible: false, state: { kind: 'discovering' },
-      failureMessage: '', rollbackInFlight: false };
+      failureMessage: '', rollbackInFlight: false, pendingCommand: false };
   }
 
 }

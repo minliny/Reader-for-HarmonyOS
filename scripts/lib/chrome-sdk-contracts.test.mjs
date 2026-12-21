@@ -2996,7 +2996,7 @@ test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height a
   );
   assert.ok(
     manageAction.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'symbol'),
-    'Normal-state manage action must provide a symbol so native mode renders circular glass icon and classic narrow mode uses headerTrailing tonal capsule',
+    'Normal-state manage action must provide a symbol so native and classic/wide modes render the shared circular icon action',
   );
   const manageSymbolArgs = expectCall(property(manageAction, 'symbol'), 'readerUiSymbol');
   assert.notEqual(manageSymbolArgs[0].text, 'check',
@@ -3036,14 +3036,13 @@ test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height a
   assert.match(property(pageHeaderBar.arguments[0], 'backLabel').getText(), /\? '关闭' : '返回'/);
 
   const trailingBody = method(downloadFile, 'headerTrailing', 'SharedDownloadScene');
-  const selectGroup = one(components(trailingBody, 'ReaderSecondaryActionGroup'), 'wide/classic select-all icon');
+  const selectGroup = one(components(trailingBody, 'ReaderSecondaryActionGroup'), 'unified icon headerTrailing action group');
   expectCall(property(selectGroup.arguments[0], 'actions'), 'headerActions', 'this');
   assert.equal(property(selectGroup.arguments[0], 'widthLimit').getText(), '44');
-  const manageBtn = one(components(trailingBody, 'ReaderButton').filter(btn =>
-    property(btn.arguments[0], 'focusId').text === 'reader-download:manage'), 'wide/classic manage ReaderButton');
-  assert.equal(property(manageBtn.arguments[0], 'variant').text, 'tonal');
-  assert.equal(property(manageBtn.arguments[0], 'visualSize').text, 'small');
-  assert.equal(property(manageBtn.arguments[0], 'actionEnabled').getText(), 'this.manageActionEnabled()');
+  assert.equal(property(selectGroup.arguments[0], 'nativeTitle').getText(), 'false');
+  assert.equal(property(selectGroup.arguments[0], 'active').getText(), 'this.active && !this.covered && this.sheet.length === 0');
+  assert.equal(components(trailingBody, 'ReaderButton').length, 0,
+    'classic/wide non-selecting header must render the edit icon action instead of a text ReaderButton');
   assert.equal(property(manageAction, 'enabled').getText(), 'this.manageActionEnabled()');
 
   const listItemsBody = method(downloadFile, 'listItems', 'SharedDownloadScene');

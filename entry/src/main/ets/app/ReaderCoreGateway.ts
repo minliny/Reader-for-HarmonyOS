@@ -222,6 +222,10 @@ export class ReaderCoreGateway {
       chapterCount: this.optionalNonNegativeInteger(book, 'chapterCount', 'bookshelf.list') ?? 0,
     };
     const coverUrl = this.optionalString(book, 'coverUrl');
+    const customCoverUrl = this.optionalString(book, 'customCoverUrl');
+    const customCoverSourceId = this.optionalString(book, 'customCoverSourceId');
+    const effectiveCoverUrl = this.optionalString(book, 'effectiveCoverUrl');
+    const effectiveCoverSourceId = this.optionalString(book, 'effectiveCoverSourceId');
     const contentKind = this.optionalString(book, 'contentKind');
     if (contentKind !== undefined) {
       if (contentKind !== 'text' && contentKind !== 'manga' && contentKind !== 'audio') throw new Error('invalid shelf contentKind');
@@ -241,6 +245,18 @@ export class ReaderCoreGateway {
     if (readingPosition !== undefined) decoded.readingPosition = readingPosition;
     if (coverUrl !== undefined) {
       decoded.coverUrl = coverUrl;
+    }
+    if (customCoverUrl !== undefined) {
+      decoded.customCoverUrl = customCoverUrl;
+    }
+    if (customCoverSourceId !== undefined) {
+      decoded.customCoverSourceId = customCoverSourceId;
+    }
+    if (effectiveCoverUrl !== undefined) {
+      decoded.effectiveCoverUrl = effectiveCoverUrl;
+    }
+    if (effectiveCoverSourceId !== undefined) {
+      decoded.effectiveCoverSourceId = effectiveCoverSourceId;
     }
     if (intro !== undefined) {
       decoded.intro = intro;

@@ -927,6 +927,7 @@ struct SourceSubscriptionsPane {
         SourceActionButton({ label: '查看更新', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
           acceptsAction: this.acceptsAction, onAction: (): void => this.onCheckSubscriptions([sub]) });
         SourceActionButton({ label: '编辑', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32, variant: 'subtle',
+          actionEnabled: !this.blocked,
           acceptsAction: this.acceptsAction,
           onAction: (): void => this.onOpenSubscriptionEditor(sub) });
         SourceActionButton({ label: '删除', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32, variant: 'danger',
@@ -1016,6 +1017,7 @@ struct SourceSubscriptionsPane {
                 scheme: this.scheme,
                 busy: this.busy,
                 primary: true,
+                actionEnabled: !this.blocked,
                 acceptsAction: this.acceptsAction,
                 onAction: (): void => this.onOpenSubscriptionEditor(undefined),
               });
@@ -1776,6 +1778,7 @@ export struct SourceJourneySurface {
   }
 
   private closeDeleteConfirm(): void {
+    if (this.busy) return;
     this.pendingDelete = undefined;
     this.publishBack();
   }
@@ -1784,6 +1787,7 @@ export struct SourceJourneySurface {
     return (action: string): void => {
       const request = this.pendingDelete;
       if (request === undefined || generation !== this.deleteConfirmationGeneration) return;
+      if (action === 'cancel' && this.busy) return;
       if (action === 'delete' && !this.canConfirmDelete(request)) return;
       this.closeDeleteConfirm();
       if (action === 'delete') {
@@ -1829,7 +1833,7 @@ export struct SourceJourneySurface {
   }
 
   private closeLogin(): void {
-    if (this.login?.submitting === true) return;
+    if (this.busy || this.login?.submitting === true) return;
     this.host()?.cancelLogin();
     this.login = undefined;
     this.publishBack();
@@ -1879,17 +1883,26 @@ export struct SourceJourneySurface {
     this.open('group-detail');
   }
 
-  private groupMutation(action: SourceGroupAction, groupId?: string, nameDraft?: string, sourceIds: string[] = this.ids()): void {
+  private groupMutation(action: SourceGroupAction, groupId?: string, nameDraft?: string, sourceIds: string[] = this.ids(),
+    fromQuickGroup: boolean = false): void {
     const request = this.grouping.buildMutation(action, this.snapshot(), sourceIds, groupId, nameDraft);
     if (request === undefined) return;
     void this.run(async (host): Promise<void> => {
-      if (await host.editGroup(this.identity, request) &&
-        this.mounted && this.host() === host && action === 'assign') {
-        if (this.grouping.addingGroupMembers) this.editGroupMembers(false);
-        else {
-          this.grouping.setSelection([]);
-          this.projectRows();
+      const ok = await host.editGroup(this.identity, request);
+      if (!this.mounted || this.host() !== host) return;
+      if (ok) {
+        if (fromQuickGroup) this.grouping.quickGroupError = '';
+        if (action === 'assign') {
+          if (this.grouping.addingGroupMembers) this.editGroupMembers(false);
+          else {
+            this.grouping.setSelection([]);
+            this.projectRows();
+          }
         }
+      } else if (fromQuickGroup && this.snapshot().original?.blocked !== true) {
+        const snap = this.snapshot();
+        this.grouping.quickGroupError = snap.statusKind !== 'success' && snap.statusMessage.length > 0
+          ? snap.statusMessage : '分组创建失败，请检查名称后重试';
       }
     });
   }
@@ -1944,7 +1957,7 @@ export struct SourceJourneySurface {
     return {
       busy: this.busy,
       blocked,
-      awaitingToggleConfirmation: blocked && !sourceToggleNeedsRecovery(snapshot.original, this.pendingSourceIds),
+      awaitingToggleConfirmation: this.awaitingToggleConfirmation(snapshot),
       catalogReady: snapshot.catalog !== undefined,
       detail: this.pane === 'group-detail',
       group: this.grouping.group,
@@ -2156,15 +2169,21 @@ export struct SourceJourneySurface {
     return readerFloatingFooterVeilPaint(geometry, this.scheme, true);
   }
 
-  private groupFilterSheetLayout(): SourceFilterSheetLayout {
+  private groupFilterSheetLayout(reserveBanner: boolean = false): SourceFilterSheetLayout {
     this.metricsRevision;
     const viewport = readerBottomSheetViewport(ReaderWindowCoordinator.metrics());
-    return resolveSourceFilterSheetLayout(
+    const layout = resolveSourceFilterSheetLayout(
       viewport.viewport.height,
       viewport.bottomSafeInset,
       this.fontScale,
       this.editorKeyboardVisible(),
     );
+    if (!reserveBanner) return layout;
+    const scale = Number.isFinite(this.fontScale) ? Math.max(1, Math.min(1.4, this.fontScale)) : 1;
+    return {
+      maxSurfaceHeight: layout.maxSurfaceHeight,
+      listMaxHeight: Math.max(0, layout.listMaxHeight - Math.round(52 * scale + 8)),
+    };
   }
 
   private editorViewportHeight(): number {
@@ -2482,12 +2501,18 @@ export struct SourceJourneySurface {
       .onDidScroll((): void => this.updateTopFade(this.listScroller));
   }
 
+  private awaitingToggleConfirmation(snapshot: SourceManagementSnapshot): boolean {
+    return snapshot.original?.blocked === true && !sourceToggleNeedsRecovery(snapshot.original, this.pendingSourceIds);
+  }
+
   private footerState(): SourceFooterState {
     const snapshot = this.snapshot();
     return {
       batch: this.grouping.batch, detail: this.pane === 'group-detail', adding: this.grouping.addingGroupMembers,
       ungrouped: this.grouping.group === 'ungrouped', busy: this.busy || snapshot.statusKind === 'loading',
-      blocked: snapshot.original?.blocked === true, catalogReady: snapshot.catalog !== undefined,
+      blocked: snapshot.original?.blocked === true,
+      awaitingToggleConfirmation: this.awaitingToggleConfirmation(snapshot),
+      catalogReady: snapshot.catalog !== undefined,
       visible: this.visibleCount, selected: this.grouping.selection.length, canEnable: this.canEnable,
       canDisable: this.canDisable,
     };
@@ -2651,6 +2676,7 @@ export struct SourceJourneySurface {
   }
 
   private closeGroupEditor(): void {
+    if (this.busy) return;
     this.editingGroup = undefined;
     this.grouping.clearGroupEditorDraft();
     this.publishBack();
@@ -2666,6 +2692,7 @@ export struct SourceJourneySurface {
   }
 
   private saveEditingGroup(): void {
+    if (this.busy) return;
     const groupId = this.editingGroup;
     if (groupId === undefined) return;
     const draft = this.groupDraftState();
@@ -2679,6 +2706,7 @@ export struct SourceJourneySurface {
     Column({ space: 6 }) {
       TextInput({ text: this.grouping.groupDraft, placeholder: '请输入分组名称' })
         .id('reader-source-v9-group-name')
+        .enabled(!this.busy)
         .width('100%')
         .height(resolveSourceControlHeight('formInput', this.fontScale))
         .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
@@ -2706,12 +2734,13 @@ export struct SourceJourneySurface {
       closeEnabled: !this.busy,
       onClose: (): void => { if (!this.busy) this.closeGroupEditor(); },
       actions: [
-        new DialogActionView('cancel', '取消', 'default', true, true),
+        new DialogActionView('cancel', '取消', 'default', !this.busy, true),
         new DialogActionView('save', this.editingGroup === '' ? '创建' : '保存', 'primary',
           this.groupDraftState().canSave && !this.busy, false,
           'reader-source-v9-group-save'),
       ],
       onAction: (action: string): void => {
+        if (this.busy) return;
         if (action === 'cancel') this.closeGroupEditor();
         else if (action === 'save') this.saveEditingGroup();
       },
@@ -2753,6 +2782,21 @@ export struct SourceJourneySurface {
   @Builder
   private subscriptionDialogBody() {
     Column({ space: 10 }) {
+      if (this.subscriptions.editorBlocked || sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds)) {
+        Text(`${this.recoveryNotice().message}（请先关闭此弹窗并核对上次操作结果）`)
+          .fontSize(12).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_DANGER', this.scheme))
+          .width('100%');
+      } else if (this.awaitingToggleConfirmation(this.snapshot())) {
+        Text('正在确认书源开关状态，请稍候…')
+          .fontSize(12).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+          .width('100%');
+      } else if (this.subscriptions.editorError.trim().length > 0) {
+        Text(this.subscriptions.editorError).fontSize(12).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_DANGER', this.scheme))
+          .width('100%');
+      }
       if (this.subscriptions.editingSubscription === undefined) {
         Column({ space: 6 }) {
           this.subscriptionFieldLabel('订阅类型');
@@ -2812,13 +2856,19 @@ export struct SourceJourneySurface {
         new DialogActionView('cancel', '取消', 'default', !this.subscriptionEditorBusy(), true),
         new DialogActionView('save', this.subscriptions.editingSubscription === undefined ? '添加' : '保存', 'primary',
           this.subscriptions.subscriptionName.trim().length > 0 &&
-          this.subscriptions.subscriptionUrl.trim().length > 0 && !this.subscriptionEditorBusy(), false),
+          this.subscriptions.subscriptionUrl.trim().length > 0 &&
+          !this.subscriptionEditorBusy() &&
+          !this.subscriptions.editorBlocked &&
+          this.snapshot().original?.blocked !== true, false),
       ],
       onAction: (action: string): void => {
         if (action === 'cancel') {
           if (!this.subscriptionEditorBusy()) this.closeSubscriptionEditor();
         } else if (action === 'save') {
-          if (!this.subscriptionEditorBusy()) void this.run((host): Promise<void> => this.saveEditingSubscription(host));
+          if (!this.subscriptionEditorBusy() && !this.subscriptions.editorBlocked &&
+            this.snapshot().original?.blocked !== true) {
+            void this.run((host): Promise<void> => this.saveEditingSubscription(host));
+          }
         }
       },
       body: (): void => { this.subscriptionDialogBody(); },
@@ -2837,15 +2887,17 @@ export struct SourceJourneySurface {
   }
 
   private closeQuickGroupCreate(): void {
+    if (this.busy) return;
     this.grouping.closeQuickGroupCreate(this.pane);
     this.publishBack();
   }
 
   private saveQuickGroupCreate(): void {
+    if (this.busy) return;
     const draft = this.quickGroupDraftState();
     if (!draft.canSave) return;
     this.closeQuickGroupCreate();
-    this.groupMutation('create', undefined, draft.name);
+    this.groupMutation('create', undefined, draft.name, undefined, true);
   }
 
   private groupFilterRowEnabled(groupId: string): boolean {
@@ -2857,6 +2909,7 @@ export struct SourceJourneySurface {
     Column({ space: 6 }) {
       TextInput({ text: this.grouping.quickGroupDraft, placeholder: '请输入分组名称' })
         .id('reader-source-filter-group-name')
+        .enabled(!this.busy)
         .width('100%')
         .height(resolveSourceControlHeight('formInput', this.fontScale))
         .borderRadius(SOURCE_FORM_INPUT_RADIUS).padding({ left: 12, right: 12 })
@@ -2884,12 +2937,13 @@ export struct SourceJourneySurface {
       closeEnabled: !this.busy,
       onClose: (): void => { if (!this.busy) this.closeQuickGroupCreate(); },
       actions: [
-        new DialogActionView('cancel', '取消', 'default', true, true),
+        new DialogActionView('cancel', '取消', 'default', !this.busy, true),
         new DialogActionView('save', '创建', 'primary',
           this.quickGroupDraftState().canSave && !this.busy, false,
           'reader-source-filter-group-save'),
       ],
       onAction: (action: string): void => {
+        if (this.busy) return;
         if (action === 'cancel') this.closeQuickGroupCreate();
         else if (action === 'save') this.saveQuickGroupCreate();
       },
@@ -2908,12 +2962,6 @@ export struct SourceJourneySurface {
         scheme: this.scheme === 'night' ? 'night' : 'day',
         onClose: (): void => { this.grouping.closeGroupPanel(); this.publishBack(); },
       });
-    }.width('100%');
-  }
-
-  @Builder
-  private groupSelectorSheetBody() {
-    Column({ space: 12 }) {
       Column({ space: 12 }) {
         Column({ space: 6 }) {
           Text('书源类型').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
@@ -3000,7 +3048,26 @@ export struct SourceJourneySurface {
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
             .alignItems(VerticalAlign.Center);
         }.id('reader-source-group-panel').width('100%').alignItems(HorizontalAlign.Start);
-      }.width('100%');
+      }.width('100%').padding({ left: 16, right: 16, bottom: 12 });
+    }.width('100%');
+  }
+
+  private groupSheetBannerMessage(): string {
+    if (sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds)) {
+      return `${this.recoveryNotice().message}（请先关闭此面板并核对上次操作结果）`;
+    }
+    return this.grouping.quickGroupError;
+  }
+
+  @Builder
+  private groupSelectorSheetBody() {
+    Column() {
+      if (this.groupSheetBannerMessage().length > 0) {
+        Text(this.groupSheetBannerMessage()).fontSize(12).lineHeight('16fp')
+          .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(readerAppColor('TOK_DANGER', this.scheme))
+          .width('100%').padding({ left: 16, right: 16, bottom: 8 });
+      }
       Column() {
         List({ space: 0 }) {
           if (sourceGroupMatchesQuery('全部分组', this.grouping.groupQuery)) {
@@ -3069,7 +3136,7 @@ export struct SourceJourneySurface {
           }
         }.width('100%')
           .constraintSize({
-            maxHeight: this.groupFilterSheetLayout().listMaxHeight,
+            maxHeight: this.groupFilterSheetLayout(this.groupSheetBannerMessage().length > 0).listMaxHeight,
           })
           .cachedCount(8)
           .scrollBar(BarState.Auto)
@@ -3235,7 +3302,7 @@ export struct SourceJourneySurface {
       title: '删除书源',
       nativeId: 'reader-source-delete-dialog',
       actions: [
-        new DialogActionView('cancel', '取消', 'default', true, true),
+        new DialogActionView('cancel', '取消', 'default', !this.busy, true),
         new DialogActionView('delete', '删除', 'danger', this.canConfirmDelete(this.pendingDelete), false),
       ],
       onAction: this.deleteAction(this.deleteConfirmationGeneration),
@@ -3524,6 +3591,7 @@ export struct SourceJourneySurface {
         ReaderDialogHost({
           host: this.dialogBounds(),
           transitionSubject: 'source-filter-group-create',
+          dismissible: !this.busy,
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-filter-group-create:${this.identity}`,
@@ -3585,6 +3653,7 @@ export struct SourceJourneySurface {
         ReaderDialogHost({
           host: this.dialogBounds(),
           transitionSubject: 'source-delete',
+          dismissible: !this.busy,
           scrimTransition: readerDialogScrimTransition(this.reduceMotion),
           cardTransition: readerDialogCardTransition(this.reduceMotion),
           overlayChromeToken: `source-delete:${this.identity}`,

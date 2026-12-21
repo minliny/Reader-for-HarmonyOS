@@ -9,12 +9,14 @@ import { createReaderTtsState } from '../../entry/src/main/ets/features/reading/
 import { createReaderControlReplaceState } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlReplaceState.ts';
 import { EMPTY_READING_DIRECTORY_RECOVERY } from '../../entry/src/main/ets/features/reading/presentation/ReadingDirectoryRecovery.ts';
 import {
+  READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP,
   READER_CONTROL_MOTION_NAVIGATION_BOTTOM,
   READER_CONTROL_MOTION_NAVIGATION_HEIGHT,
   READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET,
   READER_CONTROL_MOTION_NAVIGATION_LEFT,
   READER_CONTROL_REGULAR_DOCK_HEIGHT,
   READER_ISLAND_PLAYBACK_HORIZONTAL_INSET,
+  READER_ISLAND_PLAYBACK_RIGHT_INSET,
   READER_ISLAND_PLAYBACK_TARGET,
   readerControlHasFullContentSurface,
   readerControlHasQuickContentSurface,
@@ -231,11 +233,12 @@ test('a 320vp reader keeps four touch targets and status text before allocating 
   assert.equal(READER_ISLAND_PLAYBACK_TARGET, 44);
   assert.equal(readerPlaybackStripShowsBadge(strip, 1), false);
   assert.equal(READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, 12);
+  assert.equal(READER_ISLAND_PLAYBACK_RIGHT_INSET, 3);
   const compactStatusWidth = strip - 4 * READER_ISLAND_PLAYBACK_TARGET - 2 -
-    2 * READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - 4 - 11;
+    READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - READER_ISLAND_PLAYBACK_RIGHT_INSET - 4 - 11;
   assert.ok(compactStatusWidth >= 4 * 11);
-  assert.equal(readerPlaybackStripShowsBadge(317, 1), false);
-  assert.equal(readerPlaybackStripShowsBadge(318, 1), true);
+  assert.equal(readerPlaybackStripShowsBadge(308, 1), false);
+  assert.equal(readerPlaybackStripShowsBadge(309, 1), true);
   assert.equal(readerPlaybackStripShowsBadge(320, 1.5), false);
   assert.equal(readerPlaybackStripShowsBadge(380, 1.5), true);
   assert.equal(readerPlaybackStripShowsBadge(Number.NaN, 1), false);
@@ -462,10 +465,13 @@ test('Plan A bottom bar geometry aligns nav inset, height, and quickToDockDeadGa
   assert.equal(mod.navigation.height, READER_CONTROL_MOTION_NAVIGATION_HEIGHT);
   assert.equal(home.navigation.y, mod.navigation.y);
   const quickToDockDeadGap = home.navigation.y - (home.content.y + home.content.height);
-  assert.equal(quickToDockDeadGap, 13);
+  assert.equal(READER_CONTROL_MOTION_NAVIGATION_HEIGHT, 78);
+  assert.equal(READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP, 15);
+  assert.equal(quickToDockDeadGap, 15);
   assert.equal(mod.content.y, home.content.y);
-  assert.equal(mod.content.height, quickToDockDeadGap === 13 ? home.navigation.y - mod.content.y - 13 : 0);
+  assert.equal(mod.content.height, home.navigation.y - mod.content.y - 15);
   const bottomMargin = (home.shell.y + home.shell.height) - (home.navigation.y + home.navigation.height);
+  assert.equal(bottomMargin, 13);
   assert.equal(bottomMargin, READER_CONTROL_MOTION_NAVIGATION_BOTTOM - READER_CONTROL_MOTION_NAVIGATION_HEIGHT);
   assert.equal(home.brightness.y, home.content.y);
   assert.equal(home.brightness.height, home.content.height);

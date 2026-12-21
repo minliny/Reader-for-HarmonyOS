@@ -1143,20 +1143,8 @@ export struct SharedDownloadScene {
   @Builder
   private headerTrailing() {
     if (this.view.detailKey.length === 0) {
-      if (this.selecting) {
-        ReaderSecondaryActionGroup({ actions: this.headerActions(), widthLimit: 44,
-          nativeTitle: false, active: !this.covered && this.sheet.length === 0 });
-      } else {
-        ReaderButton({
-          label: '管理',
-          focusId: 'reader-download:manage',
-          variant: 'tonal',
-          visualSize: 'small',
-          scheme: this.scheme,
-          actionEnabled: this.manageActionEnabled(),
-          onAction: (): void => { if (this.current()) this.startSelection(); },
-        });
-      }
+      ReaderSecondaryActionGroup({ actions: this.headerActions(), widthLimit: 44,
+        nativeTitle: false, active: this.active && !this.covered && this.sheet.length === 0 });
     }
   }
 
@@ -1189,16 +1177,22 @@ export struct SharedDownloadScene {
     return !this.primaryActionBusy && this.dockPrimaryActions().some(row => row.action === action && row.enabled);
   }
 
-  private dockDeleteEnabled(): boolean {
-    return this.visibleSelectedBookCount() > 0 && this.actionCapabilities().canDelete;
+  private dockPauseEnabled(): boolean {
+    return !this.primaryActionBusy && this.actionCapabilities().canPause;
   }
 
-  private async performDockPrimary(action: 'download' | 'resume'): Promise<void> {
-    if (!this.current() || !this.listSelecting() || !this.dockPrimaryEnabled(action)) return;
+  private dockDeleteEnabled(): boolean {
+    return !this.primaryActionBusy && this.visibleSelectedBookCount() > 0 && this.actionCapabilities().canDelete;
+  }
+
+  private async performDockAction(action: 'download' | 'resume' | 'pause'): Promise<void> {
+    if (!this.current() || !this.listSelecting()) return;
+    const enabled = action === 'pause' ? this.dockPauseEnabled() : this.dockPrimaryEnabled(action);
+    if (!enabled) return;
     const identity = this.identity;
     this.primaryActionBusy = true;
     try {
-      await this.dispatchAction(action, true);
+      await this.dispatchAction(action, action !== 'pause');
     } finally {
       if (this.mounted && this.identity === identity) this.primaryActionBusy = false;
     }
@@ -1223,7 +1217,7 @@ export struct SharedDownloadScene {
   }
 
   private requestSelectedBooksDelete(): void {
-    if (!this.current()) return;
+    if (!this.current() || (this.listSelecting() && this.primaryActionBusy)) return;
     const result = requestFrozenChapterDelete(
       this.menuState(),
       this.identity,
@@ -1252,8 +1246,8 @@ export struct SharedDownloadScene {
         variant: 'tonal',
         visualSize: 'small',
         scheme: this.scheme,
-        actionEnabled: this.actionCapabilities().canPause,
-        onAction: (): void => { if (this.current()) this.perform('pause'); },
+        actionEnabled: this.dockPauseEnabled(),
+        onAction: (): void => { void this.performDockAction('pause'); },
       });
       ForEach(this.dockPrimaryActions(), (row: SharedDownloadSelectionDockPrimaryAction): void => {
         ReaderButton({
@@ -1263,7 +1257,7 @@ export struct SharedDownloadScene {
           visualSize: 'small',
           scheme: this.scheme,
           actionEnabled: this.dockPrimaryEnabled(row.action),
-          onAction: (): void => { void this.performDockPrimary(row.action); },
+          onAction: (): void => { void this.performDockAction(row.action); },
         });
       }, (row: SharedDownloadSelectionDockPrimaryAction): string => row.action);
       ReaderButton({
@@ -1440,7 +1434,7 @@ export struct SharedDownloadScene {
       showBack: this.listSelecting() || !this.embeddedWide || this.view.detailKey.length > 0,
       backSymbol: this.listSelecting() ? 'close' : 'back',
       backLabel: this.listSelecting() ? '关闭' : '返回',
-      floating: true, centered: true, trailingWidthVp: this.listSelecting() ? 44 : 64,
+      floating: true, centered: true, trailingWidthVp: 44,
       onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
       trailing: (): void => { this.headerTrailing(); },
     });

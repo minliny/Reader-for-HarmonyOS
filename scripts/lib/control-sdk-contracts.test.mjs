@@ -2268,3 +2268,621 @@ test('WP-3A Settings module consumes panel availableWidth rather than global win
   assert.equal(props.availableWidth, '$$.scene.geometry.width()');
   assert.equal(props.availableHeight, '$$.scene.geometry.height()');
 });
+
+test('R5-01 (ETS SDK AST): launch stage matches strip tokens, removes dead voiceOptions, resets generation, reconciles appearance, and guards TTS/AutoPage actor retirement', () => {
+  const surfaceHostTree = source('features/reading/ui/ReaderReadingSurfaceHost');
+  const launchInvoke = findNodes(surfaceHostTree, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderSessionLaunchStage')[0];
+  assert.ok(launchInvoke, 'missing ReaderSessionLaunchStage invocation');
+  const launchProps = nodeProperties(launchInvoke.arguments[0]);
+  assert.equal(launchProps.sourceSurfaceColor, "readerAppColor('TOK_READ_STRIP', this.view!.scheme())");
+  assert.equal(launchProps.sourceBorderColor, "readerAppColor('TOK_READ_STRIP_LINE', this.view!.scheme())");
+  assert.equal(launchProps.sharpSource.includes('voiceOptions'), false);
+
+  const launchStageTree = source('features/reading/ui/ReaderSessionLaunchStage');
+  assert.equal(launchStageTree.getText().includes('voiceOptions'), false);
+
+  const panelSurfaceTree = source('features/reading/ui/ReaderControlPanelSurface');
+  const panelClass = findNodes(panelSurfaceTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'ReaderControlPanelRuntimeHost')[0];
+  assert.ok(panelClass, 'missing ReaderControlPanelRuntimeHost class');
+  assert.match(method(panelClass, 'unmount').getText(), /this\.capturedLaunchGeneration\s*=\s*0;/);
+  const sampleText = method(panelClass, 'onLaunchSampleChanged').getText();
+  const genIdx = sampleText.indexOf('const generation =');
+  assert.ok(genIdx > 0, 'missing const generation declaration in onLaunchSampleChanged');
+  assert.match(sampleText.slice(0, genIdx), /if \(sample === undefined\)[\s\S]*this\.capturedLaunchGeneration\s*=\s*0;/);
+
+  const prefsTree = source('features/reading/ui/ReaderViewportAndPrefsController');
+  const prefsClass = findNodes(prefsTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'ReaderViewportAndPrefsController')[0];
+  assert.ok(prefsClass, 'missing ReaderViewportAndPrefsController class');
+  assert.match(method(prefsClass, 'admitAppearanceSnapshot').getText(), /this\.effects\.reconcileLaunchLayout\?\.\(\);/);
+
+  const ttsTree = source('features/reading/ui/ReaderControlTtsContent');
+  const ttsStruct = findNodes(ttsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlTtsContent')[0];
+  assert.ok(ttsStruct, 'missing ReaderControlTtsContent struct');
+  const ttsWatches = findNodes(ttsTree, node =>
+    ts.isPropertyDeclaration(node) && node.getText().includes('readerWindowMetricsRevision') &&
+    node.getText().includes("Watch('updateActor')"));
+  assert.equal(ttsWatches.length, 1, 'ReaderControlTtsContent.ets must have exactly one readerWindowMetricsRevision @Watch(updateActor) binding');
+  assert.equal(ttsStruct.getText().includes('readerWindowMetricsRevision'), true);
+  assert.match(method(ttsStruct, 'updateActor').getText(), /this\.actorMetricsRevision !== this\.metricsRevision\)\s*return;/);
+  assert.match(method(ttsStruct, 'updateActor').getText(), /this\.mountedActorId\s*=\s*readerSessionMorphActorId\(kind\);/);
+  const playbackText = method(ttsStruct, 'playback').getText();
+  assert.match(playbackText, /toggleAccessibleLabel:\s*this\.visualState\(\)\.status === 'playing'/);
+  assert.match(playbackText, /this\.active\(this\.visualState\(\)\)/);
+  assert.match(method(ttsStruct, 'transportAvailable').getText(), /const state = this\.visualState\(\);/);
+  const ttsRetireText = method(ttsStruct, 'retireMountedActorIfDetached').getText();
+  assert.match(ttsRetireText, /this\.moreSheetMode/);
+  assert.match(ttsRetireText, /!this\.sourceDetached/);
+  assert.match(ttsRetireText, /this\.sourceTransferGeneration <= 0/);
+  assert.match(ttsRetireText, /this\.mountedActorId\.length === 0/);
+  assert.match(ttsRetireText, /this\.retiredActorGeneration === this\.sourceTransferGeneration/);
+  assert.match(method(ttsStruct, 'aboutToDisappear').getText(), /this\.retireMountedActorIfDetached\(\);/);
+  const ttsPlaybackCol = componentAttributes(method(ttsStruct, 'morphActorPlayback'), 'Column')[0];
+  assert.match(ttsPlaybackCol.attributes.get('onAppear')?.getText() ?? '', /this\.mountedActorId\s*=/);
+  assert.match(ttsPlaybackCol.attributes.get('onDisAppear')?.getText() ?? '', /this\.retireMountedActorIfDetached\(\);/);
+
+  const autoIslandTree = source('features/reading/ui/ReaderControlAutoPageIslandSection');
+  const autoIslandStruct = findNodes(autoIslandTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlAutoPageIslandSection')[0];
+  assert.ok(autoIslandStruct, 'missing ReaderControlAutoPageIslandSection struct');
+  const autoRetireText = method(autoIslandStruct, 'retireMountedActorIfDetached').getText();
+  assert.match(autoRetireText, /!this\.sourceDetached/);
+  assert.match(autoRetireText, /this\.sourceTransferGeneration <= 0/);
+  assert.match(autoRetireText, /this\.mountedActorId\.length === 0/);
+  assert.match(autoRetireText, /this\.retiredActorGeneration === this\.sourceTransferGeneration/);
+  assert.match(method(autoIslandStruct, 'aboutToDisappear').getText(), /this\.retireMountedActorIfDetached\(\);/);
+  const autoPlaybackStack = componentAttributes(method(autoIslandStruct, 'islandPlayback'), 'Stack')[0];
+  assert.match(autoPlaybackStack.attributes.get('onAppear')?.getText() ?? '', /this\.mountedActorId\s*=\s*this\.actorIdValue/);
+  assert.match(autoPlaybackStack.attributes.get('onAreaChange')?.getText() ?? '', /this\.mountedActorId\s*=\s*this\.actorIdValue/);
+  assert.match(autoPlaybackStack.attributes.get('onDisAppear')?.getText() ?? '', /this\.retireMountedActorIfDetached\(\);/);
+});
+
+test('R5-04/05 (ETS SDK AST): native direct sheet watches scheme/prefs and resets cached bounds, classic direct Dock hosts safe-area toast, unverified origin hides current recovery blocker immediately, and tree binds pendingNodeId to chapterIndex', () => {
+  const panelHostTree = source('features/reading/ui/ReaderControlPanelHost');
+  const panelHostStruct = findNodes(panelHostTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlPanel')[0];
+  assert.ok(panelHostStruct, 'missing ReaderControlPanel struct');
+  for (const key of ['readerAppScheme', 'readerSystemScheme', 'readerNavigationAppearancePreferences']) {
+    const prop = findNodes(panelHostStruct, node =>
+      ts.isPropertyDeclaration(node) && node.getText().includes(`@StorageProp('${key}')`))[0];
+    assert.ok(prop, `missing @StorageProp('${key}') in ReaderControlPanel`);
+    assert.ok(prop.getText().includes("@Watch('syncNativeDirectSheetMount')"),
+      `${key} must watch syncNativeDirectSheetMount`);
+  }
+  const syncMountText = method(panelHostStruct, 'syncNativeDirectSheetMount').getText();
+  assert.ok(syncMountText.includes('this.nativeDirectSheetBodyWidth = 0'), 'must reset cached native sheet width');
+  assert.ok(syncMountText.includes('this.nativeDirectSheetBodyHeight = 0'), 'must reset cached native sheet height');
+  const dockToastCalls = findNodes(method(panelHostStruct, 'Dock'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderTransientToast');
+  assert.equal(dockToastCalls.length, 1, 'classic direct Dock must mount exactly one ReaderTransientToast');
+  const dockToastProps = nodeProperties(dockToastCalls[0].arguments[0]);
+  assert.ok('bottomOffset' in dockToastProps,
+    'classic direct Dock ReaderTransientToast must supply safe-area bottomOffset');
+  assert.equal(method(panelHostStruct, 'classicDirectSheetToastBottomOffset').getText().includes('readerBottomSheetBottomPadding'), true);
+
+  const opsTree = source('features/reading/ui/ReaderControlDirectoryOperationsHost');
+  const opsClass = findNodes(opsTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'ReaderControlDirectoryOperationsHost')[0];
+  assert.ok(opsClass, 'missing ReaderControlDirectoryOperationsHost class');
+  const showFailureText = method(opsClass, 'showFailure').getText();
+  const unverifiedIdx = showFailureText.indexOf('if (!originVerified)');
+  assert.ok(unverifiedIdx > 0, 'missing if (!originVerified) branch in showFailure');
+  const unverifiedBranch = showFailureText.slice(unverifiedIdx);
+  assert.ok(unverifiedBranch.includes('ticket.controlOpenRevision === this.view.openRevision()'),
+    'unverified-origin hide must check controlOpenRevision ownership');
+  assert.ok(unverifiedBranch.includes('this.actions.hideControlForRecovery()'),
+    'unverified-origin hide must call non-waiting hideControlForRecovery, not commit-oriented closeControl');
+
+  const navTree = source('features/reading/ui/ReaderDirectoryNavigationSurface');
+  const navStruct = findNodes(navTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderDirectoryNavigationSurface')[0];
+  assert.ok(navStruct, 'missing ReaderDirectoryNavigationSurface struct');
+  const pendingProp = findNodes(navStruct, node =>
+    ts.isPropertyDeclaration(node) && node.name?.text === 'pendingChapterIndex')[0];
+  assert.ok(pendingProp.getText().includes("@Watch('onPendingChapterChanged')"));
+  const pendingChangedText = method(navStruct, 'onPendingChapterChanged').getText();
+  assert.ok(pendingChangedText.includes('this.pendingChapterIndex !== this.pendingNodeChapterIndex'),
+    'direct chapter jump without -1 must clear stale pendingNodeId');
+  const resolvingText = method(navStruct, 'isResolvingNode').getText();
+  assert.ok(resolvingText.includes('this.pendingNodeChapterIndex !== node.chapterIndex'));
+  assert.ok(resolvingText.includes('this.pendingNodeId === node.nodeId'));
+  assert.ok(method(navStruct, 'useTarget').getText().includes('this.pendingNodeChapterIndex = node.chapterIndex'));
+  assert.ok(method(navStruct, 'useTarget').getText().includes('this.clearPendingNode()'));
+  assert.ok(method(navStruct, 'retireSelection').getText().includes('this.clearPendingNode()'));
+  assert.ok(method(navStruct, 'textRow').getText().includes('this.isResolvingNode(node)'));
+});
+
+test('R5-06/07: AppRouteJourneyBindings wires isDetailDirectoryRoute and fullscreen SourceSwitchProgress uses stable topInset', () => {
+  const bindingsTree = source('app/composition/AppRouteJourneyBindings');
+  const bindingsClass = findNodes(bindingsTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'AppRouteJourneyBindings')[0];
+  assert.ok(bindingsClass, 'missing AppRouteJourneyBindings class');
+  const overlayHostMethod = method(bindingsClass, 'overlayDialogHost');
+  const returnedObj = findNodes(overlayHostMethod, node => ts.isObjectLiteralExpression(node))[0];
+  assert.ok(returnedObj, 'overlayDialogHost must return an object literal');
+  const props = nodeProperties(returnedObj);
+  assert.equal(props['isDetailDirectoryRoute'], '(): boolean => this.isDetailDirectoryRoute()',
+    'overlayDialogHost must wire isDetailDirectoryRoute to this.isDetailDirectoryRoute()');
+  const isDetailDirText = method(bindingsClass, 'isDetailDirectoryRoute').getText();
+  assert.ok(isDetailDirText.includes("this.route === 'directory'") &&
+    isDetailDirText.includes("this.directoryReturnTarget === 'detail'"),
+    'isDetailDirectoryRoute must require both directory route and detail return target');
+
+  const surfaceTree = source('features/reading/ui/ReaderReadingSurfaceHost');
+  const progressCalls = findNodes(surfaceTree, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'SourceSwitchProgress');
+  assert.equal(progressCalls.length, 1, 'expected one fullscreen SourceSwitchProgress in ReaderReadingSurfaceHost');
+  const progressArgs = nodeProperties(progressCalls[0].arguments[0]);
+  assert.equal(progressArgs['active'], 'this.windowChromeActive',
+    'fullscreen SourceSwitchProgress must preserve active: this.windowChromeActive');
+  assert.ok(progressArgs['topInset']?.startsWith('readerStableInteractiveSafeTop('),
+    'fullscreen SourceSwitchProgress must align topInset with SourceSwitchPanel using readerStableInteractiveSafeTop');
+});
+
+test('R5-10: SourceJourneySurface keeps raw write barriers while allowing pane openers during in-flight toggle confirmation', () => {
+  const tree = source('features/source/ui/SourceJourneySurface');
+  const surface = findNodes(tree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SourceJourneySurface')[0];
+  assert.ok(surface, 'missing SourceJourneySurface struct');
+  const helperText = method(surface, 'awaitingToggleConfirmation').getText();
+  assert.ok(helperText.includes('snapshot.original?.blocked === true') &&
+    helperText.includes('!sourceToggleNeedsRecovery(snapshot.original, this.pendingSourceIds)'));
+  const footerText = method(surface, 'footerState').getText();
+  assert.ok(footerText.includes('blocked: snapshot.original?.blocked === true'),
+    'footerState must keep raw blocked for write actions');
+  assert.ok(footerText.includes('awaitingToggleConfirmation: this.awaitingToggleConfirmation(snapshot)'),
+    'footerState must expose awaitingToggleConfirmation for import/create openers');
+  const rowText = method(surface, 'rowActionState').getText();
+  assert.ok(rowText.includes('const blocked = snapshot.original?.blocked === true;') &&
+    rowText.includes('awaitingToggleConfirmation: this.awaitingToggleConfirmation(snapshot)'));
+});
+
+test('R5-12/13: SharedDownloadScene unifies icon header action, pins select-all mutation, and gates dock pause/delete on primaryActionBusy', () => {
+  const tree = source('features/downloads/ui/SharedDownloadScene');
+  const scene = findNodes(tree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SharedDownloadScene')[0];
+  assert.ok(scene, 'missing SharedDownloadScene struct');
+
+  const trailingMethod = method(scene, 'headerTrailing');
+  assert.equal(findNodes(trailingMethod, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderButton').length, 0,
+  'headerTrailing must use icon actions for both idle and selecting states');
+  const groups = findNodes(trailingMethod, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderSecondaryActionGroup');
+  assert.equal(groups.length, 1);
+  const groupProps = nodeProperties(groups[0].arguments[0]);
+  assert.equal(groupProps['actions'], 'this.headerActions()');
+  assert.equal(groupProps['widthLimit'], '44');
+  assert.equal(groupProps['nativeTitle'], 'false');
+  assert.equal(groupProps['active'], 'this.active && !this.covered && this.sheet.length === 0');
+
+  const pageHeader = method(scene, 'pageHeader');
+  const backBars = findNodes(pageHeader, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'PageBackBar');
+  assert.equal(backBars.length, 1);
+  assert.equal(nodeProperties(backBars[0].arguments[0])['trailingWidthVp'], '44');
+
+  const headerActions = method(scene, 'headerActions');
+  const actionObjects = findNodes(headerActions, node => ts.isObjectLiteralExpression(node));
+  const selectAllObj = actionObjects.find(obj =>
+    obj.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' &&
+      p.initializer.getText() === "'reader-download:select-all'"));
+  assert.ok(selectAllObj, 'missing reader-download:select-all action object');
+  const selectOnActionProp = selectAllObj.properties.find(p =>
+    ts.isPropertyAssignment(p) && p.name.getText() === 'onAction');
+  assert.ok(selectOnActionProp && ts.isArrowFunction(selectOnActionProp.initializer));
+  const selectStmts = selectOnActionProp.initializer.body.statements;
+  assert.equal(selectStmts.length, 1);
+  assert.ok(ts.isIfStatement(selectStmts[0]));
+  assert.equal(selectStmts[0].expression.getText(), 'this.current() && this.selecting');
+  assert.ok(ts.isExpressionStatement(selectStmts[0].thenStatement));
+  assert.equal(selectStmts[0].thenStatement.expression.getText(), 'this.toggleSelectAllBooks()',
+    'select-all onAction must invoke toggleSelectAllBooks() directly rather than a query or no-op');
+
+  const toggleStmts = method(scene, 'toggleSelectAllBooks').body.statements;
+  assert.equal(toggleStmts.length, 4, 'toggleSelectAllBooks must have no extra early return before mutating selectedBooks');
+  assert.equal(toggleStmts[0].getText(), 'if (!this.current()) return;');
+  assert.equal(toggleStmts[1].getText(), 'const keys = this.visibleSelectableBookKeys();');
+  assert.equal(toggleStmts[2].getText(), 'if (keys.length === 0) return;');
+  assert.ok(ts.isExpressionStatement(toggleStmts[3]) &&
+    toggleStmts[3].expression.getText() === 'this.selectedBooks = toggleVisibleSelectAllBookKeys(keys, this.selectedBooks)');
+
+  assert.equal(method(scene, 'dockPauseEnabled').body.statements[0].getText(),
+    'return !this.primaryActionBusy && this.actionCapabilities().canPause;');
+  assert.equal(method(scene, 'dockDeleteEnabled').body.statements[0].getText(),
+    'return !this.primaryActionBusy && this.visibleSelectedBookCount() > 0 && this.actionCapabilities().canDelete;');
+  const delStmts = method(scene, 'requestSelectedBooksDelete').body.statements;
+  assert.equal(delStmts[0].getText(), 'if (!this.current() || (this.listSelecting() && this.primaryActionBusy)) return;',
+    'non-selecting actions sheet delete must not be silently blocked by exited dock primaryActionBusy');
+
+  const performStmts = method(scene, 'performDockAction').body.statements;
+  assert.equal(performStmts.length, 6, 'performDockAction must keep exact guarded busy lifecycle');
+  assert.equal(performStmts[0].getText(), 'if (!this.current() || !this.listSelecting()) return;');
+  assert.equal(performStmts[1].getText(), "const enabled = action === 'pause' ? this.dockPauseEnabled() : this.dockPrimaryEnabled(action);");
+  assert.equal(performStmts[2].getText(), 'if (!enabled) return;');
+  assert.equal(performStmts[3].getText(), 'const identity = this.identity;');
+  assert.equal(performStmts[4].getText(), 'this.primaryActionBusy = true;');
+  const tryStmt = performStmts[5];
+  assert.ok(ts.isTryStatement(tryStmt) && tryStmt.finallyBlock, 'performDockAction must reset primaryActionBusy in finally');
+  assert.deepEqual(tryStmt.tryBlock.statements.map(s => s.getText()),
+    ["await this.dispatchAction(action, action !== 'pause');"]);
+  assert.deepEqual(tryStmt.finallyBlock.statements.map(s => s.getText()),
+    ['if (this.mounted && this.identity === identity) this.primaryActionBusy = false;']);
+
+  const dockButtons = findNodes(method(scene, 'selectionDockContent'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderButton');
+  const pauseObj = dockButtons.find(b =>
+    nodeProperties(b.arguments[0])['focusId'] === "'reader-download:dock-pause'").arguments[0];
+  const pauseProps = nodeProperties(pauseObj);
+  assert.equal(pauseProps['actionEnabled'], 'this.dockPauseEnabled()');
+  const pauseAction = pauseObj.properties.find(p => ts.isPropertyAssignment(p) && p.name.getText() === 'onAction');
+  assert.ok(pauseAction && ts.isArrowFunction(pauseAction.initializer));
+  assert.deepEqual(pauseAction.initializer.body.statements.map(s => s.getText()),
+    ["void this.performDockAction('pause');"]);
+  const deleteObj = dockButtons.find(b =>
+    nodeProperties(b.arguments[0])['focusId'] === "'reader-download:dock-delete'").arguments[0];
+  const deleteProps = nodeProperties(deleteObj);
+  assert.equal(deleteProps['actionEnabled'], 'this.dockDeleteEnabled()');
+  const deleteAction = deleteObj.properties.find(p => ts.isPropertyAssignment(p) && p.name.getText() === 'onAction');
+  assert.ok(deleteAction && ts.isArrowFunction(deleteAction.initializer));
+  assert.deepEqual(deleteAction.initializer.body.statements.map(s => s.getText()),
+    ['this.requestSelectedBooksDelete();']);
+});
+
+test('R5-FB3: async write dialogs block dismiss/cancel/Back during busy and importing states', () => {
+  const dialogsTree = source('features/bookshelf/ui/BookshelfDialogs');
+  const groupCard = findNodes(dialogsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'BookshelfGroupDialogCard')[0];
+  assert.ok(groupCard, 'missing BookshelfGroupDialogCard');
+  assert.equal(method(groupCard, 'canClose').body.statements[0].getText(),
+    'return this.current() && !this.presentation.assigning && !this.presentation.snapshot.busy;');
+
+  const presTree = source('features/bookshelf/presentation/BookshelfPresentations');
+  const groupPres = findNodes(presTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'BookshelfManagementPresentation')[0];
+  assert.ok(groupPres, 'missing BookshelfManagementPresentation');
+  assert.ok(method(groupPres, 'back').getText().includes('!this.assigning && !this.snapshot.busy'));
+  assert.ok(method(groupPres, 'dismiss').getText().includes('!this.assigning && !this.snapshot.busy'));
+
+  const mutPres = findNodes(presTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'BookshelfMutationPresentation')[0];
+  assert.ok(mutPres, 'missing BookshelfMutationPresentation');
+  assert.ok(method(mutPres, 'closeImportOnRouteExit').getText().includes('closeImportOnRouteExit('));
+  assert.ok(!method(mutPres, 'closeImport').getText().includes('forceOnRouteExit'));
+
+  const indexTree = source('pages/Index');
+  assert.ok(method(findNodes(indexTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'Index')[0], 'publishNavigation')
+    .getText().includes('this.shelfMutations.closeImportOnRouteExit()'));
+
+  const srcTree = source('features/source/ui/SourceJourneySurface');
+  const surface = findNodes(srcTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SourceJourneySurface')[0];
+  for (const name of ['closeDeleteConfirm', 'closeGroupEditor', 'closeQuickGroupCreate']) {
+    assert.equal(method(surface, name).body.statements[0].getText(), 'if (this.busy) return;', name);
+  }
+  assert.equal(method(surface, 'closeLogin').body.statements[0].getText(),
+    'if (this.busy || this.login?.submitting === true) return;');
+  assert.ok(method(surface, 'deleteAction').getText().includes("if (action === 'cancel' && this.busy) return;"));
+  for (const name of ['groupEditDialogBody', 'quickGroupDialogBody']) {
+    assert.ok(method(surface, name).getText().includes('.enabled(!this.busy)'), `${name} TextInput must disable while busy`);
+  }
+  for (const name of ['groupEditDialog', 'quickGroupDialog', 'deleteConfirmDialog']) {
+    const cancelNews = findNodes(method(surface, name), node =>
+      ts.isNewExpression(node) && node.expression.getText() === 'DialogActionView' &&
+      node.arguments[0]?.getText() === "'cancel'");
+    assert.equal(cancelNews.length, 1, `${name} cancel action`);
+    assert.equal(cancelNews[0].arguments[3]?.getText(), '!this.busy', `${name} cancel must be disabled while busy`);
+  }
+  const hosts = findNodes(surface, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderDialogHost');
+  for (const subject of ["'source-filter-group-create'", "'source-group-edit'", "'source-delete'"]) {
+    const host = hosts.find(h => nodeProperties(h.arguments[0])['transitionSubject'] === subject);
+    assert.ok(host, `missing ReaderDialogHost for ${subject}`);
+    assert.equal(nodeProperties(host.arguments[0])['dismissible'], '!this.busy', `${subject} dismissible`);
+  }
+
+  const rulesTree = source('features/settings/ui/RulesManagementPage');
+  const rulesPage = findNodes(rulesTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'RulesManagementPage')[0];
+  const rulesHost = findNodes(rulesPage, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderDialogHost')[0];
+  assert.ok(rulesHost, 'missing ReaderDialogHost in RulesManagementPage');
+  assert.equal(nodeProperties(rulesHost.arguments[0])['dismissible'], '!this.snapshot.busy && !this.submitting');
+  assert.ok(method(rulesPage, 'closeDialog').body.statements[0].getText().includes('this.snapshot.busy || this.submitting'));
+  assert.ok(method(rulesPage, 'consumeTemporaryBack').getText().includes('this.snapshot.busy || this.submitting'));
+  const previewStruct = findNodes(rulesTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'RulesPreviewDialog')[0];
+  const previewSurface = findNodes(previewStruct, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderDialogSurface')[0];
+  assert.equal(nodeProperties(previewSurface.arguments[0])['closeEnabled'], '!this.busy');
+  const previewCancel = findNodes(previewStruct, node =>
+    ts.isNewExpression(node) && node.expression.getText() === 'DialogActionView' &&
+    node.arguments[0]?.getText() === "'cancel'")[0];
+  assert.equal(previewCancel.arguments[3]?.getText(), '!this.busy');
+  const previewToggle = findNodes(previewStruct, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderToggle')[0];
+  assert.equal(nodeProperties(previewToggle.arguments[0])['actionEnabled'], '!this.busy');
+  const previewCall = findNodes(method(rulesPage, 'dialog'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'RulesPreviewDialog')[0];
+  assert.equal(nodeProperties(previewCall.arguments[0])['busy'], 'this.snapshot.busy || this.submitting');
+
+  const ttsTree = source('features/reading/ui/ReaderControlTtsContent');
+  const ttsStruct = findNodes(ttsTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlTtsContent')[0];
+  assert.equal(method(ttsStruct, 'closeEditor').body.statements[0].getText(), "if (this.field === '') return;",
+    'closeEditor must stay unblocked for chooseEngine completion and lifecycle teardown');
+  assert.equal(method(ttsStruct, 'dismissEditor').body.statements[0].getText(), 'if (this.busy) return;');
+  assert.ok(method(ttsStruct, 'config').getText().includes('else this.dismissEditor();'));
+});
+
+test('R5-FB5: rules rejections, subscription editor, and group sheet isolate error domains', () => {
+  const gwTree = parse('entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
+  const ownerClass = findNodes(gwTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'RulesMutationOwner')[0];
+  const throws = findNodes(ownerClass, node =>
+    ts.isNewExpression(node) && node.expression.getText() === 'RulesMutationError');
+  const coreRejectThrows = throws.filter(node => node.arguments?.[2]?.getText() === 'true');
+  assert.equal(coreRejectThrows.length, 1, 'only !receipt.applied rejection may construct coreRejected RulesMutationError');
+  const failBody = method(ownerClass, 'fail').body.getText();
+  assert.ok(failBody.includes("error.coreRejected && this.state.confirmation !== 'unknown'"),
+    'fail() must preserve coreRejected only when confirmation is not unknown');
+
+  const presTree = source('features/settings/presentation/RulesManagementPresentation');
+  const presClass = findNodes(presTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'RulesManagementPresentation')[0];
+  const performText = method(presClass, 'perform').body.getText();
+  const defDecl = findNodes(method(presClass, 'perform'), node =>
+    ts.isVariableDeclaration(node) && node.name.getText() === 'definiteRejection')[0];
+  assert.equal(defDecl?.initializer?.getText(),
+    'error instanceof RulesMutationError && error.coreRejected && !error.writeUncertain && !mutation.blocked');
+  assert.ok(performText.includes('failed: preserveRecovery || !keepLocal,'),
+    'perform() must keep failed: true when preserveRecovery holds baselinePending/refreshFailed');
+  assert.ok(!performText.includes('options.validationPreview ?? this.snapshot.preview'),
+    'dead ?? this.snapshot.preview fallback must stay removed');
+
+  const subTree = source('features/source/presentation/SourceSubscriptionsPresentation');
+  const subClass = findNodes(subTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'SourceSubscriptionsPresentation')[0];
+  assert.ok(subClass, 'missing SourceSubscriptionsPresentation');
+  const saveMethod = method(subClass, 'saveEditor');
+  const saveCalls = findNodes(saveMethod, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'orchestrator.saveSubscriptionWithOutcome');
+  assert.equal(saveCalls.length, 1, 'saveEditor must call orchestrator.saveSubscriptionWithOutcome');
+  assert.ok(!saveMethod.getText().includes('orchestrator.current().statusMessage'),
+    'saveEditor must not read stale shared orchestrator.current().statusMessage');
+  const blockedWrites = findNodes(saveMethod, node =>
+    ts.isBinaryExpression(node) && node.left.getText() === 'this.editorBlocked');
+  assert.ok(blockedWrites.some(node => node.right.getText() === 'outcome.blocked === true'));
+
+  const srcTree = source('features/source/ui/SourceJourneySurface');
+  const surface = findNodes(srcTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SourceJourneySurface')[0];
+  const subDialog = method(surface, 'subscriptionDialog');
+  const saveAction = findNodes(subDialog, node =>
+    ts.isNewExpression(node) && node.expression.getText() === 'DialogActionView' &&
+    node.arguments[0]?.getText() === "'save'")[0];
+  const saveEnabledText = saveAction?.arguments[3]?.getText() ?? '';
+  assert.ok(saveEnabledText.includes('!this.subscriptions.editorBlocked') &&
+    saveEnabledText.includes('this.snapshot().original?.blocked !== true'),
+  'subscriptionDialog Save must stay disabled during unknown write outcomes');
+
+  const subBodyIfs = findNodes(method(surface, 'subscriptionDialogBody'), ts.isIfStatement);
+  assert.ok(subBodyIfs.some(node =>
+    node.expression.getText() ===
+      'this.subscriptions.editorBlocked || sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds)'),
+  'subscriptionDialogBody must gate recovery banner on sourceToggleNeedsRecovery rather than raw original?.blocked');
+  assert.ok(subBodyIfs.some(node =>
+    node.expression.getText() === 'this.awaitingToggleConfirmation(this.snapshot())'),
+  'subscriptionDialogBody must show in-flight toggle notice instead of false recovery error');
+
+  const bannerIfs = findNodes(method(surface, 'groupSheetBannerMessage'), ts.isIfStatement);
+  assert.ok(bannerIfs.some(node =>
+    node.expression.getText() === 'sourceToggleNeedsRecovery(this.snapshot().original, this.pendingSourceIds)'),
+  'groupSheetBannerMessage must gate recovery banner on sourceToggleNeedsRecovery rather than raw original?.blocked');
+  assert.ok(!method(surface, 'groupSheetBannerMessage').getText().includes('original?.blocked'),
+    'groupSheetBannerMessage must not check raw original?.blocked during in-flight toggles');
+
+  for (const name of ['saveEditingGroup', 'saveQuickGroupCreate']) {
+    assert.equal(method(surface, name).body.statements[0].getText(), 'if (this.busy) return;',
+      `${name} must guard against busy re-entry`);
+  }
+  for (const name of ['groupEditDialog', 'quickGroupDialog']) {
+    const dialogSurface = findNodes(method(surface, name), node =>
+      (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderDialogSurface')[0];
+    const onActionProp = dialogSurface?.arguments[0]?.properties?.find(p =>
+      ts.isPropertyAssignment(p) && p.name.getText() === 'onAction');
+    assert.equal(onActionProp?.initializer?.body?.statements?.[0]?.getText(), 'if (this.busy) return;',
+      `${name} onAction must guard against busy re-entry`);
+  }
+
+  const sheetBody = method(surface, 'groupSelectorSheetBody');
+  assert.ok(!sheetBody.getText().includes('this.pageMessage()'),
+    'groupSelectorSheetBody must not leak unrelated global pageMessage');
+  assert.ok(findNodes(sheetBody, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.groupSheetBannerMessage').length >= 1,
+  'groupSelectorSheetBody must render groupSheetBannerMessage');
+  assert.ok(findNodes(sheetBody, node =>
+    ts.isCallExpression(node) &&
+    node.expression.getText() === 'this.groupFilterSheetLayout' &&
+    node.arguments[0]?.getText() === 'this.groupSheetBannerMessage().length > 0').length === 1,
+  'groupSelectorSheetBody must reserve banner height in groupFilterSheetLayout');
+
+  const subPane = findNodes(srcTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'SourceSubscriptionsPane')[0];
+  const subPaneButtons = findNodes(subPane, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'SourceActionButton');
+  for (const label of ["'编辑'", "'新建订阅'"]) {
+    const match = subPaneButtons.find(node => nodeProperties(node.arguments[0])['label'] === label);
+    assert.equal(nodeProperties(match?.arguments[0])['actionEnabled'], '!this.blocked',
+      `SourceSubscriptionsPane ${label} must gate on !this.blocked`);
+  }
+});
+
+test('R5-09: bookshelf group sheet and local recovery dialog bind scoped editingHost scroll visibility', () => {
+  const shelfTree = source('features/bookshelf/ui/BookshelfDialogs');
+  const groupCard = findNodes(shelfTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'BookshelfGroupDialogCard')[0];
+  assert.ok(groupCard, 'missing BookshelfGroupDialogCard');
+  const [groupSheet] = findNodes(method(groupCard, 'build'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderBottomSheet');
+  assert.equal(nodeProperties(groupSheet.arguments[0])['scrollable'], 'false',
+    'group sheet must delegate scrolling to its inner List');
+  const fields = findNodes(groupCard, node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderFormField');
+  assert.equal(fields.length, 4, 'expected 4 group form fields');
+  for (const field of fields) {
+    assert.equal(nodeProperties(field.arguments[0])['editingHost'], 'this.editingHost',
+      'every group form field must bind editingHost');
+  }
+  const groupBody = method(groupCard, 'dialogBody');
+  const [groupList] = componentAttributes(groupBody, 'List');
+  assert.equal(nodeProperties(groupList.component.arguments[0])['scroller'], 'this.listScroller');
+  assert.equal(groupList.attributes.get('id')?.getText(), 'this.editingScroll.idFor(scope)');
+  assert.equal(groupList.attributes.get('onAppear')?.getText(),
+    '(): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.listScroller, (): number => 0, scope)');
+  assert.equal(groupList.attributes.get('onDisAppear')?.getText(),
+    '(): void => this.editingScroll.unmount(scope)');
+  const onArea = groupList.attributes.get('onAreaChange');
+  assert.ok(onArea && findNodes(onArea, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'readerEditableLocalAreaChanged').length === 1,
+  'List onAreaChange must filter via readerEditableLocalAreaChanged');
+  assert.ok(onArea && findNodes(onArea, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.editingHost.refresh').length === 1);
+
+  const recoveryTree = source('features/bookshelf/ui/LocalRecoveryPanel');
+  const recoveryStruct = findNodes(recoveryTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'LocalRecoveryPanel')[0];
+  assert.ok(recoveryStruct, 'missing LocalRecoveryPanel');
+  const runningProp = findNodes(recoveryStruct, node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'running')[0];
+  assert.ok(runningProp?.modifiers?.some(m => m.getText() === '@State'),
+    'running must be @State so modal dismissible and Cancel stay reactive');
+  const dismissGuard = method(recoveryStruct, 'dismissAction').body.statements[0];
+  assert.ok(dismissGuard.getText().includes('this.running'),
+    'dismissAction must refuse dismissal while running');
+  const cancelAction = findNodes(method(recoveryStruct, 'dialogSurface'), node =>
+    ts.isNewExpression(node) && node.expression.getText() === 'DialogActionView' &&
+    node.arguments[0]?.getText() === "'cancel'")[0];
+  assert.equal(cancelAction.arguments[3]?.getText(), '!this.running');
+
+  const modalHost = findNodes(method(recoveryStruct, 'modal'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderDialogHost')[0];
+  const hostProps = nodeProperties(modalHost.arguments[0]);
+  assert.equal(hostProps['dismissible'], '!this.running');
+  assert.equal(hostProps['scroller'], 'this.dialogScroller');
+  assert.equal(hostProps['viewportNativeId'], "this.dialogEditingScroll.idFor('modal')");
+  assert.equal(hostProps['onScrollAppeared'],
+    "(): void => this.dialogEditingScroll.mount(this.getUIContext(), this.dialogEditing, this.dialogScroller, (): number => 0, 'modal')");
+  assert.equal(hostProps['onScrollDisappeared'], "(): void => this.dialogEditingScroll.unmount('modal')");
+  assert.equal(hostProps['onScrollChanged'], '(): void => this.dialogEditing.refresh()');
+
+  const [inlineCredCall] = findNodes(method(recoveryStruct, 'actions'), node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.primaryCredentialField');
+  assert.equal(nodeProperties(inlineCredCall.arguments[0])['editingHost'], 'this.editingHost',
+    'inline credential field must bind page editingHost statically');
+  const [modalCredCall] = findNodes(method(recoveryStruct, 'dialogBody'), node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.primaryCredentialField');
+  assert.equal(nodeProperties(modalCredCall.arguments[0])['editingHost'], 'this.dialogEditing',
+    'modal credential field must bind dialogEditing statically');
+  const [primaryField] = findNodes(method(recoveryStruct, 'primaryCredentialField'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderFormField');
+  assert.equal(nodeProperties(primaryField.arguments[0])['editingHost'], '$$.editingHost');
+  const [repeatField] = findNodes(method(recoveryStruct, 'repeatCredentialField'), node =>
+    (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+    node.expression.getText() === 'ReaderFormField');
+  assert.equal(nodeProperties(repeatField.arguments[0])['editingHost'], 'this.dialogEditing');
+});
+
+test('R5-FB9/10/11/12: detail cover stability, rules return fallback, manga multi-tile failures, and hint-aware fit', () => {
+  const coverTree = source('features/reading/ui/DetailCoverHeroStage');
+  const clipped = findNodes(coverTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'DetailClippedCover')[0];
+  const coverBuild = method(clipped, 'build');
+  const [coverForEach] = findNodes(coverBuild, node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'ForEach');
+  assert.ok(coverForEach, 'DetailClippedCover must keep URL-keyed ForEach so stale Image callbacks cannot misattribute to a new URL');
+  const [coverStack] = componentAttributes(coverBuild, 'Stack');
+  assert.equal(coverStack.attributes.get('backgroundColor')?.getText(),
+    "readerAppColor('app.cover.placeholder', this.scheme)");
+
+  const lifecycleTree = parse('entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+  const lifecycleClass = findNodes(lifecycleTree, node =>
+    ts.isClassDeclaration(node) && node.name?.text === 'ReadingEntryHost')[0];
+  const coverKeyStmt = method(lifecycleClass, 'coverKeyFor').body;
+  assert.ok(coverKeyStmt.getText().includes('book.sourceVersion'),
+    'coverKeyFor must retain sourceVersion for rule-update invalidation and drift retry');
+  const resolveIfs = findNodes(method(lifecycleClass, 'resolveRemoteDisplayCover'), ts.isIfStatement);
+  assert.ok(resolveIfs.some(node =>
+    node.expression.getText() === '!sameAsset' &&
+    node.thenStatement.getText() === 'this.decodedCoverUrl = undefined;'),
+  'resolveRemoteDisplayCover must keep decodedCoverUrl visible during same-asset sourceVersion refresh');
+  const decodeIfs = findNodes(method(lifecycleClass, 'decodeRemoteDisplayCover'), ts.isIfStatement);
+  assert.ok(decodeIfs.some(node =>
+    node.expression.getText() === "result.kind !== 'decoded'" &&
+    node.thenStatement.getText().includes('this.decodedCoverUrl = undefined;') &&
+    node.thenStatement.getText().includes('this.decodedCoverTransferId = undefined;')),
+  'decodeRemoteDisplayCover must clear/release stale decoded cover when updated source stops decoding');
+
+  const settingsJourneyTree = source('app/composition/ReaderSettingsJourney');
+  const returnIfs = findNodes(method(settingsJourneyTree, 'returnFromRulesManagement'), ts.isIfStatement);
+  assert.ok(returnIfs.some(node =>
+    findNodes(node.expression, n =>
+      ts.isCallExpression(n) && n.expression.getText() === 'this.ports.readingActions().openReading').length === 1),
+  'returnFromRulesManagement must gate early return on openReading() returning true');
+
+  const mangaTree = source('features/manga/ui/MangaReadingSurface');
+  const tileStruct = findNodes(mangaTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'MangaTileItem')[0];
+  const surfaceStruct = findNodes(mangaTree, node =>
+    node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'MangaReadingSurface')[0];
+  assert.ok(findNodes(tileStruct, node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'failedRegions' &&
+    node.type?.getText() === 'number[]').length === 1);
+  assert.ok(findNodes(surfaceStruct, node =>
+    ts.isPropertyDeclaration(node) && node.name.getText() === 'failedRegions' &&
+    node.type?.getText() === 'number[]').length === 1);
+
+  const tileErrorRet = findNodes(method(surfaceStruct, 'tileError'), ts.isReturnStatement)[0];
+  assert.ok(tileErrorRet && ts.isBinaryExpression(tileErrorRet.expression) &&
+    tileErrorRet.expression.left.getText() === 'controllerError',
+  'tileError must prefer controllerError over generic MANGA_TILE_FAILED');
+  assert.equal(method(surfaceStruct, 'tileActionDisabled').body.statements[0].getText(),
+    'return !this.requiresLogin(code) && mangaTileNonRetryable(code);');
+  assert.ok(findNodes(method(surfaceStruct, 'resetViewport'), node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.syncMangaSettingsFromGateway').length === 1,
+  'resetViewport must sync displayHints.fit into prefsCoordinator on chapter switches');
+  const defaultsCommit = findNodes(method(surfaceStruct, 'settingsSheetBody'), node =>
+    ts.isCallExpression(node) && node.expression.getText() === 'this.commitMangaPreferences');
+  const sourceResets = defaultsCommit.filter(call => {
+    const partial = call.arguments[0];
+    return partial && ts.isObjectLiteralExpression(partial) &&
+      partial.properties.some(p => p.name?.getText() === 'fitMode' && p.initializer?.getText() === "'source'");
+  });
+  assert.ok(sourceResets.length >= 1, 'expected at least one fitMode source reset call in settingsSheetBody');
+  for (const call of sourceResets) {
+    assert.ok(!call.arguments[0].properties.some(p => p.name?.getText() === 'fit'),
+      'reset-to-defaults must not hardcode fit: false for fitMode source');
+  }
+});

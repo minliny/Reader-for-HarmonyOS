@@ -20,6 +20,7 @@ import {
   type ReaderExitRequest,
   type ReadingDirectoryNavigationPorts,
 } from '../../features/reading/presentation/ReadingEntryPresentation';
+import { isDefaultCoverUrl } from '../../common/reading/CoverChangePolicy';
 import { ReaderShell } from '../../features/reading/ui/ReaderShell';
 import { SourceSwitchPresentation } from '../../features/source/presentation/SourceSwitchPresentation';
 import type { ReaderSourceSwitchActions } from './ReaderSourceSwitchActions';
@@ -74,7 +75,11 @@ export struct RetainedReaderScene {
       ReaderShell({
         contentKind: this.reading.contentKind, inBookshelf: this.reading.inBookshelf,
         bookId: this.reading.book.bookId, bookTitle: this.reading.book.title,
-        bookAuthor: this.reading.book.author, bookCoverUrl: this.reading.book.coverUrl ?? this.reading.book.displayCoverUrl ?? '',
+        bookAuthor: this.reading.book.author,
+        bookCoverUrl: isDefaultCoverUrl(this.reading.book.customCoverUrl)
+          ? ''
+          : (this.reading.book.displayCoverUrl ?? this.reading.book.effectiveCoverUrl ??
+            this.reading.book.customCoverUrl ?? this.reading.book.coverUrl ?? ''),
         latestChapterTitle: this.reading.book.lastChapter ?? '', sourceId: this.reading.book.sourceId,
         sourceName: this.reading.book.sourceName, bookKind: this.reading.book.kind,
         remoteSession: this.reading.session, remoteBookSeed: this.reading.seed,
@@ -119,6 +124,7 @@ export struct RetainedReaderScene {
         // Observe the attachment directly, including the last exit callback after visible has changed.
         sourceSwitchVisible: this.source.visible, sourceSwitchPresented: this.source.surfaceAttached || this.source.visible,
         sourceSwitchSurface: this.source, sourceSwitchCovered: this.manga.selectionVisible, sourceSwitchState: this.source.state,
+        sourceSwitchActionDecision: this.source.actions(),
         allowCancelSourceSwitchWhilePreparing: this.manga.canCancelPreparation() ||
           this.source.host()?.canClose(this.source.scopeId) === true,
         onExitRequestHandler: this.ports.attachExit, onExit: this.ports.exit, onExitCancelled: this.ports.cancelExit,

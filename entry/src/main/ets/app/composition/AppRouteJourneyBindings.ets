@@ -402,8 +402,9 @@ export class AppRouteJourneyBindings {
       confirmDirectoryCacheClear: (title: string, message: string, accept: () => void, current: () => boolean): void =>
         confirmAppDirectoryCacheClear(this.overlayHost, title, message, accept, current),
       showOfflineDownloadFeedback: (message: string): void => this.showOfflineDownloadFeedback(message),
-      openReading: (chapterIndex: number, proof?: ReaderDirectoryTargetProof, bookmark?: ReaderBookmarkAnchorRequest): void =>
-        this.readingEntryActions.openReading(chapterIndex, proof, 'detail', bookmark),
+      openReading: (chapterIndex: number, proof?: ReaderDirectoryTargetProof, bookmark?: ReaderBookmarkAnchorRequest): void => {
+        this.readingEntryActions.openReading(chapterIndex, proof, 'detail', bookmark);
+      },
       requestReadingExit: (): void => this.readingExitActions.requestExit(),
       requestReaderBookInfo: (afterOpen?: () => void): void => this.readingExitActions.requestBookInfo(afterOpen),
     }));
@@ -541,7 +542,7 @@ export class AppRouteJourneyBindings {
       readingEntry: this.readingEntry,
       shelfRead: this.shelfRead,
       downloadNavigation: this.downloadNavigation,
-      openReading: (chapterIndex?: number): void => this.readingEntryActions.openReading(chapterIndex),
+      openReading: (chapterIndex?: number): void => { this.readingEntryActions.openReading(chapterIndex); },
       openFullDirectory: (): void => this.directoryJourney.open('detail'),
       openDetailSourceSwitch: (focusId?: string): void => this.openDetailSourceSwitch(focusId),
       openCurrentDetailGroup: (identity: string, focusId?: string): Promise<void> =>
@@ -551,6 +552,8 @@ export class AppRouteJourneyBindings {
         this.detailMoreBackIdentity = handler === undefined ? '' : identity;
         this.detailMoreBack = handler;
       },
+      openSourceManagement: (): void => this.sourceNavigation.openManagement(),
+      refreshBookshelf: (): void => this.shelfRead.refresh(),
       onBackPress: (): boolean => this.onBackPress(),
     });
     this.cachedRetainedReaderPorts = buildRetainedReaderPorts(this.readingPortHost());
@@ -581,6 +584,7 @@ export class AppRouteJourneyBindings {
       readingEntry: this.readingEntry,
       refreshBookshelf: (): void => this.shelfRead.refresh(),
       groupBlocked: (): boolean => this.appModalBlocksBookshelfGroup(),
+      isDetailDirectoryRoute: (): boolean => this.isDetailDirectoryRoute(),
     };
   }
 

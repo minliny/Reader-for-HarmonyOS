@@ -166,6 +166,7 @@ const SUPPORTED_PHYSICAL_BACKUP_FORMATS: ReadonlyMap<string, number> = new Map<s
   ['library48', 48],
   ['library49', 49],
   ['library50', 50],
+  ['library51', 51],
 ]);
 
 const MAX_HEADER_BYTES = 28 * 1024 * 1024;

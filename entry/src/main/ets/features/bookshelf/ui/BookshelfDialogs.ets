@@ -33,6 +33,10 @@ import { resolveDialogSpec, resolveSheetSpec } from '../../../ui/surfaces/Reader
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
+import { readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry';
+import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
+import { ReaderEditingVisibility, readerEditableLocalAreaChanged } from '../../../ui/layout/ReaderEditingVisibility';
+import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerBottomSheetBottomPadding, readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
 import type { BookGroup } from '../application/BookshelfManagementGateway';
 import { BookRemovalDialogPresentation, type BookRemovalOpening, BookshelfManagementPresentation,
@@ -135,6 +139,9 @@ struct BookshelfGroupDialogCard {
   @ObjectLink @Watch('syncGroups') presentation: BookshelfManagementPresentation;
   private readonly groups = new ReaderArrayDataSource<BookGroup>();
   private readonly alertOwner = new ReaderNativeAlertOwner();
+  private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
+  private readonly listScroller: Scroller = new Scroller();
+  private readonly editingScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
   @Prop identity: string = '';
   @Prop scheme: string = 'day';
   @Prop @Watch('clearPress') foreground: boolean = true;
@@ -180,7 +187,7 @@ struct BookshelfGroupDialogCard {
   }
 
   private canClose(): boolean {
-    return this.current() && !this.presentation.assigning;
+    return this.current() && !this.presentation.assigning && !this.presentation.snapshot.busy;
   }
 
   private closeDialog(): void {
@@ -385,6 +392,7 @@ struct BookshelfGroupDialogCard {
   private createForm() {
     Column({ space: TOK_SPACE_XS }) {
       ReaderFormField({
+        editingHost: this.editingHost,
         specId: 'shelf-native',
         scheme: this.scheme,
         text: this.newName,
@@ -396,6 +404,7 @@ struct BookshelfGroupDialogCard {
         onSubmit: (): void => { void this.saveNewGroup(); },
       });
       ReaderFormField({
+        editingHost: this.editingHost,
         specId: 'shelf-order',
         scheme: this.scheme,
         text: this.newOrder,
@@ -472,6 +481,7 @@ struct BookshelfGroupDialogCard {
     Column({ space: TOK_SPACE_XS }) {
       if (this.editGroupId === group.groupId) {
         ReaderFormField({
+          editingHost: this.editingHost,
           specId: 'shelf-native',
           scheme: this.scheme,
           text: this.editName,
@@ -483,6 +493,7 @@ struct BookshelfGroupDialogCard {
           onSubmit: (): void => { void this.saveEdit(group); },
         });
         ReaderFormField({
+          editingHost: this.editingHost,
           specId: 'shelf-order',
           scheme: this.scheme,
           text: this.editOrder,
@@ -626,54 +637,70 @@ struct BookshelfGroupDialogCard {
     );
   }
 
+  private listScrollScope(): string {
+    const chrome = this.sheetChromeLayout();
+    return chrome.pinHeader || chrome.pinFooter ? 'pinned' : 'inline';
+  }
+
   @Builder
   private dialogBody() {
-    List({ space: TOK_SPACE_SM }) {
-      if (!this.sheetChromeLayout().pinHeader) {
-        ListItem() { this.sheetHeader(); }
-      }
-      if (this.mode === 'manage') {
-        ListItem() {
-          Column() { this.manageGroups(); }
-            .width('100%')
-            .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
+    ForEach([this.listScrollScope()], (scope: string): void => {
+      List({ space: TOK_SPACE_SM, scroller: this.listScroller }) {
+        if (!this.sheetChromeLayout().pinHeader) {
+          ListItem() { this.sheetHeader(); }
         }
-        LazyForEach(this.groups, (group: BookGroup): void => {
+        if (this.mode === 'manage') {
           ListItem() {
-            Column() { this.manageRow(group); }
+            Column() { this.manageGroups(); }
               .width('100%')
               .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
           }
-        }, (group: BookGroup): string => this.groups.renderKey(group));
-      } else {
-        ListItem() {
-          Column() { this.choices(); }
-            .width('100%')
-            .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
-        }
-        ListItem() {
-          Column() { this.choice(''); }
-            .width('100%')
-            .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
-        }
-        LazyForEach(this.groups, (group: BookGroup): void => {
+          LazyForEach(this.groups, (group: BookGroup): void => {
+            ListItem() {
+              Column() { this.manageRow(group); }
+                .width('100%')
+                .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
+            }
+          }, (group: BookGroup): string => this.groups.renderKey(group));
+        } else {
           ListItem() {
-            Column() { this.choice(group.groupName); }
+            Column() { this.choices(); }
               .width('100%')
               .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
           }
-        }, (group: BookGroup): string => this.groups.renderKey(group));
-      }
-      if (!this.sheetChromeLayout().pinFooter) {
-        ListItem() { this.sheetFooter(); }
-      }
-    }.width('100%')
-      .constraintSize({
-        maxHeight: !this.sheetChromeLayout().pinHeader && !this.sheetChromeLayout().pinFooter &&
-          this.sheetChromeLayout().listMaxHeight > 0 ? this.sheetChromeLayout().listMaxHeight : undefined,
-      })
-      .scrollBar(BarState.Auto)
-      .onScrollStart((): void => this.clearPress());
+          ListItem() {
+            Column() { this.choice(''); }
+              .width('100%')
+              .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
+          }
+          LazyForEach(this.groups, (group: BookGroup): void => {
+            ListItem() {
+              Column() { this.choice(group.groupName); }
+                .width('100%')
+                .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
+            }
+          }, (group: BookGroup): string => this.groups.renderKey(group));
+        }
+        if (!this.sheetChromeLayout().pinFooter) {
+          ListItem() { this.sheetFooter(); }
+        }
+      }.id(this.editingScroll.idFor(scope))
+        .width('100%')
+        .constraintSize(!this.sheetChromeLayout().pinHeader && !this.sheetChromeLayout().pinFooter &&
+          this.sheetChromeLayout().listMaxHeight > 0 ? { maxHeight: this.sheetChromeLayout().listMaxHeight } : {})
+        .scrollBar(BarState.Auto)
+        .onAppear((): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.listScroller, (): number => 0, scope))
+        .onDisAppear((): void => this.editingScroll.unmount(scope))
+        .onAreaChange((oldArea: Area, newArea: Area): void => {
+          if (readerEditableLocalAreaChanged(
+            { width: readerPageAreaLength(oldArea.width), height: readerPageAreaLength(oldArea.height), x: 0, y: 0 },
+            { width: readerPageAreaLength(newArea.width), height: readerPageAreaLength(newArea.height), x: 0, y: 0 },
+          )) {
+            this.editingHost.refresh();
+          }
+        })
+        .onScrollStart((): void => this.clearPress());
+    }, (scope: string): string => scope);
   }
 
   @Builder

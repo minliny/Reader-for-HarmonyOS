@@ -125,7 +125,7 @@ export struct ReaderDirectoryNavigationSurface {
   @Prop @Watch('onQueryChanged') query: string = '';
   @Prop @Watch('onViewInputsChanged') ascending: boolean = true;
   @Prop @Watch('onViewInputsChanged') currentChapterIndex: number = -1;
-  @Prop pendingChapterIndex: number = -1;
+  @Prop @Watch('onPendingChapterChanged') pendingChapterIndex: number = -1;
   @Prop @Watch('onLocateCurrent') locateCurrentRevision: number = 0;
   @Prop @Watch('onIdentityChanged') openRevision: string = '';
   @Prop @Watch('onRefreshRevisionChanged') refreshRevision: number = 0;
@@ -233,6 +233,8 @@ export struct ReaderDirectoryNavigationSurface {
   private firstVisibleIndex: number = 0;
   private selectionGeneration: number = 0;
   @State private resolvingNodeId: string = '';
+  @State private pendingNodeId: string = '';
+  @State private pendingNodeChapterIndex: number = -1;
   private pendingPages: ReaderDirectoryNavigationPendingPage[] = [];
 
   private readonly mangaGrid: MangaGridProjectionState = createMangaGridProjectionState();
@@ -695,7 +697,7 @@ export struct ReaderDirectoryNavigationSurface {
           }
           ReaderDirectoryChapterRow({ entry: this.textEntry(node), treeIndent: this.treeIndentVp(node),
             chapterIdentity: (this.view?.viewId ?? '') + ':' + node.nodeId,
-            resolving: this.resolvingNodeId === node.nodeId || this.pendingChapterIndex === node.chapterIndex,
+            resolving: this.isResolvingNode(node),
             rowHeight: this.rowMetrics().rowHeight, compactSheet: this.compactSheet,
             expandedLayout: this.expandedLayout, variant: this.compactSheet ? 'control' : 'standalone',
             currentChapterIndex: this.isCurrentNode(item) ? this.currentChapterIndex : -1,
@@ -895,9 +897,28 @@ export struct ReaderDirectoryNavigationSurface {
       this.canDownloadTargetVisual(node, chapter);
   }
 
+  private clearPendingNode(): void {
+    this.pendingNodeId = '';
+    this.pendingNodeChapterIndex = -1;
+  }
+
+  private onPendingChapterChanged(): void {
+    if (this.pendingChapterIndex < 0 || this.pendingChapterIndex !== this.pendingNodeChapterIndex) {
+      this.clearPendingNode();
+    }
+  }
+
+  private isResolvingNode(node: ReaderDirectoryNavigationNode): boolean {
+    if (this.resolvingNodeId === node.nodeId) return true;
+    if (node.chapterIndex === undefined || this.pendingChapterIndex !== node.chapterIndex) return false;
+    return this.pendingNodeChapterIndex !== node.chapterIndex ||
+      this.pendingNodeId.length === 0 || this.pendingNodeId === node.nodeId;
+  }
+
   private retireSelection(): void {
     this.selectionGeneration += 1;
     this.resolvingNodeId = '';
+    this.clearPendingNode();
   }
 
   private useTarget(node: ReaderDirectoryNavigationNode, download: boolean = false): void {
@@ -911,6 +932,8 @@ export struct ReaderDirectoryNavigationSurface {
     if (!download) {
       this.feedback.reset();
       this.resolvingNodeId = node.nodeId;
+      this.pendingNodeId = node.nodeId;
+      this.pendingNodeChapterIndex = node.chapterIndex;
     }
     const current = (): boolean => this.rowInput() && this.scope() === scope && generation === this.treeGeneration &&
       (download || selection === this.selectionGeneration) &&
@@ -928,6 +951,7 @@ export struct ReaderDirectoryNavigationSurface {
       } else this.onSelectTarget(target.chapterIndex, target.chapterOffsetScalar, target.positionScope, target.directoryTargetProof);
     }).catch((error: Error): void => {
       if (!current()) return;
+      if (!download) this.clearPendingNode();
       if (isReaderDirectoryViewStale(error)) {
         this.onTreeInvalidated(true);
         return;

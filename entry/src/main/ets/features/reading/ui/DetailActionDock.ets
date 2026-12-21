@@ -47,11 +47,13 @@ export function detailActionDockHeight(): number {
 /** Apply the actual TabBar material inside the guard, including SDK setter failures. */
 class DetailGlassPaint implements AttributeModifier<TabsAttribute> {
   private readonly surfaceWidth: number;
+  private readonly surfaceHeight: number;
   private readonly scheme: string;
   private readonly onFailure: () => void;
 
-  constructor(surfaceWidth: number, scheme: string, onFailure: () => void) {
+  constructor(surfaceWidth: number, surfaceHeight: number, scheme: string, onFailure: () => void) {
     this.surfaceWidth = surfaceWidth;
+    this.surfaceHeight = surfaceHeight;
     this.scheme = scheme;
     this.onFailure = onFailure;
   }
@@ -76,51 +78,57 @@ class DetailGlassPaint implements AttributeModifier<TabsAttribute> {
       }
     } catch (_) { /* Fall through to the same solid backing as an unavailable SDK. */ }
     // Keep ink legible until the parent replaces both transparent buttons.
-    instance.position({ x: 0, y: 0 }).width(this.surfaceWidth).height(DETAIL_ACTION_HEIGHT_VP)
-      .borderRadius(DETAIL_ACTION_RADIUS_VP).clip(true).backgroundColor(readerAppColor('TOK_SURFACE_SOLID', this.scheme));
+    instance.position({ x: 0, y: 0 }).width(this.surfaceWidth).height(this.surfaceHeight)
+      .borderRadius(this.surfaceHeight / 2).clip(true).backgroundColor(readerAppColor('TOK_SURFACE_SOLID', this.scheme));
     this.onFailure();
   }
 }
 
 @Component
-struct DetailGlassTab {
+export struct DetailGlassTab {
   @Prop surfaceWidth: number = DETAIL_ACTION_HEIGHT_VP;
+  @Prop surfaceHeight: number = DETAIL_ACTION_HEIGHT_VP;
   @Prop scheme: string = 'day';
+  @Prop passthroughHitTest: boolean = false;
   onFailure: () => void = (): void => {};
   @BuilderParam content: () => void = this.emptyContent;
 
   @Builder
   private emptyContent() {}
 
+  private resolvedHeight(): number {
+    return Number.isFinite(this.surfaceHeight) && this.surfaceHeight > 0 ? this.surfaceHeight : DETAIL_ACTION_HEIGHT_VP;
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      ForEach([`${this.scheme}:${this.surfaceWidth}`], (_glassKey: string): void => {
+      ForEach([`${this.scheme}:${this.surfaceWidth}:${this.resolvedHeight()}`], (_glassKey: string): void => {
         Tabs({ index: 0 }) {
           TabContent() {
             Stack() {}.width(0).height(0).accessibilityLevel('no');
           }.tabBar('');
         }
         .width(this.surfaceWidth + 2 * NATIVE_FLOATING_SHADOW_BLEED_X)
-        .height(DETAIL_ACTION_HEIGHT_VP + NATIVE_FLOATING_SHADOW_BLEED_TOP + NATIVE_FLOATING_SHADOW_BLEED_BOTTOM)
+        .height(this.resolvedHeight() + NATIVE_FLOATING_SHADOW_BLEED_TOP + NATIVE_FLOATING_SHADOW_BLEED_BOTTOM)
         .position({ x: -NATIVE_FLOATING_SHADOW_BLEED_X, y: -NATIVE_FLOATING_SHADOW_BLEED_TOP })
         .vertical(false).barPosition(BarPosition.End).barOverlap(true)
-        .barHeight(DETAIL_ACTION_HEIGHT_VP).barMode(BarMode.Fixed)
+        .barHeight(this.resolvedHeight()).barMode(BarMode.Fixed)
         .backgroundColor(Color.Transparent).divider(undefined)
         .scrollable(false).animationDuration(0)
         .clip(false)
         .hitTestBehavior(HitTestMode.None)
         .accessibilityLevel('no-hide-descendants')
         .customProperty(READER_LAYOUT_DECORATIVE_TABS, READER_LAYOUT_DEBUG_BUILD ? true : undefined)
-        .attributeModifier(new DetailGlassPaint(this.surfaceWidth, this.scheme, this.onFailure))
+        .attributeModifier(new DetailGlassPaint(this.surfaceWidth, this.resolvedHeight(), this.scheme, this.onFailure))
         .responseRegion({
           x: NATIVE_FLOATING_SHADOW_BLEED_X, y: NATIVE_FLOATING_SHADOW_BLEED_TOP,
-          width: this.surfaceWidth, height: DETAIL_ACTION_HEIGHT_VP,
+          width: this.surfaceWidth, height: this.resolvedHeight(),
         });
       }, (glassKey: string): string => glassKey);
       this.content();
-    }.width(this.surfaceWidth).height(DETAIL_ACTION_HEIGHT_VP).clip(false)
-      .hitTestBehavior(HitTestMode.Default)
-      .responseRegion(readerLayoutCarrierResponseRegion());
+    }.width(this.surfaceWidth).height(this.resolvedHeight()).clip(false)
+      .hitTestBehavior(this.passthroughHitTest ? HitTestMode.None : HitTestMode.Default)
+      .responseRegion(this.passthroughHitTest ? undefined : readerLayoutCarrierResponseRegion());
   }
 }
 

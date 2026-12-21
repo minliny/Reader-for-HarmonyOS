@@ -6,6 +6,11 @@ import { LOCAL_IMPORT_PRESENTATION_KEY, type BookshelfDataState, type BookshelfF
 import type { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
 import type { BookshelfNamedSource } from '../../common/BookshelfSourceNameProjection';
 import type { BookshelfDetailScenePorts, BookshelfSceneDestination, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
+import { CoverChangeGateway, type CoverCommitInput, type CoverCommitReceipt, type CoverDiscoveryQuery, type CoverDiscoveryResult, type CoverDiscoverySource, type CoverDiscoveryUpdate } from '../../features/reading/application/CoverChangeGateway';
+import type { CoverCandidateResolveResult, CoverChangeScenePorts } from '../../features/reading/application/CoverChangeSession';
+import type { CoverCandidateView } from '../../common/reading/CoverChangePolicy';
+import { classifyReaderSource, readerSourceCategoryIsReadable } from '../../common/ReaderSourceCategory';
+import { ReaderClipboardDraftPaste, readerClipboardPasteMessage, type ReaderClipboardPasteProblem } from '../../platform/clipboard/ReaderClipboardHost';
 import type { SharedDownloadPresentation } from '../../features/downloads/presentation/SharedDownloadPresentation';
 import type { RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
@@ -202,6 +207,8 @@ export interface DetailScenePortHost {
   readonly openDetailSourceSwitch: (focusId?: string) => void;
   readonly openCurrentDetailGroup: (identity: string, focusId?: string) => Promise<void>;
   readonly registerDetailMoreBack: (handler: (() => boolean) | undefined, identity: string) => void;
+  readonly openSourceManagement: () => void;
+  readonly refreshBookshelf: () => void;
   readonly onBackPress: () => boolean;
 }
 
@@ -505,7 +512,127 @@ export function buildDetailScenePorts(host: DetailScenePortHost): BookshelfDetai
     registerMoreBack: (handler: (() => boolean) | undefined, identity: string): void => {
       host.registerDetailMoreBack(handler, identity);
     },
+    coverChange: buildCoverChangeScenePorts(host),
     back: (): void => { host.onBackPress(); },
+  };
+}
+
+function readEnabledSources(raw: Object | undefined, contentKind: string | undefined): CoverDiscoverySource[] {
+  if (!Array.isArray(raw)) throw new Error('source.list returned invalid data');
+  const wantComic = contentKind === 'manga';
+  const sources: CoverDiscoverySource[] = [];
+  const entries = raw as Array<Object | null | undefined>;
+  for (let index = 0; index < entries.length; index += 1) {
+    const item = entries[index];
+    if (item === null || item === undefined || typeof item !== 'object' || Array.isArray(item)) continue;
+    const record = item as Record<string, Object>;
+    const id = record['sourceId'];
+    if (record['enabled'] !== true || typeof id !== 'string' || id.trim().length === 0) continue;
+    const sourceId = id.trim();
+    const rawName = record['name'];
+    const sourceName = typeof rawName === 'string' && rawName.trim().length > 0 ? rawName.trim() : sourceId;
+    const rawBaseUrl = record['baseUrl'];
+    const baseUrl = typeof rawBaseUrl === 'string' ? rawBaseUrl : undefined;
+    const rawBookSource = record['bookSource'];
+    const bookSource = rawBookSource !== null && rawBookSource !== undefined && typeof rawBookSource === 'object' &&
+      !Array.isArray(rawBookSource) ? rawBookSource as Record<string, Object> : undefined;
+    const rawTopGroup = record['bookSourceGroup'];
+    const rawNestedGroup = bookSource !== undefined ? bookSource['bookSourceGroup'] : undefined;
+    const group = typeof rawTopGroup === 'string' && rawTopGroup.trim().length > 0 ? rawTopGroup :
+      (typeof rawNestedGroup === 'string' ? rawNestedGroup : undefined);
+    let bookSourceType: Object | undefined = record['bookSourceType'];
+    if ((bookSourceType === undefined || bookSourceType === null ||
+      (typeof bookSourceType === 'string' && bookSourceType.trim().length === 0)) && bookSource !== undefined) {
+      bookSourceType = bookSource['bookSourceType'];
+    }
+    const category = classifyReaderSource({ bookSourceType, name: sourceName, group, sourceId, baseUrl });
+    if (!readerSourceCategoryIsReadable(category) || (category === 'comic') !== wantComic) continue;
+    const decodeJs = bookSource !== undefined ? bookSource['coverDecodeJs'] : undefined;
+    const needsDecode = typeof decodeJs === 'string' && decodeJs.trim().length > 0;
+    sources.push({ sourceId, sourceName, needsDecode });
+  }
+  return sources;
+}
+
+function buildCoverChangeScenePorts(host: DetailScenePortHost): CoverChangeScenePorts {
+  const draftPaste = new ReaderClipboardDraftPaste();
+  const gatewayFor = (): CoverChangeGateway | undefined => {
+    const owner = host.currentReadingRuntime();
+    if (owner === undefined) return undefined;
+    return new CoverChangeGateway({
+      request: (method, params, options) => owner.request(method, params, options),
+    });
+  };
+  return {
+    discover: async (
+      query: CoverDiscoveryQuery,
+      sources: CoverDiscoverySource[],
+      onProgress: (update: CoverDiscoveryUpdate) => void,
+      shouldCancel: () => boolean,
+    ): Promise<CoverDiscoveryResult> => {
+      const gateway = gatewayFor();
+      if (gateway === undefined) throw new Error('COVER_CHANGE_RUNTIME_UNAVAILABLE');
+      return gateway.discover(query, sources, onProgress, shouldCancel);
+    },
+    commit: async (input: CoverCommitInput): Promise<CoverCommitReceipt> => {
+      const gateway = gatewayFor();
+      if (gateway === undefined) throw new Error('COVER_CHANGE_RUNTIME_UNAVAILABLE');
+      return gateway.commit(input);
+    },
+    listEnabledSources: async (contentKind: string | undefined, shouldCancel: () => boolean): Promise<CoverDiscoverySource[]> => {
+      const owner = host.currentReadingRuntime();
+      if (owner === undefined) throw new Error('COVER_CHANGE_RUNTIME_UNAVAILABLE');
+      const result = await owner.request('source.list', { enabledOnly: true, includeBookSource: true }, { shouldCancel });
+      return readEnabledSources(result.data['sources'] as Object | undefined, contentKind);
+    },
+    resolveCandidateCover: async (
+      candidate: CoverCandidateView,
+      isCurrent: () => boolean,
+    ): Promise<CoverCandidateResolveResult> => {
+      const owner = host.currentReadingRuntime();
+      if (owner === undefined || !candidate.needsDecode) return { url: candidate.coverUrl };
+      if (owner.supportsCoreCapability?.('cover.decode.transfer.v1') !== true) {
+        return { url: candidate.coverUrl };
+      }
+      const resolved = await owner.coverDecodeGateway.resolveCover(
+        { sourceId: candidate.sourceId, imageUrl: candidate.coverUrl },
+        isCurrent,
+      );
+      if (resolved.kind === 'decoded') {
+        return { url: resolved.fileUri, transferId: resolved.transferId };
+      }
+      const directRequest = resolved.request as Record<string, Object>;
+      const directUrl = directRequest['url'];
+      return {
+        url: typeof directUrl === 'string' && directUrl.trim().length > 0 ? directUrl.trim() : candidate.coverUrl,
+      };
+    },
+    releaseDecodedCover: (transferId: string): void => {
+      const owner = host.currentReadingRuntime();
+      if (owner !== undefined) {
+        void owner.coverDecodeGateway.release(transferId).catch((): void => {});
+      }
+    },
+    onCoverUpdated: (receipt: CoverCommitReceipt): void => {
+      const owner = host.currentReadingRuntime();
+      if (owner !== undefined) {
+        host.readingEntry.applyCoverReceipt(owner, receipt);
+      }
+      host.refreshBookshelf();
+    },
+    openSourceManagement: (): void => host.openSourceManagement(),
+    pasteClipboard: (
+      authorized: boolean,
+      isCurrent: () => boolean,
+      onText: (text: string) => void,
+      onProblem: (message: string) => void,
+    ): Promise<void> => draftPaste.paste(
+      authorized,
+      isCurrent,
+      onText,
+      (problem: ReaderClipboardPasteProblem): void => onProblem(readerClipboardPasteMessage(problem)),
+    ),
+    retireClipboardPaste: (): void => draftPaste.retire(),
   };
 }
 

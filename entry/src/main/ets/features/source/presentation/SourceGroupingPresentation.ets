@@ -32,6 +32,7 @@ export class SourceGroupingPresentation {
   quickGroupCreateOpen: boolean = false;
   reopenFilterAfterQuickGroup: boolean = false;
   quickGroupDraft: string = '';
+  quickGroupError: string = '';
   groupDraft: string = '';
   addingGroupMembers: boolean = false;
   batch: boolean = false;
@@ -60,10 +61,12 @@ export class SourceGroupingPresentation {
   }
 
   openGroupPanel(): void {
+    this.quickGroupError = '';
     this.groupPanel = true;
   }
 
   closeGroupPanel(): void {
+    this.quickGroupError = '';
     this.groupPanel = false;
   }
 
@@ -117,6 +120,7 @@ export class SourceGroupingPresentation {
     this.reopenFilterAfterQuickGroup = this.groupPanel;
     this.groupPanel = false;
     this.quickGroupDraft = prefill;
+    this.quickGroupError = '';
     this.quickGroupCreateOpen = true;
     return true;
   }

@@ -1,7 +1,7 @@
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { RulesManagementGateway, type RulesMutationSnapshot } from '../application/RulesManagementGateway';
+import { RulesManagementGateway, RulesMutationError, type RulesMutationSnapshot } from '../application/RulesManagementGateway';
 import type { DictRuleDraft, ManagedDictRule, ManagedReplaceRule, ManagedRuleSubscription, ManagedTxtTocRule,
   ReplaceRuleDraft, RuleSourceSubscriptionPreview, RuleSubscriptionDraft, TxtTocRuleDraft } from '../../../common/RulesManagementContracts';
 
@@ -499,6 +499,9 @@ export class RulesManagementPresentation {
       if (current()) {
         const mutation = opening.gateway.mutationSnapshot();
         const validation = isRulesValidationError(error);
+        const definiteRejection = error instanceof RulesMutationError && error.coreRejected && !error.writeUncertain && !mutation.blocked;
+        const keepLocal = validation || definiteRejection;
+        const preserveRecovery = keepRecovery && (this.snapshot.baselinePending === true || this.snapshot.refreshFailed === true);
         if (options.pendingDeleteApply !== undefined && mutation.blocked && mutation.operationId !== undefined) {
           this.pendingDelete = { operationId: mutation.operationId, apply: options.pendingDeleteApply };
         } else if (!mutation.blocked) {
@@ -507,10 +510,10 @@ export class RulesManagementPresentation {
         this.publish({
           busy: false,
           message: validation && options.showValidationMessage !== true ? '' : error.message,
-          failed: !validation,
+          failed: preserveRecovery || !keepLocal,
           mutation,
-          preview: validation ? options.validationPreview : undefined,
-          clearPreview: !validation || options.validationPreview === undefined,
+          preview: keepLocal ? options.validationPreview : undefined,
+          clearPreview: !keepLocal || options.validationPreview === undefined,
           refreshFailed: keepRecovery && this.snapshot.refreshFailed === true,
           recoveryActor: 'none',
         });
