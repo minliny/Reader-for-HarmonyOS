@@ -217,6 +217,19 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     } catch (_) {
       // Keep failed pins retained so the next run retries clearHostIP or TTL expiry removes them.
     }
+    const active = this.active;
+    if (active !== undefined) {
+      active.pinnedHosts.clear();
+      active.pinnedHost = undefined;
+      active.route = undefined;
+      active.pendingRedirectUrls.clear();
+      if (active.nativeFailure === undefined) {
+        this.failNativeJob(
+          active,
+          new NetworkEnvironmentError('route', '网络环境已变化，请稍后重试', 'network.routeChanged'),
+        );
+      }
+    }
     const lease = this.proxyLease;
     if (lease === undefined) return;
     if (this.isProxyLeaseRetired(lease)) {
@@ -412,6 +425,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   blockNetworkUrl(value: string, surface: ArkWebSurface, mainFrame: boolean, method?: string): boolean {
     if (!this.isSurfaceCurrent(surface)) return true;
     const job = this.active;
+    if (job?.nativeFailure !== undefined) return true;
     const disposition = arkWebUrlDisposition(value, job?.pinnedHost, mainFrame, job?.loadStarted !== true);
     const host = httpUrlHostname(value);
     if (host === undefined) return disposition !== 'allow' &&
@@ -891,6 +905,10 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       };
       const check = (): void => {
         try { this.assertCurrent(job); } catch (error) { finish(error); return; }
+        if (!retired && (lease.releaseRequested || lease.admission.phase === 'removing' || lease.admission.phase === 'retired')) {
+          finish(lease.error ?? new NetworkEnvironmentError('route', '网络环境已变化，请稍后重试', 'proxy.configureAck'));
+          return;
+        }
         if (lease.error !== undefined && (!retired || lease.restoreFailed)) { finish(lease.error); return; }
         if (lease.admission.phase === (retired ? 'retired' : 'ready')) finish();
       };
@@ -913,7 +931,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       lease.error = error;
       lease.restoreFailed = restoring && error !== undefined;
       if (!restoring && lease.releaseRequested) this.releaseProxyLease(lease);
-      if (restoring && error === undefined && this.proxyLease === lease && this.isProxyLeaseRetired(lease)) {
+      if (this.proxyLease === lease && this.isProxyLeaseRetired(lease)) {
         this.proxyLease = undefined;
       }
       this.notifyProxyLease(lease);
@@ -955,11 +973,15 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     // job retries failure, and a stale ACK cannot retire a newer attempt.
     if (!lease.direct && lease.admission.phase === 'ready') {
       lease.admission.retireWithoutRestore();
+      if (this.proxyLease === lease) this.proxyLease = undefined;
       this.notifyProxyLease(lease);
       return;
     }
     const attempt = lease.admission.beginRestore();
-    if (attempt === undefined) return;
+    if (attempt === undefined) {
+      this.notifyProxyLease(lease);
+      return;
+    }
     lease.error = undefined;
     lease.restoreFailed = false;
     this.issueProxyOperation(lease, attempt, PROXY_ACK_TIMEOUT_MS, 'proxy.removeProxyOverride',

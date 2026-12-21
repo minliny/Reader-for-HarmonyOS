@@ -566,3 +566,120 @@ test('U06: multi-file import pipelines <= 2 staged files at a time and reports p
   const stagesAfterIntentFail = existsSync(stageDir) ? (await readdir(stageDir)).filter((name) => name.endsWith('.source') || name.endsWith('.book')) : [];
   assert.deepEqual(stagesAfterIntentFail, [], 'failed pending-intent save must release staged chunk selections');
 });
+
+test('U06-F3: multi-batch streaming import never re-persists committed batch 1 on batch 2 failure and always refreshes bookshelf', async (t) => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-r3-u06-f3-'));
+  t.after(async () => {
+    delete hashPauseState.onUpdate;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+  const sourceDir = join(filesDir, 'picked');
+  const stageDir = join(filesDir, 'reader-import', 'staging');
+  await mkdir(sourceDir, { recursive: true });
+  const uris: string[] = [];
+  for (let i = 0; i < 4; i += 1) {
+    const filePath = join(sourceDir, `batch-book-${i}.txt`);
+    await writeFile(filePath, `第${i}本 第一章\n正文足够长以验证多批导入 ${i}`.repeat(4));
+    uris.push(`file://${filePath}`);
+  }
+  const intentPath = join(filesDir, 'reader-bookshelf-local-import-intent-v1.json');
+  const assets = new ReaderHostLocalBookAssets({ filesDir } as never);
+  const activation = new ReaderLibraryActivationScope();
+
+  // Case 1: Batch 1 [A, B] commits cleanly; Batch 2 staging throws.
+  // Pending intent file MUST NOT contain batch 1, and bookshelf.list MUST run via finalizeImportReadback.
+  let persistCount = 0;
+  let shelfListCount = 0;
+  const stagingFailAssets = Object.create(assets) as ReaderHostLocalBookAssets;
+  stagingFailAssets.prepareSystemLocalBookInput = async (uri: string, admitFileName?: (fileName: string) => boolean) => {
+    if (persistCount >= 2) {
+      throw new Error('simulated chunk 2 staging failure');
+    }
+    return assets.prepareSystemLocalBookInput(uri, admitFileName);
+  };
+  const stagingFailOwner = {
+    __retired: false,
+    localBooks: stagingFailAssets,
+    getUIAbilityContext: () => ({ filesDir }),
+    currentLibraryActivationChecker: () => activation.current(),
+    isLibraryReplacementInProgress: () => false,
+    supportsCoreCapability: () => true,
+    request: async (method: string, params: JsonObject) => {
+      if (method === 'import.parse') {
+        const input = params['input'] as JsonObject;
+        return {
+          data: {
+            preview: { summary: { integrity: { schemaVersion: 1, readability: 'complete' } } },
+            bookId: input['bookId'],
+            title: input['fileName'],
+          },
+        };
+      }
+      if (method === 'import.persist') {
+        persistCount += 1;
+        const parsed = params['parsed'] as JsonObject;
+        return {
+          data: {
+            rollbackToken: { kind: 'localBook', token: { transactionId: String(params['transactionId']), journal: {} } },
+            persisted: {
+              kind: 'localBook',
+              data: { book: { bookId: parsed['bookId'], title: parsed['title'], author: 'A' } },
+            },
+          },
+        };
+      }
+      if (method === 'import.finalize') return { data: { kind: 'localBook', data: { finalized: true } } };
+      if (method === 'bookshelf.get') return { data: { book: null } };
+      if (method === 'bookshelf.add') {
+        return { data: { sourceId: 'local', bookId: params['bookId'], created: true, addedAt: Date.now() } };
+      }
+      if (method === 'bookshelf.list') {
+        shelfListCount += 1;
+        return { data: { books: [], total: 0, offset: 0, unfilteredTotal: 0, unfilteredOnlineTotal: 0, projectionRevision: 'rev-1', changed: false } };
+      }
+      if (method === 'bookshelf.continueReading') return { data: { book: null } };
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+  };
+  const ops1 = new BookshelfOperationOwner(stagingFailOwner as never);
+  ops1.observe(1, () => {});
+  ops1.presentImport(1, () => true, () => true);
+  await ops1.importFiles({ readingState: 'all', sourceKind: 'all' }, () => true, uris);
+  assert.equal(persistCount, 2, 'batch 1 should have committed 2 files before batch 2 staging failed');
+  assert.equal(existsSync(intentPath), false, 'committed batch 1 targets must NOT be rewritten into pending intent file');
+  assert.ok(shelfListCount >= 1, `expected finalizeImportReadback (bookshelf.list) after batch 1 committed, got ${shelfListCount}`);
+  assert.equal(ops1.canMutate(), true, 'clean batch 1 with pre-dispatch batch 2 failure must not lock shelf in unknown state');
+
+  // Case 2: Batch 1 [A, B] commits cleanly; Batch 2 savePendingImportTargets returns false.
+  // Must refresh bookshelf (finalizeImportReadback), not persist batch 1, and release chunk 2 staged files.
+  hashPauseState.onUpdate = undefined;
+  let persistCount2 = 0;
+  let shelfListCount2 = 0;
+  let identityCalls = 0;
+  const intentFailBatch2Owner = {
+    ...stagingFailOwner,
+    localBooks: assets,
+    readLibraryBackupIdentity: async () => {
+      identityCalls += 1;
+      // Allow batch 1 save/clear (call 1) and fail batch 2 save.
+      if (persistCount2 >= 2) return undefined;
+      return { libraryId: 'lib-u06-f3', writerInstanceId: 'writer-u06-f3' };
+    },
+    request: async (method: string, params: JsonObject) => {
+      if (method === 'import.persist') persistCount2 += 1;
+      if (method === 'bookshelf.list') shelfListCount2 += 1;
+      return stagingFailOwner.request(method, params);
+    },
+  };
+  const ops2 = new BookshelfOperationOwner(intentFailBatch2Owner as never);
+  ops2.observe(1, () => {});
+  ops2.presentImport(1, () => true, () => true);
+  const outcome2 = await ops2.importFiles({ readingState: 'all', sourceKind: 'all' }, () => true, uris);
+  assert.equal(outcome2, undefined);
+  assert.equal(persistCount2, 2, 'batch 2 must abort before import.persist when savePendingImportTargets fails');
+  assert.ok(identityCalls >= 2);
+  assert.ok(shelfListCount2 >= 1, `expected finalizeImportReadback (bookshelf.list) when batch 2 intent save fails after batch 1, got ${shelfListCount2}`);
+  assert.equal(existsSync(intentPath), false, 'committed batch 1 targets must NOT remain in pending intent file');
+  const remainingStages = existsSync(stageDir) ? (await readdir(stageDir)).filter((name) => name.endsWith('.source') || name.endsWith('.book')) : [];
+  assert.deepEqual(remainingStages, [], 'batch 2 staged files must be released');
+});

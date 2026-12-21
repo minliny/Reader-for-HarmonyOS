@@ -1135,3 +1135,171 @@ test('B5-B sequential recovery preflight and S09 failed part cleanup / aged orph
   assert.deepEqual(leakedNewParts, []);
   assert.ok(remote.deletePaths.some((p) => p.endsWith('/part-000.bin')));
 });
+
+test('S07-F3: verifyContent deletes corrupt manifest only after good version commits so next normal backup never re-poisons', async (t) => {
+  resetStrictHarmonyPreferences();
+  resetRemote();
+  remote.lastModified = undefined;
+  remote.extraChildren = undefined;
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-f3-s07-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const bookBytes = new Uint8Array(1100 * 1024);
+  for (let i = 0; i < bookBytes.length; i += 1) bookBytes[i] = (i * 3) % 251;
+  const bookPath = join(filesDir, 's07-book.epub');
+  await writeFile(bookPath, bookBytes);
+  const bookSha = sha256(bookBytes);
+  const password = 'secret-passphrase';
+  const basePath = `${defaultCredState().config.directory}/books/${bookSha}/versions`;
+
+  const owner = makeOwner(filesDir, 'lib-f3-s07', 'writer-f3-s07');
+  const client = new WebDavLibraryBackup(owner as never, defaultCredState().config, 'Basic test', async () => {});
+
+  // Seed a valid archive first so we can clone its chunks/seal into an earlier-sorting corrupt version ID ('00...01').
+  const seedEnc = await client.publishBookArchive(bookSha, 'epub', bookPath, bookBytes.length, password, filesDir);
+  const seedManifestBytes = remote.files.get(`${basePath}/${seedEnc}.json`);
+  assert.ok(seedManifestBytes);
+  const seedManifest = JSON.parse(Buffer.from(seedManifestBytes).toString('utf8')) as {
+    chunks: Array<{ index: number; sha256: string; bytes: number }>;
+    encryptedBytes: number;
+    sourceFormat: string;
+    originalBytes: number;
+    compressed: boolean;
+    chunkBytes: number;
+  };
+  const corruptEnc = '0'.repeat(64);
+  assert.ok(corruptEnc < seedEnc, 'corruptEnc must sort ahead of any newly generated goodEnc');
+  const sealObj = JSON.stringify({
+    nonce: 'f3-corrupt-seal',
+    passphrase: password,
+    body: Buffer.from(`${bookSha}:${corruptEnc}`).toString('base64'),
+  });
+  const corruptManifest = {
+    format: 'reader.webdav.book',
+    version: 4,
+    bookSha256: bookSha,
+    sourceFormat: seedManifest.sourceFormat,
+    originalBytes: seedManifest.originalBytes,
+    compressed: seedManifest.compressed,
+    encryptedSha256: corruptEnc,
+    encryptedBytes: seedManifest.encryptedBytes,
+    chunkBytes: seedManifest.chunkBytes,
+    chunks: seedManifest.chunks,
+    passphraseSeal: Buffer.from(sealObj, 'utf8').toString('hex'),
+  };
+
+  // Replace seed version with ONLY the equal-length 1-byte-tampered corruptEnc version.
+  const seedPart0 = Uint8Array.from(remote.files.get(`${basePath}/${seedEnc}/part-000.bin`)!);
+  const seedPart1 = Uint8Array.from(remote.files.get(`${basePath}/${seedEnc}/part-001.bin`)!);
+  remote.files.clear();
+  remote.etags.clear();
+  const tamperedPart0 = Uint8Array.from(seedPart0);
+  tamperedPart0[0] ^= 0xff;
+  remote.files.set(`${basePath}/${corruptEnc}.json`, new TextEncoder().encode(JSON.stringify(corruptManifest)));
+  remote.files.set(`${basePath}/${corruptEnc}/part-000.bin`, tamperedPart0);
+  remote.files.set(`${basePath}/${corruptEnc}/part-001.bin`, seedPart1);
+
+  const opOrder: string[] = [];
+  remote.putStatus = (p) => { opOrder.push(`PUT:${p}`); return undefined; };
+  remote.deleteStatus = (p) => { opOrder.push(`DELETE:${p}`); return undefined; };
+
+  // Step 1: verifyContent=true detects equal-length corruption, uploads <goodEnc>, THEN deletes corruptEnc.json + chunks.
+  const verifyModes: string[] = [];
+  const goodEnc = await client.publishBookArchive(
+    bookSha, 'epub', bookPath, bookBytes.length, password, filesDir,
+    (mode) => verifyModes.push(mode),
+    { verifyContent: true },
+  );
+  assert.notEqual(goodEnc, corruptEnc);
+  assert.deepEqual(verifyModes, ['contentVerified']);
+  const goodManifestPutIdx = opOrder.indexOf(`PUT:${basePath}/${goodEnc}.json`);
+  const corruptManifestDeleteIdx = opOrder.indexOf(`DELETE:${basePath}/${corruptEnc}.json`);
+  assert.ok(goodManifestPutIdx >= 0, `expected PUT for ${goodEnc}.json, got ${JSON.stringify(opOrder)}`);
+  assert.ok(corruptManifestDeleteIdx > goodManifestPutIdx,
+    `corrupt manifest must be deleted AFTER good manifest commits, got ${JSON.stringify(opOrder)}`);
+  assert.equal(remote.files.has(`${basePath}/${corruptEnc}.json`), false, 'corrupt manifest must be removed');
+  assert.equal(remote.files.has(`${basePath}/${corruptEnc}/part-000.bin`), false, 'corrupt part-000 should be cleaned');
+
+  // Step 2: subsequent normal/auto backup (verifyContent: false) must NEVER re-poison to corruptEnc.
+  const secondModes: string[] = [];
+  const secondEnc = await client.publishBookArchive(
+    bookSha, 'epub', bookPath, bookBytes.length, password, filesDir,
+    (mode) => secondModes.push(mode),
+    { verifyContent: false },
+  );
+  assert.equal(secondEnc, goodEnc, 'subsequent normal backup must stay pinned to goodEnc');
+  assert.deepEqual(secondModes, ['metadataReused']);
+
+  // Restore from secondEnc must succeed with exact original bytes.
+  const restoredPath = join(filesDir, 'restored-s07.epub');
+  const restoredOk = await client.downloadBookArchive(bookSha, restoredPath, bookBytes.length, password, filesDir, secondEnc);
+  assert.equal(restoredOk, true);
+  assert.deepEqual(await (await import('node:fs/promises')).readFile(restoredPath), Buffer.from(bookBytes));
+
+  // Step 3: also verify corruptEnc appearing before an already-valid existingGoodEnc cleans corruptEnc.
+  remote.files.set(`${basePath}/${corruptEnc}.json`, new TextEncoder().encode(JSON.stringify(corruptManifest)));
+  remote.files.set(`${basePath}/${corruptEnc}/part-000.bin`, tamperedPart0);
+  remote.files.set(`${basePath}/${corruptEnc}/part-001.bin`, seedPart1);
+  // Re-insert corruptEnc ahead of goodEnc in Map iteration order.
+  const goodEntries = [...remote.files.entries()].filter(([k]) => k.includes(`/${goodEnc}`));
+  for (const [k] of goodEntries) remote.files.delete(k);
+  for (const [k, v] of goodEntries) remote.files.set(k, v);
+  const reusedGood = await client.publishBookArchive(
+    bookSha, 'epub', bookPath, bookBytes.length, password, filesDir,
+    undefined,
+    { verifyContent: true },
+  );
+  assert.equal(reusedGood, goodEnc);
+  assert.equal(remote.files.has(`${basePath}/${corruptEnc}.json`), false, 'corrupt manifest ahead of existing good version must be deleted');
+});
+
+test('S04-F3: hasBookArchive v4 verifies every chunk listed in manifest exists with matching length', async (t) => {
+  resetStrictHarmonyPreferences();
+  resetRemote();
+  remote.lastModified = undefined;
+  remote.extraChildren = undefined;
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-f3-s04-'));
+  t.after(async () => {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(filesDir, { recursive: true, force: true });
+  });
+
+  const bookBytes = new Uint8Array(1100 * 1024);
+  for (let i = 0; i < bookBytes.length; i += 1) bookBytes[i] = (i * 7) % 241;
+  const bookPath = join(filesDir, 's04-book.epub');
+  await writeFile(bookPath, bookBytes);
+  const bookSha = sha256(bookBytes);
+  const basePath = `${defaultCredState().config.directory}/books/${bookSha}/versions`;
+
+  const owner = makeOwner(filesDir, 'lib-f3-s04', 'writer-f3-s04');
+  const client = new WebDavLibraryBackup(owner as never, defaultCredState().config, 'Basic test', async () => {});
+  const encSha = await client.publishBookArchive(bookSha, 'epub', bookPath, bookBytes.length, 'secret-passphrase', filesDir);
+  assert.equal(await client.hasBookArchive(bookSha, encSha), true, 'complete archive must return true');
+
+  const part0Key = `${basePath}/${encSha}/part-000.bin`;
+  const part1Key = `${basePath}/${encSha}/part-001.bin`;
+  const part0Bytes = remote.files.get(part0Key)!;
+  const part1Bytes = remote.files.get(part1Key)!;
+
+  // Missing second chunk -> must return false.
+  remote.files.delete(part1Key);
+  assert.equal(await client.hasBookArchive(bookSha, encSha), false, 'missing part-001.bin must return false');
+
+  // Empty version directory + orphan manifest -> must return false.
+  remote.files.delete(part0Key);
+  remote.extraChildren = (pathname: string) =>
+    pathname === `${basePath}/${encSha}/` ? [] : [];
+  assert.equal(await client.hasBookArchive(bookSha, encSha), false, 'orphan manifest with empty chunk dir must return false');
+
+  // Wrong chunk length -> must return false.
+  remote.files.set(part0Key, part0Bytes);
+  remote.files.set(part1Key, part1Bytes.subarray(0, part1Bytes.length - 1));
+  assert.equal(await client.hasBookArchive(bookSha, encSha), false, 'truncated chunk length must return false');
+
+  // Restored exact chunks -> returns true again.
+  remote.files.set(part1Key, part1Bytes);
+  assert.equal(await client.hasBookArchive(bookSha, encSha), true);
+});

@@ -444,14 +444,15 @@ export class ReadingOfflineHost {
       entry.index !== update.chapterIndex || entry.navigable === false || entry.downloadState === 'completed' ?
         entry : { ...entry, downloadState: 'queued' })));
     let coordinatorNotified = false;
+    let clearOutcome: MangaDownloadDeleteOutcome | undefined;
     try {
       let entries: LocalReadingTocEntry[];
       if (update !== undefined) {
         entries = await this.dependencies.gateway.updateMangaChapter(captured, update.chapterIndex, current, evidence);
       } else {
-        await this.dependencies.gateway.clearBook(captured, current, evidence);
+        clearOutcome = await this.invokeClearBook(captured, current, evidence);
         coordinatorNotified = true;
-        await this.notifyCoordinatorBookCleared(captured);
+        await this.notifyCoordinatorBookCleared(captured, clearOutcome);
         entries = captured.contentKind === 'manga' ? await this.dependencies.gateway.loadProjection(captured, current) :
           binding.currentEntries().map(entry => ({ ...entry, downloadState: 'missing' }));
       }
@@ -471,7 +472,7 @@ export class ReadingOfflineHost {
       if (action === 'clear' && !coordinatorNotified && evidence.confirmation() === 'confirmed') {
         coordinatorNotified = true;
         try {
-          await this.notifyCoordinatorBookCleared(captured);
+          await this.notifyCoordinatorBookCleared(captured, clearOutcome);
         } catch (notifyError) {
           console.warn('ReadingOfflineHost clearBook coordinator notification failed', notifyError);
         }
@@ -583,13 +584,42 @@ export class ReadingOfflineHost {
     this.publish(binding);
   }
 
-  private async notifyCoordinatorBookCleared(captured: RemoteReadingSession): Promise<void> {
+  private extractClearOutcome(result: unknown): MangaDownloadDeleteOutcome | undefined {
+    if (result === null || typeof result !== 'object' || Array.isArray(result)) return undefined;
+    const record = result as { removedVersions?: unknown; protectedVersions?: unknown };
+    const validCount = (value: unknown): value is number =>
+      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+    if (!validCount(record.removedVersions) && !validCount(record.protectedVersions)) return undefined;
+    return {
+      removedVersions: validCount(record.removedVersions) ? record.removedVersions : 1,
+      protectedVersions: validCount(record.protectedVersions) ? record.protectedVersions : 0,
+    };
+  }
+
+  private async invokeClearBook(
+    captured: RemoteReadingSession,
+    current: () => boolean,
+    evidence: ReaderWriteEvidence,
+  ): Promise<MangaDownloadDeleteOutcome | undefined> {
+    const clearBook = this.dependencies.gateway.clearBook as (
+      session: RemoteReadingSession,
+      isCurrent?: () => boolean,
+      writeEvidence?: ReaderWriteEvidence,
+    ) => Promise<unknown>;
+    const result: unknown = await clearBook.call(this.dependencies.gateway, captured, current, evidence);
+    return this.extractClearOutcome(result);
+  }
+
+  private async notifyCoordinatorBookCleared(
+    captured: RemoteReadingSession,
+    clearOutcome?: MangaDownloadDeleteOutcome,
+  ): Promise<void> {
     if (!this.dependencies.ownsRuntime()) return;
     await this.dependencies.coordinator?.notifyMangaBookChanged?.(
       { ...captured.book, ...captured.identity, contentKind: captured.contentKind, addedAt: 0 },
       'deleteDownloads',
       undefined,
-      { removedVersions: 1, protectedVersions: 0 },
+      clearOutcome ?? { removedVersions: 1, protectedVersions: 0 },
     );
   }
 

@@ -949,6 +949,10 @@ export class BookshelfOperationOwner {
       dropped === undefined ? { stage: 'picker', completed: 0, total: 0 } : { stage: 'preparing', completed: 0, total: dropped.length });
     const gateway = new BookshelfFlowGateway(this.owner, filter), evidence = new ReaderWriteEvidence();
     let targets: PendingLocalImportTarget[] = [];
+    let streamingMode = false;
+    const allItems: LocalImportBatch['items'] = [];
+    let importedTotal = 0;
+    const recoveryPendingTargets: PendingLocalImportTarget[] = [];
     const pickerState = { sawPending: ReaderDocumentPickerActivity.isPending(), exited: false, released: false };
     const unsubscribePicker = dropped === undefined ? ReaderDocumentPickerActivity.subscribe((): void => {
       if (!current()) return;
@@ -977,15 +981,13 @@ export class BookshelfOperationOwner {
         );
       }
       if (uris !== undefined) {
+        streamingMode = true;
         pickerState.released = true;
         unsubscribePicker?.();
         if (!current()) return undefined;
         if (uris.length === 0) { this.showImport('fileSelection'); return undefined; }
         const totalUris = uris.length;
-        const allItems: LocalImportBatch['items'] = [];
-        let importedTotal = 0;
         let cancelled = false;
-        const recoveryPendingTargets: PendingLocalImportTarget[] = [];
         const persistCancelledPending = async (): Promise<void> => {
           await this.persistPendingImportTargets(recoveryPendingTargets);
           if (recoveryPendingTargets.length > 0) {
@@ -1031,6 +1033,26 @@ export class BookshelfOperationOwner {
           if (targets.length > 0 && !(await this.savePendingImportTargets(targets))) {
             await gateway.localImport.releaseUnusedSelections(chunkSelections);
             await persistCancelledPending();
+            if (importedTotal > 0) {
+              const readback = await gateway.finalizeImportReadback({
+                state: 'completed',
+                imported: importedTotal,
+                failed: allItems.length - importedTotal,
+                items: allItems,
+              });
+              readback.receipt.facts.generation = this.state.generation;
+              this.state.receipt = recoveryPendingTargets.length > 0
+                ? projectPersistedReceipt({
+                    confirmation: 'unknown',
+                    readback: readback.receipt.receipt.readback,
+                    value: readback.receipt.value,
+                    generation: this.state.generation,
+                    canRetry: true,
+                    message: '导入结果待核对；已成功保存的书籍会保留',
+                    refreshError: readback.receipt.refreshError,
+                  })
+                : readback.receipt;
+            }
             if (current()) this.showImport('fileSelection', '导入未完成，请重试；已成功保存的书籍会保留');
             return undefined;
           }
@@ -1066,6 +1088,8 @@ export class BookshelfOperationOwner {
             }
           }
           await this.persistPendingImportTargets(recoveryPendingTargets);
+          // Drop committed chunk targets immediately so a later staging fault never re-persists them.
+          targets = recoveryPendingTargets.slice();
         }
         const batchState: LocalImportBatch['state'] = cancelled && allItems.length === 0 ? 'cancelled' : 'completed';
         const result = await gateway.finalizeImportReadback({
@@ -1141,10 +1165,35 @@ export class BookshelfOperationOwner {
       const message = !unknown && error instanceof LocalBookSelectionFailure ? error.message :
         unknown ? '导入结果待核对；已成功保存的书籍会保留' : '导入未完成，请重试；已成功保存的书籍会保留';
       if (unknown) {
-        this.pendingImportTargets = targets;
-        await this.savePendingImportTargets(targets);
-        this.state.receipt = projectPersistedReceipt({ confirmation: 'unknown', readback: 'idle',
-          generation: this.state.generation, canRetry: true, message });
+        if (targets.length > 0) {
+          this.pendingImportTargets = targets;
+          await this.savePendingImportTargets(targets);
+          this.state.receipt = projectPersistedReceipt({ confirmation: 'unknown', readback: 'idle',
+            generation: this.state.generation, canRetry: true, message });
+        } else {
+          this.pendingImportTargets = [];
+          await this.clearPendingImportTargets();
+        }
+        if (streamingMode && importedTotal > 0) {
+          const readback = await gateway.finalizeImportReadback({
+            state: 'completed',
+            imported: importedTotal,
+            failed: allItems.length - importedTotal,
+            items: allItems,
+          });
+          readback.receipt.facts.generation = this.state.generation;
+          this.state.receipt = targets.length > 0
+            ? projectPersistedReceipt({
+                confirmation: 'unknown',
+                readback: readback.receipt.receipt.readback,
+                value: readback.receipt.value,
+                generation: this.state.generation,
+                canRetry: true,
+                message,
+                refreshError: readback.receipt.refreshError,
+              })
+            : readback.receipt;
+        }
       } else {
         this.pendingImportTargets = [];
         await this.clearPendingImportTargets();

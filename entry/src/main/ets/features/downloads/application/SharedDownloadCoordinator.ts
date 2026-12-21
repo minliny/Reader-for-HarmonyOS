@@ -1167,13 +1167,31 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       if (!current()) return;
       const item = this.work.get(key);
       if (chapterIndexes === undefined) {
-        await this.clearPersistedQueue(book.sourceId, book.bookId, current);
-        if (!current()) return;
         if (item !== undefined) {
+          const withdrawn = new Set<number>(item.withdraw);
+          for (const index of item.remaining) withdrawn.add(index);
+          if (item.activeRange !== undefined) {
+            for (let index = item.activeRange[0]; index < item.activeRange[1]; index += 1) {
+              withdrawn.add(index);
+            }
+          }
+          for (const admission of this.waitingAdmissions) {
+            if (admission.key === key) {
+              for (const index of withdrawn) admission.withdrawn.add(index);
+            }
+          }
+          item.withdraw = withdrawn;
+          item.cancelActiveRange = true;
           item.stopped = true;
           item.remaining.length = 0;
           this.work.delete(key);
+          if (item.busy !== undefined) {
+            this.foreground.recheckWaiters();
+            this.runtime.bookAcquisitions?.().visibilityChanged?.();
+          }
         }
+        await this.clearPersistedQueue(book.sourceId, book.bookId, current);
+        if (!current()) return;
         this.deferredRecovery.delete(key);
         this.deferredRecoveryFailures.delete(key);
         this.publish(undefined, true, item?.job.book ?? book);
@@ -1410,7 +1428,8 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           continue;
         }
         item.activeRange = [index, index + 1];
-        const ownsChapter = (): boolean => current() && item.withdraw?.has(index) !== true;
+        const ownsChapter = (): boolean =>
+          current() && !item.stopped && this.work.get(item.job.key) === item && item.withdraw?.has(index) !== true;
         const result = await this.offlineGateway().prefetchSelectedChapter(session, index, ownsChapter);
         if (!ownsChapter() || this.work.get(item.job.key) !== item || item.stopped) break;
         if (result.failedChapters > 0) throw new Error(result.firstFailure?.reason ?? '下载失败');
@@ -1441,6 +1460,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         void this.syncPersistedQueue(item, current);
       }
     } catch (error) {
+      if (this.work.get(item.job.key) !== item || item.stopped) return;
       const withdrawn = item.withdraw !== undefined && this.intersectsActiveRange(item, item.withdraw);
       const suspended = current() && (this.downloadServices().isTextPrefetchSuspended(error) ||
         (item.session.contentKind === 'manga' && error instanceof BookRequestNotDispatchedError && !this.foreground.isForeground()));
@@ -1467,22 +1487,23 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     }
     item.activeRange = [start, end];
     const selected = new Set(item.remaining);
-    const wantsChapter = (index: number): boolean => selected.has(index) && item.withdraw?.has(index) !== true;
+    const ownsText = (): boolean => current() && !item.stopped && this.work.get(item.job.key) === item;
+    const wantsChapter = (index: number): boolean => ownsText() && selected.has(index) && item.withdraw?.has(index) !== true;
     let suspended = !this.foreground.isForeground();
     const stop = this.foreground.observe((): void => { if (!this.foreground.isForeground()) suspended = true; });
     const result = await this.offlineGateway().prefetchTextRange(item.session, start, end, {
-      isCurrent: current, keepRange: (): boolean => item.cancelActiveRange !== true, suspendWire: (): boolean => suspended,
+      isCurrent: ownsText, keepRange: (): boolean => ownsText() && item.cancelActiveRange !== true, suspendWire: (): boolean => suspended,
       resumingPausedRange: item.pausedTextRange !== undefined, wantsChapter, onBookChanged,
       onProgress: (indexes: number[]): void => {
-        if (this.work.get(item.job.key) !== item || item.stopped) return;
+        if (!ownsText()) return;
         const size = item.processed.size;
         for (const index of indexes) item.processed.add(index);
         if (item.processed.size !== size) this.publish(item);
       },
     }).finally(stop);
-    if (!current()) return;
+    if (!ownsText()) return;
     await this.core.finishTextPrefetch(item.job.book, false);
-    if (!current()) return;
+    if (!ownsText()) return;
     item.pausedTextRange = undefined;
     const unresolved = new Set<number>();
     for (let index = start; index < end; index += 1) {
@@ -1493,8 +1514,8 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       // granting this range a lease. Qualify all such rows in one projection.
       // This checks the outcome of an already admitted range. A new shelf or
       // source read here would mix a later book incarnation into its receipt.
-      const verified = await this.core.rows(item.job.book, current, false, false);
-      if (!current()) return;
+      const verified = await this.core.rows(item.job.book, ownsText, false, false);
+      if (!ownsText()) return;
       for (const chapter of verified.chapters) {
         if (chapter.saved && unresolved.has(chapter.index)) result.completed.add(chapter.index);
       }

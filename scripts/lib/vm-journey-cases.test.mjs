@@ -1026,8 +1026,12 @@ test('J12 matches Button child Text via label and rejects U01 0% / 开始阅读 
     await assert.rejects(journeys.J12(ui), err => err === checked);
   };
   await runJ12Back(detailFrame('继续阅读', '正在阅读', '第 32 / 32 章 · 96%'));
+  await runJ12Back(detailFrame('继续阅读', '正在阅读', '第 1 / 32 章 · <1%'));
   await assert.rejects(() => runJ12Back(detailFrame('开始阅读', '尚未阅读', '第 1 / 32 章 · 0%')));
   await assert.rejects(() => runJ12Back(detailFrame('继续阅读', '正在阅读', '第 32 / 32 章 · 0%')));
+  await assert.rejects(() => runJ12Back(detailFrame('继续阅读', '正在阅读', '第 0 / 0 章 · 1%')));
+  await assert.rejects(() => runJ12Back(detailFrame('继续阅读', '正在阅读', '第 0 / 32 章 · 1%')));
+  await assert.rejects(() => runJ12Back(detailFrame('继续阅读', '正在阅读', '第 1 / 0 章 · 1%')));
 });
 
 test('J13 checkPublicSourceReport rejects raw technical error dumping when collapsed', async () => {
