@@ -732,7 +732,91 @@ function auditQuickModuleGroup(nodes, dock, host, moduleNode, moduleSpec, fontSc
     [], `${moduleNode.id}; groups=${groups.length}; stroke=verified`);
 }
 
-function auditQuickBottomGapRule(rule, nodes, checks, violations) {
+// A visible top bar takes at least 88vp. In a short window the bar can stay
+// mounted with opacity zero. Its top still marks the system inset, but its
+// height is no longer reserved. Inspect only siblings of this active dock.
+function quickDockCapacity(viewport, nodes) {
+  if (!validBounds(viewport)) return Infinity;
+  const dock = nodes.find(n => n.id === 'reader-control-motion-dock' && validBounds(n.vp));
+  const bottom = Math.min(viewport.y2 - 20, dock?.vp.y2 ?? viewport.y2);
+  const bar = dock?.parent?.children.find(n => n.id === 'reader-control-motion-topbar' && validBounds(n.layoutVp));
+  const hidden = bar ? isInactiveSubtreeRoot(bar) : bottom - viewport.y1 - 88 < 184;
+  const top = hidden ? Math.max(viewport.y1 + 19, bar?.layoutVp.y1 ?? viewport.y1)
+    : Math.max(viewport.y1 + 88, bar ? bar.layoutVp.y2 + 8 : viewport.y1);
+  return Math.max(0, bottom - top);
+}
+
+// A regular dock has three distinct gaps. In particular the button is not the navigation row.
+// Allow pixel rounding, but do not accept the former 15vp touch gap as the 17vp design target.
+function auditQuickNavigation(rule, dock, slot, frame, buttons, circles, fontScale, capacity, failures) {
+  const navigation = buttons[0].ancestors.findLast(n =>
+    n.ancestors.includes(dock) && buttons.every(button => button.ancestors.includes(n)));
+  const top = dock.vp.y1;
+  const check = (name, actual, target) => {
+    if (!Number.isFinite(target) || Math.abs(actual - target) > 1) {
+      failures.push(`${name}=${round1(actual)}vp, expected ${target}±1vp`);
+    }
+  };
+  if (!validBounds(navigation?.vp)) {
+    failures.push('missing shared navigation container inside dock');
+    return 'navigation=missing';
+  }
+  const nav = navigation.vp;
+  const gap = nav.y1 - slot.vp.y2;
+  check('slot->navigation', gap, rule.quickSlotToNavigation);
+  if (!encloses(dock.vp, nav)) failures.push('navigation container escapes dock');
+  const regular = fontScale <= 1.05;
+  const designBottom = rule.quickSlotTop + rule.quickSlotHeight;
+  const slotTop = frame ? rule.quickSlotTop : designBottom - rule.quickHomeNaturalHeight;
+  // Only a constrained viewport moves the lower edge. Its bottom reserve stays fixed.
+  const slotBottom = capacity < rule.quickDockHeight
+    ? dock.vp.height - (rule.quickDockHeight - designBottom) : designBottom;
+  const navigationTop = slotBottom + rule.quickSlotToNavigation;
+  const touchTop = slotBottom + rule.quickSlotToNavTouch;
+  const circleGap = rule.quickNavigationCircleTop - designBottom;
+  if (regular) {
+    check('dock.height', dock.vp.height, Math.min(rule.quickDockHeight, capacity));
+    check('slot.top', slot.vp.y1 - top, slotTop);
+    check('slot.height', slot.vp.height, slotBottom - slotTop);
+    check('slot.bottom', slot.vp.y2 - top, slotBottom);
+    if (frame) {
+      check('frame.top', frame.vp.y1 - top, slotTop);
+      check('frame.bottom', frame.vp.y2 - top, slotBottom);
+    }
+    check('navigation.top', nav.y1 - top, navigationTop);
+    check('navigation.height', nav.height, rule.quickNavigationHeight);
+    check('navigation.bottom', nav.y2 - top, navigationTop + rule.quickNavigationHeight);
+  }
+  const firstTop = Math.min(...buttons.map(n => n.vp.y1));
+  const lastBottom = Math.max(...buttons.map(n => n.vp.y2));
+  for (const { id, vp } of buttons) {
+    if (!encloses(nav, vp)) failures.push(`${id} escapes navigation container`);
+    check(`${id} aligned top`, vp.y1, firstTop);
+    check(`${id} aligned bottom`, vp.y2, lastBottom);
+    check(`${id} centered`, (vp.y1 + vp.y2) / 2, (nav.y1 + nav.y2) / 2);
+    if (Math.round(vp.height) < rule.quickNavigationButtonHeight || Math.round(vp.height - nav.height) > 0) {
+      failures.push(`${id} touch.height=${round1(vp.height)}vp outside [${rule.quickNavigationButtonHeight},${round1(nav.height)}]vp`);
+    }
+    if (regular) {
+      check(`${id} slot->touch`, vp.y1 - slot.vp.y2, rule.quickSlotToNavTouch);
+      check(`${id} touch.top`, vp.y1 - top, touchTop);
+      check(`${id} touch.height`, vp.height, rule.quickNavigationButtonHeight);
+      check(`${id} touch.bottom`, vp.y2 - top, touchTop + rule.quickNavigationButtonHeight);
+    }
+  }
+  for (const { btn, circle } of circles) {
+    check(`${btn.id} circle.width`, circle.vp.width, rule.quickNavigationCircleSize);
+    check(`${btn.id} circle.height`, circle.vp.height, rule.quickNavigationCircleSize);
+    if (regular) {
+      check(`${btn.id} circle.top`, circle.vp.y1 - top, slotBottom + circleGap);
+      check(`${btn.id} frame->circle`, circle.vp.y1 - (frame ?? slot).vp.y2, circleGap);
+    }
+  }
+  return `slot=${round1(slot.vp.y1 - top)}..${round1(slot.vp.y2 - top)}vp; ` +
+    `navigation=${round1(nav.y1 - top)}..${round1(nav.y2 - top)}vp; slot->navigation=${round1(gap)}vp`;
+}
+
+function auditQuickBottomGapRule(rule, nodes, fontScale, capacity, checks, violations) {
   const severity = rule.severity ?? 'BLOCK';
   const maxGap = rule.maxGap ?? 26;
   const minGap = rule.minGap ?? 0;
@@ -771,6 +855,9 @@ function auditQuickBottomGapRule(rule, nodes, checks, violations) {
     navButtons.length === 1 && navButtons[0].id === 'reader-control-entry-autoPage';
   const navReady = minimalHomeLegacy || (navButtons.length === QUICK_NAV_ENTRY_IDS.length && navDuplicates.length === 0);
   const failures = [];
+  const prototype = Boolean(unifiedSpec) || activeModule?.id === 'reader-control-module-home';
+  const expected = `slot/frame->navTouch in [${minGap}, ${maxGap}]vp, |slotSlack| <= ${maxSlotInsetDiff}vp` +
+    (prototype ? `; slot->navigation=${rule.quickSlotToNavigation}vp, regular touch gap=${rule.quickSlotToNavTouch}vp` : '');
 
   if (modules.length > 1) failures.push(`expected 1 active control module, found ${modules.length}`);
   if (navDuplicates.length > 0) failures.push(`duplicate bottom navigation entries: ${navDuplicates.join(', ')}`);
@@ -799,14 +886,9 @@ function auditQuickBottomGapRule(rule, nodes, checks, violations) {
     if (groupToNavTouch < minGap - GEOMETRY_TOLERANCE_VP) failures.push(`frame overlaps nav touch (${groupToNavTouch}vp)`);
     if (groupToNavTouch > maxGap) failures.push(`frame->navTouch=${groupToNavTouch}vp > ${maxGap}vp`);
     if (navToDockBottom < -GEOMETRY_TOLERANCE_VP) failures.push(`nav escapes dock bottom (${navToDockBottom}vp)`);
+    const navigationSummary = prototype
+      ? auditQuickNavigation(rule, dock, slot, unifiedSpec ? group : undefined, navButtons, circles, fontScale, capacity, failures) : '';
     if (unifiedSpec) {
-      for (const button of navButtons) {
-        const gap = button.vp.y1 - slot.vp.y2;
-        if (!Number.isFinite(rule.quickSlotToNavTouch) ||
-          Math.abs(gap - rule.quickSlotToNavTouch) > GEOMETRY_TOLERANCE_VP) {
-          failures.push(`${button.id} gap from slot ${round1(gap)}vp, expected ${rule.quickSlotToNavTouch}±${GEOMETRY_TOLERANCE_VP}vp`);
-        }
-      }
       if (circles.some(({ circle }) => circle.vp.y1 - navCircleTop > GEOMETRY_TOLERANCE_VP)) {
         failures.push('visible navigation circles are not aligned');
       }
@@ -830,14 +912,14 @@ function auditQuickBottomGapRule(rule, nodes, checks, violations) {
     }
     actualSummary = `slot->navTouch=${slotToNavTouch}vp; frame->navTouch=${groupToNavTouch}vp; slotBottomSlack=${slotBottomSlack}vp` +
       (groupToNavCircle !== undefined ? `; frame->navCircle=${groupToNavCircle}vp` : '; frame->navCircle=not_mounted') +
-      `; navToDockBottom=${navToDockBottom}vp`;
+      `; navToDockBottom=${navToDockBottom}vp` + (navigationSummary ? `; ${navigationSummary}` : '');
   }
 
   const passed = failures.length === 0;
   checks.push({
     id: rule.id,
     label: rule.label,
-    expected: `slot/frame->navTouch in [${minGap}, ${maxGap}]vp, |slotSlack| <= ${maxSlotInsetDiff}vp`,
+    expected,
     actual: passed ? actualSummary : `${failures.join('; ')} (${actualSummary})`,
     passed,
     severity,
@@ -847,7 +929,7 @@ function auditQuickBottomGapRule(rule, nodes, checks, violations) {
       ruleId: rule.id,
       label: rule.label,
       severity,
-      expected: `slot/frame->navTouch in [${minGap}, ${maxGap}]vp, |slotSlack| <= ${maxSlotInsetDiff}vp`,
+      expected,
       actual: failures.join('; '),
     });
   }
@@ -1215,10 +1297,13 @@ export function auditDumpLayout(tree, options = {}) {
   }
 
   const activeRules = screen === 'bookDetail' ? bookDetailRules(rules, nodes, windowWidthVp, viewportBottomVp) : rules;
-  for (const rule of activeRules) {
+  const capacity = screen === 'readerControlQuick' ? quickDockCapacity(viewport, nodes) : Infinity;
+  for (const original of activeRules) {
+    const rule = original.id === 'readerControl.dockHeight' && capacity < contract.constants.READER_CONTROL_REGULAR_DOCK_HEIGHT
+      ? { ...original, height: [capacity - 1, capacity + 1] } : original;
     const severity = rule.severity ?? 'BLOCK';
     if (rule.match?.controlQuickBottomGap) {
-      if (auditQuickBottomGapRule(rule, nodes, checks, violations).matched) matchedRuleCount += 1;
+      if (auditQuickBottomGapRule(rule, nodes, fontScale, capacity, checks, violations).matched) matchedRuleCount += 1;
       continue;
     }
     if (rule.match?.verticalGapFromId) {

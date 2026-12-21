@@ -149,7 +149,7 @@ test('ReaderControlGeometryHost.layout() scales topBarHeight, navigationHeightVp
     assert.equal(scaled.fullPanelTop, 109);
     assert.equal(scaled.fullPanelHeight, 715);
     assert.equal(scaled.quickPanelHeight, 330);
-    assert.equal(scaled.contentBudget?.quickContentHeightVp, 330 - (30 + 15 + 79 + 13));
+    assert.equal(scaled.contentBudget?.quickContentHeightVp, 330 - (25 + 10 + 79 + 25));
     assert.equal(scaled.contentBudget?.fullContentHeightVp, 715 - (19 + 52 + 8 + 13));
   } finally {
     liveMetrics = createDefaultReaderWindowMetrics();
@@ -366,11 +366,11 @@ test('ReaderControlGeometryHost.layout() scales consistently across 390x844, 427
   }
 });
 
-test('settings quick-island budget at 390x844 @ 1.0x uses 194vp outer slot with >= 44vp touch targets inside Scroll', () => {
+test('settings quick-island budget at 390x844 @ 1.0x uses 192vp outer slot with >= 44vp touch targets inside Scroll', () => {
   const metrics = makeMetrics(390, 844, { systemFontScale: 1.0 });
   const layout = resolveReaderControlLayout(390, 844, false, metrics, 0, undefined, true);
   const quickViewportHeight = layout.contentBudget?.quickContentHeightVp ?? 0;
-  assert.equal(quickViewportHeight, 194);
+  assert.equal(quickViewportHeight, 192);
 
   const controls = resolveReaderPanelControlMetrics(1.0);
   assert.ok(controls.choiceTouchMinHeight >= 44);

@@ -19,7 +19,7 @@ const STUBS: Record<string, string> = {
   '/ReaderActionAccessibility': 'export function readerActionTouchRegion() { return { x: 0, y: 0, width: 44, height: 44 }; }',
   '/ReaderSymbolStepButton': 'export function ReaderSymbolStepButton() {}',
   '/ReaderPressFeedback': 'export class ReaderPressFeedback { constructor() {} }',
-  '/ReaderControlQuickModuleFrame': 'export const READER_ISLAND_ROW_DIVIDER_HEIGHT = 0.5; export function ReaderControlQuickModuleFrame() {} export function readerIslandSecondaryRowHeight(_a, _b, min) { return min; }',
+  '/ReaderControlQuickModuleFrame': 'export const READER_ISLAND_ROW_DIVIDER_HEIGHT = 0.5; export function ReaderControlQuickModuleFrame() {} export function readerIslandRowSpacing() { return 0; }',
   '/ReaderPressMotion': `
     export function readerPressOpacity() { return 1; }
     export function readerPressScale() { return { x: 1, y: 1 }; }

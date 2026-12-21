@@ -169,7 +169,16 @@
         "required": true,
         "maxGap": 26,
         "minGap": 0,
-        "quickSlotToNavTouch": 15,
+        "quickDockHeight": 330,
+        "quickSlotTop": 25,
+        "quickSlotHeight": 192,
+        "quickHomeNaturalHeight": 194,
+        "quickSlotToNavigation": 10,
+        "quickNavigationHeight": 78,
+        "quickNavigationButtonHeight": 64,
+        "quickSlotToNavTouch": 17,
+        "quickNavigationCircleTop": 237.5,
+        "quickNavigationCircleSize": 42,
         "maxSlotInsetDiff": 2,
         "severity": "BLOCK"
       }

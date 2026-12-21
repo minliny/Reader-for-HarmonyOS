@@ -16,7 +16,11 @@ import { READER_CONTROL_MOTION_NAVIGATION_HEIGHT } from './ReaderLayoutGeometry'
 export type ReaderControlNavigationModule = 'autoPage' | 'tts' | 'appearance' | 'settings';
 
 const MODULE_CIRCLE_SIZE = 42;
-const MODULE_CIRCLE_RADIUS = 21;
+const MODULE_CIRCLE_RADIUS = MODULE_CIRCLE_SIZE / 2;
+const MODULE_BUTTON_HEIGHT = 64;
+// Native labels have a 15vp line box around 11vp glyphs. Count half-leading in the design's 4vp gap.
+const MODULE_LABEL_HALF_LEADING = 2;
+const MODULE_LABEL_GAP = 4 - MODULE_LABEL_HALF_LEADING;
 
 /** Renders the control-island bottom navigation bar with 42vp circular module buttons. */
 @Component
@@ -65,7 +69,7 @@ export struct ReaderControlModuleNavigation {
   @Builder
   private moduleButton(label: string, module: ReaderControlNavigationModule) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Column({ space: 3 }) {
+      Column({ space: MODULE_LABEL_GAP }) {
         Stack({ alignContent: Alignment.Center }) {
           ReaderSymbolIcon({
             symbol: module === 'autoPage' ? readerUiSymbol('autoPage') : module === 'tts' ?
@@ -97,7 +101,7 @@ export struct ReaderControlModuleNavigation {
 
         Text(label)
           .width('100%')
-          .height(Math.min(this.labelHeight, Math.max(0, this.navHeight - MODULE_CIRCLE_SIZE - 3)))
+          .height(Math.min(this.labelHeight, Math.max(0, this.navHeight - MODULE_CIRCLE_SIZE - MODULE_LABEL_GAP - MODULE_LABEL_HALF_LEADING)))
           .fontFamily(this.isActiveModule(module) ?
             TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL_ACTIVE.fontFamily :
             TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL.fontFamily)
@@ -119,6 +123,7 @@ export struct ReaderControlModuleNavigation {
       }
       .width('100%')
       .height('100%')
+      .padding({ top: MODULE_LABEL_HALF_LEADING })
       .alignItems(HorizontalAlign.Center)
       .justifyContent(FlexAlign.Center)
       .scale(readerPressScale(this.pressedModule === module, this.reduceMotion))
@@ -126,7 +131,8 @@ export struct ReaderControlModuleNavigation {
     }
     .layoutWeight(1)
     .id('reader-control-entry-' + module)
-    .height('100%')
+    .height(Math.min(this.navHeight, Math.max(MODULE_BUTTON_HEIGHT,
+      MODULE_CIRCLE_SIZE + MODULE_LABEL_GAP + this.labelHeight + MODULE_LABEL_HALF_LEADING * 2)))
     .padding(0)
     .backgroundColor(Color.Transparent)
     .borderRadius(MODULE_CIRCLE_RADIUS)

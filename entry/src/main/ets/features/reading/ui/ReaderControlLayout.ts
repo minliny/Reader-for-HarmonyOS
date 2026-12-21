@@ -79,18 +79,23 @@ const READER_CONTROL_MOTION_GRABBER_TOP = 11;
 const READER_CONTROL_MOTION_GRABBER_HEIGHT = 4;
 
 export const READER_ISLAND_PLAYBACK_TARGET = 44;
-export const READER_ISLAND_PLAYBACK_HORIZONTAL_INSET = 12;
+export const READER_ISLAND_PLAYBACK_HORIZONTAL_INSET = 10;
 export const READER_ISLAND_PLAYBACK_EDGE_DIAMETER = 26;
-// Align the painted skip control, whose touch target extends past its visual edge.
-export const READER_ISLAND_PLAYBACK_RIGHT_INSET =
-  READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - (READER_ISLAND_PLAYBACK_TARGET - READER_ISLAND_PLAYBACK_EDGE_DIAMETER) / 2;
+// Measure gaps at the painted 26vp skip controls. The 44vp targets already include a transparent gutter.
+const PLAYBACK_EDGE_GUTTER = (READER_ISLAND_PLAYBACK_TARGET - READER_ISLAND_PLAYBACK_EDGE_DIAMETER) / 2;
+export const READER_ISLAND_PLAYBACK_RIGHT_INSET = READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - PLAYBACK_EDGE_GUTTER;
+export const READER_ISLAND_PLAYBACK_TRANSPORT_GAP = Math.max(0, 8 - PLAYBACK_EDGE_GUTTER);
 
 export function readerPlaybackStripShowsBadge(width: number, fontScale: number): boolean {
   const transport = 4 * READER_ISLAND_PLAYBACK_TARGET;
-  const frame = 2 + READER_ISLAND_PLAYBACK_HORIZONTAL_INSET + READER_ISLAND_PLAYBACK_RIGHT_INSET + 8;
+  // stripWidth is measured inside the scroll viewport, after the shared frame's border.
+  const frame = READER_ISLAND_PLAYBACK_HORIZONTAL_INSET + READER_ISLAND_PLAYBACK_RIGHT_INSET +
+    READER_ISLAND_PLAYBACK_TRANSPORT_GAP;
   const decorations = 2.5 + 34 + 2 * 8;
-  const status = 6 + 5 + 4 * 11 * Math.max(1, fontScale);
-  return Number.isFinite(width) && width >= Math.ceil(transport + frame + decorations + status);
+  const scale = Math.max(1, fontScale);
+  const status = 6 + 5 + 4 * 11 * scale;
+  const title = 5.5 * 12.5 * scale; // Five CJK characters and a space in the reference chapter label.
+  return Number.isFinite(width) && width >= Math.ceil(transport + frame + decorations + Math.max(title, status));
 }
 
 export const READER_APPEARANCE_FONT_GRID_GAP = 6;
@@ -246,6 +251,10 @@ export const READER_CONTROL_HOME_SECTION_GAP = 10;
 export const READER_CONTROL_HOME_SHORT_ACTION_HEIGHT = 44;
 export const READER_CONTROL_HOME_QUICK_ACTION_HEIGHT = 76;
 export const READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT = 108;
+// The 108vp home card supersedes the 106vp mockup. Keep its lower edge and the four navigation buttons fixed.
+const HOME_CONTENT_TOP = READER_CONTROL_REGULAR_DOCK_HEIGHT - READER_CONTROL_MOTION_NAVIGATION_BOTTOM -
+  READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP - READER_CONTROL_HOME_QUICK_ACTION_HEIGHT -
+  READER_CONTROL_HOME_SECTION_GAP - READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT;
 
 export const READER_CONTROL_PROGRESS_MIN = 0;
 export const READER_CONTROL_PROGRESS_MAX = 100;
@@ -458,12 +467,12 @@ export function sampleReaderControlMotionComposition(
   const height = bounds.quickHeight + (bounds.fullHeight - bounds.quickHeight) * p;
   const shellY = bounds.fullHeight - height;
   const navigationHeight = bounds.contentBudget?.navigationHeightVp ?? READER_CONTROL_MOTION_NAVIGATION_HEIGHT;
-  const navigationBottom = bounds.contentBudget === undefined
-    ? READER_CONTROL_MOTION_NAVIGATION_BOTTOM
-    : navigationHeight + READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN;
   const isIsland = island !== 'legacy';
-  const islandContentTop = shellY + READER_CONTROL_MOTION_ISLAND_TOP;
-  const islandContentHeight = readerControlIslandContentSlotHeight(height, navigationHeight);
+  const navigationBottom = navigationHeight + (isIsland ? READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN :
+    READER_CONTROL_MOTION_CONTENT_INSET_MAX);
+  const insetTop = island === 'home' ? HOME_CONTENT_TOP : READER_CONTROL_MOTION_ISLAND_TOP;
+  const islandContentTop = shellY + insetTop;
+  const islandContentHeight = readerControlIslandContentSlotHeight(height, navigationHeight, insetTop);
   const quickContentHeight = isIsland
     ? islandContentHeight
     : (bounds.contentBudget?.quickContentHeightVp ?? Math.min(

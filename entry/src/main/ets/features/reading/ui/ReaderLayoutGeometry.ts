@@ -21,20 +21,22 @@ export const READER_CONTROL_TOP_BAR_HEIGHT = 54;
 export const READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE = 140;
 export const READER_CONTROL_MOTION_CONTENT_INSET_MAX = 13;
 export const READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE = 48;
-export const READER_CONTROL_MOTION_ISLAND_TOP = 30;
-export const READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP = 15;
+// Default circular dock with grabber in Reader-UI. The slot grows or scrolls with the actual available shell.
+export const READER_CONTROL_MOTION_ISLAND_TOP = 25;
+export const READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP = 10;
 export const READER_CONTROL_MOTION_NAVIGATION_HEIGHT = 78;
-export const READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN = 13;
+export const READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN = 25;
 
 /**
  * Single authoritative height calculation for the fixed-island content slot.
  * Shared by ReaderLayoutGeometry and ReaderControlLayout so no post-hoc overwrite diverges.
  */
-export function readerControlIslandContentSlotHeight(quickPanelHeight: number, navigationHeightVp: number): number {
+export function readerControlIslandContentSlotHeight(quickPanelHeight: number, navigationHeightVp: number,
+  contentTop: number = READER_CONTROL_MOTION_ISLAND_TOP): number {
   return Math.max(
     0,
     quickPanelHeight - (
-      READER_CONTROL_MOTION_ISLAND_TOP +
+      contentTop +
       READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP +
       navigationHeightVp +
       READER_CONTROL_MOTION_NAVIGATION_BOTTOM_MARGIN

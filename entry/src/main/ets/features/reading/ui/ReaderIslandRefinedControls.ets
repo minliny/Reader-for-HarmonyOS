@@ -12,6 +12,7 @@ import {
   READER_ISLAND_PLAYBACK_HORIZONTAL_INSET,
   READER_ISLAND_PLAYBACK_RIGHT_INSET,
   READER_ISLAND_PLAYBACK_TARGET,
+  READER_ISLAND_PLAYBACK_TRANSPORT_GAP,
   readerPlaybackStripShowsBadge,
 } from './ReaderControlLayout';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
@@ -182,7 +183,7 @@ export struct ReaderIslandC1PlaybackStrip {
 
   build() {
     Stack({ alignContent: Alignment.BottomStart }) {
-      Row({ space: this.showsBadge() ? 8 : 4 }) {
+      Row({ space: READER_ISLAND_PLAYBACK_TRANSPORT_GAP }) {
         Row({ space: 8 }) {
           if (this.showsBadge()) {
             Row()

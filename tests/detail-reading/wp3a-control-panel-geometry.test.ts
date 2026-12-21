@@ -83,7 +83,7 @@ registerStrictHarmonyHooks({
 const { ReaderControlQuickHomeOwner, ReaderControlQuickHomePaint } = await import(
   '../../entry/src/main/ets/features/reading/ui/ReaderControlQuickHome.ets'
 );
-const { readerIslandSecondaryRowHeight, READER_ISLAND_ROW_DIVIDER_HEIGHT } = await import(
+const { readerIslandRowSpacing, READER_ISLAND_ROW_DIVIDER_HEIGHT } = await import(
   '../../entry/src/main/ets/features/reading/ui/ReaderControlQuickModuleFrame.ets'
 );
 
@@ -153,14 +153,14 @@ function dumpNode(
 
 function buildQuickHomeDumpTree(cardHeight: number, titleHeight: number, bookmarkHeight: number, progressHeight: number, brightnessHeight: number) {
   const dockBounds: [number, number, number, number] = [12, 460, 354, 790];
-  const contentBounds: [number, number, number, number] = [25, 486, 280, 680];
-  const cardTop = 572;
+  const contentBounds: [number, number, number, number] = [25, 483, 280, 677];
+  const cardTop = 569;
   const cardBottom = cardTop + cardHeight;
   const titleBottom = cardTop + titleHeight;
   const bookmarkBottom = titleBottom + bookmarkHeight;
   const progressBottom = bookmarkBottom + progressHeight;
   const cardPx = [25, cardTop, 280, cardBottom].map(v => Math.round(v * 3.5));
-  const cardClippedBottom = Math.min(cardBottom, 680);
+  const cardClippedBottom = Math.min(cardBottom, 677);
   return dumpNode('Stack', 'root', [0, 0, 390, 844], [
     dumpNode('Stack', 'reader-control-motion-dock', dockBounds, [
       dumpNode('Stack', 'reader-control-motion-shell', dockBounds, [
@@ -169,7 +169,7 @@ function buildQuickHomeDumpTree(cardHeight: number, titleHeight: number, bookmar
       dumpNode('Stack', 'reader-control-motion-content-clip', contentBounds, [
         dumpNode('Stack', 'reader-control-content-host', contentBounds, [
           dumpNode('Scroll', 'reader-control-module-home', contentBounds, [
-            dumpNode('Row', 'reader-control-quick-actions', [25, 486, 280, 562]),
+            dumpNode('Row', 'reader-control-quick-actions', [25, 483, 280, 559]),
             dumpNode('Column', 'reader-control-chapter-progress-card', [25, cardTop, 280, cardClippedBottom], [
               dumpNode('Row', 'reader-control-chapter-title-lane', [25, cardTop, 280, titleBottom]),
               dumpNode('Row', 'reader-control-chapter-bookmark-lane', [25, titleBottom, 280, bookmarkBottom]),
@@ -180,20 +180,20 @@ function buildQuickHomeDumpTree(cardHeight: number, titleHeight: number, bookmar
           ]),
         ]),
       ], { clip: 'true' }),
-      dumpNode('Row', 'reader-control-island-grabber', [165, 470, 201, 474]),
-      dumpNode('Stack', 'reader-control-brightness-rail', [290, 486, 290 + READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, 486 + brightnessHeight]),
-      dumpNode('Row', '', [25, 695, 341, 773], [
-        dumpNode('Button', 'reader-control-entry-autoPage', [25, 695, 104, 773], [
-          dumpNode('Stack', '', [44, 704, 86, 746]),
+      dumpNode('Row', 'reader-control-island-grabber', [165, 471, 201, 475]),
+      dumpNode('Stack', 'reader-control-brightness-rail', [290, 483, 290 + READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, 483 + brightnessHeight]),
+      dumpNode('Row', '', [25, 687, 341, 765], [
+        dumpNode('Button', 'reader-control-entry-autoPage', [25, 694, 104, 758], [
+          dumpNode('Stack', '', [44, 697.5, 86, 739.5]),
         ]),
-        dumpNode('Button', 'reader-control-entry-tts', [104, 695, 183, 773], [
-          dumpNode('Stack', '', [123, 704, 165, 746]),
+        dumpNode('Button', 'reader-control-entry-tts', [104, 694, 183, 758], [
+          dumpNode('Stack', '', [123, 697.5, 165, 739.5]),
         ]),
-        dumpNode('Button', 'reader-control-entry-appearance', [183, 695, 262, 773], [
-          dumpNode('Stack', '', [202, 704, 244, 746]),
+        dumpNode('Button', 'reader-control-entry-appearance', [183, 694, 262, 758], [
+          dumpNode('Stack', '', [202, 697.5, 244, 739.5]),
         ]),
-        dumpNode('Button', 'reader-control-entry-settings', [262, 695, 341, 773], [
-          dumpNode('Stack', '', [281, 704, 323, 746]),
+        dumpNode('Button', 'reader-control-entry-settings', [262, 694, 341, 758], [
+          dumpNode('Stack', '', [281, 697.5, 323, 739.5]),
         ]),
       ]),
     ]),
@@ -300,20 +300,24 @@ test('WP-3A QuickHome production natural heights (1.0x/1.3x/1.6x/2.0x) cross-ver
   const crushedUnexplained = buildQuickHomeDumpTree(108, 36, 34, 36, 194);
   const crushedScroll = crushedUnexplained.children[0].children[1].children[0].children[0];
   const crushedCard = crushedScroll.children[1];
-  crushedCard.attributes.bounds = `[${Math.round(25 * 3.5)},${Math.round(572 * 3.5)}][${Math.round(280 * 3.5)},${Math.round(632 * 3.5)}]`;
+  crushedCard.attributes.bounds = `[${Math.round(25 * 3.5)},${Math.round(569 * 3.5)}][${Math.round(280 * 3.5)},${Math.round(629 * 3.5)}]`;
   const crushedResult = auditDumpLayout(crushedUnexplained, { density: 3.5, fontScale: 1.0 });
   assert.equal(crushedResult.status, 'FAIL');
   assert.ok(crushedResult.violations.some(v => v.ruleId === 'readerControl.chapterProgressCard'));
 });
 
-test('readerIslandSecondaryRowHeight distributes surplus space symmetrically and collapses when tight or with banner', () => {
+test('fixed playback and 50vp actions split surplus around dividers and can scroll at their natural size', () => {
   assert.equal(READER_ISLAND_ROW_DIVIDER_HEIGHT, 0.5);
-  assert.equal(readerIslandSecondaryRowHeight(194, 76, 50, false), 57.5);
-  assert.equal(readerIslandSecondaryRowHeight(193, 76, 50, false), 57);
-  assert.equal(readerIslandSecondaryRowHeight(116, 76, 50, false), 50);
-  assert.equal(readerIslandSecondaryRowHeight(194, 76, 50, true), 50);
-  assert.equal(readerIslandSecondaryRowHeight(0, 76, 50, false), 50);
-  assert.equal(readerIslandSecondaryRowHeight(Number.NaN, 76, 50, false), 50);
+  const space = readerIslandRowSpacing(192, 76, 50, false);
+  assert.equal(space, 3.25);
+  assert.equal(1 + 76 + space * 2 + 0.5 + 25, 109, 'middle slider aligned to the rendered reference');
+  assert.equal(1 + 76 + space * 4 + 1 + 50 + 25, 166, 'lower row stays within the single shared border');
+  assert.equal(readerIslandRowSpacing(194, 76, 50, false), 3.75);
+  assert.equal(readerIslandRowSpacing(193, 76, 50, false), 3.5);
+  assert.equal(readerIslandRowSpacing(116, 76, 50, false), 0);
+  assert.equal(readerIslandRowSpacing(194, 76, 50, true), 0);
+  assert.equal(readerIslandRowSpacing(0, 76, 50, false), 0);
+  assert.equal(readerIslandRowSpacing(Number.NaN, 76, 50, false), 0);
 });
 
 test('WP-3A Settings responsive stacking follows panel availableWidth rather than global window width', () => {

@@ -17,6 +17,7 @@ import {
   READER_CONTROL_REGULAR_DOCK_HEIGHT,
   READER_ISLAND_PLAYBACK_HORIZONTAL_INSET,
   READER_ISLAND_PLAYBACK_RIGHT_INSET,
+  READER_ISLAND_PLAYBACK_TRANSPORT_GAP,
   READER_ISLAND_PLAYBACK_TARGET,
   readerControlHasFullContentSurface,
   readerControlHasQuickContentSurface,
@@ -228,14 +229,25 @@ test('moreSheetMode opens only on matching playback island and pops before the i
   assert.equal(popIsland.state.transition?.toLocation.level, 'home');
 });
 
+test('the first 44vp target supplies the visual gutter beside the chapter and status', () => {
+  // The rendered reference has a 10vp leading inset and an 8vp text-to-painted-button gap.
+  const gutter = READER_ISLAND_PLAYBACK_TRANSPORT_GAP + (READER_ISLAND_PLAYBACK_TARGET - 26) / 2;
+  assert.ok(gutter >= 8 && gutter <= 9);
+  const referenceStrip = 311.7; // measured inner scroll width at 365.7vp
+  assert.equal(readerPlaybackStripShowsBadge(referenceStrip, 1), true);
+  const labels = referenceStrip - (10 + 2.5 + 8 + 34 + 8) - 4 * READER_ISLAND_PLAYBACK_TARGET -
+    READER_ISLAND_PLAYBACK_TRANSPORT_GAP - READER_ISLAND_PLAYBACK_RIGHT_INSET;
+  assert.ok(labels >= 5.5 * 12.5, 'the design chapter 第三章 客人 must fit');
+});
+
 test('a 320vp reader keeps four touch targets and status text before allocating the island badge', () => {
-  const strip = 320 - 52;
+  const strip = 320 - 52 - 2;
   assert.equal(READER_ISLAND_PLAYBACK_TARGET, 44);
   assert.equal(readerPlaybackStripShowsBadge(strip, 1), false);
-  assert.equal(READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, 12);
-  assert.equal(READER_ISLAND_PLAYBACK_RIGHT_INSET, 3);
-  const compactStatusWidth = strip - 4 * READER_ISLAND_PLAYBACK_TARGET - 2 -
-    READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - READER_ISLAND_PLAYBACK_RIGHT_INSET - 4 - 11;
+  assert.equal(READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, 10);
+  assert.equal(READER_ISLAND_PLAYBACK_RIGHT_INSET, 1);
+  const compactStatusWidth = strip - 4 * READER_ISLAND_PLAYBACK_TARGET -
+    READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - READER_ISLAND_PLAYBACK_RIGHT_INSET - READER_ISLAND_PLAYBACK_TRANSPORT_GAP - 11;
   assert.ok(compactStatusWidth >= 4 * 11);
   assert.equal(readerPlaybackStripShowsBadge(308, 1), false);
   assert.equal(readerPlaybackStripShowsBadge(309, 1), true);
@@ -451,7 +463,7 @@ test('ReaderControlPanelHost owns the More bottom sheet through the bounded-surf
   assert.doesNotMatch(panelSource, /buildMoreMenu:/);
 });
 
-test('Plan A bottom bar geometry aligns nav inset, height, and quickToDockDeadGap across home and module islands', () => {
+test('circle dock follows the rendered reference while retaining the 108vp home card', () => {
   const home = new ReaderControlMotionFrameCache().sample(1, 0, 364, READER_CONTROL_REGULAR_DOCK_HEIGHT, 19,
     READER_CONTROL_REGULAR_DOCK_HEIGHT, undefined, 'home', false);
   const mod = new ReaderControlMotionFrameCache().sample(1, 0, 364, READER_CONTROL_REGULAR_DOCK_HEIGHT, 19,
@@ -466,12 +478,19 @@ test('Plan A bottom bar geometry aligns nav inset, height, and quickToDockDeadGa
   assert.equal(home.navigation.y, mod.navigation.y);
   const quickToDockDeadGap = home.navigation.y - (home.content.y + home.content.height);
   assert.equal(READER_CONTROL_MOTION_NAVIGATION_HEIGHT, 78);
-  assert.equal(READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP, 15);
-  assert.equal(quickToDockDeadGap, 15);
-  assert.equal(mod.content.y, home.content.y);
-  assert.equal(mod.content.height, home.navigation.y - mod.content.y - 15);
+  assert.equal(READER_CONTROL_MOTION_CONTENT_TO_NAV_GAP, 10);
+  assert.equal(quickToDockDeadGap, 10);
+  // Current-app default circles + grabber. The frozen home card consumes two more vp than the HTML.
+  assert.deepEqual([mod.content.y, mod.content.height, mod.navigation.y], [25, 192, 227]);
+  assert.deepEqual([home.content.y, home.content.height, home.navigation.y], [23, 194, 227]);
+  assert.equal(mod.content.height, home.navigation.y - mod.content.y - 10);
   const bottomMargin = (home.shell.y + home.shell.height) - (home.navigation.y + home.navigation.height);
-  assert.equal(bottomMargin, 13);
+  assert.equal(bottomMargin, 25);
+  for (const h of [245, 310, 360]) {
+    const frame = new ReaderControlMotionFrameCache().sample(1, 0, 364, h, 19, h, undefined, 'module', false);
+    assert.equal(frame.content.height, h - 25 - 10 - 78 - 25);
+    assert.equal(frame.navigation.y - frame.content.y - frame.content.height, 10);
+  }
   assert.equal(bottomMargin, READER_CONTROL_MOTION_NAVIGATION_BOTTOM - READER_CONTROL_MOTION_NAVIGATION_HEIGHT);
   assert.equal(home.brightness.y, home.content.y);
   assert.equal(home.brightness.height, home.content.height);

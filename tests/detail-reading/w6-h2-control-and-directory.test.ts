@@ -69,9 +69,9 @@ test('control motion frame cache keeps home rail on the content slot and hides i
 test('control dock geometry reserves the grabber, module viewport and navigation separately', () => {
   const cache = new ReaderControlMotionFrameCache();
   for (const scenario of [
-    { w: 390, h: 844, scale: 1.0, expectedNav: 78, expectedContent: 194 },
-    { w: 390, h: 844, scale: 2.0, expectedNav: 79, expectedContent: 193 },
-    { w: 580, h: 360, scale: 1.0, expectedNav: 78, expectedContent: 116 },
+    { w: 390, h: 844, scale: 1.0, expectedNav: 78, expectedContent: 192 },
+    { w: 390, h: 844, scale: 2.0, expectedNav: 79, expectedContent: 191 },
+    { w: 580, h: 360, scale: 1.0, expectedNav: 78, expectedContent: 114 },
   ]) {
     const metrics = new ReaderWindowMetricsSnapshot(
       new ReaderRectVp(0, 0, scenario.w, scenario.h),
@@ -94,15 +94,15 @@ test('control dock geometry reserves the grabber, module viewport and navigation
       layout.quickPanelHeight ?? READER_CONTROL_REGULAR_DOCK_HEIGHT, layout.contentBudget, 'module', false,
     );
     assert.equal(frame.navigation.height, scenario.expectedNav, `nav@${scenario.w}x${scenario.h}@${scenario.scale}`);
-    assert.equal(frame.content.y - frame.shell.y, 30, `islandTop@${scenario.w}x${scenario.h}@${scenario.scale}`);
-    assert.equal(frame.navigation.y - (frame.content.y + frame.content.height), 15, `contentToNav@${scenario.w}x${scenario.h}@${scenario.scale}`);
-    assert.equal((frame.shell.y + frame.shell.height) - (frame.navigation.y + frame.navigation.height), 13,
+    assert.equal(frame.content.y - frame.shell.y, 25, `islandTop@${scenario.w}x${scenario.h}@${scenario.scale}`);
+    assert.equal(frame.navigation.y - (frame.content.y + frame.content.height), 10, `contentToNav@${scenario.w}x${scenario.h}@${scenario.scale}`);
+    assert.equal((frame.shell.y + frame.shell.height) - (frame.navigation.y + frame.navigation.height), 25,
       `bottomMargin@${scenario.w}x${scenario.h}@${scenario.scale}`);
     assert.equal(frame.content.height, scenario.expectedContent, `content@${scenario.w}x${scenario.h}@${scenario.scale}`);
-    assert.equal(frame.content.y - (frame.grabber.y + frame.grabber.height), 15);
+    assert.equal(frame.content.y - (frame.grabber.y + frame.grabber.height), 10);
   }
 
-  assert.equal(READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, 12);
+  assert.equal(READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, 10);
   assert.equal(READER_ISLAND_PLAYBACK_RIGHT_INSET,
     READER_ISLAND_PLAYBACK_HORIZONTAL_INSET - (READER_ISLAND_PLAYBACK_TARGET - READER_ISLAND_PLAYBACK_EDGE_DIAMETER) / 2);
 });

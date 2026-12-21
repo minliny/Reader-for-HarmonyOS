@@ -72,7 +72,7 @@ import {
 import {
   READER_ISLAND_ROW_DIVIDER_HEIGHT,
   ReaderControlQuickModuleFrame,
-  readerIslandSecondaryRowHeight,
+  readerIslandRowSpacing,
 } from './ReaderControlQuickModuleFrame';
 import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
@@ -806,9 +806,9 @@ export struct ReaderControlTtsContent {
     this.timerPreset(currentIndex >= 0 ? presets[(currentIndex + 1) % presets.length] : 15);
   }
 
-  private secondaryRowHeight(): number {
+  private rowSpacing(): number {
     const hasError = this.speech.state.errorMessage !== undefined && this.speech.state.errorMessage.length > 0;
-    return readerIslandSecondaryRowHeight(this.contentHeight ?? 0, READER_ISLAND_C1_STRIP_HEIGHT,
+    return readerIslandRowSpacing(this.contentHeight ?? 0, READER_ISLAND_C1_STRIP_HEIGHT,
       READER_ISLAND_REFINED_ROW_HEIGHT, hasError);
   }
 
@@ -1910,7 +1910,7 @@ export struct ReaderControlTtsContent {
 
   @Builder
   private quickIslandRows() {
-    Column() {
+    Column({ space: this.rowSpacing() }) {
       this.morphActorPlayback();
       if (this.speech.state.errorMessage !== undefined && this.speech.state.errorMessage.length > 0) {
         Text(this.speech.state.errorMessage).fontSize(12).lineHeight('16fp')
@@ -1933,7 +1933,7 @@ export struct ReaderControlTtsContent {
           accessibleLabel: '朗读语速',
           onSliderChange: (rate: number, mode: SliderChangeMode): void => this.changeRate(rate, mode),
         });
-      }.width('100%').constraintSize({ minHeight: this.secondaryRowHeight() });
+      }.width('100%').constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT });
       Divider().strokeWidth(READER_ISLAND_ROW_DIVIDER_HEIGHT).color(readerAppColor('TOK_LINE', this.appScheme)).margin({ left: 12, right: 12 });
       Stack({ alignContent: Alignment.Center }) {
         ReaderIslandTimerMoreRow({
@@ -1952,7 +1952,7 @@ export struct ReaderControlTtsContent {
           onCycleTimer: (): void => this.cycleQuickTimer(),
           onOpenMore: (): void => { if (this.canControl()) this.onOpenMore(); },
         });
-      }.width('100%').constraintSize({ minHeight: this.secondaryRowHeight() });
+      }.width('100%').constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT });
     }.width('100%')
       .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
   }

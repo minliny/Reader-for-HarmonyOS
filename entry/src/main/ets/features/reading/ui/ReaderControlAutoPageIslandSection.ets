@@ -2,7 +2,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   READER_ISLAND_ROW_DIVIDER_HEIGHT,
   ReaderControlQuickModuleFrame,
-  readerIslandSecondaryRowHeight,
+  readerIslandRowSpacing,
 } from './ReaderControlQuickModuleFrame';
 import {
   READER_ISLAND_C1_STRIP_HEIGHT,
@@ -84,8 +84,8 @@ export struct ReaderControlAutoPageIslandSection {
     (_minutes: number, _seconds: number): void => {};
   onOpenMore: () => void = (): void => {};
 
-  private secondaryRowHeight(): number {
-    return readerIslandSecondaryRowHeight(this.availableHeight, READER_ISLAND_C1_STRIP_HEIGHT,
+  private rowSpacing(): number {
+    return readerIslandRowSpacing(this.availableHeight, READER_ISLAND_C1_STRIP_HEIGHT,
       READER_ISLAND_REFINED_ROW_HEIGHT, false);
   }
 
@@ -109,7 +109,7 @@ export struct ReaderControlAutoPageIslandSection {
 
   @Builder
   private islandRows() {
-    Column() {
+    Column({ space: this.rowSpacing() }) {
       if (!this.sourceDetached) {
         this.islandPlayback();
       } else {
@@ -132,7 +132,7 @@ export struct ReaderControlAutoPageIslandSection {
           accessibleLabel: '自动翻页间隔',
           onSliderChange: (value: number, mode: SliderChangeMode): void => this.onSpeedSliderChange(value, mode),
         });
-      }.width('100%').constraintSize({ minHeight: this.secondaryRowHeight() });
+      }.width('100%').constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT });
       Divider().strokeWidth(READER_ISLAND_ROW_DIVIDER_HEIGHT).color(readerAppColor('TOK_LINE', this.appScheme)).margin({ left: 12, right: 12 });
       Stack({ alignContent: Alignment.Center }) {
         ReaderIslandTimerMoreRow({
@@ -154,7 +154,7 @@ export struct ReaderControlAutoPageIslandSection {
           onCycleTimer: (): void => this.cycleIslandTimerPreset(),
           onOpenMore: (): void => { if (this.inputReady) this.onOpenMore(); },
         });
-      }.width('100%').constraintSize({ minHeight: this.secondaryRowHeight() });
+      }.width('100%').constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT });
     }.width('100%');
   }
 

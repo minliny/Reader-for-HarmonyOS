@@ -3,24 +3,19 @@ import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 
 export const READER_ISLAND_ROW_DIVIDER_HEIGHT = 0.5;
 
-/**
- * Splits surplus vertical space in the fixed quick island slot evenly between the
- * two secondary rows while keeping the 76vp playback morph strip exact.
- * Collapses to minRowHeightVp whenever space is tight or an error banner is present.
- */
-export function readerIslandSecondaryRowHeight(
+// Keep the measured rows intact. Two separators create four equal spaces within the single outer border.
+export function readerIslandRowSpacing(
   availableHeightVp: number,
   playbackStripHeightVp: number,
   minRowHeightVp: number,
   hasExtraBanner: boolean = false,
 ): number {
   if (hasExtraBanner || !Number.isFinite(availableHeightVp) || availableHeightVp <= 0) {
-    return minRowHeightVp;
+    return 0;
   }
   const innerHeight = Math.max(0, availableHeightVp - 2 * TOK_BORDER_W);
   const remaining = innerHeight - playbackStripHeightVp - 2 * READER_ISLAND_ROW_DIVIDER_HEIGHT;
-  if (remaining <= 0) return minRowHeightVp;
-  return Math.max(minRowHeightVp, Math.floor((remaining / 2) * 10) / 10);
+  return Math.max(0, remaining - 2 * minRowHeightVp) / 4;
 }
 
 /**

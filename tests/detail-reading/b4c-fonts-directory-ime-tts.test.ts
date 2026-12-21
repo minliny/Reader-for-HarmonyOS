@@ -79,7 +79,7 @@ registerStrictHarmonyHooks({
       export function resolveReaderBottomSheetMaterialAndScrim() { return { effectiveMaterial: { native: false, frosted: false }, useNativeScrim: false }; }
     `,
     '/ReaderPressFeedback': 'export class ReaderPressFeedback {}',
-    '/ReaderControlQuickModuleFrame': 'export const READER_ISLAND_ROW_DIVIDER_HEIGHT = 0.5; export function ReaderControlQuickModuleFrame() {} export function readerIslandSecondaryRowHeight(_a, _b, min) { return min; }',
+    '/ReaderControlQuickModuleFrame': 'export const READER_ISLAND_ROW_DIVIDER_HEIGHT = 0.5; export function ReaderControlQuickModuleFrame() {} export function readerIslandRowSpacing() { return 0; }',
     '/ReaderPressMotion': `
       export function readerPressOpacity() { return 1; }
       export function readerPressScale() { return { x: 1, y: 1 }; }

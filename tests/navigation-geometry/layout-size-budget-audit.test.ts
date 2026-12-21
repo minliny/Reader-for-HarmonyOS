@@ -460,23 +460,29 @@ test('auditor handles readerControlQuick home vs quick secondary vs full panel a
       withAttributes(node('Stack', 'reader-control-motion-shell', [12.3, 460.3, 353.7, 790.3], [
         withAttributes(node('Stack', '', [12.3, 460.3, 353.7, 790.3]), { clip: 'true' }),
       ]), { clip: 'false', hitTestBehavior: 'HitTestMode.None' }),
-      withAttributes(node('Stack', 'reader-control-motion-content-clip', [25.4, 486.3, 292.9, 684.3], [
-        node('Stack', 'reader-control-content-host', [25.4, 486.3, 292.9, 684.3], [
-          node('Scroll', 'reader-control-module-home', [25.4, 486.3, 292.9, 684.3], [
-            node('Column', 'reader-control-chapter-progress-card', [25.4, 574.3, 292.9, 682.3], [
+      withAttributes(node('Stack', 'reader-control-motion-content-clip', [25.4, 483.3, 292.9, 677.3], [
+        node('Stack', 'reader-control-content-host', [25.4, 483.3, 292.9, 677.3], [
+          node('Scroll', 'reader-control-module-home', [25.4, 483.3, 292.9, 677.3], [
+            node('Column', 'reader-control-chapter-progress-card', [25.4, 569.3, 292.9, 677.3], [
               node('Row', 'reader-control-chapter-bookmark-lane', [26.3, 611.1, 292.0, 645.1]),
             ]),
           ]),
         ]),
       ]), { clip: 'true' }),
       node('Row', 'reader-control-island-grabber', [165.1, 471.4, 201.1, 475.4]),
-      ...quickNavButtons(),
+      quickNavigation(),
     ]),
   ]);
   const homeAudit = auditDumpLayout(realQuickHome, { source: 'quick-home.json' });
   assert.equal(homeAudit.screen, 'readerControlQuick');
   assert.equal(homeAudit.status, 'PASS');
   assert.deepEqual(homeAudit.violations, []);
+
+  // Home needs 76 + 10 + 108vp. A 192vp slot fits secondary modules only.
+  for (const id of ['reader-control-motion-content-clip', 'reader-control-content-host', 'reader-control-module-home']) {
+    quickControl(realQuickHome, id).attributes.bounds = node('', '', [25.4, 485.3, 292.9, 677.3]).attributes.bounds;
+  }
+  auditRule(auditDumpLayout(realQuickHome), 'readerControl.quickToDockDeadGap', false);
 
   const missingEndpointHome = auditDumpLayout(node('Stack', 'root', [0, 0, 365.7, 809.1], [
     node('Stack', 'reader-control-motion-dock', [12.3, 460.3, 353.7, 790.3], [
@@ -655,16 +661,19 @@ function withAttributes(view, attributes) {
 }
 
 const controlBounds = [12, 460, 354, 790];
-const controlContentBounds = [25, 486, 340, 690];
+const controlContentBounds = [25, 485, 340, 677];
 
-const quickNavButtons = () => [
-  ['reader-control-entry-autoPage', 32],
-  ['reader-control-entry-tts', 107],
-  ['reader-control-entry-appearance', 182],
-  ['reader-control-entry-settings', 257],
-].map(([id, x]) => node('Button', id, [x, 705, x + 75, 769], [
-  node('Stack', '', [x + 16, 714, x + 58, 756]),
-]));
+// The prototype's 78vp navigation row contains distinct 64vp buttons and 42vp circles.
+function quickNavigation(navY = 694, navCircleOffset = 3.5) {
+  return node('Row', '', [25, 687, 340, 765], [
+    ['reader-control-entry-autoPage', 32],
+    ['reader-control-entry-tts', 107],
+    ['reader-control-entry-appearance', 182],
+    ['reader-control-entry-settings', 257],
+  ].map(([id, x]) => node('Button', id, [x, navY, x + 75, navY + 64], [
+    node('Stack', '', [x + 16, navY + navCircleOffset, x + 58, navY + navCircleOffset + 42]),
+  ])));
+}
 
 const strokeAttrs = { borderWidth: '1vp', borderColor: '#3DB4A697' };
 
@@ -676,8 +685,8 @@ function unifiedQuickModuleTree(module, {
   scrollAttrs = {},
   extraDockChildren = [],
   includeNav = true,
-  navY = 705,
-  navCircleOffset = 9,
+  navY = 694,
+  navCircleOffset = 3.5,
   outerDuplicate = false,
 } = {}) {
   const [x1, y1, x2, y2] = groupBounds;
@@ -721,14 +730,7 @@ function unifiedQuickModuleTree(module, {
   const hostBody = outerDuplicate
     ? withAttributes(node('Stack', '', contentBounds, [group]), strokeAttrs)
     : group;
-  const navs = includeNav ? [
-    ['reader-control-entry-autoPage', 32],
-    ['reader-control-entry-tts', 107],
-    ['reader-control-entry-appearance', 182],
-    ['reader-control-entry-settings', 257],
-  ].map(([id, x]) => node('Button', id, [x, navY, x + 75, navY + 64], [
-    node('Stack', '', [x + 16, navY + navCircleOffset, x + 58, navY + navCircleOffset + 42]),
-  ])) : [];
+  const navs = includeNav ? [quickNavigation(navY, navCircleOffset)] : [];
   const shell = withAttributes(node('Stack', 'reader-control-motion-shell', controlBounds, [
     withAttributes(node('Stack', '', controlBounds), { clip: 'true' }),
   ]), { clip: 'false', hitTestBehavior: 'HitTestMode.None' });
@@ -742,7 +744,7 @@ function unifiedQuickModuleTree(module, {
 
 function layeredControl({
   secondary = false, direct = false, module = 'directory', children = [], alter = parts => parts,
-  contentBounds = controlContentBounds,
+  contentBounds = secondary || direct ? controlContentBounds : [25, 483, 340, 677],
 } = {}) {
   const prefix = direct ? 'reader-control-direct-sheet' : 'reader-control-motion';
   const shell = withAttributes(node('Stack', `${prefix}-shell`, controlBounds, [
@@ -758,7 +760,7 @@ function layeredControl({
     { hitTestBehavior: 'HitTestMode.None', enabled: 'false' });
   const grabber = node('Row', 'reader-control-island-grabber', [165, 470, 201, 474]);
   const dock = node('Stack', direct ? 'reader-control-direct-sheet-host' : 'reader-control-motion-dock',
-    controlBounds, [...alter([shell, ...(secondary && !direct ? [fill] : []), clip, grabber]), ...(direct ? [] : quickNavButtons())]);
+    controlBounds, [...alter([shell, ...(secondary && !direct ? [fill] : []), clip, grabber]), ...(direct ? [] : [quickNavigation()])]);
   return node('Stack', 'root', [0, 0, 365.7, 809.1], [dock]);
 }
 
@@ -894,7 +896,7 @@ test('R6 legacy 204vp-host / 180vp-inner-TTS-group fixture MUST FAIL instead of 
   auditRule(r6LegacyTts, 'readerControl.quickToDockDeadGap', false);
 });
 
-test('replay of real R6 native 1280x2832 dump geometry flags AutoPage and TTS while keeping Home PASS and Appearance stroke-pending', () => {
+test('real R6 1280x2832 docks fail prototype geometry independently of missing stroke evidence', () => {
   const px = (type, id, b, children = [], extra = {}) => ({
     attributes: { type, id, bounds: b, origBounds: b, hashcode: 'r6:1', ...extra },
     children,
@@ -908,14 +910,14 @@ test('replay of real R6 native 1280x2832 dump geometry flags AutoPage and TTS wh
         px('Stack', 'reader-control-content-host', includeClipContentHostBounds, [moduleNode]),
       ], { clip: 'true' }),
       px('Row', 'reader-control-island-grabber', '[578,1618][704,1632]'),
-      ...[
+      px('Row', '', '[92,2416][1190,2689]', [
         ['reader-control-entry-autoPage', 113, 377, 172, 319],
         ['reader-control-entry-tts', 377, 641, 436, 583],
         ['reader-control-entry-appearance', 641, 905, 700, 847],
         ['reader-control-entry-settings', 905, 1169, 964, 1111],
       ].map(([id, x1, x2, cx1, cx2]) => px('Button', String(id), `[${x1},2416][${x2},2689]`, [
         px('Stack', '', `[${cx1},2448][${cx2},2595]`),
-      ])),
+      ]))),
     ]),
   ]);
 
@@ -927,8 +929,9 @@ test('replay of real R6 native 1280x2832 dump geometry flags AutoPage and TTS wh
     ]),
     { includeClipContentHostBounds: '[92,1684][1022,2363]' },
   ), { density: 3.5, fontScale: 1 });
-  assert.equal(homeAudit.status, 'PASS');
-  auditRule(homeAudit, 'readerControl.quickToDockDeadGap', true);
+  assert.equal(homeAudit.status, 'FAIL');
+  auditRule(homeAudit, 'readerControl.homeLayering', true);
+  auditRule(homeAudit, 'readerControl.quickToDockDeadGap', false);
 
   const appearanceAudit = auditDumpLayout(realR6Dump(
     px('Stack', '', '[92,1684][1190,2363]', [
@@ -937,11 +940,11 @@ test('replay of real R6 native 1280x2832 dump geometry flags AutoPage and TTS wh
       ]),
     ]),
   ), { density: 3.5, fontScale: 1 });
-  assert.equal(appearanceAudit.status, 'UNSUPPORTED');
-  assert.deepEqual(appearanceAudit.violations, []);
+  assert.equal(appearanceAudit.status, 'FAIL');
+  assert.deepEqual(appearanceAudit.violations.map(v => v.ruleId), ['readerControl.quickToDockDeadGap']);
   assert.deepEqual(appearanceAudit.pendingRules, ['readerControl.quickContentGroup.stroke']);
   assert.equal(appearanceAudit.checks.find(c => c.id === 'readerControl.quickContentGroup')?.verification, 'UNVERIFIED');
-  auditRule(appearanceAudit, 'readerControl.quickToDockDeadGap', true);
+  auditRule(appearanceAudit, 'readerControl.quickToDockDeadGap', false);
 
   // Markdown / HTML renderers must label unverified stroke checks as UNVERIFIED (never PASS).
   const md = renderLayoutAuditMarkdown([appearanceAudit]);
@@ -959,6 +962,30 @@ test('replay of real R6 native 1280x2832 dump geometry flags AutoPage and TTS wh
       'reader-control-tts-transport-toggle', 'reader-control-tts-rate-slider',
       'reader-control-tts-timer-cycle', 'reader-control-tts-more-button'],
   ]) {
+    // J10 motion-05/23 and J9 seek-01/24 already have a correctly owned frame.
+    // The old 15.1vp gap and 78vp buttons still fail even with all three rows inside.
+    const tts = id === 'reader-control-module-tts';
+    const measured = auditDumpLayout(realR6Dump(
+      px('Stack', groupId, '[92,1684][1190,2363]', [
+        px('Scroll', id, '[95,1687][1187,2360]', [
+          px('Column', '', '[95,1687][1187,2359]', [
+            px('Button', playbackId, '[715,1743][869,1897]'),
+            px('Slider', sliderId, tts ? '[400,1996][949,2115]' : '[400,1996][956,2115]'),
+            px('Stack', '', '[95,2158][1187,2359]', [
+              px('Flex', '', '[95,2175][1187,2342]', [
+                px('Button', timerId, tts ? '[137,2206][658,2311]' : '[137,2206][607,2311]'),
+                px('Button', moreId, tts ? '[837,2206][1145,2311]' : '[877,2206][1145,2311]'),
+              ]),
+            ]),
+          ]),
+        ]),
+      ]),
+    ), { density: 3.5, fontScale: 1 });
+    auditRule(measured, 'readerControl.quickContentGroup', true);
+    assert.deepEqual(measured.pendingRules, ['readerControl.quickContentGroup.stroke']);
+    assert.deepEqual(measured.violations.map(v => v.ruleId), ['readerControl.quickToDockDeadGap']);
+    assert.equal(measured.status, 'FAIL', id);
+
     const failed = auditDumpLayout(realR6Dump(
       px('Column', id, '[92,1684][1190,2363]', [
         px('Scroll', '', '[92,1684][1190,2363]', [
@@ -1005,6 +1032,133 @@ for (const module of ['tts', 'autoPage']) {
   });
 }
 
+test('prototype quick dock separates slot, navigation host, all four touch targets and the visible circles', () => {
+  const rule = 'readerControl.quickToDockDeadGap';
+  const missingStroke = auditDumpLayout(unifiedQuickModuleTree('appearance', {
+    groupAttrs: { hashcode: 'r6:1', origBounds: node('Stack', '', controlContentBounds).attributes.bounds },
+  }));
+  auditRule(missingStroke, rule, true);
+  assert.deepEqual(missingStroke.violations, []);
+  assert.deepEqual(missingStroke.pendingRules, ['readerControl.quickContentGroup.stroke']);
+  assert.equal(missingStroke.status, 'UNSUPPORTED');
+
+  // Preserve the apparent gap while shifting every layer together or just shortening the slot.
+  auditRule(auditDumpLayout(unifiedQuickModuleTree('autoPage', { contentBounds: [25, 490, 340, 677] })), rule, false);
+  // The visible outline can be shorter than the clip while still falling inside the old 2vp slack.
+  auditRule(auditDumpLayout(unifiedQuickModuleTree('tts', { groupBounds: [25, 485, 340, 675] })), rule, false);
+  const shifted = unifiedQuickModuleTree('tts', { contentBounds: [25, 490, 340, 682], navY: 699 });
+  quickControl(shifted, 'reader-control-motion-dock').children.at(-1).attributes.bounds =
+    node('Row', '', [25, 692, 340, 770]).attributes.bounds;
+  auditRule(auditDumpLayout(shifted), rule, false);
+
+  for (const [target, fault] of [
+    ['navigation', [25, 692, 340, 770]], // container drifts, buttons keep their correct position
+    ['navigation', [25, 687, 340, 760]],
+    ['button', [257, 694, 332, 765]], // only the last touch target grows
+    ['button', [257, 692, 332, 756]], // old 15vp touch gap within the old 2vp tolerance
+    ['circle', [273, 697.5, 311, 735.5]],
+  ]) {
+    const tree = unifiedQuickModuleTree('settings');
+    const button = quickControl(tree, 'reader-control-entry-settings');
+    const view = target === 'navigation' ? quickControl(tree, 'reader-control-motion-dock').children.at(-1)
+      : target === 'button' ? button : button.children[0];
+    view.attributes.bounds = node('', '', fault).attributes.bounds;
+    auditRule(auditDumpLayout(tree), rule, false);
+  }
+  // Aligned circles can still all be too low.
+  auditRule(auditDumpLayout(unifiedQuickModuleTree('appearance', { navCircleOffset: 9 })), rule, false);
+  const noHost = unifiedQuickModuleTree('autoPage');
+  const dock = quickControl(noHost, 'reader-control-motion-dock');
+  const navigation = dock.children.pop();
+  dock.children.push(...navigation.children);
+  auditRule(auditDumpLayout(noHost), rule, false);
+});
+
+function resizeQuickDock(tree, dockTop, viewportTop) {
+  tree.attributes.bounds = node('Stack', '', [0, viewportTop, 365.7, 810]).attributes.bounds;
+  const dock = quickControl(tree, 'reader-control-motion-dock');
+  const shell = quickControl(tree, 'reader-control-motion-shell');
+  dock.attributes.bounds = node('Stack', '', [12, dockTop, 354, 790]).attributes.bounds;
+  shell.attributes.bounds = shell.children[0].attributes.bounds = dock.attributes.bounds;
+  quickControl(tree, 'reader-control-island-grabber').attributes.bounds =
+    node('Row', '', [165, dockTop + 11, 201, dockTop + 15]).attributes.bounds;
+  return dock.children.at(-1);
+}
+
+test('scaled quick navigation has four aligned, centered touch targets even when the circles still fit', () => {
+  const rule = 'readerControl.quickToDockDeadGap';
+  const tree = unifiedQuickModuleTree('appearance', { navY: 687, navCircleOffset: 4 });
+  const navigation = quickControl(tree, 'reader-control-motion-dock').children.at(-1);
+  const audit = () => auditDumpLayout(tree, { fontScale: 2 });
+  for (const [i, button] of navigation.children.entries()) {
+    button.attributes.bounds = node('Button', '', [32 + i * 75, 687, 107 + i * 75, 765]).attributes.bounds;
+  }
+  assert.equal(audit().status, 'PASS');
+  navigation.attributes.bounds = node('Row', '', [25, 683, 340, 765]).attributes.bounds;
+  auditRule(audit(), rule, false);
+  navigation.attributes.bounds = node('Row', '', [25, 687, 340, 765]).attributes.bounds;
+  for (const [top, bottom] of [[687, 770], [691, 744], [691, 761], [687, 757]]) {
+    navigation.children[3].attributes.bounds = node('Button', '', [257, top, 332, bottom]).attributes.bounds;
+    auditRule(audit(), rule, false);
+  }
+
+  const all = (top, bottom) => {
+    const panel = unifiedQuickModuleTree('settings', { navY: top });
+    const row = quickControl(panel, 'reader-control-motion-dock').children.at(-1);
+    for (const [i, button] of row.children.entries()) {
+      button.attributes.bounds = node('Button', '', [32 + i * 75, top, 107 + i * 75, bottom]).attributes.bounds;
+    }
+    return auditDumpLayout(panel, { fontScale: 1.6 });
+  };
+  auditRule(all(690, 762), rule, true); // all 72vp, centered at 726vp
+  auditRule(all(688, 760), rule, false); // same height but off center
+  auditRule(all(696, 756), rule, false); // all aligned but only 60vp high
+  auditRule(all(694, 757), rule, false); // 63vp after pixel rounding
+});
+
+test('a 327vp dock on an ordinary viewport cannot opt out of the 330vp budget', () => {
+  for (const slotTop of [485, 488]) {
+    const tree = unifiedQuickModuleTree('autoPage', { contentBounds: [25, slotTop, 340, 677] });
+    resizeQuickDock(tree, 463, 1);
+    auditRule(auditDumpLayout(tree), 'readerControl.quickToDockDeadGap', false);
+  }
+});
+
+test('short windows consume the available height while retaining the fixed navigation geometry at 1x', () => {
+  const rule = 'readerControl.quickToDockDeadGap';
+  // 436vp viewport minus the 88vp top lane and 20vp bottom inset leaves 328vp.
+  // A taller measured top bar takes priority over the minimum lane.
+  for (const [dockTop, viewportTop, barBottom] of [[462, 374, 0], [515, 427, 0], [462, 350, 454]]) {
+    const tree = unifiedQuickModuleTree('appearance', { contentBounds: [25, dockTop + 25, 340, 677] });
+    const navigation = resizeQuickDock(tree, dockTop, viewportTop);
+    if (barBottom) tree.children.push(node('Stack', 'reader-control-motion-topbar', [12, barBottom - 54, 354, barBottom]));
+    const valid = auditDumpLayout(tree);
+    assert.equal(valid.status, 'PASS', JSON.stringify(valid.violations));
+    auditRule(valid, rule, true);
+
+    const content = quickControl(tree, 'reader-control-motion-content-clip');
+    const slot = content.attributes.bounds;
+    content.attributes.bounds = node('Stack', '', [25, dockTop + 28, 340, 677]).attributes.bounds;
+    auditRule(auditDumpLayout(tree), rule, false);
+    content.attributes.bounds = slot;
+
+    const button = navigation.children[3];
+    const original = button.attributes.bounds;
+    for (const [top, bottom] of [[691, 744], [687, 765], [694, 755], [696, 760]]) {
+      button.attributes.bounds = node('Button', '', [257, top, 332, bottom]).attributes.bounds;
+      auditRule(auditDumpLayout(tree), rule, false);
+    }
+    button.attributes.bounds = original;
+    navigation.attributes.bounds = node('Row', '', [25, 683, 340, 765]).attributes.bounds;
+    auditRule(auditDumpLayout(tree), rule, false);
+    navigation.attributes.bounds = node('Row', '', [25, 687, 340, 765]).attributes.bounds;
+    for (const [i, btn] of navigation.children.entries()) {
+      btn.children[0].attributes.bounds = node('Stack', '', [48 + i * 75, 701, 90 + i * 75, 743]).attributes.bounds;
+    }
+    auditRule(auditDumpLayout(tree), rule, false); // all four circles remain aligned but too low
+  }
+});
+
 test('a single misplaced navigation button cannot hide behind the other three', () => {
   const tree = unifiedQuickModuleTree('autoPage');
   const button = quickControl(tree, 'reader-control-entry-tts');
@@ -1015,7 +1169,7 @@ test('a single misplaced navigation button cannot hide behind the other three', 
 
 test('single-fault quick control panel counterexamples all FAIL and equivalent refactored layout PASSes', () => {
   // 1. Bottom lifted 40vp (leaving dead void above nav)
-  const lifted40 = auditDumpLayout(unifiedQuickModuleTree('autoPage', { groupBounds: [25, 486, 340, 650] }));
+  const lifted40 = auditDumpLayout(unifiedQuickModuleTree('autoPage', { groupBounds: [25, 485, 340, 637] }));
   auditRule(lifted40, 'readerControl.quickContentGroup', false);
   auditRule(lifted40, 'readerControl.quickToDockDeadGap', false);
   assert.match(lifted40.violations.find(v => v.ruleId === 'readerControl.quickToDockDeadGap').actual, /lifted above slot by 40vp/);
@@ -1027,28 +1181,28 @@ test('single-fault quick control panel counterexamples all FAIL and equivalent r
   assert.match(navMovedDown.violations.find(v => v.ruleId === 'readerControl.quickToDockDeadGap').actual, /> 26vp/);
 
   // 3. Frame overlaps nav
-  const overlapNav = auditDumpLayout(unifiedQuickModuleTree('autoPage', { navY: 675 }));
+  const overlapNav = auditDumpLayout(unifiedQuickModuleTree('autoPage', { navY: 662 }));
   auditRule(overlapNav, 'readerControl.quickToDockDeadGap', false);
   assert.match(overlapNav.violations.find(v => v.ruleId === 'readerControl.quickToDockDeadGap').actual, /overlaps nav/);
 
-  // 4. Slot correct (204vp) but inner frame height insufficient (184vp)
-  const shortInnerFrame = auditDumpLayout(unifiedQuickModuleTree('tts', { groupBounds: [25, 486, 340, 670] }));
+  // 4. Slot correct (192vp) but inner frame height insufficient (172vp)
+  const shortInnerFrame = auditDumpLayout(unifiedQuickModuleTree('tts', { groupBounds: [25, 485, 340, 657] }));
   auditRule(shortInnerFrame, 'readerControl.quickContentGroup', false);
   auditRule(shortInnerFrame, 'readerControl.quickToDockDeadGap', false);
   assert.match(shortInnerFrame.violations.find(v => v.ruleId === 'readerControl.quickToDockDeadGap').actual, /lifted above slot by 20vp/);
 
   // 5. Three separate inner row borders
   const threeBorders = auditDumpLayout(unifiedQuickModuleTree('autoPage', {
-    groupChildren: [node('Column', '', [26, 487, 339, 689], [
+    groupChildren: [node('Column', '', [26, 487, 339, 676], [
       withAttributes(node('Stack', 'reader-session-morph-quickAutoPage', [26, 487, 339, 563], [
         node('Button', 'reader-control-auto-page-transport-toggle', [145, 503, 189, 547]),
       ]), strokeAttrs),
       withAttributes(node('Column', '', [26, 564, 339, 622], [
         node('Slider', 'reader-auto-speed-slider', [105, 576, 300, 610]),
       ]), strokeAttrs),
-      withAttributes(node('Flex', '', [26, 623, 339, 689], [
-        node('Button', 'reader-control-auto-page-timer-cycle', [39, 635, 145, 677]),
-        node('Button', 'reader-control-auto-page-more', [250, 635, 326, 677]),
+      withAttributes(node('Flex', '', [26, 623, 339, 676], [
+        node('Button', 'reader-control-auto-page-timer-cycle', [39, 629, 145, 671]),
+        node('Button', 'reader-control-auto-page-more', [250, 629, 326, 671]),
       ]), strokeAttrs),
     ])],
   }));
@@ -1092,8 +1246,8 @@ test('single-fault quick control panel counterexamples all FAIL and equivalent r
       node('Slider', 'reader-auto-speed-slider', [105, 576, 300, 610]),
     ])],
     extraDockChildren: [
-      node('Button', 'reader-control-auto-page-timer-cycle', [39, 635, 145, 677]),
-      node('Button', 'reader-control-auto-page-more', [250, 635, 326, 677]),
+      node('Button', 'reader-control-auto-page-timer-cycle', [39, 629, 145, 671]),
+      node('Button', 'reader-control-auto-page-more', [250, 629, 326, 671]),
     ],
   }));
   auditRule(rowOutside, 'readerControl.quickContentGroup', false);
@@ -1102,11 +1256,11 @@ test('single-fault quick control panel counterexamples all FAIL and equivalent r
   // 10. Nav wrapped inside business frame
   const navInsideFrame = auditDumpLayout(unifiedQuickModuleTree('autoPage', {
     includeNav: false,
-    groupChildren: [node('Column', '', [26, 487, 339, 689], [
+    groupChildren: [node('Column', '', [26, 487, 339, 676], [
       node('Button', 'reader-control-auto-page-transport-toggle', [145, 503, 189, 547]),
       node('Slider', 'reader-auto-speed-slider', [105, 576, 300, 610]),
-      node('Button', 'reader-control-auto-page-timer-cycle', [39, 635, 145, 677]),
-      node('Button', 'reader-control-auto-page-more', [250, 635, 326, 677]),
+      node('Button', 'reader-control-auto-page-timer-cycle', [39, 629, 145, 671]),
+      node('Button', 'reader-control-auto-page-more', [250, 629, 326, 671]),
       node('Button', 'reader-control-entry-autoPage', [32, 640, 107, 688]),
       node('Button', 'reader-control-entry-tts', [107, 640, 182, 688]),
       node('Button', 'reader-control-entry-appearance', [182, 640, 257, 688]),
@@ -1116,7 +1270,7 @@ test('single-fault quick control panel counterexamples all FAIL and equivalent r
   auditRule(navInsideFrame, 'readerControl.quickContentGroup', false);
   assert.match(navInsideFrame.violations.find(v => v.ruleId === 'readerControl.quickContentGroup').actual, /must not enclose bottom navigation/);
 
-  // 11. Frame height correct (204vp) but all slack dumped below row 3 (with wrapper AND direct children without wrapper)
+  // 11. Frame height correct (192vp) but all slack dumped below row 3 (with wrapper AND direct children without wrapper)
   const slackAtBottom = auditDumpLayout(unifiedQuickModuleTree('autoPage', {
     groupChildren: [node('Column', '', [26, 487, 339, 669], [
       node('Stack', 'reader-session-morph-quickAutoPage', [26, 487, 339, 563], [
@@ -1133,23 +1287,23 @@ test('single-fault quick control panel counterexamples all FAIL and equivalent r
   assert.match(slackAtBottom.violations.find(v => v.ruleId === 'readerControl.quickContentGroup').actual, /dead bottom slack/);
 
   const slackWithoutRow3Wrapper = auditDumpLayout(unifiedQuickModuleTree('autoPage', {
-    groupChildren: [node('Column', '', [26, 487, 339, 689], [
+    groupChildren: [node('Column', '', [26, 487, 339, 676], [
       node('Button', 'reader-control-auto-page-transport-toggle', [145, 503, 189, 547]),
       node('Slider', 'reader-auto-speed-slider', [105, 576, 300, 610]),
-      node('Button', 'reader-control-auto-page-timer-cycle', [39, 620, 145, 658]),
-      node('Button', 'reader-control-auto-page-more', [250, 620, 326, 658]),
+      node('Button', 'reader-control-auto-page-timer-cycle', [39, 615, 145, 651]),
+      node('Button', 'reader-control-auto-page-more', [250, 615, 326, 651]),
     ])],
   }));
   auditRule(slackWithoutRow3Wrapper, 'readerControl.quickContentGroup', false);
   assert.match(slackWithoutRow3Wrapper.violations.find(v => v.ruleId === 'readerControl.quickContentGroup').actual, /excessive empty space/);
 
   const unbalancedRow3Pad = auditDumpLayout(unifiedQuickModuleTree('autoPage', {
-    groupChildren: [node('Column', '', [26, 487, 339, 689], [
+    groupChildren: [node('Column', '', [26, 487, 339, 676], [
       node('Stack', 'reader-session-morph-quickAutoPage', [26, 487, 339, 563], [
         node('Button', 'reader-control-auto-page-transport-toggle', [145, 503, 189, 547]),
       ]),
       node('Slider', 'reader-auto-speed-slider', [105, 576, 300, 610]),
-      node('Flex', '', [26, 615, 339, 689], [
+      node('Flex', '', [26, 615, 339, 676], [
         node('Button', 'reader-control-auto-page-timer-cycle', [39, 619, 145, 657]),
         node('Button', 'reader-control-auto-page-more', [250, 619, 326, 657]),
       ]),
@@ -1215,14 +1369,14 @@ test('single-fault quick control panel counterexamples all FAIL and equivalent r
 
   // Malformed origBounds must not crash with TypeError
   const malformedOrig = auditDumpLayout(unifiedQuickModuleTree('autoPage', {
-    groupChildren: [node('Column', '', [26, 487, 339, 689], [
+    groupChildren: [node('Column', '', [26, 487, 339, 676], [
       node('Stack', 'reader-session-morph-quickAutoPage', [26, 487, 339, 563], [
         withAttributes(node('Button', 'reader-control-auto-page-transport-toggle', [145, 503, 189, 547]), { origBounds: '' }),
       ]),
       node('Slider', 'reader-auto-speed-slider', [105, 576, 300, 610]),
-      node('Flex', '', [26, 615, 339, 689], [
-        node('Button', 'reader-control-auto-page-timer-cycle', [39, 625, 145, 675]),
-        node('Button', 'reader-control-auto-page-more', [250, 625, 326, 675]),
+      node('Flex', '', [26, 615, 339, 676], [
+        node('Button', 'reader-control-auto-page-timer-cycle', [39, 624, 145, 667]),
+        node('Button', 'reader-control-auto-page-more', [250, 624, 326, 667]),
       ]),
     ])],
   }));
@@ -1246,7 +1400,7 @@ test('single-fault quick control panel counterexamples all FAIL and equivalent r
 
   // 15. Equivalent refactored structures (both appearance and 3-row autoPage with extra wrapper) still PASS
   const equivalentAppearance = auditDumpLayout(unifiedQuickModuleTree('appearance', {
-    groupChildren: [node('Column', '', [26, 487, 339, 689], [
+    groupChildren: [node('Column', '', [26, 487, 339, 676], [
       node('Row', '', [39, 500, 326, 550], [
         node('Button', 'reader-control-appearance-more', [230, 505, 320, 545]),
       ]),
@@ -1255,7 +1409,7 @@ test('single-fault quick control panel counterexamples all FAIL and equivalent r
   assert.equal(equivalentAppearance.status, 'PASS');
 
   const equivalentAutoPage = auditDumpLayout(unifiedQuickModuleTree('autoPage', {
-    groupChildren: [node('Column', '', [26, 487, 339, 689], [
+    groupChildren: [node('Column', '', [26, 487, 339, 676], [
       node('Column', '', [26, 487, 339, 563], [
         node('Stack', 'reader-session-morph-quickAutoPage', [26, 487, 339, 563], [
           node('Button', 'reader-control-auto-page-transport-toggle', [145, 503, 189, 547]),
@@ -1264,9 +1418,9 @@ test('single-fault quick control panel counterexamples all FAIL and equivalent r
       node('Row', '', [26, 564, 339, 622], [
         node('Slider', 'reader-auto-speed-slider', [105, 576, 300, 610]),
       ]),
-      node('Row', '', [26, 623, 339, 689], [
-        node('Button', 'reader-control-auto-page-timer-cycle', [39, 635, 145, 677]),
-        node('Button', 'reader-control-auto-page-more', [250, 635, 326, 677]),
+      node('Row', '', [26, 623, 339, 676], [
+        node('Button', 'reader-control-auto-page-timer-cycle', [39, 629, 145, 671]),
+        node('Button', 'reader-control-auto-page-more', [250, 629, 326, 671]),
       ]),
     ])],
   }));
@@ -1611,5 +1765,26 @@ test('large-type source footer actions keep their scaled line and touch budgets'
         assert.equal(invalid.status, 'FAIL');
       }
     }
+  }
+});
+
+test('a 580×280 viewport hides its top bar and gives its lane back to the quick dock', () => {
+  // The viewport begins at 530. A 20vp bottom inset leaves 260vp before the top reserve.
+  for (const [safeTop, mounted] of [[19, true], [19, false], [54, true]]) {
+    const dockTop = 530 + safeTop;
+    const tree = unifiedQuickModuleTree('appearance', { contentBounds: [25, dockTop + 25, 340, 677] });
+    resizeQuickDock(tree, dockTop, 530);
+    tree.attributes.bounds = node('Stack', '', [0, 530, 580, 810]).attributes.bounds;
+    if (mounted) {
+      const hidden = node('Stack', 'reader-control-motion-topbar', [12, dockTop, 354, dockTop + 54]);
+      hidden.attributes.opacity = '0';
+      tree.children.push(hidden);
+    }
+    const result = auditDumpLayout(tree);
+    auditRule(result, 'readerControl.dockHeight', true);
+    auditRule(result, 'readerControl.quickToDockDeadGap', true);
+    const clip = quickControl(tree, 'reader-control-motion-content-clip');
+    clip.attributes.bounds = node('Stack', '', [25, dockTop + 28, 340, 677]).attributes.bounds;
+    auditRule(auditDumpLayout(tree), 'readerControl.quickToDockDeadGap', false);
   }
 });
