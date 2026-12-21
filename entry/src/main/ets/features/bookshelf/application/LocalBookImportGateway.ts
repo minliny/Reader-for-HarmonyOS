@@ -18,7 +18,11 @@ import { ReadingSessionGateway } from '../../reading/application/ReadingSessionG
 import { isLocalBookPositionMigrationRequiredError } from '../../../common/reading/RemoteContentAdmission';
 import { uniformTypeDescriptor, type unifiedDataChannel, type uniformDataStruct } from '@kit.ArkData';
 export type { LocalImportBatch, LocalImportItem };
-export interface PendingLocalImportTarget { bookId: string; existedBeforeImport: boolean; }
+export interface PendingLocalImportTarget {
+  bookId: string;
+  existedBeforeImport: boolean;
+  existedBeforeImportUnknown?: boolean;
+}
 
 const DOMAIN = 0x5244;
 
@@ -236,7 +240,11 @@ export class LocalBookImportGateway {
     for (const target of targets) {
       const bookId = target.bookId.trim();
       if (bookId.length > 0 && !byId.has(bookId)) {
-        byId.set(bookId, { bookId, existedBeforeImport: target.existedBeforeImport });
+        byId.set(bookId, {
+          bookId,
+          existedBeforeImport: target.existedBeforeImport,
+          ...(target.existedBeforeImportUnknown === true ? { existedBeforeImportUnknown: true } : {}),
+        });
       }
     }
     if (byId.size === 0) return { confirmation: 'unknown', unresolvedTargets: [] };
@@ -247,11 +255,11 @@ export class LocalBookImportGateway {
     for (const target of byId.values()) {
       if (current !== undefined && !current()) return { confirmation: 'unknown', unresolvedTargets: Array.from(byId.values()) };
       const status = await this.inspectLocalBookReadability(target.bookId);
-      if (status === 'io_error' || (status === 'unreadable' && !target.existedBeforeImport)) {
+      if (status === 'io_error' || (status === 'unreadable' && (!target.existedBeforeImport || target.existedBeforeImportUnknown === true))) {
         unresolved.push(target);
         continue;
       }
-      if (status === 'readable') {
+      if (status === 'readable' && target.existedBeforeImportUnknown !== true) {
         // R31: settling readable targets (including existedBeforeImport) and narrowing
         // mixed batches avoids permanent `canMutate() === false` bookshelf deadlocks.
         confirmedCount += 1;

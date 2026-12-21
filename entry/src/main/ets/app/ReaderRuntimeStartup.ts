@@ -213,14 +213,23 @@ export async function recoverPendingLocalImportFinalizes(
       }
     } catch (error) {
       if (shouldCancel()) break;
-      // The original finalize may have committed Core's journal before its
-      // reply was lost. A subsequent retry then returns the deterministic
-      // "journal unavailable" validation error; that is an idempotent
-      // success for this cleanup queue, not a reason to retry forever.
-      if (isAlreadyFinalizedLocalImportError(error)) {
+      // Never treat error text ("local book journal unavailable") as finalized
+      // without corroborating via import.transaction.query(transactionId).
+      const decision = await queryImportTransactionDecision(runtime, entry.transactionId, shouldCancel);
+      if (shouldCancel()) break;
+      if (decision === 'finalized') {
         try {
           await host.localBooks.removePendingLocalImportFinalize(entry.transactionId);
           finalized += 1;
+        } catch (_) {
+          deferred += 1;
+        }
+        continue;
+      }
+      if (decision === 'rolled_back') {
+        // Rolled back is settled (no finalize to perform), NOT a finalized success.
+        try {
+          await host.localBooks.removePendingLocalImportFinalize(entry.transactionId);
         } catch (_) {
           deferred += 1;
         }
@@ -344,20 +353,72 @@ function isLocalBookNotMaterializedError(error: unknown, bookId: string): boolea
   return sourceId === 'local' && detailBookId === bookId && chapterIndex === undefined;
 }
 
-function isAlreadyFinalizedLocalImportError(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) {
-    return false;
+export type ImportTransactionQueryDecision =
+  | 'omitted'
+  | 'committed_with_token'
+  | 'committed_without_token'
+  | 'rolled_back'
+  | 'finalized'
+  | 'invalid'
+  | 'unavailable';
+
+/**
+ * Classify `import.transaction.query(transactionId)` per SPEC_2 §4.2 (all 7 branches).
+ * Missing/omitted receipt, committed (with or without rollbackToken), malformed/wrong
+ * identity, and unavailable errors are all strictly distinct from `finalized`.
+ */
+export function classifyImportTransactionQueryResponse(
+  data: JsonObject | undefined,
+  expectedTransactionId: string,
+): ImportTransactionQueryDecision {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    return 'invalid';
   }
-  const event = (error as { event?: unknown })['event'];
-  if (typeof event !== 'object' || event === null) {
-    return false;
+  const receipt = data['receipt'];
+  if (receipt === undefined || receipt === null) {
+    return 'omitted';
   }
-  const structured = (event as { error?: unknown })['error'];
-  if (typeof structured !== 'object' || structured === null) {
-    return false;
+  if (typeof receipt !== 'object' || Array.isArray(receipt)) {
+    return 'invalid';
   }
-  const code = (structured as { code?: unknown })['code'];
-  const message = (structured as { message?: unknown })['message'];
-  return code === 'INVALID_PARAMS' && typeof message === 'string' &&
-    message.includes('local book journal unavailable');
+  const rec = receipt as JsonObject;
+  if (rec['transactionId'] !== expectedTransactionId) {
+    return 'invalid';
+  }
+  const status = rec['status'];
+  if (status === 'finalized') {
+    return 'finalized';
+  }
+  if (status === 'rolledBack') {
+    return 'rolled_back';
+  }
+  if (status === 'committed') {
+    const token = rec['rollbackToken'];
+    if (token === undefined || token === null) {
+      return 'committed_without_token';
+    }
+    if (typeof token === 'object' && !Array.isArray(token) &&
+      (token as JsonObject)['transactionId'] === expectedTransactionId) {
+      return 'committed_with_token';
+    }
+    return 'invalid';
+  }
+  return 'invalid';
+}
+
+async function queryImportTransactionDecision(
+  runtime: ReaderCoreRuntime,
+  transactionId: string,
+  shouldCancel: () => boolean,
+): Promise<ImportTransactionQueryDecision> {
+  try {
+    const result = await runtime.request(
+      'import.transaction.query',
+      { transactionId },
+      { timeoutMs: readerCoreRequestTimeoutMs('import.finalize'), shouldCancel },
+    );
+    return classifyImportTransactionQueryResponse(result.data, transactionId);
+  } catch (_) {
+    return 'unavailable';
+  }
 }

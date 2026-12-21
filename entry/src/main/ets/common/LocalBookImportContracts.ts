@@ -6,6 +6,7 @@ export const READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE = 'reader-bookshelf-local
 export interface PendingLocalImportTargetRecord {
   bookId: string;
   existedBeforeImport: boolean;
+  existedBeforeImportUnknown?: boolean;
 }
 
 export function parsePendingLocalImportTargets(raw: string): PendingLocalImportTargetRecord[] | undefined {
@@ -19,10 +20,14 @@ export function parsePendingLocalImportTargets(raw: string): PendingLocalImportT
         typeof (item as { bookId?: unknown }).bookId === 'string' &&
         (item as { bookId: string }).bookId.length > 0 &&
         typeof (item as { existedBeforeImport?: unknown }).existedBeforeImport === 'boolean') {
-        valid.push({
+        const record: PendingLocalImportTargetRecord = {
           bookId: (item as PendingLocalImportTargetRecord).bookId,
           existedBeforeImport: (item as PendingLocalImportTargetRecord).existedBeforeImport,
-        });
+        };
+        if ((item as { existedBeforeImportUnknown?: unknown }).existedBeforeImportUnknown === true) {
+          record.existedBeforeImportUnknown = true;
+        }
+        valid.push(record);
       }
     }
     return valid;

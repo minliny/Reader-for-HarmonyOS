@@ -1059,9 +1059,14 @@ export class BookshelfOperationOwner {
           for (const selection of chunkSelections) {
             if (selection.state === 'failed') continue;
             let existedBeforeImport = false;
+            let existedBeforeImportUnknown = false;
             try { existedBeforeImport = await gateway.localImport.hasBookOnShelf(selection.input.bookId); }
-            catch (_) { existedBeforeImport = false; }
-            chunkTargets.push({ bookId: selection.input.bookId, existedBeforeImport });
+            catch (_) { existedBeforeImport = false; existedBeforeImportUnknown = true; }
+            chunkTargets.push({
+              bookId: selection.input.bookId,
+              existedBeforeImport,
+              ...(existedBeforeImportUnknown ? { existedBeforeImportUnknown: true } : {}),
+            });
           }
           if (!current()) {
             await gateway.localImport.releaseUnusedSelections(chunkSelections);
@@ -1149,9 +1154,14 @@ export class BookshelfOperationOwner {
       for (const selection of selections) {
         if (selection.state === 'failed') continue;
         let existedBeforeImport = false;
+        let existedBeforeImportUnknown = false;
         try { existedBeforeImport = await gateway.localImport.hasBookOnShelf(selection.input.bookId); }
-        catch (_) { existedBeforeImport = false; }
-        targets.push({ bookId: selection.input.bookId, existedBeforeImport });
+        catch (_) { existedBeforeImport = false; existedBeforeImportUnknown = true; }
+        targets.push({
+          bookId: selection.input.bookId,
+          existedBeforeImport,
+          ...(existedBeforeImportUnknown ? { existedBeforeImportUnknown: true } : {}),
+        });
       }
       if (!current()) { await gateway.localImport.releaseUnusedSelections(selections); return undefined; }
       this.pendingImportTargets = targets;
