@@ -89,8 +89,13 @@ export class ReaderBackgroundTasks {
           (): boolean => current() && ports.activation.isCurrent(activation))),
         'Reading image clear recovery deferred');
     }
-    ports.host.localBooks.setCoreStageReconciler((): Promise<void> => current()
-      ? recoverPendingLocalImportFinalizes(ports.host, runtime, current) : Promise.resolve());
+    const recoverImports = (generation: number): Promise<void> => {
+      const active = (): boolean => current() && ports.activation.isCurrent(generation);
+      if (!active()) return Promise.resolve();
+      return ports.trackLibraryTask(recoverPendingLocalImportFinalizes(ports.host, runtime, active));
+    };
+    // Staging can run again long after startup, including after a successful restore.
+    ports.host.localBooks.setCoreStageReconciler((): Promise<void> => recoverImports(ports.activation.generation()));
     if (ports.fixtures.allowsBundledSources()) {
       this.schedule(async (): Promise<void> => {
         if (!ports.runtime.supportsCoreCapability('source.supply.v1')) throw new Error('Core missing required source.supply.v1 capability');
@@ -112,8 +117,7 @@ export class ReaderBackgroundTasks {
           summary.installedOrUpgraded, summary.failed, String(summary.interrupted));
       }, 'Bundled source supply interrupted');
     }
-    this.schedule((): Promise<void> => recoverPendingLocalImportFinalizes(ports.host, runtime, current),
-      'Import finalize cleanup deferred');
+    this.schedule((): Promise<void> => recoverImports(activation), 'Import finalize cleanup deferred');
     if (!ports.fixtures.hasPublicFixture()) {
       this.schedule(async (): Promise<void> => {
         await ports.downloads.recoverAfterStartup(ports.ready, (error: Error): void => {

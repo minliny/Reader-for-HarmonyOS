@@ -71,6 +71,9 @@ async function createRig(t: TestContext, options: {
   let stagedCount = 0;
   const sourcePath = (bookId: string) => join(assetDir, bookId.replace(/^local:/, '') + '.source');
   const runtime = {
+    currentLibraryActivationChecker: () => () => true,
+    admitsDirectoryState: () => true,
+    trackLibraryOperation<T>(task: Promise<T>) { return task; },
     localBooks: {
       async retainedLocalBookSourcePath(bookId: string) {
         const path = sourcePath(bookId);

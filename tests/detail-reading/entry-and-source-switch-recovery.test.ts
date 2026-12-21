@@ -36,6 +36,8 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
   const owner = Owner.install({} as never);
   t.after(() => owner.close());
   const runtime = Object.assign(owner, {
+    currentLibraryActivationChecker: () => () => true,
+    trackLibraryOperation<T>(task: Promise<T>) { return task; },
     localBooks: {
       async retainedLocalBookSourcePath() {
         return '/files/reader-import/books/migr.source';

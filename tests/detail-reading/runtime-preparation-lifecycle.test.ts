@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { ReaderLibraryActivationScope } from '../../entry/src/main/ets/common/ReaderLibraryActivationRegistry.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { STRICT_HARMONY_PREFERENCES_STUB } from '../helpers/strict-harmony-preferences-stub.ts';
@@ -421,6 +422,57 @@ function makeBackgroundPorts(
     },
     bundledSourceSha256: 'source-sha',
   };
+}
+
+for (const trigger of ['startup', 'staging']) {
+  test(`local finalize ${trigger} retires a previously read token and reopens only in the active library`, { timeout: 5000 }, async t => {
+    const spy = createBackgroundSpy(), core = makeCoreRuntime(spy);
+    const scheduler = new ReaderBackgroundTaskCoordinator();
+    const activation = new ReaderLibraryActivationScope();
+    const ports = makeBackgroundPorts(scheduler, core, spy, undefined, { hasPublicFixture: true });
+    const read = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    const dispatches: string[] = [], removed: string[] = [];
+    let stage!: () => Promise<void>;
+    let reads = 0, tracked = 0;
+    const localBooks = {
+      ...ports.host.localBooks,
+      setCoreStageReconciler(reconcile: () => Promise<void>) { stage = reconcile; },
+      async readPendingLocalImportFinalizes() {
+        if (trigger === 'staging' && reads++ === 0) return [];
+        const generation = activation.generation();
+        if (generation === 0) { read.resolve(); await resume.promise; }
+        return [{ transactionId: String(generation), rollbackToken: { id: String(generation) } }];
+      },
+      async removePendingLocalImportFinalize(id: string) { removed.push(id); },
+    };
+    const background = new ReaderBackgroundTasks({
+      ...ports, activation, host: { localBooks },
+      trackLibraryTask: (task: Promise<void>) => { tracked++; return ports.trackLibraryTask(task); },
+    } as never);
+    t.after(async () => { resume.resolve(); await background.stop(); await scheduler.drain(); });
+    background.start({
+      async request(method: string, params: { rollbackToken?: { id: string } }) {
+        if (method !== 'import.finalize') return { data: {} };
+        dispatches.push(params.rollbackToken!.id);
+        return { data: { kind: 'localBook', data: { finalized: true } } };
+      },
+    } as never);
+    if (trigger === 'staging') await scheduler.drain();
+    const stale = trigger === 'staging' ? stage() : scheduler.drain();
+    await read.promise;
+    const release = activation.holdForRestore()!;
+    resume.resolve();
+    await stale;
+    await stage();
+    assert.deepEqual(dispatches, []);
+    assert.deepEqual(removed, []);
+    release(true);
+    const prior = tracked;
+    await stage();
+    assert.equal(tracked, prior + 1);
+    assert.deepEqual(dispatches, ['1']);
+    assert.deepEqual(removed, ['1']);
+  });
 }
 
 test('R34: background owner starts once, preserves order, and stops safely', async (t) => {

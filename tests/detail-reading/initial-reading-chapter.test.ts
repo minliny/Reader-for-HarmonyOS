@@ -456,7 +456,7 @@ test('local reading rematerializes at most once per open across content retries 
   assert.ok(openAttempts >= 1);
   assert.equal(remoteReadingFailureKindOf(failedError), 'LOCAL_BOOK_UNMATERIALIZED');
 
-  recordLocalBookRematerializeFailureMessage('book', LOCAL_REMATERIALIZE_MIGRATION_MESSAGE);
+  recordLocalBookRematerializeFailureMessage('book', LOCAL_REMATERIALIZE_MIGRATION_MESSAGE, () => true);
   let migrationError: Error | undefined;
   try {
     await loadInitialReading(12, host({

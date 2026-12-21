@@ -77,6 +77,9 @@ const spy: RuntimeOwnershipSpy = {
 const resolveCoreHarmony = createRealCoreHarmonyIndexResolver(import.meta.url);
 const hooks = registerStrictHarmonyHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier.endsWith('/LocalBookImportGateway.ts')) return nextResolve(specifier, context) as {
+      url: string; shortCircuit: true;
+    };
     if (specifier === '../../../app/ReaderCoreGateway' &&
       (context as { parentURL?: string }).parentURL?.endsWith('/BookshelfManagementGateway.ts')) {
       return nextResolve(new URL('../../entry/src/main/ets/app/ReaderCoreGateway.ts', import.meta.url).href, context) as {
@@ -169,6 +172,7 @@ const hooks = registerStrictHarmonyHooks({
               deps.spy.committedInputs.push(input.bookId);
               return { bookId: input.bookId };
             },
+            retainedLocalBookSourcePath: (bookId, current) => assets.retainedLocalBookSourcePath(bookId, current),
             releaseLocalBookAsset: (bookId) => assets.releaseLocalBookAsset(bookId),
             setCoreStageReconciler: (reconcile) => assets.setCoreStageReconciler(reconcile),
           };
@@ -315,6 +319,7 @@ const { ReaderCoreRequestError } = await import('@reader/core-harmony');
   ReadingImageDiskCache,
 };
 const { ReaderRuntimeOwner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
+const { LocalBookImportGateway } = await import('../../entry/src/main/ets/features/bookshelf/application/LocalBookImportGateway.ts');
 const { readingSessionProgressOwner } = await import(
   '../../entry/src/main/ets/features/reading/application/ReadingSessionProgressOwner.ts'
 );
@@ -948,6 +953,57 @@ test('prepared storage reads lose admission on library activation change and run
     spy.readPrepared = undefined;
     await rm(filesDir, { recursive: true, force: true });
   }
+});
+
+test('library replacement drains local detail recovery from parse through finalize', { timeout: 5000 }, async t => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-local-recovery-replace-'));
+  const owner = ReaderRuntimeOwner.install({ filesDir, cacheDir: filesDir } as never);
+  const parsed = Promise.withResolvers<void>(), allowParse = Promise.withResolvers<void>();
+  const cleanup = Promise.withResolvers<void>(), allowCleanup = Promise.withResolvers<void>();
+  t.after(async () => {
+    allowParse.resolve();
+    allowCleanup.resolve();
+    await owner.close();
+    resetSpy();
+    await rm(filesDir, { recursive: true, force: true });
+  });
+  const bytes = '第一章 旧书库';
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const dir = join(filesDir, 'reader-import', 'books');
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, hash + '.source'), bytes);
+  await owner.start();
+  const calls: string[] = [];
+  spy.coreRequest = async method => {
+    calls.push(method);
+    if (method === 'import.parse') {
+      parsed.resolve();
+      await allowParse.promise;
+      return { data: { preview: { summary: { integrity: { schemaVersion: 1, readability: 'complete' } } } } };
+    }
+    if (method === 'import.persist') return { data: { rollbackToken: { transactionId: 'old' } } };
+    if (method === 'import.finalize') {
+      cleanup.resolve();
+      await allowCleanup.promise;
+      return { data: { kind: 'localBook', data: { finalized: true } } };
+    }
+    return { data: {} };
+  };
+  const current = owner.currentLibraryActivationChecker();
+  const task = new LocalBookImportGateway(owner).rematerializeRetainedLocalBook('local:' + hash, 'Novel');
+  await Promise.race([parsed.promise, task]);
+  const restore = owner.request('runtime.storage.backup.restore');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['import.parse']);
+  allowParse.resolve();
+  await Promise.race([cleanup.promise, task]);
+  assert.deepEqual(calls, ['import.parse', 'import.persist', 'import.finalize']);
+  assert.equal(current(), true);
+  allowCleanup.resolve();
+  assert.equal(await task, true);
+  await restore;
+  assert.deepEqual(calls, ['import.parse', 'import.persist', 'import.finalize', 'runtime.storage.backup.restore']);
+  assert.equal(current(), false);
 });
 
 test('library replacement drains the whole active removal before suspending leases through native completion', { timeout: 5000 }, async t => {

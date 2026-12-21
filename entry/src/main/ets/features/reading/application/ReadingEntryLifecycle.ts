@@ -286,7 +286,8 @@ export class ReadingEntryHost {
       contentKind: selection.contentKind,
     }, true, '正在读取本地目录…', undefined, undefined, [], undefined, !resumeImmediately);
     if (resumeImmediately) return;
-    const current = (): boolean => this.isCurrent(scope, lease);
+    const activation = this.runtime.currentLibraryActivationChecker();
+    const current = (): boolean => activation() && this.runtime.admitsDirectoryState() && this.isCurrent(scope, lease);
     let attemptedRematerialize = false;
     const attemptRematerialize = async (): Promise<boolean> => {
       if (attemptedRematerialize) return false;

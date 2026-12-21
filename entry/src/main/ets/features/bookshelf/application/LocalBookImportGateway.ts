@@ -60,8 +60,13 @@ export interface LocalImportReconcileResult {
   unresolvedTargets: PendingLocalImportTarget[];
 }
 
+interface RetainedBookRecovery {
+  activation: () => boolean;
+  task: Promise<boolean>;
+}
+
 export class LocalBookImportGateway {
-  private static readonly rematerializeInFlight = new WeakMap<ReaderRuntimeOwner, Map<string, Promise<boolean>>>();
+  private static readonly rematerializeInFlight = new WeakMap<ReaderRuntimeOwner, Map<string, RetainedBookRecovery>>();
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly bookshelf: ReaderCoreGateway;
   private transactionSequence: number = 0;
@@ -309,17 +314,27 @@ export class LocalBookImportGateway {
     if (existing === undefined || existing.localOriginalMissing === true) return false;
     return (await this.hasReadableToc(bookId)) === 'readable';
   }
-  private async finalizeCommittedImport(rollbackToken: JsonObject): Promise<boolean> {
+  private requestImport(method: string, params: JsonObject, canDispatch?: () => boolean): Promise<ReaderCoreResultEvent> {
+    return canDispatch === undefined ? this.runtimeOwner.request(method, params) :
+      this.runtimeOwner.request(method, params, { canDispatch });
+  }
+
+  private async finalizeCommittedImport(rollbackToken: JsonObject, originalLibrary?: () => boolean): Promise<boolean> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (originalLibrary !== undefined && (!originalLibrary() || !this.runtimeOwner.admitsDirectoryState())) break;
       try {
-        const result = await this.runtimeOwner.request('import.finalize', { rollbackToken });
+        const result = await this.requestImport('import.finalize', { rollbackToken }, originalLibrary);
         if (result.data['kind'] === 'localBook' && this.requiredObject(result.data, 'data')['finalized'] === true) return true;
       } catch (error) {
         hilog.warn(DOMAIN, 'Reader', 'Committed import finalize attempt failed: %{private}s', errorMessageOf(error));
       }
     }
+    if (originalLibrary !== undefined && !originalLibrary()) return false;
     try { await this.runtimeOwner.enqueuePendingLocalImportFinalize(rollbackToken); }
-    catch (_) { hilog.error(DOMAIN, 'Reader', 'Local import finalize recovery queue unavailable'); }
+    catch (error) {
+      hilog.error(DOMAIN, 'Reader', 'Local import finalize recovery queue unavailable');
+      if (originalLibrary !== undefined) throw error;
+    }
     return false;
   }
 
@@ -329,19 +344,19 @@ export class LocalBookImportGateway {
     const code = event?.error?.code;
     return code === 'UNKNOWN_METHOD' || code === 'INVALID_PARAMS' || code === 'INVALID_PROTOCOL_VERSION' || code === 'INVALID_MESSAGE';
   }
-  private async parse(bookId: string, filePath: string, fileName: string): Promise<JsonObject> {
-    const result = await this.runtimeOwner.request('import.parse', { kind: 'localBook', input: { bookId, filePath, fileName } });
+  private async parse(bookId: string, filePath: string, fileName: string, canDispatch?: () => boolean): Promise<JsonObject> {
+    const result = await this.requestImport('import.parse', { kind: 'localBook', input: { bookId, filePath, fileName } }, canDispatch);
     const preview = this.requiredObject(result.data, 'preview');
     const integrity = this.requiredObject(this.requiredObject(preview, 'summary'), 'integrity');
     if (integrity['schemaVersion'] !== 1 || (integrity['readability'] !== 'complete' && integrity['readability'] !== 'recoverable'))
       throw new Error('local_book_not_readable: incomplete content');
     return result.data;
   }
-  private persist(bookId: string, parsed: JsonObject): Promise<ReaderCoreResultEvent> {
+  private persist(bookId: string, parsed: JsonObject, canDispatch?: () => boolean): Promise<ReaderCoreResultEvent> {
     this.transactionSequence += 1;
-    return this.runtimeOwner.request('import.persist', {
+    return this.requestImport('import.persist', {
       transactionId: `local-import-${Date.now()}-${this.transactionSequence}-${bookId}`, parsed,
-    });
+    }, canDispatch);
   }
 
   private shelfAddParams(result: ReaderCoreResultEvent): ShelfBookUpsert {
@@ -378,58 +393,67 @@ export class LocalBookImportGateway {
   /** Re-materialize a retained local `.source` copy when restore fence or partial DB state left the book unadopted. */
   rematerializeRetainedLocalBook(bookId: string, fileNameHint?: string): Promise<boolean> {
     const normalized = bookId.trim();
-    if (normalized.length === 0) return Promise.resolve(false);
+    const activation = this.runtimeOwner.currentLibraryActivationChecker();
+    if (normalized.length === 0 || !activation() || !this.runtimeOwner.admitsDirectoryState()) return Promise.resolve(false);
     let ownerMap = LocalBookImportGateway.rematerializeInFlight.get(this.runtimeOwner);
     if (ownerMap === undefined) {
-      ownerMap = new Map<string, Promise<boolean>>();
+      ownerMap = new Map<string, RetainedBookRecovery>();
       LocalBookImportGateway.rematerializeInFlight.set(this.runtimeOwner, ownerMap);
       const pending = ownerMap;
       registerLibraryActivationCacheReset((): void => pending.clear(), this.runtimeOwner);
     }
     const active = ownerMap.get(normalized);
-    if (active !== undefined) return active;
+    if (active?.activation()) return active.task;
     const currentMap = ownerMap;
-    const task = this.runRematerializeRetainedLocalBook(normalized, fileNameHint)
+    const current = (): boolean => activation() && this.runtimeOwner.admitsDirectoryState() &&
+      currentMap.get(normalized)?.activation === activation;
+    const task = Promise.resolve().then((): Promise<boolean> =>
+      this.runRematerializeRetainedLocalBook(normalized, current, activation, fileNameHint))
       .finally((): void => {
-        if (currentMap.get(normalized) === task) {
-          currentMap.delete(normalized);
-        }
+        if (currentMap.get(normalized)?.task === task) currentMap.delete(normalized);
       });
-    currentMap.set(normalized, task);
+    currentMap.set(normalized, { activation, task });
     return task;
   }
 
-  private async runRematerializeRetainedLocalBook(bookId: string, fileNameHint?: string): Promise<boolean> {
+  private async runRematerializeRetainedLocalBook(bookId: string, current: () => boolean,
+    activation: () => boolean, fileNameHint?: string): Promise<boolean> {
+    if (!current()) return false;
     clearLocalBookRematerializeFailureMessage(bookId);
-    const filePath = await this.runtimeOwner.localBooks.retainedLocalBookSourcePath(bookId, (): boolean => true);
-    if (filePath === undefined || filePath.trim().length === 0) return false;
+    const filePath = await this.runtimeOwner.localBooks.retainedLocalBookSourcePath(bookId, current);
+    if (!current() || filePath === undefined || filePath.trim().length === 0) return false;
     let rawHint = fileNameHint?.trim() ?? '';
     if (rawHint.length === 0) {
-      const shelf = await this.bookshelf.loadShelfBook('local', bookId).catch((): undefined => undefined);
+      const shelf = await this.bookshelf.loadShelfBook('local', bookId, current).catch((): undefined => undefined);
+      if (!current()) return false;
       rawHint = shelf?.title?.trim() ?? '';
     }
     const sanitizedHint = rawHint.replace(/[/\\:\u0000-\u001f\u007f]+/g, ' ').trim();
     const baseName = sanitizedHint.length > 0 ? sanitizedHint : (bookId.replace(/^local:/, '') || 'local-book');
     const hasExt = /\.(txt|epub|mobi|azw|azw3|kf8|fb2|umd|cbz|cbr)$/i.test(baseName);
     const defaultExt = await sniffLocalBookExtension(filePath);
+    if (!current()) return false;
     const fileName = hasExt ? baseName : `${baseName}${defaultExt}`;
-    let rollbackToken: JsonObject | undefined = undefined;
-    try {
-      const persisted = await this.persist(bookId, await this.parse(bookId, filePath, fileName));
-      rollbackToken = this.requiredObject(persisted.data, 'rollbackToken');
-      await this.finalizeCommittedImport(rollbackToken);
-      hilog.info(DOMAIN, 'ReaderImport', 'rematerializeRetainedLocalBook succeeded');
-      return true;
-    } catch (error) {
-      if (isLocalBookPositionMigrationRequiredError(error)) {
-        recordLocalBookRematerializeFailureMessage(bookId, LOCAL_REMATERIALIZE_MIGRATION_MESSAGE);
+    // Core retains a prepared publication at parse. Drain that entire operation before library replacement.
+    return this.runtimeOwner.trackLibraryOperation(Promise.resolve().then(async (): Promise<boolean> => {
+      if (!current()) return false;
+      try {
+        const parsed = await this.parse(bookId, filePath, fileName, current);
+        if (!current()) return false;
+        const persisted = await this.persist(bookId, parsed, current);
+        // Once committed, only the original library may consume the cleanup token, even during teardown.
+        const token = this.requiredObject(persisted.data, 'rollbackToken');
+        await this.finalizeCommittedImport(token, activation);
+        return current();
+      } catch (error) {
+        if (!current()) return false;
+        if (isLocalBookPositionMigrationRequiredError(error)) {
+          recordLocalBookRematerializeFailureMessage(bookId, LOCAL_REMATERIALIZE_MIGRATION_MESSAGE, activation);
+        }
+        hilog.warn(DOMAIN, 'ReaderImport', 'rematerializeRetainedLocalBook failed: %{private}s', errorMessageOf(error));
+        return false;
       }
-      hilog.warn(DOMAIN, 'ReaderImport', 'rematerializeRetainedLocalBook failed: %{private}s', errorMessageOf(error));
-      if (rollbackToken !== undefined) {
-        await this.runtimeOwner.request('import.rollback', { rollbackToken }).catch((): void => {});
-      }
-      return false;
-    }
+    }));
   }
 }
 

@@ -92,20 +92,25 @@ export const LOCAL_REMATERIALIZE_FALLBACK_MESSAGE =
 export const LOCAL_REMATERIALIZE_MIGRATION_MESSAGE =
   '本地书籍目录或进度校验未通过，已保留原有阅读进度与书签，请检查目录规则或重新导入原书。';
 
-const rematerializeFailureMessages: Map<string, string> = new Map<string, string>();
+interface LocalBookRecoveryFailure {
+  message: string;
+  activation: () => boolean;
+}
+const rematerializeFailureMessages = new Map<string, LocalBookRecoveryFailure>();
 
 export function clearLocalBookRematerializeFailureMessage(bookId: string): void {
   const normalized = bookId.trim();
   if (normalized.length > 0) rematerializeFailureMessages.delete(normalized);
 }
 
-export function recordLocalBookRematerializeFailureMessage(bookId: string, message: string): void {
+export function recordLocalBookRematerializeFailureMessage(bookId: string, message: string, activation: () => boolean): void {
   const normalized = bookId.trim();
-  if (normalized.length > 0) rematerializeFailureMessages.set(normalized, message);
+  if (normalized.length > 0) rematerializeFailureMessages.set(normalized, { message, activation });
 }
 
 export function localBookRematerializeFailureMessage(bookId: string): string {
-  return rematerializeFailureMessages.get(bookId.trim()) ?? LOCAL_REMATERIALIZE_FALLBACK_MESSAGE;
+  const failure = rematerializeFailureMessages.get(bookId.trim());
+  return failure?.activation() ? failure.message : LOCAL_REMATERIALIZE_FALLBACK_MESSAGE;
 }
 
 export interface LocalBookOriginalReclaimParams {
