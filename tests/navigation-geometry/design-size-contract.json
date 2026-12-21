@@ -164,9 +164,12 @@
       },
       {
         "id": "readerControl.quickToDockDeadGap",
-        "label": "快捷区至底栏垂直空隙",
-        "match": { "verticalGapFromId": "reader-control-quick-content-surface", "toId": "reader-control-entry-autoPage" },
+        "label": "快捷区至底栏垂直空隙与共框对齐",
+        "match": { "controlQuickBottomGap": true },
+        "required": true,
         "maxGap": 26,
+        "minGap": 0,
+        "maxSlotInsetDiff": 2,
         "severity": "BLOCK"
       }
     ],

@@ -383,6 +383,424 @@ function auditGenericStructuralInvariants(nodes, checks, violations, viewportBot
 }
 
 const GEOMETRY_TOLERANCE_VP = 2;
+const QUICK_NAV_ENTRY_IDS = [
+  'reader-control-entry-autoPage',
+  'reader-control-entry-tts',
+  'reader-control-entry-appearance',
+  'reader-control-entry-settings',
+];
+const QUICK_UNIFIED_MODULES = new Map([
+  ['reader-control-module-autoPage', { key: 'autoPage', groupId: 'reader-control-auto-page-content-group', requiresThreeRows: true }],
+  ['reader-control-module-tts', { key: 'tts', groupId: 'reader-control-tts-content-group', requiresThreeRows: true }],
+  ['reader-control-module-appearance', { key: 'appearance', groupId: 'reader-control-appearance-content-group', requiresThreeRows: false }],
+  ['reader-control-module-settings', { key: 'settings', groupId: 'reader-control-settings-content-group', requiresThreeRows: false }],
+]);
+
+function parseBorderScalar(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string') {
+    const match = value.trim().match(/^(-?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)\s*(vp|px|lpx|fp)?$/i);
+    return match ? Number(match[1]) : 0;
+  }
+  return 0;
+}
+
+function isOpaqueBorderColor(value) {
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'object') {
+    const hasHorizontal = 'start' in value || 'end' in value;
+    const left = hasHorizontal ? value.start : value.left;
+    const right = hasHorizontal ? value.end : value.right;
+    return [value.top, right, value.bottom, left].every(isOpaqueBorderColor);
+  }
+  const color = String(value).trim().toLowerCase();
+  if (!color || color === 'transparent' || color === 'color.transparent' || color === 'none') return false;
+  if (/^#00[0-9a-f]{6}$/.test(color) || /^#[0-9a-f]{3}0$/.test(color)) return false;
+  const rgba = color.match(/^rgba\(\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*([^)]+)\)$/);
+  if (rgba && Number(rgba[1]) <= 0) return false;
+  return true;
+}
+
+function isVisibleBorderStyle(value) {
+  if (value === undefined || value === null || value === '') return true;
+  if (typeof value === 'object') {
+    const hasHorizontal = 'start' in value || 'end' in value;
+    const left = hasHorizontal ? value.start : value.left;
+    const right = hasHorizontal ? value.end : value.right;
+    return [value.top, right, value.bottom, left].every(isVisibleBorderStyle);
+  }
+  const style = String(value).trim().toLowerCase();
+  return style !== 'none' && style !== 'borderstyle.none';
+}
+
+function isPositiveBorderWidth(value) {
+  if (value && typeof value === 'object') {
+    const hasHorizontal = 'start' in value || 'end' in value;
+    const left = hasHorizontal ? value.start : value.left;
+    const right = hasHorizontal ? value.end : value.right;
+    return [value.top, right, value.bottom, left].every(edge => parseBorderScalar(edge) > 0);
+  }
+  return parseBorderScalar(value) > 0;
+}
+
+function isClosedBorder(node) {
+  const attrs = node?.raw?.attributes ?? {};
+  const shorthand = attrs.border && typeof attrs.border === 'object' ? attrs.border : undefined;
+  const rawStyle = attrs.borderStyle ?? shorthand?.style;
+  const rawColor = attrs.borderColor ?? shorthand?.color;
+  const rawWidth = attrs.borderWidth ?? shorthand?.width;
+  return isVisibleBorderStyle(rawStyle) && isOpaqueBorderColor(rawColor) && isPositiveBorderWidth(rawWidth);
+}
+
+function isUitestDumpWithoutBorderAttrs(nodes, group) {
+  const hasBorderAttrs = n => {
+    const attrs = n.raw?.attributes ?? {};
+    return 'borderWidth' in attrs || 'borderColor' in attrs || 'borderStyle' in attrs || 'border' in attrs;
+  };
+  if (nodes.some(hasBorderAttrs)) return false;
+  const hasDumpMeta = n => {
+    const attrs = n.raw?.attributes ?? {};
+    return 'hashcode' in attrs && 'origBounds' in attrs;
+  };
+  if (group) return hasDumpMeta(group);
+  const metaCount = nodes.filter(hasDumpMeta).length;
+  return nodes.length > 0 && metaCount >= Math.ceil(nodes.length / 2);
+}
+
+function validLayoutVp(node) {
+  return validBounds(node?.layoutVp) ? node.layoutVp : (validBounds(node?.vp) ? node.vp : undefined);
+}
+
+function resolveQuickContentGroup(moduleNode, moduleSpec, nodes) {
+  const exact = nodes.filter(n => n.id === moduleSpec.groupId);
+  if (exact.length > 0) return exact;
+  // Legacy Appearance/Settings dumps mount an unnamed fixed outer Stack directly wrapping the Scroll viewport.
+  if (!moduleSpec.requiresThreeRows && moduleNode?.type === 'Scroll' && moduleNode.parent?.type === 'Stack' &&
+    !moduleNode.parent.id && nodes.includes(moduleNode.parent)) {
+    return [moduleNode.parent];
+  }
+  return [];
+}
+
+function getDockNavButtons(dock, nodes) {
+  const seen = [];
+  const duplicates = [];
+  for (const id of QUICK_NAV_ENTRY_IDS) {
+    const matches = nodes.filter(n => n.id === id && n.ancestors.includes(dock) && validBounds(n.vp));
+    if (matches.length === 1) seen.push(matches[0]);
+    else if (matches.length > 1) {
+      seen.push(matches[0]);
+      duplicates.push(`${id} (x${matches.length})`);
+    }
+  }
+  return { navButtons: seen, duplicates };
+}
+
+function findInnerScroll(group, nodes) {
+  return findDescendants(group, n => nodes.includes(n) && n.type === 'Scroll' && validBounds(n.vp));
+}
+
+function findNavCircle(buttonNode, nodes) {
+  const candidates = findDescendants(buttonNode, n =>
+    nodes.includes(n) && ['Stack', 'Row', 'Column', 'Circle'].includes(n.type) && validBounds(n.vp) &&
+    Math.abs(n.vp.width - n.vp.height) <= 2 && n.vp.width >= 28 && n.vp.width <= 56);
+  // Prefer the innermost square carrier (e.g. Button > Column > Stack(42x42) over any outer square wrapper).
+  const withIcon = candidates.filter(n => n.children.some(c =>
+    ['SymbolGlyph', 'Image', 'Text'].includes(c.type)));
+  return withIcon.length > 0 ? withIcon[withIcon.length - 1] : candidates[candidates.length - 1];
+}
+
+function auditQuickScrollReachability(innerScroll, scrollContentHeight, failures) {
+  if (!innerScroll || scrollContentHeight === undefined) return;
+  if (scrollContentHeight <= innerScroll.vp.height + GEOMETRY_TOLERANCE_VP) return;
+  if (innerScroll.vp.height < 44) {
+    failures.push(`Scroll viewport crushed to ${round1(innerScroll.vp.height)}vp while content needs ${round1(scrollContentHeight)}vp`);
+  }
+  if (String(innerScroll.raw?.attributes?.scrollable ?? 'true') === 'false' ||
+    String(innerScroll.raw?.attributes?.enabled ?? 'true') === 'false' ||
+    innerScroll.hitTestBehavior === 'HitTestMode.None') {
+    failures.push('Scroll viewport is disabled/non-scrollable while content overflows (last row unreachable)');
+  }
+}
+
+function auditQuickModuleGroup(nodes, dock, host, moduleNode, moduleSpec, fontScale, checks, violations, pendingRules) {
+  const { navButtons, duplicates: navDuplicates } = getDockNavButtons(dock, nodes);
+  const grabberNodes = nodes.filter(n => n.id === 'reader-control-island-grabber');
+  const groups = resolveQuickContentGroup(moduleNode, moduleSpec, nodes);
+  const group = groups.length === 1 ? groups[0] : undefined;
+  const isUitest = isUitestDumpWithoutBorderAttrs(nodes, group);
+  const failures = [];
+  if (navDuplicates.length > 0) {
+    failures.push(`duplicate bottom navigation entries inside dock: ${navDuplicates.join(', ')}`);
+  }
+
+  let innerScroll;
+  if (groups.length !== 1) {
+    failures.push(`expected exactly 1 unified content group (${moduleSpec.groupId}), found ${groups.length}`);
+  } else {
+    if (!group.ancestors.includes(host)) {
+      failures.push(`${moduleSpec.groupId} must be owned inside reader-control-content-host`);
+    }
+    if (group.ancestors.some(a => a.type === 'Scroll')) {
+      failures.push(`${moduleSpec.groupId} must stay fixed outside Scroll so its outline cannot scroll away`);
+    }
+    if (!isUitest && !isClosedBorder(group)) {
+      failures.push(`${moduleSpec.groupId} is missing a visible closed border`);
+    }
+    if (navButtons.some(nav => nav.ancestors.includes(group) || encloses(group.vp, nav.vp))) {
+      failures.push(`${moduleSpec.groupId} must not enclose bottom navigation`);
+    }
+    if (grabberNodes.some(grabber => grabber.ancestors.includes(group) || encloses(group.vp, grabber.vp))) {
+      failures.push(`${moduleSpec.groupId} must not enclose grab handle`);
+    }
+    const innerScrolls = findInnerScroll(group, nodes);
+    if (innerScrolls.length !== 1) {
+      failures.push(`expected 1 Scroll viewport inside ${moduleSpec.groupId}, found ${innerScrolls.length}`);
+    } else {
+      innerScroll = innerScrolls[0];
+      if (!encloses(group.vp, innerScroll.vp)) {
+        failures.push(`Scroll viewport escapes ${moduleSpec.groupId}`);
+      }
+    }
+    if (validBounds(host?.vp) && validBounds(group.vp)) {
+      const topDrift = Math.abs(group.vp.y1 - host.vp.y1);
+      const bottomDrift = Math.abs(host.vp.y2 - group.vp.y2);
+      const leftDrift = Math.abs(group.vp.x1 - host.vp.x1);
+      const rightDrift = Math.abs(group.vp.x2 - host.vp.x2);
+      if (topDrift > GEOMETRY_TOLERANCE_VP || bottomDrift > GEOMETRY_TOLERANCE_VP ||
+        leftDrift > GEOMETRY_TOLERANCE_VP || rightDrift > GEOMETRY_TOLERANCE_VP) {
+        failures.push(`frame misaligned with content slot: delta(t=${round1(group.vp.y1 - host.vp.y1)},b=${round1(host.vp.y2 - group.vp.y2)},l=${round1(group.vp.x1 - host.vp.x1)},r=${round1(host.vp.x2 - group.vp.x2)})vp`);
+      }
+    }
+  }
+
+  // Duplicate closed border wrapping group inside content host, or placed between group and moduleNode.
+  if (group && !isUitest) {
+    const duplicateBorders = nodes.filter(n =>
+      n !== group && (
+        (n.ancestors.includes(host) && group.ancestors.includes(n)) ||
+        (n.ancestors.includes(group) && moduleNode.ancestors.includes(n))
+      ) && isClosedBorder(n));
+    if (duplicateBorders.length > 0) {
+      failures.push(`found ${duplicateBorders.length} duplicate outer closed border(s) wrapping ${moduleSpec.groupId}`);
+    }
+  }
+
+  const scrollChildVp = validLayoutVp(innerScroll?.children.find(c => nodes.includes(c) && validLayoutVp(c)));
+  if (!moduleSpec.requiresThreeRows && group && innerScroll) {
+    auditQuickScrollReachability(innerScroll, scrollChildVp?.height, failures);
+  }
+
+  if (moduleSpec.requiresThreeRows && group) {
+    if (!isUitest) {
+      const rowBoxes = nodes.filter(n =>
+        n !== group &&
+        n.ancestors.includes(group) &&
+        n.type !== 'Button' &&
+        n.type !== 'Divider' &&
+        !n.ancestors.some(a => a.type === 'Button') &&
+        !navButtons.some(nav => nav === n || n.ancestors.includes(nav)) &&
+        isClosedBorder(n));
+      if (rowBoxes.length > 0) {
+        failures.push(`found ${rowBoxes.length} separate inner row borders instead of 1 unified group`);
+      }
+    }
+
+    const playbackId = moduleSpec.key === 'autoPage' ? 'reader-control-auto-page-transport-toggle' : 'reader-control-tts-transport-toggle';
+    const sliderId = moduleSpec.key === 'autoPage' ? 'reader-auto-speed-slider' : 'reader-control-tts-rate-slider';
+    const timerId = moduleSpec.key === 'autoPage' ? 'reader-control-auto-page-timer-cycle' : 'reader-control-tts-timer-cycle';
+    const moreId = moduleSpec.key === 'autoPage' ? 'reader-control-auto-page-more' : 'reader-control-tts-more-button';
+    const requiredControls = [
+      ['playback', nodes.find(n => n.id === playbackId && validLayoutVp(n))],
+      ['slider', nodes.find(n => n.id === sliderId && validLayoutVp(n))],
+      ['timer', nodes.find(n => n.id === timerId && validLayoutVp(n))],
+      ['more', nodes.find(n => n.id === moreId && validLayoutVp(n))],
+    ];
+    for (const [label, ctrl] of requiredControls) {
+      if (!ctrl) {
+        failures.push(`missing required ${label} row control inside ${moduleSpec.groupId}`);
+      } else if (!ctrl.ancestors.includes(group)) {
+        failures.push(`${label} row control is detached outside ${moduleSpec.groupId}`);
+      }
+    }
+
+    const playbackCtrl = requiredControls[0][1];
+    const sliderCtrl = requiredControls[1][1];
+    const timerCtrl = requiredControls[2][1];
+    const moreCtrl = requiredControls[3][1];
+    const playbackVp = validLayoutVp(playbackCtrl);
+    const timerVp = validLayoutVp(timerCtrl);
+    const moreVp = validLayoutVp(moreCtrl);
+    const row3Wrapper = timerCtrl && moreCtrl
+      ? timerCtrl.ancestors.findLast(a =>
+        moreCtrl.ancestors.includes(a) &&
+        a !== group &&
+        a !== innerScroll &&
+        (!playbackCtrl || !playbackCtrl.ancestors.includes(a)) &&
+        (!sliderCtrl || !sliderCtrl.ancestors.includes(a)))
+      : undefined;
+    const row3Vp = validLayoutVp(row3Wrapper);
+    const scrollContentHeight = scrollChildVp?.height ?? (
+      row3Vp && playbackVp ? (row3Vp.y2 - playbackVp.y1) : undefined
+    );
+    auditQuickScrollReachability(innerScroll, scrollContentHeight, failures);
+    const fitsWithoutScroll = scrollContentHeight === undefined || !innerScroll
+      ? true
+      : scrollContentHeight <= innerScroll.vp.height + GEOMETRY_TOLERANCE_VP;
+    if (fontScale <= 1.05 && innerScroll && timerVp && moreVp &&
+      timerCtrl.ancestors.includes(group) && moreCtrl.ancestors.includes(group) && fitsWithoutScroll) {
+      const tailGap = row3Vp ? (group.vp.y2 - row3Vp.y2) : (group.vp.y2 - Math.max(timerVp.y2, moreVp.y2));
+      if (row3Vp && tailGap > 4) {
+        failures.push(`dead bottom slack after last row: ${round1(tailGap)}vp (must distribute space across rows instead of dumping below row 3)`);
+      }
+      if (row3Vp) {
+        const innerTopPad = Math.min(timerVp.y1, moreVp.y1) - row3Vp.y1;
+        const innerBottomPad = row3Vp.y2 - Math.max(timerVp.y2, moreVp.y2);
+        if (innerBottomPad - innerTopPad > 6) {
+          failures.push(`unbalanced bottom padding inside last row: top=${round1(innerTopPad)}vp bottom=${round1(innerBottomPad)}vp`);
+        }
+      } else if (tailGap > 22) {
+        failures.push(`excessive empty space below last row controls: ${round1(tailGap)}vp`);
+      }
+    }
+  }
+
+  if (failures.length > 0) {
+    pushBudget(checks, violations, 'readerControl.quickContentGroup', '快捷控制面板共框与内容归属',
+      '唯一闭合外框固定在滚动视口外并与内容槽位对齐，三行归属框内且余量均衡分配，抓手与导航在框外',
+      failures, `${moduleNode.id}; groups=${groups.length}`);
+    return;
+  }
+  if (isUitest) {
+    // Geometry and ownership passed, but uitest dumpLayout strips border stroke attributes globally; keep stroke pending screenshot proof.
+    pendingRules.push('readerControl.quickContentGroup.stroke');
+    checks.push({
+      id: 'readerControl.quickContentGroup',
+      label: '快捷控制面板共框与内容归属（几何）',
+      expected: '固定外框与槽位对齐、框内滚动、业务行归属完整且余量均衡（描边待截图核验）',
+      actual: `${moduleNode.id}; geometry=PASS; stroke=UNVERIFIED(uitest-omits-border)`,
+      passed: true,
+      verification: 'UNVERIFIED',
+      severity: 'BLOCK',
+    });
+    return;
+  }
+  pushBudget(checks, violations, 'readerControl.quickContentGroup', '快捷控制面板共框与内容归属',
+    '唯一闭合外框固定在滚动视口外并与内容槽位对齐，三行归属框内且余量均衡分配，抓手与导航在框外',
+    [], `${moduleNode.id}; groups=${groups.length}; stroke=verified`);
+}
+
+function auditQuickBottomGapRule(rule, nodes, checks, violations) {
+  const severity = rule.severity ?? 'BLOCK';
+  const maxGap = rule.maxGap ?? 26;
+  const minGap = rule.minGap ?? 0;
+  const maxSlotInsetDiff = rule.maxSlotInsetDiff ?? 2;
+  const dock = nodes.find(n => n.id === 'reader-control-motion-dock' && validBounds(n.vp));
+  if (!dock) {
+    if (nodes.some(n => n.id === 'reader-control-direct-sheet-host' && validBounds(n.vp)) &&
+      !nodes.some(n => n.id === 'reader-control-motion-dock')) {
+      return { matched: false };
+    }
+    pushBudget(checks, violations, rule.id, rule.label, 'reader-control-motion-dock present',
+      ['missing reader-control-motion-dock'], 'missing dock');
+    return { matched: false };
+  }
+  if (nodes.some(n => n.id === 'reader-control-motion-full-content-clip' && n.ancestors.includes(dock)) &&
+    nodes.some(n => n.id === 'reader-control-full-content-surface' && n.ancestors.includes(dock)) &&
+    !nodes.some(n => n.id === 'reader-control-motion-content-clip' && n.ancestors.includes(dock))) {
+    return { matched: false };
+  }
+
+  const clip = nodes.find(n => n.id === 'reader-control-motion-content-clip' && n.ancestors.includes(dock) && validBounds(n.vp));
+  const host = nodes.find(n => n.id === 'reader-control-content-host' && n.ancestors.includes(dock) && validBounds(n.vp));
+  const legacySurface = nodes.find(n => n.id === 'reader-control-quick-content-surface' && n.ancestors.includes(dock) && validBounds(n.vp));
+  const slot = clip ?? host ?? legacySurface;
+  const modules = nodes.filter(n => n.ancestors.includes(dock) &&
+    /^reader-control-module-(?:home|tts|autoPage|appearance|settings|directory|search|replace)$/.test(n.id));
+  const activeModule = modules.length === 1 ? modules[0] : undefined;
+  const unifiedSpec = activeModule ? QUICK_UNIFIED_MODULES.get(activeModule.id) : undefined;
+  const unifiedGroups = unifiedSpec ? resolveQuickContentGroup(activeModule, unifiedSpec, nodes) : [];
+  const group = unifiedSpec ? (unifiedGroups.length === 1 && validBounds(unifiedGroups[0].vp) ? unifiedGroups[0] : undefined) :
+    (legacySurface ?? slot);
+
+  const { navButtons, duplicates: navDuplicates } = getDockNavButtons(dock, nodes);
+  const minimalHomeLegacy = !unifiedSpec && modules.length === 0 && !clip && !host &&
+    nodes.some(n => n.id === 'reader-control-chapter-progress-card' && n.ancestors.includes(dock)) &&
+    navButtons.length === 1 && navButtons[0].id === 'reader-control-entry-autoPage';
+  const navReady = minimalHomeLegacy || (navButtons.length === QUICK_NAV_ENTRY_IDS.length && navDuplicates.length === 0);
+  const failures = [];
+
+  if (modules.length > 1) failures.push(`expected 1 active control module, found ${modules.length}`);
+  if (navDuplicates.length > 0) failures.push(`duplicate bottom navigation entries: ${navDuplicates.join(', ')}`);
+  if (!slot) failures.push('missing content slot endpoint');
+  if (!group) failures.push(unifiedSpec ? `missing unified frame (${unifiedSpec.groupId})` : 'missing quick content endpoint');
+  if (unifiedSpec && group && host && !group.ancestors.includes(host)) {
+    failures.push(`${unifiedSpec.groupId} must be owned inside reader-control-content-host`);
+  }
+  if (!navReady && navDuplicates.length === 0) failures.push(`expected 4 nav entry buttons, found ${navButtons.length}`);
+
+  let actualSummary = 'missing endpoints';
+  if (slot && group && navReady) {
+    const navTouchTop = Math.min(...navButtons.map(n => n.vp.y1));
+    const navTouchBottom = Math.max(...navButtons.map(n => n.vp.y2));
+    const circles = navButtons.map(btn => ({ btn, circle: findNavCircle(btn, nodes) })).filter(entry => entry.circle);
+    const slotToNavTouch = round1(navTouchTop - slot.vp.y2);
+    const groupToNavTouch = round1(navTouchTop - group.vp.y2);
+    const slotBottomSlack = round1(slot.vp.y2 - group.vp.y2);
+    const slotTopSlack = round1(group.vp.y1 - slot.vp.y1);
+    const navCircleTop = circles.length > 0 ? Math.min(...circles.map(entry => entry.circle.vp.y1)) : undefined;
+    const groupToNavCircle = navCircleTop !== undefined ? round1(navCircleTop - group.vp.y2) : undefined;
+    const navToDockBottom = round1(dock.vp.y2 - navTouchBottom);
+
+    if (slotToNavTouch < minGap - GEOMETRY_TOLERANCE_VP) failures.push(`slot overlaps nav touch (${slotToNavTouch}vp)`);
+    if (slotToNavTouch > maxGap) failures.push(`slot->navTouch=${slotToNavTouch}vp > ${maxGap}vp`);
+    if (groupToNavTouch < minGap - GEOMETRY_TOLERANCE_VP) failures.push(`frame overlaps nav touch (${groupToNavTouch}vp)`);
+    if (groupToNavTouch > maxGap) failures.push(`frame->navTouch=${groupToNavTouch}vp > ${maxGap}vp`);
+    if (navToDockBottom < -GEOMETRY_TOLERANCE_VP) failures.push(`nav escapes dock bottom (${navToDockBottom}vp)`);
+    if (unifiedSpec) {
+      if (slotBottomSlack > maxSlotInsetDiff) {
+        failures.push(`frame bottom lifted above slot by ${slotBottomSlack}vp (max ${maxSlotInsetDiff}vp)`);
+      } else if (slotBottomSlack < -maxSlotInsetDiff) {
+        failures.push(`frame bottom overflows slot by ${round1(-slotBottomSlack)}vp`);
+      }
+      if (Math.abs(slotTopSlack) > maxSlotInsetDiff) {
+        failures.push(`frame top misaligned vs slot by ${slotTopSlack}vp`);
+      }
+    }
+    if (groupToNavCircle !== undefined && groupToNavCircle < -GEOMETRY_TOLERANCE_VP) {
+      failures.push(`frame overlaps nav visible circle (${groupToNavCircle}vp)`);
+    }
+    if (!minimalHomeLegacy && circles.length < navButtons.length) {
+      failures.push(`only ${circles.length}/${navButtons.length} nav buttons expose a visible circle`);
+    }
+    if (circles.some(({ btn, circle }) => !encloses(btn.vp, circle.vp))) {
+      failures.push('nav visible circle escapes its touch button bounds');
+    }
+    actualSummary = `slot->navTouch=${slotToNavTouch}vp; frame->navTouch=${groupToNavTouch}vp; slotBottomSlack=${slotBottomSlack}vp` +
+      (groupToNavCircle !== undefined ? `; frame->navCircle=${groupToNavCircle}vp` : '; frame->navCircle=not_mounted') +
+      `; navToDockBottom=${navToDockBottom}vp`;
+  }
+
+  const passed = failures.length === 0;
+  checks.push({
+    id: rule.id,
+    label: rule.label,
+    expected: `slot/frame->navTouch in [${minGap}, ${maxGap}]vp, |slotSlack| <= ${maxSlotInsetDiff}vp`,
+    actual: passed ? actualSummary : `${failures.join('; ')} (${actualSummary})`,
+    passed,
+    severity,
+  });
+  if (!passed) {
+    violations.push({
+      ruleId: rule.id,
+      label: rule.label,
+      severity,
+      expected: `slot/frame->navTouch in [${minGap}, ${maxGap}]vp, |slotSlack| <= ${maxSlotInsetDiff}vp`,
+      actual: failures.join('; '),
+    });
+  }
+  return { matched: Boolean(slot && group && navReady) };
+}
 const CONTROL_FILL_IDS = ['reader-control-quick-content-surface', 'reader-control-full-content-surface'];
 const BATCH_SELECTION_ACTIONS = new Set(['reader-source-batch-all', 'reader-source-batch-cancel']);
 const BATCH_TASK_ACTION = /^reader-source-(?:batch-(?:enable|disable|group|check|delete)|group-(?:add-selected|assign|remove))$/;
@@ -454,7 +872,7 @@ function auditControlHomeFontBudget(parts, fontScale, checks, violations) {
     `fontScale=${fontScale}; title=${titleHeight}vp bookmark=${bookmarkHeight}vp progress=${progressHeight}vp card=${cardHeight}vp`);
 }
 
-function auditControlLayers(nodes, fontScale, largeType, checks, violations) {
+function auditControlLayers(nodes, fontScale, largeType, checks, violations, pendingRules) {
   const dock = nodes.find(n => n.id === 'reader-control-direct-sheet-host' && n.vp?.height > 2) ??
     nodes.find(n => n.id === 'reader-control-motion-dock' && n.vp?.height > 2);
   if (!dock) return;
@@ -517,6 +935,10 @@ function auditControlLayers(nodes, fontScale, largeType, checks, violations) {
   pushBudget(checks, violations, `readerControl.${layer}`, '控制栏轮廓宿主与内容分层',
     '外壳不裁剪，内层裁剪，内容置于其上且装饰层不接收输入', failures,
     `${dock.id}; ${fills.length} secondary fill`);
+  const unifiedSpec = !direct && !full && moduleId ? QUICK_UNIFIED_MODULES.get(moduleId) : undefined;
+  if (unifiedSpec) {
+    auditQuickModuleGroup(nodes, dock, host, modules[0], unifiedSpec, fontScale, checks, violations, pendingRules);
+  }
   if (fontScale > 1.05 && fontScale <= 2.05 && homeModule?.ancestors.includes(host)) {
     auditControlHomeFontBudget(parts.filter(n => n.ancestors.includes(homeModule)), fontScale, checks, violations);
   }
@@ -610,6 +1032,11 @@ export function treesStructurallyStable(treeA, treeB, tolerancePx = 2) {
   const keyNode = id => id === 'reader-control-motion-dock' ||
     id === 'reader-control-motion-shell' ||
     id === 'reader-control-direct-sheet-shell' ||
+    id === 'reader-control-motion-content-clip' ||
+    id === 'reader-control-content-host' ||
+    id === 'reader-control-island-grabber' ||
+    QUICK_NAV_ENTRY_IDS.includes(id) ||
+    /^reader-control-(?:auto-page|tts|appearance|settings)-content-group$/.test(id) ||
     CONTROL_FILL_IDS.includes(id) ||
     id === 'reader-source-footer' ||
     id === 'reader-source-batch-cancel' ||
@@ -618,12 +1045,27 @@ export function treesStructurallyStable(treeA, treeB, tolerancePx = 2) {
     id === 'reader-bookshelf-more-sheet' ||
     id === 'reader-detail-primary-action' ||
     /(?:-overlay|-sheet|-dialog)(?::[^:\s]+)?$/.test(id);
-  const mapA = new Map(flatA.filter(n => keyNode(n.id)).map(n => [n.id, n.vp]));
-  const mapB = new Map(flatB.filter(n => keyNode(n.id)).map(n => [n.id, n.vp]));
+  const mapOf = list => {
+    const counts = new Map();
+    const first = new Map();
+    for (const n of list.filter(item => keyNode(item.id))) {
+      counts.set(n.id, (counts.get(n.id) ?? 0) + 1);
+      if (!first.has(n.id)) first.set(n.id, n.vp);
+    }
+    return { counts, first };
+  };
+  const infoA = mapOf(flatA);
+  const infoB = mapOf(flatB);
   const drifts = [];
-  for (const id of new Set([...mapA.keys(), ...mapB.keys()])) {
-    const a = mapA.get(id);
-    const b = mapB.get(id);
+  for (const id of new Set([...infoA.first.keys(), ...infoB.first.keys()])) {
+    const cA = infoA.counts.get(id) ?? 0;
+    const cB = infoB.counts.get(id) ?? 0;
+    if (cA !== cB || cA > 1 || cB > 1) {
+      drifts.push(`${id}: count ${cA}->${cB}`);
+      continue;
+    }
+    const a = infoA.first.get(id);
+    const b = infoB.first.get(id);
     if (!a || !b) {
       drifts.push(`${id}: presence changed`);
       continue;
@@ -677,13 +1119,16 @@ export function auditDumpLayout(tree, options = {}) {
   const screen = options.screen && options.screen !== 'auto' ? options.screen : detectDumpLayoutScreen(tree, density);
   const screenRules = contract.dumpLayoutBudgets[screen];
   const responsiveNonDefault = fontScale > 1.05 || windowWidthVp >= 600;
-  // Only mounted, fixed-size toolbar controls retain their default box at every font scale and window width.
-  const rules = responsiveNonDefault ? screenRules?.filter(rule => FIXED_SHELF_CONTROLS.has(rule.match?.id) &&
-    nodes.some(n => n.id === rule.match.id && n.vp)) : screenRules;
+  // Only mounted, fixed-size toolbar controls retain their default box at every font scale and window width;
+  // quick control bottom-gap / frame alignment invariants remain active at every font scale and window size.
+  const rules = responsiveNonDefault ? screenRules?.filter(rule =>
+    (FIXED_SHELF_CONTROLS.has(rule.match?.id) && nodes.some(n => n.id === rule.match.id && n.vp)) ||
+    rule.match?.controlQuickBottomGap === true) : screenRules;
   const largeType = fontScale >= 1.55 && fontScale <= 2.05;
 
   const checks = [];
   const violations = [];
+  const pendingRules = [];
   let matchedRuleCount = 0;
   const inQuickSecondary = screen === 'readerControlQuick' &&
     !nodes.some(n => n.id === 'reader-control-chapter-progress-card') &&
@@ -691,8 +1136,8 @@ export function auditDumpLayout(tree, options = {}) {
       nodes.some(n => /^reader-control-module-(?:tts|autoPage|appearance|settings|directory|search|replace)$/.test(n.id)));
   auditGenericStructuralInvariants(nodes, checks, violations, viewportBottomVp);
   const structuralCheckCount = checks.length;
-  const pendingControlRule = auditControlLayers(nodes, fontScale, largeType, checks, violations);
-  const pendingRules = pendingControlRule ? [pendingControlRule] : [];
+  const pendingControlRule = auditControlLayers(nodes, fontScale, largeType, checks, violations, pendingRules);
+  if (pendingControlRule) pendingRules.push(pendingControlRule);
   auditSourceFooter(nodes, viewport, fontScale, largeType, checks, violations);
   const hasR12Budget = checks.length > structuralCheckCount;
   const batchFooterPassed = checks.some(check => check.id === 'source.batchFooterGeometry' && check.passed);
@@ -720,6 +1165,10 @@ export function auditDumpLayout(tree, options = {}) {
   const activeRules = screen === 'bookDetail' ? bookDetailRules(rules, nodes, windowWidthVp, viewportBottomVp) : rules;
   for (const rule of activeRules) {
     const severity = rule.severity ?? 'BLOCK';
+    if (rule.match?.controlQuickBottomGap) {
+      if (auditQuickBottomGapRule(rule, nodes, checks, violations).matched) matchedRuleCount += 1;
+      continue;
+    }
     if (rule.match?.verticalGapFromId) {
       const topNode = nodes.find(n => n.id === rule.match.verticalGapFromId && n.vp);
       const bottomNode = nodes.find(n => n.id === rule.match.toId && n.vp);
@@ -918,7 +1367,8 @@ export function renderLayoutAuditMarkdown(results) {
     lines.push(`## ${r.source} · \`${r.screen}\` · ${r.status} (${r.windowWidthVp}×${r.windowHeightVp}vp @${r.density}x)`, '');
     lines.push('| Rule | Target | Expected | Measured | Status |', '| --- | --- | --- | --- | --- |');
     for (const c of r.checks) {
-      lines.push(`| \`${c.id}\` | ${c.label} | ${c.expected} | ${c.actual} | ${c.passed ? 'PASS' : c.severity} |`);
+      const statusText = !c.passed ? c.severity : c.verification === 'UNVERIFIED' ? 'UNVERIFIED' : 'PASS';
+      lines.push(`| \`${c.id}\` | ${c.label} | ${c.expected} | ${c.actual} | ${statusText} |`);
     }
     lines.push('');
   }
@@ -941,9 +1391,12 @@ export function renderLayoutAuditHtml(results) {
   <h3>${escapeHtml(r.source)} · <code>${escapeHtml(r.screen)}</code> · <span class="badge ${r.status.toLowerCase()}">${escapeHtml(r.status)}</span> (${r.windowWidthVp}×${r.windowHeightVp}vp @${r.density}x)</h3>
   <table>
     <thead><tr><th>Rule</th><th>Target</th><th>Expected</th><th>Measured</th><th>Status</th></tr></thead>
-    <tbody>${r.checks.map(c =>
-      `<tr class="${c.passed ? 'ok' : 'bad'}"><td><code>${escapeHtml(c.id)}</code></td><td>${escapeHtml(c.label)}</td><td>${escapeHtml(c.expected)}</td><td>${escapeHtml(c.actual)}</td><td>${c.passed ? 'PASS' : escapeHtml(c.severity)}</td></tr>`,
-    ).join('')}</tbody>
+    <tbody>${r.checks.map(c => {
+      const pending = c.passed && c.verification === 'UNVERIFIED';
+      const rowClass = !c.passed ? 'bad' : pending ? 'pending' : 'ok';
+      const statusText = !c.passed ? escapeHtml(c.severity) : pending ? 'UNVERIFIED' : 'PASS';
+      return `<tr class="${rowClass}"><td><code>${escapeHtml(c.id)}</code></td><td>${escapeHtml(c.label)}</td><td>${escapeHtml(c.expected)}</td><td>${escapeHtml(c.actual)}</td><td>${statusText}</td></tr>`;
+    }).join('')}</tbody>
   </table>
 </section>`).join('\n');
 
@@ -962,6 +1415,7 @@ export function renderLayoutAuditHtml(results) {
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e7e4db; }
   tr.bad td { background: #fff0ee; color: #8c231c; }
+  tr.pending td { background: #fdf5e4; color: #8a5a12; }
 </style>
 </head>
 <body>

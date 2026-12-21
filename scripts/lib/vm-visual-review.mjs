@@ -63,11 +63,13 @@ export function renderVisualReview(receipts) {
       const stepSizeAudit = step.sizeAudit;
       const sizeChecks = Array.isArray(stepSizeAudit?.checks) ? stepSizeAudit.checks : [];
       const sizeViolations = Array.isArray(stepSizeAudit?.violations) ? stepSizeAudit.violations : [];
+      const sizePendingRules = Array.isArray(stepSizeAudit?.pendingRules) ? stepSizeAudit.pendingRules : [];
+      const sizeUnsupported = stepSizeAudit?.status === 'UNSUPPORTED' || sizePendingRules.length > 0;
       if (step.status === 'BLOCKED' && step.reason) {
         alerts.push({ id: sectionId, evidence: receiptLink, label: `${title} · ${step.step}`,
           detail: step.reason, priority: 1 });
       }
-      if (!screen && frames.length === 0 && transitions.length === 0 && violations.length === 0 && sizeChecks.length === 0) continue;
+      if (!screen && frames.length === 0 && transitions.length === 0 && violations.length === 0 && sizeChecks.length === 0 && !sizeUnsupported) continue;
       const name = step.step ?? step.action ?? `Checkpoint ${stepIndex + 1}`;
       const suspectFrames = new Set();
       for (const violation of violations) {
@@ -85,17 +87,26 @@ export function renderVisualReview(receipts) {
           label: `SIZE/${violation.severity} · ${title} · ${name}`,
           detail: `${violation.label}: expected ${violation.expected}, actual ${violation.actual}`, priority: 0 });
       }
+      if (sizeViolations.length === 0 && sizeUnsupported) {
+        const pendingText = sizePendingRules.join(', ') || 'unverified';
+        alerts.push({ id, evidence: screen ?? receiptLink,
+          label: `SIZE/UNVERIFIED · ${title} · ${name}`,
+          detail: `Size audit UNSUPPORTED (pending: ${pendingText})`, priority: 2 });
+      }
       const observedRules = new Set(step.report?.observedRules ?? []);
       const details = `Route ${step.report?.route ?? 'unreported'} · Observed ${layoutRules.filter(rule => observedRules.has(rule)).join(', ') || 'none'}`;
       markdown.push(`- **${escapeMarkdown(name)}** · ${escapeMarkdown(details)}${screen ? ` · [Screenshot](${screen})` : ''}`);
       if (frames.length > 0) markdown.push(`  - Transition frames · ${frames.map(({ url, timestampMs }) => `[${timestampMs} ms](${url})`).join(' · ')}`);
       if (transitions.length > 0) markdown.push(`  - Transition rules observed · ${[...new Set(transitions.flatMap(report => report.observedRules ?? []))].join(', ') || 'none'}`);
       for (const { rule, detail } of violations) markdown.push(`  - ${rule} · ${escapeMarkdown(detail)}`);
-      if (sizeChecks.length > 0) {
+      if (sizeChecks.length > 0 || sizeUnsupported) {
         if (sizeViolations.length > 0) {
           for (const v of sizeViolations) {
             markdown.push(`  - SIZE/${escapeMarkdown(v.severity)} · ${escapeMarkdown(v.label)} · expected \`${escapeMarkdown(v.expected)}\`, actual \`${escapeMarkdown(v.actual)}\``);
           }
+        } else if (sizeUnsupported) {
+          const pending = sizePendingRules.join(', ') || 'unverified';
+          markdown.push(`  - Size budget (${escapeMarkdown(stepSizeAudit.screen ?? 'auto')}): UNSUPPORTED (${sizeChecks.length} checks; pending: ${escapeMarkdown(pending)})`);
         } else {
           markdown.push(`  - Size budget (${escapeMarkdown(stepSizeAudit.screen ?? 'auto')}): PASS (${sizeChecks.length} checks)`);
         }
@@ -104,8 +115,12 @@ export function renderVisualReview(receipts) {
         `<figure${suspectFrames.has(url) ? ' class="suspect"' : ''}>${imageLink(url, `${name}, ${timestampMs} ms`)}
 <figcaption>${timestampMs} ms${suspectFrames.has(url) ? ' · near reported frame' : ''}</figcaption></figure>`).join('')}</div>` :
         transitions.length > 0 ? '<p>No transition screenshots. See the journey receipt for frame telemetry.</p>' : '';
-      const sizeTable = sizeChecks.length > 0 ? `<table class="size-table"><thead><tr><th>Target</th><th>Expected</th><th>Measured</th><th>Status</th></tr></thead><tbody>${sizeChecks.map(c =>
-        `<tr class="${c.passed ? 'ok' : 'bad'}"><td>${escapeHtml(c.label)}</td><td>${escapeHtml(c.expected)}</td><td>${escapeHtml(c.actual)}</td><td>${c.passed ? 'PASS' : escapeHtml(c.severity)}</td></tr>`).join('')}</tbody></table>` : '';
+      const sizeTable = sizeChecks.length > 0 ? `<table class="size-table"><thead><tr><th>Target</th><th>Expected</th><th>Measured</th><th>Status</th></tr></thead><tbody>${sizeChecks.map(c => {
+        const pendingVerification = c.passed && c.verification === 'UNVERIFIED';
+        const rowClass = !c.passed ? 'bad' : pendingVerification ? 'pending' : 'ok';
+        const statusText = !c.passed ? escapeHtml(c.severity) : pendingVerification ? 'UNVERIFIED' : 'PASS';
+        return `<tr class="${rowClass}"><td>${escapeHtml(c.label)}</td><td>${escapeHtml(c.expected)}</td><td>${escapeHtml(c.actual)}</td><td>${statusText}</td></tr>`;
+      }).join('')}</tbody></table>` : '';
       cards.push(`<article id="${id}">${screen ? imageLink(screen, name) : ''}
 <h3>${escapeHtml(name)}</h3><p>${escapeHtml(details)}</p><div class="rules">${marks(layoutRules, reports, violations)}</div>
 ${transitions.length > 0 || frames.length > 0 ? `<div class="rules transition">${marks(transitionRules, transitions, violations)}</div>` : ''}
@@ -169,6 +184,7 @@ ${coverage.length > 0 ? `<h3>External coverage</h3><ul>${coverage.map(item => `<
   .size-table { width: 100%; border-collapse: collapse; margin-top: .6rem; font-size: .78rem; }
   .size-table th, .size-table td { border-bottom: 1px solid GrayText; padding: .25rem .35rem; text-align: left; }
   .size-table tr.bad td { color: #ff8b8b; font-weight: 600; }
+  .size-table tr.pending td { color: #d8a648; font-weight: 600; }
 </style></head><body>
 <h1>VM visual review</h1>
 ${summary}

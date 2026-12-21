@@ -40,6 +40,35 @@ test('R12 checkpoints require the native rule and the named source geometry proo
   assert.equal(sizeBudgetReceiptProblem(passedAudit(footerRule), footerBudget, environment), '');
   assert.match(sizeBudgetReceiptProblem(passedAudit('source.footerGeometry'), footerBudget, environment), /source.batchFooterGeometry/);
   assert.match(sizeBudgetReceiptProblem({ status: 'UNSUPPORTED', checks: [] }, footerBudget, environment), /source.batchFooterGeometry/);
+  const groupBudget = { required: ['readerControl.quickContentGroup', 'readerControl.quickToDockDeadGap'] };
+  const strokePendingAudit = {
+    status: 'UNSUPPORTED',
+    checks: [
+      { id: 'readerControl.quickContentGroup', passed: true, verification: 'UNVERIFIED' },
+      { id: 'readerControl.quickToDockDeadGap', passed: true },
+    ],
+    pendingRules: ['readerControl.quickContentGroup.stroke'],
+  };
+  assert.equal(sizeBudgetReceiptProblem(strokePendingAudit, groupBudget, { ...environment, hasScreenCapture: true }), '');
+  assert.match(sizeBudgetReceiptProblem(strokePendingAudit, groupBudget, { ...environment, hasScreenCapture: false }),
+    /readerControl\.quickContentGroup\.stroke/);
+  assert.match(sizeBudgetReceiptProblem(strokePendingAudit, footerBudget, { ...environment, hasScreenCapture: true }),
+    /source\.batchFooterGeometry/);
+  assert.match(sizeBudgetReceiptProblem({
+    status: 'UNSUPPORTED',
+    checks: groupBudget.required.map(id => ({ id, passed: true })),
+    pendingRules: ['readerControl.quickContentGroup'],
+  }, groupBudget, { ...environment, hasScreenCapture: true }), /readerControl\.quickContentGroup/);
+  assert.match(sizeBudgetReceiptProblem({
+    status: 'UNSUPPORTED',
+    checks: [],
+    pendingRules: ['readerControl.quickContentGroup.stroke'],
+  }, groupBudget, { ...environment, hasScreenCapture: true }), /readerControl\.quickContentGroup/);
+  assert.match(sizeBudgetReceiptProblem({
+    status: 'FAIL',
+    checks: [],
+    violations: [{ label: '共框对齐', actual: 'lifted 11.1vp' }],
+  }, footerBudget, environment), /尺寸预算违规.*共框对齐/);
 });
 
 test('large-type checkpoints require the font budget, current observed scale and native density', () => {

@@ -84,7 +84,7 @@ const controlBudget = {
   },
   secondary: {
     requiredRules: ['R12', 'R13'],
-    r12Budget: { required: ['readerControl.secondaryLayering'] },
+    r12Budget: { required: ['readerControl.secondaryLayering', 'readerControl.quickToDockDeadGap', 'readerControl.quickContentGroup'] },
     screenCapture: true,
   },
 };
@@ -277,6 +277,9 @@ async function controls(ui, name, verifyBudget = false) {
   await ui.tap(`打开阅读控制模块 ${name}`, entry(name), {
     route: 'reading', all: [target], modalOpen: true, ...(verifyBudget ? controlBudget.secondary : {}),
   });
+  if (verifyBudget && typeof ui.externalCoverage === 'function') {
+    ui.externalCoverage('控制栏描边和层叠的视觉复核', '稳态截图与原生几何检查均已采集，描边的实际像素需复核截图');
+  }
 }
 
 const continuousBody = { ...stageMode('continuous'), type: 'List', enabled: 'true' };
@@ -1087,7 +1090,7 @@ export const journeys = {
     const manager = id('reader-control-tts-manager-overlay');
     const closeTtsOverlay = { ...enabled(/^reader-tts-config:\d+:close$/u), type: 'Button', clickable: 'true' };
     const choiceRow = field => enabled(new RegExp(`^reader-tts-config:\\d+:${field}$`));
-    await controls(ui, 'tts');
+    await controls(ui, 'tts', true);
     await ui.wait('核对停止不可用和播放可用分别呈现', {
       route: 'reading', all: [tts, toggle, stopDisabled], none: [stop],
       requiredRules: ['R13', 'R14'], features: ['tts-transport'], screenCapture: true,
@@ -1196,7 +1199,7 @@ export const journeys = {
     await openReadingDirectory(ui);
     const current = ui.has(controlTitle(SECOND_LOCAL_CHAPTER)) ? THIRD_LOCAL_CHAPTER : SECOND_LOCAL_CHAPTER;
     await jumpToLocalChapter(ui, current);
-    await controls(ui, 'autoPage');
+    await controls(ui, 'autoPage', true);
     await ui.wait('核对自动翻页停止与启动的可用状态', {
       route: 'reading', all: [auto, toggle, stopDisabled, next], none: [stop],
       requiredRules: ['R14'], features: ['auto-page-transport'], screenCapture: true,
@@ -1252,7 +1255,6 @@ export const journeys = {
     const mode = await openLocalReader(ui);
     const changedTheme = enabled(`reader-control-theme-${ui.scheme() === 'night' ? 'day' : 'night'}`);
     await controls(ui, 'appearance', true);
-    ui.externalCoverage('控制栏描边和层叠的视觉复核', '稳态截图与原生几何检查均已采集，描边的实际像素需复核截图');
     await ui.tap('切换并核对阅读纸面主题', changedTheme, {
       route: 'reading', all: [appearance, selected(changedTheme)], requiredRules: ['R14'], features: ['reading-appearance'],
     });
@@ -1304,7 +1306,7 @@ export const journeys = {
     const other = mode === 'paged' ? 'continuous' : 'paged';
     const originalTurnOption = await setReadingMode(ui, other);
     await setReadingMode(ui, mode, originalTurnOption);
-    await controls(ui, 'settings');
+    await controls(ui, 'settings', true);
     const moreSettingsButton = enabled('reader-control-settings-more');
     const settingsDetails = id('reader-control-module-settings-details');
     await reveal(ui, moreSettingsButton, readerSettings, '阅读设置');

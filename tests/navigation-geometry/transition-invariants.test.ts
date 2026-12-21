@@ -56,6 +56,27 @@ test('T3 rejects a skipped flight, empty moving shell, premature expansion, and 
     return result.missing.length === 0 && result.violations.length === 0;
   }).map(({ label }) => label);
   assert.deepEqual(falselyAccepted, []);
+  const earlyExpansion = evaluateTransitionInvariants(input, refinements[2].frames);
+  assert.equal(earlyExpansion.violations[0]?.code, 'launch-expanded-before-dot');
+  const wrongOrigin = evaluateTransitionInvariants(input, refinements[4].frames);
+  assert.equal(wrongOrigin.violations[0]?.code, 'launch-proxy-wrong-origin');
+
+  const fullGroup = { x: 20, y: 480, width: 314, height: 194 };
+  const stripSource = { x: 20, y: 480, width: 314, height: 76 };
+  const fullGroupProxyInput = {
+    ...input,
+    launchGeometry: { source: fullGroup, sourceGroup: fullGroup, dot: launchGeometry.dot },
+  };
+  const fullGroupSourceViolation = evaluateTransitionInvariants(
+    fullGroupProxyInput,
+    samples([actor('source', fullGroup)], [actor(READER_LAUNCH_PROXY, { nativeId: 2, ...fullGroup }), sharp], [dot], [expanded, ...contents]),
+  );
+  assert.equal(fullGroupSourceViolation.violations[0]?.code, 'launch-source-is-full-group');
+  const proxyStartsAtFullGroup = evaluateTransitionInvariants(
+    { ...input, launchGeometry: { source: stripSource, sourceGroup: fullGroup, dot: launchGeometry.dot } },
+    samples([actor('source', stripSource)], [actor(READER_LAUNCH_PROXY, { nativeId: 2, ...fullGroup }), sharp], [dot], [expanded, ...contents]),
+  );
+  assert.equal(proxyStartsAtFullGroup.violations[0]?.code, 'launch-source-is-full-group');
 });
 
 test('T3 requires two distinct moving frames with visible source content before reaching the dot', () => {

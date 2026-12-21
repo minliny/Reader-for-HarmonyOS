@@ -33,6 +33,8 @@ export interface ReaderLaunchMotionBounds {
 export interface ReaderLaunchMotionGeometry {
   source: ReaderLaunchMotionBounds;
   dot: ReaderLaunchMotionBounds;
+  /** Optional full quick content-group bounds so T3 rejects using the whole 3-row card as the launch source. */
+  sourceGroup?: ReaderLaunchMotionBounds;
 }
 
 export function readerTransitionLaunchNodes(sourceActorId: string): string[] {
@@ -285,10 +287,21 @@ function launchFlightRule(geometry: ReaderLaunchMotionGeometry | undefined, fram
   let arrived = false;
   let expanded = false;
   const targetRight = geometry.dot.x + geometry.dot.width;
+  if (geometry.sourceGroup !== undefined &&
+    (sameLaunchBounds(geometry.source, geometry.sourceGroup) ||
+      geometry.source.height >= geometry.sourceGroup.height * 0.9)) {
+    result.violations.push({ rule: 'T3', code: 'launch-source-is-full-group', frame: 0 });
+    return true;
+  }
   for (let index = 0; index < frames.length; index += 1) {
     const frame = frames[index];
     const proxy = node(frame, READER_LAUNCH_PROXY);
     if (proxy?.visible !== true) continue;
+    if (previous === undefined && geometry.sourceGroup !== undefined &&
+      (sameLaunchBounds(proxy, geometry.sourceGroup) || proxy.height >= geometry.sourceGroup.height * 0.9)) {
+      result.violations.push({ rule: 'T3', code: 'launch-source-is-full-group', frame: index });
+      return true;
+    }
     if (previous === undefined && !sameLaunchBounds(proxy, geometry.source)) {
       result.violations.push({ rule: 'T3', code: 'launch-proxy-wrong-origin', frame: index });
       return true;

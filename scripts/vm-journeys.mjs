@@ -327,17 +327,26 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
           await delay(180);
           continue;
         }
+        receipt.unverifiedSizeAudits ??= [];
+        const auditScreen = sizeAudit.screen ?? null;
+        const existingAuditIndex = receipt.unverifiedSizeAudits.findIndex(
+          entry => entry.step === description && entry.screen === auditScreen,
+        );
         if (sizeAudit.status === 'UNSUPPORTED') {
-          receipt.unverifiedSizeAudits ??= [];
-          const screen = sizeAudit.screen ?? null;
-          if (!receipt.unverifiedSizeAudits.some(entry => entry.step === description && entry.screen === screen)) {
-            receipt.unverifiedSizeAudits.push({ step: description, screen });
+          const pendingRules = Array.isArray(sizeAudit.pendingRules) ? [...sizeAudit.pendingRules] : [];
+          if (existingAuditIndex >= 0) {
+            receipt.unverifiedSizeAudits[existingAuditIndex] = { step: description, screen: auditScreen, pendingRules };
+          } else {
+            receipt.unverifiedSizeAudits.push({ step: description, screen: auditScreen, pendingRules });
           }
+        } else if (existingAuditIndex >= 0) {
+          receipt.unverifiedSizeAudits.splice(existingAuditIndex, 1);
         }
         const sizeProblem = sizeBudgetReceiptProblem(sizeAudit, outcome.r12Budget, {
           fontScale: observed.environment?.fontScale,
           expectedFontScale: profile.dimensions.fontScale,
           density,
+          hasScreenCapture: Boolean(outcome.screenCapture),
         });
         lastStep = step;
         const problems = [layoutReceiptProblem(observed, outcome), sizeProblem].filter(Boolean);

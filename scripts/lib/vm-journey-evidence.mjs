@@ -298,7 +298,7 @@ export function observedLayoutFeaturesProblem(reports, requiredFeatures = []) {
   return '';
 }
 
-export function sizeBudgetReceiptProblem(audit, budget, { fontScale, expectedFontScale, density }) {
+export function sizeBudgetReceiptProblem(audit, budget, { fontScale, expectedFontScale, density, hasScreenCapture = false }) {
   if (audit.status === 'FAIL') {
     return `尺寸预算违规: ${audit.violations.map(violation => `${violation.label}(${violation.actual})`).join('; ')}`;
   }
@@ -312,6 +312,12 @@ export function sizeBudgetReceiptProblem(audit, budget, { fontScale, expectedFon
   const largeFont = fontScale >= 1.6 - FONT_SCALE_TOLERANCE && fontScale <= 2 + FONT_SCALE_TOLERANCE;
   const required = largeFont && budget.largeFont ? [...budget.required, budget.largeFont] : budget.required;
   const missing = required.filter(rule => !audit.checks.some(check => check.id === rule && check.passed === true));
-  if (audit.status === 'UNSUPPORTED' || missing.length) return `缺少通过的 R12 尺寸预算测量（${missing.join('、') || required.join('、')}）`;
+  const pending = Array.isArray(audit.pendingRules) ? audit.pendingRules : [];
+  const onlyStrokePending = audit.status === 'UNSUPPORTED' && missing.length === 0 && hasScreenCapture === true &&
+    pending.length > 0 && pending.every(rule => typeof rule === 'string' && rule.endsWith('.stroke') &&
+      required.includes(rule.slice(0, -'.stroke'.length)));
+  if ((audit.status === 'UNSUPPORTED' && !onlyStrokePending) || missing.length) {
+    return `缺少通过的 R12 尺寸预算测量（${missing.join('、') || pending.join('、') || required.join('、')}）`;
+  }
   return '';
 }
