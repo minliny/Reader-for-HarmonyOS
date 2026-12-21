@@ -97,6 +97,16 @@ export class ReaderOverlayChromeStack<T> {
     return this.entries.length === 0 ? undefined : this.entries[this.entries.length - 1];
   }
 
+  entriesSnapshot(): readonly ReaderOverlayChromeEntry<T>[] {
+    return this.entries.slice();
+  }
+
+  findEntry(token: string, leaseId: number): ReaderOverlayChromeEntry<T> | undefined {
+    return this.entries.find(
+      (entry: ReaderOverlayChromeEntry<T>): boolean => entry.token === token && entry.leaseId === leaseId,
+    );
+  }
+
   has(token: string): boolean {
     return this.entries.some((entry: ReaderOverlayChromeEntry<T>): boolean => entry.token === token);
   }

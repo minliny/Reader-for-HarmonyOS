@@ -239,7 +239,7 @@ function createMorphHostHarness(options: { page?: ReaderControlPage; reduceMotio
     setReduceMotion(val: boolean) { reduceMotion = val; },
     cleanup() {
       host.dispose();
-      ReaderWindowCoordinator.destroyWindow();
+      ReaderWindowCoordinator.detach();
       globalThis.setTimeout = realSetTimeout;
       globalThis.clearTimeout = realClearTimeout;
       if (prevAppStorage === undefined) delete globalThis['AppStorage'];

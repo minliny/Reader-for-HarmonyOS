@@ -23,7 +23,7 @@ import {
   readerSettingsPresentationPlan,
   type ReaderSettingsPresentationPlan,
 } from '../app/navigation/ReaderSettingsPresentationPolicy';
-import { AppRouteCoordinator } from '../app/AppRouteCoordinator';
+import { AppRouteCoordinator, type RoutePublication, type RouteTransitionPlanContext } from '../app/AppRouteCoordinator';
 import { ReaderWindowCoordinator } from '../app/ReaderWindowCoordinator';
 import { readerInteractiveSafeRight, readerStableContentSafeTop, type ReaderRectVp } from '../ui/foundation/ReaderWindowMetrics';
 import type { BookshelfDetailScenePorts, BookshelfScenePorts } from '../features/bookshelf/ui/BookshelfScene';
@@ -66,6 +66,7 @@ import {
 } from '../app/navigation/ReaderRouteMotionModel';
 import { motionAnimateParam } from '../ui/foundation/MotionSpec';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey, type ReaderRootFooterState } from '../app/navigation/ReaderRouteStackSurface';
+import { buildSurfaceTransitionPlan, type ReaderOverlayRoute, type ReaderTransitionPlan } from '../app/navigation/ReaderTransitionPlan';
 import type { ReaderSecondaryChrome } from '../ui/chrome/ReaderSecondaryChrome';
 import { resolveReaderRouteChromePolicy, type ReaderRouteChromeDecision } from '../app/navigation/ReaderRouteChromePolicy';
 import {
@@ -140,7 +141,12 @@ struct Index {
   @State private wideSettingsCollapsed: boolean = false;
   @State private wideSettingsLane: ReaderRouteSurfaceKey = 'settings-general';
   @State private wideSettingsMotion: ReaderRouteMotionKind = 'tab';
+  @State private wideSettingsTransitionPlan: ReaderTransitionPlan | undefined = undefined;
+  private wideSettingsTransitionId: number = 0;
   @State private visibleRouteMotion: ReaderRouteMotionKind | 'none' = 'none';
+  @State private activeTransitionPlan: ReaderTransitionPlan | undefined = undefined;
+  @State private overlaySceneRoute: ReaderOverlayRoute | undefined = undefined;
+  private currentVisitId: number = this.navigationOwner.snapshot().visitId ?? 1;
   @State private readerParentProgress: number = 0;
   @State private readerParentAnimated: boolean = false;
   private readerParentAnimationGeneration: number = 0;
@@ -183,16 +189,32 @@ struct Index {
       snapshot.route !== 'detail' && snapshot.route !== 'reading') {
       this.shelfGroupPresentation.retire();
     }
-    const routeChanged = snapshot.route !== this.route;
-    const routeMotion = this.navigationOwner.routeMotion();
-    const transition = this.routeCoordinator.transition(this.route, this.directoryReturnTarget, snapshot, {
-      routeMotion, foreground: this.searchAppForeground, hasReadingBook: this.readingEntry.book !== undefined,
+    const routeChanged = snapshot.route !== this.route ||
+      (snapshot.visitId !== undefined && snapshot.visitId !== this.currentVisitId);
+    const transitionContext: RouteTransitionPlanContext = {
+      routeMotion: snapshot.motion ?? 'push',
+      foreground: this.searchAppForeground,
+      hasReadingBook: this.readingEntry.book !== undefined,
       readingSessionActive: this.readingEntry.sessionActive,
       readingOrigin: this.navigationOwner.returns.snapshot().readingOrigin,
       currentLane: (): ReaderRoute => this.appRouteLane(),
-    });
-    const fromReader = transition.fromReader, toReader = transition.toReader;
-    const incomingDetail = transition.incomingDetail, returningFromDetail = transition.returningFromDetail;
+      stackVisitIds: this.navigationOwner.preTransitionStackVisitIds(),
+      rootRoute: this.navigationOwner.rootRoute(),
+      targetVisitId: snapshot.visitId,
+    };
+    const plan = this.routeCoordinator.planTransition(this.route, this.directoryReturnTarget, this.currentVisitId, snapshot, transitionContext);
+    const transition: RoutePublication = {
+      fromReader: plan.fromReader,
+      toReader: plan.toReader,
+      incomingDetail: plan.incomingDetail,
+      returningFromDetail: plan.returningFromDetail,
+      previousLane: plan.previousLane,
+      paintMotion: plan.motion,
+    };
+    const fromReader = plan.fromReader, toReader = plan.toReader;
+    const incomingOverlay = plan.incomingOverlay, returningFromOverlay = plan.returningFromOverlay;
+    this.activeTransitionPlan = plan;
+    this.currentVisitId = plan.to.visitId;
     ReaderWindowCoordinator.setReaderChromeAllowed(toReader);
     if (routeChanged) {
       const to = snapshot.route;
@@ -206,16 +228,39 @@ struct Index {
         ReaderWindowCoordinator.requestAppChrome();
         void ReaderWindowCoordinator.requestAppWindowPolicy().catch((_error: Error): void => {});
       }
-      if (incomingDetail) this.readingMotion.open();
-      else if (returningFromDetail) this.readingMotion.back();
-      else if (this.presentedReaderDetail() !== undefined) this.readingMotion.clear();
-      if (transition.paintMotion !== undefined) this.visibleRouteMotion = transition.paintMotion;
+      if (incomingOverlay) {
+        this.overlaySceneRoute = plan.overlayRoute;
+        this.readingMotion.open(plan.transitionId, plan.to.visitId);
+      } else if (returningFromOverlay) {
+        this.overlaySceneRoute = plan.overlayRoute ?? this.overlaySceneRoute;
+        this.readingMotion.back(plan.transitionId, plan.to.visitId);
+      } else if (this.presentedReaderDetail() !== undefined || this.overlaySceneRoute !== undefined) {
+        this.overlaySceneRoute = undefined;
+        this.readingMotion.clear();
+      }
+      if (plan.operation !== 'none') this.visibleRouteMotion = plan.motion;
     }
-    if (!toReader && this.readerDetailScene?.phase === 'retired') this.readingMotion.clear();
+    if (!toReader && this.readerDetailScene?.phase === 'retired') {
+      this.overlaySceneRoute = undefined;
+      this.readingMotion.clear();
+    }
     // Keep the last right-hand pane mounted while the whole Settings tab leaves.
     const lane = this.routeCoordinator.settingsLane(snapshot.route, this.navigationOwner.settingsPane());
     if (lane !== undefined && lane !== this.wideSettingsLane) {
-      this.wideSettingsMotion = snapshot.route === this.route ? 'tab' : this.navigationOwner.routeMotion();
+      const fromLane = this.wideSettingsLane;
+      const motion = snapshot.route === this.route || plan.motion === 'none' ? 'tab' : plan.motion;
+      this.wideSettingsMotion = motion;
+      this.wideSettingsTransitionPlan = buildSurfaceTransitionPlan({
+        transitionId: ++this.wideSettingsTransitionId,
+        generation: snapshot.generation,
+        fromRoute: fromLane,
+        fromVisitId: this.currentVisitId,
+        toRoute: lane,
+        toVisitId: plan.to.visitId,
+        rootRoute: 'settings-general',
+        motion,
+        animated: this.searchAppForeground,
+      });
       this.wideSettingsLane = lane;
     }
     this.navigationGeneration = snapshot.generation;
@@ -227,10 +272,10 @@ struct Index {
       ReaderWindowCoordinator.pruneStaleAppOverlayChrome();
     }
     if (routeChanged && fromReader !== toReader) {
-      const lane = returningFromDetail ? this.navigationOwner.returns.snapshot().readingOrigin : this.appRouteLane();
-      this.updateReaderParentMotion(toReader, this.routeCoordinator.recordReaderParentLane(transition, lane));
+      const parentLane = returningFromOverlay ? this.navigationOwner.returns.snapshot().readingOrigin : this.appRouteLane();
+      this.updateReaderParentMotion(toReader, this.routeCoordinator.recordReaderParentLane(transition, parentLane));
     }
-    if (incomingDetail || returningFromDetail) this.readingMotion.animate();
+    if (incomingOverlay || returningFromOverlay) this.readingMotion.animate();
     else if (routeChanged && fromReader !== toReader && readerTransitionsEnabled()) {
       const retainedReveal = fromReader && this.readingEntry.sessionActive;
       readerBeginTransition({ kind: 'route', action: toReader ? 'push' : 'pop', subject: 'reading', scope: 'retained-reader',
@@ -285,7 +330,8 @@ struct Index {
   }
 
   private detailAboveReader(): boolean {
-    return this.presentedReaderDetail() !== undefined || (this.route === 'detail' && this.visibleRouteMotion === 'push');
+    return this.presentedReaderDetail() !== undefined ||
+      this.activeTransitionPlan?.incomingOverlay === true;
   }
 
   private activeRouteModalPresented(): boolean {
@@ -310,7 +356,7 @@ struct Index {
 
   private readerDetailBackGestureEnabled(): boolean {
     const detail = this.presentedReaderDetail();
-    return this.route === 'detail' && detail !== undefined && detail.phase !== 'pop' &&
+    return this.route === 'detail' && this.overlaySceneRoute !== 'downloads' && detail !== undefined && detail.phase !== 'pop' &&
       this.readingMotion.matchesBook() && !this.appReduceMotion && this.journeys.journeyRecoveryInputAllowed() && !this.journeys.hasDetailBack() &&
       this.shelfGroupPresentation.groupIdentity.length === 0;
   }
@@ -472,12 +518,13 @@ struct Index {
       Stack({ alignContent: Alignment.TopStart }) {
         ReaderRouteStackSurface({
           route: this.appRouteLane(), routeMotion: this.searchAppForeground ? this.visibleRouteMotion : 'none',
+          transitionPlan: this.activeTransitionPlan,
           surfaceId: 'reader-app-route-stack',
           tabOrder: this.mainTabOrder(),
           wideSettingsLayout: this.expandedLayout(), settingsPresentationRoot: this.settingsViewportPlan().settingsRoot,
           extendsToWindowEdges: this.chromePolicy(this.appRouteLane()).nestedStackExtendsEdges,
           viewportWidth: this.routeViewportWidth(), reduceMotion: this.appReduceMotion,
-          readerDetailActive: this.presentedReaderDetail() !== undefined,
+          readerDetailActive: this.presentedReaderDetail() !== undefined && this.overlaySceneRoute !== 'downloads',
           readerDetailScene: this.readerDetailScene,
           backGestureEnabled: this.appRouteBackGestureEnabled(),
           rootTitleBarActions: this.rootTitleBarActionKind() !== 'none',
@@ -512,7 +559,8 @@ struct Index {
         reading: this.readingEntry, commits: this.readingCommits,
         source: this.sourceSwitchPresentation, manga: this.mangaSourceSwitch,
         route: this.route, directoryTarget: this.directoryReturnTarget,
-        detail: this.presentedReaderDetail(), detailMatchesBook: (): boolean => this.readingMotion.matchesBook(),
+        detail: this.presentedReaderDetail(),
+        detailMatchesBook: (): boolean => this.readingMotion.matchesBook(),
         detailAboveReader: this.detailAboveReader(),
         foreground: this.searchAppForeground,
         covered: this.arkWebCapturesInput || this.shelfGroupPresentation.groupIdentity.length > 0,
@@ -597,7 +645,7 @@ struct Index {
   private appRouteLane(): ReaderRoute {
     return this.routeCoordinator.appLane(this.route, this.directoryReturnTarget,
       this.readerDetailScene?.phase === 'pop', this.navigationOwner.returns.snapshot().readingOrigin,
-      (): ReaderRoute => this.settingsViewportPlan().lane);
+      (): ReaderRoute => this.settingsViewportPlan().lane, this.overlaySceneRoute);
   }
 
   private appRouteSafeTop(route: ReaderRoute): number {
@@ -697,6 +745,7 @@ struct Index {
   private wideSettingsRoute() {
     AppWideSettingsRoute({
       pane: this.wideSettingsSelection(), lane: this.wideSettingsLane, motion: this.wideSettingsMotion,
+      transitionPlan: this.wideSettingsTransitionPlan,
       foreground: this.searchAppForeground, scheme: this.appThemeScheme, reduceMotion: this.appReduceMotion,
       collapsed: this.wideSettingsCollapsed, interactive: this.wideSettingsInputAllowed(),
       backGestureEnabled: this.journeys.journeyRecoveryInputAllowed() && !this.activeRouteModalPresented(),

@@ -21,6 +21,7 @@ interface ReaderNavigationPreferenceWrite {
 
 class ReaderNavigationAppearanceState {
   context: common.UIAbilityContext | undefined = undefined;
+  readonly attachedContexts: common.UIAbilityContext[] = [];
   store: ReaderHostPreferencesStore | undefined = undefined;
   readonly pendingWrites: Map<string, ReaderNavigationPreferenceWrite> = new Map();
   publishedDirectory: string | undefined = undefined;
@@ -34,18 +35,34 @@ export class ReaderNavigationAppearancePreferences {
   private static readonly state: ReaderNavigationAppearanceState = new ReaderNavigationAppearanceState();
 
   static attach(context: common.UIAbilityContext): void {
-    const generation = ++ReaderNavigationAppearancePreferences.state.generation;
-    ReaderNavigationAppearancePreferences.state.context = context;
-    ReaderNavigationAppearancePreferences.state.store = undefined;
-    AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, ReaderNavigationAppearancePreferences.state.pendingWrites.has(context.filesDir));
-    if (ReaderNavigationAppearancePreferences.state.publishedDirectory !== context.filesDir) this.publish(normalizeReaderNavigationPreferences(undefined));
+    const state = ReaderNavigationAppearancePreferences.state;
+    const existingIndex = state.attachedContexts.indexOf(context);
+    if (existingIndex >= 0) state.attachedContexts.splice(existingIndex, 1);
+    state.attachedContexts.push(context);
+    const generation = ++state.generation;
+    state.context = context;
+    state.store = undefined;
+    AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, state.pendingWrites.has(context.filesDir));
+    if (state.publishedDirectory !== context.filesDir) this.publish(normalizeReaderNavigationPreferences(undefined));
     void this.reload(generation).catch((): void => {});
   }
 
-  static detach(): void {
-    ReaderNavigationAppearancePreferences.state.generation += 1;
-    ReaderNavigationAppearancePreferences.state.context = undefined;
-    ReaderNavigationAppearancePreferences.state.store = undefined;
+  static detach(context: common.UIAbilityContext): void {
+    const state = ReaderNavigationAppearancePreferences.state;
+    for (let i = state.attachedContexts.length - 1; i >= 0; i -= 1) {
+      if (state.attachedContexts[i] === context) state.attachedContexts.splice(i, 1);
+    }
+    if (state.context !== context) return;
+    const generation = ++state.generation;
+    state.store = undefined;
+    state.context = state.attachedContexts.length > 0
+      ? state.attachedContexts[state.attachedContexts.length - 1]
+      : undefined;
+    if (state.context !== undefined) {
+      AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, state.pendingWrites.has(state.context.filesDir));
+      if (state.publishedDirectory !== state.context.filesDir) this.publish(normalizeReaderNavigationPreferences(undefined));
+      void this.reload(generation).catch((): void => {});
+    }
   }
 
   static async save(change: ReaderNavigationPreferenceChange): Promise<void> {

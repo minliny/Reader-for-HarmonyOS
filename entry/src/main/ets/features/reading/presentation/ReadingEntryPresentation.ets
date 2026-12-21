@@ -215,6 +215,7 @@ export class ReadingEntryPresentation {
   }
 
   startReading(owner: ReaderRuntimeOwner | undefined): void {
+    this.acceptedExitIdentity = '';
     this.sessionActive = true;
     owner?.downloads.setDownloadReadingProtection(this.book?.sourceId, this.book?.bookId);
   }

@@ -50,6 +50,14 @@ export class ReaderWindowChromeCoordinator<T> {
     return this.stack.activeEntry();
   }
 
+  overlayEntries(): readonly ReaderOverlayChromeEntry<T>[] {
+    return this.stack.entriesSnapshot();
+  }
+
+  overlayEntry(token: string, leaseId: number): ReaderOverlayChromeEntry<T> | undefined {
+    return this.stack.findEntry(token, leaseId);
+  }
+
   overlayStackSize(): number {
     return this.stack.size();
   }

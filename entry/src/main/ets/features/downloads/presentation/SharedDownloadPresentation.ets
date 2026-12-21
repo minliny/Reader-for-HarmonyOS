@@ -93,12 +93,12 @@ export interface DownloadPaint {
 
 export function downloadInitialView(): SharedDownloadViewState {
   return { query: '', type: 'all', state: 'all', detailKey: '',
-    listScroll: SHARED_DOWNLOAD_SCROLL_TOP, chapterScroll: SHARED_DOWNLOAD_SCROLL_TOP };
+    listScroll: SHARED_DOWNLOAD_SCROLL_TOP, chapterScroll: SHARED_DOWNLOAD_SCROLL_TOP, sortTitle: false };
 }
 
 function copyDownloadView(view: SharedDownloadViewState): SharedDownloadViewState {
   return { query: view.query, type: view.type, state: view.state, detailKey: view.detailKey,
-    listScroll: view.listScroll, chapterScroll: view.chapterScroll };
+    listScroll: view.listScroll, chapterScroll: view.chapterScroll, sortTitle: view.sortTitle === true };
 }
 
 @Observed

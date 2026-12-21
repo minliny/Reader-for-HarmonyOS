@@ -164,6 +164,7 @@ export interface DownloadNavigationPortHost {
   readonly advanceNavigation: (publish?: boolean) => number;
   readonly publishNavigation: (snapshot: ReaderNavigationSnapshot) => void;
   readonly openFullDirectory: () => void;
+  readonly openReaderControlDirectory?: () => void;
   readonly showOfflineDownloadFeedback: (message: string) => void;
 }
 
@@ -427,6 +428,7 @@ export function buildDownloadNavigationPorts(host: DownloadNavigationPortHost): 
     showBookshelf: (): void => host.libraryJourney.returnToBookshelf(),
     showSettings: (): void => host.settingsNavigation.returnToSettings(),
     openDetailDirectory: (): void => host.openFullDirectory(),
+    openReaderControlDirectory: host.openReaderControlDirectory,
     feedback: (message: string): void => host.showOfflineDownloadFeedback(message),
   };
 }

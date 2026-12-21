@@ -151,15 +151,37 @@ const APP_CHROME_STYLE = new ReaderWindowChromeStyle('#F8F4EC', 'dark', '#FF2B24
  * snapshot and request one semantic underlay/tone style; they never retain Window or
  * inspect px avoid areas themselves.
  */
-interface ReaderOverlayStyleRecord {
-  leaseId: number;
-  owner: string;
-  style: ReaderWindowChromeStyle;
-  accepts?: () => boolean;
+class ReaderWindowSession {
+  chromeFlushRunning: boolean = false;
+  chromeRequestedEpoch: number = -1;
+  windowPolicyTail: Promise<void> = Promise.resolve();
+}
+
+class RegisteredWindowEntry {
+  readonly windowId: number;
+  readonly win: window.Window;
+  readonly configuration: Configuration | undefined;
+  readonly appOrientation: window.Orientation | undefined;
+
+  constructor(
+    windowId: number,
+    win: window.Window,
+    configuration: Configuration | undefined,
+    appOrientation: window.Orientation | undefined,
+  ) {
+    this.windowId = windowId;
+    this.win = win;
+    this.configuration = configuration;
+    this.appOrientation = appOrientation;
+  }
 }
 
 class ReaderWindowCoordinatorState {
   mainWindow: window.Window | undefined = undefined;
+  mainWindowId: number | undefined = undefined;
+  readonly windowStack: RegisteredWindowEntry[] = [];
+  readonly fallbackWindowIds: WeakMap<window.Window, number> = new WeakMap();
+  nextFallbackWindowId: number = 9007199254740000;
   metricsSnapshot: ReaderWindowMetricsSnapshot = createDefaultReaderWindowMetrics();
   windowLayoutRevision: number = 0;
   windowAvoidanceRevision: number = 0;
@@ -179,8 +201,10 @@ class ReaderWindowCoordinatorState {
   bottomSafeAreaAwaitingWrite: boolean = false;
   horizontalSafeAreaRevealPending: boolean = false;
   windowRectListener: ((options: window.RectChangeOptions) => void) | undefined = undefined;
+  windowStatusListener: ((status: window.WindowStatusType) => void) | undefined = undefined;
   displayChangeListener: ((id: number) => void) | undefined = undefined;
   foldStatusListener: ((status: display.FoldStatus) => void) | undefined = undefined;
+  foldDisplayModeListener: ((mode: display.FoldDisplayMode) => void) | undefined = undefined;
   windowSizeListener: ((size: window.Size) => void) | undefined = undefined;
   avoidAreaListener: ((options: window.AvoidAreaOptions) => void) | undefined = undefined;
   readonly metricsListeners: Set<(snapshot: ReaderWindowMetricsSnapshot) => void> = new Set();
@@ -189,21 +213,19 @@ class ReaderWindowCoordinatorState {
   desiredChromeRevision: number = 0;
   appliedChromeRevision: number = -1;
   limitedChromeRevision: number = -1;
-  chromeRequestedEpoch: number = -1;
-  chromeFlushRunning: boolean = false;
+  session: ReaderWindowSession = new ReaderWindowSession();
   readerChromeActive: boolean = false;
   detailChromeAllowed: boolean = false;
-  readonly overlayStyles: Map<string, ReaderOverlayStyleRecord> = new Map();
   appliedStatusBarContentColor: string = '';
   appOrientation: window.Orientation = window.Orientation.UNSPECIFIED;
   appKeepScreenOn: boolean = false;
   windowPolicyRevision: number = 0;
-  windowPolicyTail: Promise<void> = Promise.resolve();
   desiredWindowPolicyOwner: 'app' | 'reader' = 'app';
   desiredReaderWindowPolicy: ReaderWindowPolicy = new ReaderWindowPolicy();
   desiredReaderWindowOwner: ReaderWindowPolicyOwner | undefined = undefined;
   // Capture lazily: install() precedes loadContent(), when UIContext may not exist.
   appKeyboardAvoidMode: KeyboardAvoidMode | undefined = undefined;
+  readonly keyboardAvoidBaselines: WeakMap<window.Window, KeyboardAvoidMode> = new WeakMap();
   appliedPolicyRevision: number = -1;
   // A known unsupported step settles the policy without a complete native ACK.
   limitedPolicyRevision: number = -1;
@@ -233,18 +255,57 @@ export class ReaderWindowCoordinator {
         ReaderWindowCoordinator.requestChrome(new ReaderWindowChromeRequest(desired.owner, desired.style));
       });
 
+  static resolveWindowId(win: window.Window): number {
+    try {
+      const id = win.getWindowProperties().id;
+      if (typeof id === 'number' && Number.isSafeInteger(id) && id >= 0) {
+        return id;
+      }
+    } catch (_) { /* Fallback below assigns a stable synthetic window key. */ }
+    const existing = ReaderWindowCoordinator.state.fallbackWindowIds.get(win);
+    if (existing !== undefined) return existing;
+    const assigned = ReaderWindowCoordinator.state.nextFallbackWindowId;
+    ReaderWindowCoordinator.state.nextFallbackWindowId = assigned > 1000000 ? assigned - 1 : 9007199254740000;
+    ReaderWindowCoordinator.state.fallbackWindowIds.set(win, assigned);
+    return assigned;
+  }
+
+  private static pushWindowEntry(entry: RegisteredWindowEntry): void {
+    const stack = ReaderWindowCoordinator.state.windowStack;
+    for (let i = stack.length - 1; i >= 0; i -= 1) {
+      if (stack[i].windowId === entry.windowId || stack[i].win === entry.win) {
+        stack.splice(i, 1);
+      }
+    }
+    stack.push(entry);
+  }
+
   static async install(win: window.Window, configuration?: Configuration, appOrientation?: window.Orientation): Promise<boolean> {
+    const windowId = ReaderWindowCoordinator.resolveWindowId(win);
+    ReaderWindowCoordinator.pushWindowEntry(new RegisteredWindowEntry(windowId, win, configuration, appOrientation));
+    return ReaderWindowCoordinator.activateWindow(windowId, win, configuration, appOrientation);
+  }
+
+  private static async activateWindow(
+    windowId: number,
+    win: window.Window,
+    configuration?: Configuration,
+    appOrientation?: window.Orientation,
+  ): Promise<boolean> {
     ReaderWindowCoordinator.detach();
     ReaderWindowCoordinator.state.installEpoch += 1;
     ReaderWindowCoordinator.chromeCoordinator.beginInstallEpoch(ReaderWindowCoordinator.state.installEpoch);
     const epoch = ReaderWindowCoordinator.state.installEpoch;
     const properties = win.getWindowProperties();
     ReaderWindowCoordinator.state.mainWindow = win;
+    ReaderWindowCoordinator.state.mainWindowId = windowId;
+    ReaderWindowCoordinator.state.appKeyboardAvoidMode =
+      ReaderWindowCoordinator.state.keyboardAvoidBaselines.get(win);
     ReaderWindowCoordinator.state.configurationFontScale = ReaderWindowCoordinator.validConfigurationFontScale(configuration?.fontSizeScale);
     // Listener reinstall can reuse the same live window. Only the Ability's
     // actual destruction path retires its native dialog attachments.
-    ReaderNativeAlertWindow.bind(properties.id);
-    ReaderDocumentPickerActivity.bind(properties.id);
+    ReaderNativeAlertWindow.bind(windowId);
+    ReaderDocumentPickerActivity.bind(windowId);
     ReaderDocumentPickerActivity.setForeground(AppStorage.get<boolean>('readerAppForeground') !== false);
     ReaderWindowCoordinator.state.desiredWindowPolicyOwner = 'app';
     ReaderWindowCoordinator.state.detailChromeAllowed = false;
@@ -305,9 +366,19 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.state.bottomSafeAreaAwaitingWrite = false;
     ReaderWindowCoordinator.state.horizontalSafeAreaRevealPending = false;
     const win = ReaderWindowCoordinator.state.mainWindow;
-    if (win !== undefined && ReaderWindowCoordinator.state.appKeyboardAvoidMode !== undefined) {
-      try { win.getUIContext().setKeyboardAvoidMode(ReaderWindowCoordinator.state.appKeyboardAvoidMode); }
-      catch (_error) { /* A destroyed window has no surviving keyboard policy. */ }
+    if (win !== undefined) {
+      const baseline = ReaderWindowCoordinator.state.appKeyboardAvoidMode ??
+        ReaderWindowCoordinator.state.keyboardAvoidBaselines.get(win);
+      if (baseline !== undefined) {
+        try {
+          win.getUIContext().setKeyboardAvoidMode(baseline);
+          ReaderWindowCoordinator.state.keyboardAvoidBaselines.delete(win);
+        } catch (_error) {
+          // Retain the original baseline for this window so a later re-attach
+          // does not capture the reader's NONE mode as the app baseline.
+          ReaderWindowCoordinator.state.keyboardAvoidBaselines.set(win, baseline);
+        }
+      }
     }
     ReaderWindowCoordinator.state.appKeyboardAvoidMode = undefined;
     ReaderWindowCoordinator.state.detailChromeAllowed = false;
@@ -322,17 +393,27 @@ export class ReaderWindowCoordinator {
       try { win.off('windowRectChange', ReaderWindowCoordinator.state.windowRectListener); } catch (_error) { /* Teardown ignores unsupported rect listener. */ }
       try { win.off('rectChangeInGlobalDisplay', ReaderWindowCoordinator.state.windowRectListener); } catch (_error) { /* Teardown ignores unsupported global rect listener. */ }
     }
+    if (win !== undefined && ReaderWindowCoordinator.state.windowStatusListener !== undefined) {
+      try { win.off('windowStatusChange', ReaderWindowCoordinator.state.windowStatusListener); } catch (_error) { /* Teardown ignores unsupported windowStatusChange listener. */ }
+    }
     if (ReaderWindowCoordinator.state.displayChangeListener !== undefined) {
       try { display.off('change', ReaderWindowCoordinator.state.displayChangeListener); } catch (_error) { /* Teardown ignores detached display listener. */ }
     }
     if (ReaderWindowCoordinator.state.foldStatusListener !== undefined) {
       try { display.off('foldStatusChange', ReaderWindowCoordinator.state.foldStatusListener); } catch (_error) { /* Teardown ignores detached fold-status listener. */ }
     }
+    if (ReaderWindowCoordinator.state.foldDisplayModeListener !== undefined) {
+      try { display.off('foldDisplayModeChange', ReaderWindowCoordinator.state.foldDisplayModeListener); } catch (_error) { /* Teardown ignores detached fold-display-mode listener. */ }
+    }
     ReaderWindowCoordinator.state.windowRectListener = undefined;
+    ReaderWindowCoordinator.state.windowStatusListener = undefined;
     ReaderWindowCoordinator.state.displayChangeListener = undefined;
     ReaderWindowCoordinator.state.foldStatusListener = undefined;
+    ReaderWindowCoordinator.state.foldDisplayModeListener = undefined;
     ReaderWindowCoordinator.state.installEpoch += 1;
+    ReaderWindowCoordinator.state.session = new ReaderWindowSession();
     ReaderWindowCoordinator.state.mainWindow = undefined;
+    ReaderWindowCoordinator.state.mainWindowId = undefined;
     ReaderWindowCoordinator.state.configurationFontScale = undefined;
     ReaderWindowCoordinator.state.windowPolicyRevision += 1;
     ReaderWindowCoordinator.state.windowSizeListener = undefined;
@@ -341,17 +422,39 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.state.limitedPolicyRevision = -1;
     ReaderWindowCoordinator.state.appliedChromeRevision = -1;
     ReaderWindowCoordinator.state.limitedChromeRevision = -1;
-    ReaderWindowCoordinator.state.overlayStyles.clear();
     ReaderWindowCoordinator.state.readerChromeActive = false;
     ReaderWindowCoordinator.state.appliedStatusBarContentColor = '';
     ReaderWindowCoordinator.chromeCoordinator.detach(ReaderWindowCoordinator.state.installEpoch);
     if (win !== undefined) ReaderWindowCoordinator.publishUiConfigurationRevision();
   }
 
-  static destroyWindow(): void {
-    ReaderNativeAlertWindow.destroy();
-    ReaderDocumentPickerActivity.destroy();
+  static destroyWindow(expectedWindowId: number): void {
+    if (typeof expectedWindowId !== 'number' || !Number.isSafeInteger(expectedWindowId) || expectedWindowId < 0) {
+      return;
+    }
+    const stack = ReaderWindowCoordinator.state.windowStack;
+    for (let i = stack.length - 1; i >= 0; i -= 1) {
+      if (stack[i].windowId === expectedWindowId) {
+        stack.splice(i, 1);
+      }
+    }
+    if (ReaderWindowCoordinator.state.mainWindowId !== expectedWindowId) {
+      ReaderNativeAlertWindow.destroy(expectedWindowId);
+      ReaderDocumentPickerActivity.destroy(expectedWindowId);
+      return;
+    }
+    ReaderNativeAlertWindow.destroy(expectedWindowId);
+    ReaderDocumentPickerActivity.destroy(expectedWindowId);
     ReaderWindowCoordinator.detach();
+    if (stack.length > 0) {
+      const surviving = stack[stack.length - 1];
+      void ReaderWindowCoordinator.activateWindow(
+        surviving.windowId,
+        surviving.win,
+        surviving.configuration,
+        surviving.appOrientation,
+      ).catch((_error: Error): void => {});
+    }
   }
 
   static metrics(): ReaderWindowMetricsSnapshot {
@@ -446,10 +549,10 @@ export class ReaderWindowCoordinator {
   }
 
   static isAppOverlayChromeActive(token: string, leaseId: number): boolean {
-    const record = ReaderWindowCoordinator.state.overlayStyles.get(token);
-    if (record === undefined || record.leaseId !== leaseId) return false;
-    if (record.accepts === undefined) return true;
-    try { return record.accepts(); } catch (_error) { return false; }
+    const entry = ReaderWindowCoordinator.chromeCoordinator.overlayEntry(token, leaseId);
+    if (entry === undefined) return false;
+    if (entry.accepts === undefined) return true;
+    try { return entry.accepts(); } catch (_error) { return false; }
   }
 
   static updateAppChromeStyle(style: ReaderWindowChromeStyle): void {
@@ -494,13 +597,6 @@ export class ReaderWindowCoordinator {
       context,
     );
     if (inner.claimed) {
-      ReaderWindowCoordinator.state.overlayStyles.delete(token);
-      ReaderWindowCoordinator.state.overlayStyles.set(token, {
-        leaseId: inner.leaseId,
-        owner: context?.owner ?? '',
-        style: normalized,
-        accepts: context?.accepts,
-      });
       ReaderWindowCoordinator.refreshOverlayForeground();
     }
     return new ReaderOverlayChromeLease(
@@ -509,35 +605,17 @@ export class ReaderWindowCoordinator {
       inner.installEpoch,
       inner.claimed,
       (): void => {
-        const current = ReaderWindowCoordinator.state.overlayStyles.get(token);
-        if (current?.leaseId === inner.leaseId) {
-          ReaderWindowCoordinator.state.overlayStyles.delete(token);
-        }
         inner.release();
         ReaderWindowCoordinator.refreshOverlayForeground();
       },
       (_token: string, _leaseId: number, _epoch: number, nextStyle: ReaderWindowChromeStyleSpec): void => {
-        const nextNormalized = ReaderWindowCoordinator.toWindowChromeStyle(nextStyle);
-        const current = ReaderWindowCoordinator.state.overlayStyles.get(token);
-        if (current?.leaseId === inner.leaseId) {
-          current.style = nextNormalized;
-        }
-        inner.updateStyle(nextNormalized);
+        inner.updateStyle(ReaderWindowCoordinator.toWindowChromeStyle(nextStyle));
         ReaderWindowCoordinator.refreshOverlayForeground();
       },
     );
   }
 
   static pruneStaleAppOverlayChrome(): void {
-    for (const entry of Array.from(ReaderWindowCoordinator.state.overlayStyles.entries())) {
-      const token = entry[0];
-      const record = entry[1];
-      let accepted = true;
-      if (record.accepts !== undefined) {
-        try { accepted = record.accepts(); } catch (_error) { accepted = false; }
-      }
-      if (!accepted) ReaderWindowCoordinator.state.overlayStyles.delete(token);
-    }
     ReaderWindowCoordinator.chromeCoordinator.pruneStaleLeases();
     ReaderWindowCoordinator.refreshOverlayForeground();
   }
@@ -593,7 +671,8 @@ export class ReaderWindowCoordinator {
   }
 
   /** Reapply the latest semantic policy after foreground/window restoration. */
-  static reapplyWindowPolicy(): void {
+  static reapplyWindowPolicy(expectedWindow?: window.Window): void {
+    if (expectedWindow !== undefined && expectedWindow !== ReaderWindowCoordinator.state.mainWindow) return;
     // Native state may have changed while the Ability was in the background.
     // Revoke only the applied receipt; the ordinary request path still owns
     // serialization and supersedes this restore when a newer intent arrives.
@@ -614,14 +693,19 @@ export class ReaderWindowCoordinator {
     // An App-only foreground/install must not ask for UIContext before content exists.
     if (!reader && ReaderWindowCoordinator.state.appKeyboardAvoidMode === undefined) return;
     const context = win.getUIContext();
-    ReaderWindowCoordinator.state.appKeyboardAvoidMode ??= context.getKeyboardAvoidMode();
+    if (ReaderWindowCoordinator.state.appKeyboardAvoidMode === undefined) {
+      const baseline = context.getKeyboardAvoidMode();
+      ReaderWindowCoordinator.state.appKeyboardAvoidMode = baseline;
+      ReaderWindowCoordinator.state.keyboardAvoidBaselines.set(win, baseline);
+    }
     const mode = reader &&
       ReaderWindowCoordinator.state.desiredReaderWindowPolicy.keyboardAvoidance === 'local' ? KeyboardAvoidMode.NONE :
       ReaderWindowCoordinator.state.appKeyboardAvoidMode;
     if (context.getKeyboardAvoidMode() !== mode) context.setKeyboardAvoidMode(mode);
   }
 
-  static reapplyChrome(): void {
+  static reapplyChrome(expectedWindow?: window.Window): void {
+    if (expectedWindow !== undefined && expectedWindow !== ReaderWindowCoordinator.state.mainWindow) return;
     if (ReaderWindowCoordinator.state.appliedChromeRevision === ReaderWindowCoordinator.state.desiredChromeRevision) {
       ReaderWindowCoordinator.state.appliedChromeRevision = -1;
     }
@@ -678,6 +762,14 @@ export class ReaderWindowCoordinator {
     // equality below deduplicates overlapping size/rect/avoid notifications.
     try { win.on('windowRectChange', ReaderWindowCoordinator.state.windowRectListener); } catch (error) { hilog.warn(0x5244, 'Reader', 'windowRectChange listener unavailable: %{private}s', String(error)); }
     try { win.on('rectChangeInGlobalDisplay', ReaderWindowCoordinator.state.windowRectListener); } catch (error) { hilog.warn(0x5244, 'Reader', 'rectChangeInGlobalDisplay listener unavailable: %{private}s', String(error)); }
+    ReaderWindowCoordinator.state.windowStatusListener = (_status: window.WindowStatusType): void => {
+      refreshCurrent();
+    };
+    try { win.on('windowStatusChange', ReaderWindowCoordinator.state.windowStatusListener); }
+    catch (error) {
+      ReaderWindowCoordinator.state.windowStatusListener = undefined;
+      hilog.warn(0x5244, 'Reader', 'windowStatusChange listener unavailable: %{private}s', String(error));
+    }
     try { display.on('change', ReaderWindowCoordinator.state.displayChangeListener); } catch (error) { hilog.warn(0x5244, 'Reader', 'display.change listener unavailable: %{private}s', String(error)); }
     if (ReaderWindowCoordinator.isDeviceFoldable()) {
       ReaderWindowCoordinator.state.foldStatusListener = (_status: display.FoldStatus): void => {
@@ -688,6 +780,15 @@ export class ReaderWindowCoordinator {
       } catch (error) {
         ReaderWindowCoordinator.state.foldStatusListener = undefined;
         hilog.warn(0x5244, 'Reader', 'display.foldStatusChange listener unavailable: %{private}s', String(error));
+      }
+      ReaderWindowCoordinator.state.foldDisplayModeListener = (_mode: display.FoldDisplayMode): void => {
+        refreshCurrent();
+      };
+      try {
+        display.on('foldDisplayModeChange', ReaderWindowCoordinator.state.foldDisplayModeListener);
+      } catch (error) {
+        ReaderWindowCoordinator.state.foldDisplayModeListener = undefined;
+        hilog.warn(0x5244, 'Reader', 'display.foldDisplayModeChange listener unavailable: %{private}s', String(error));
       }
     }
   }
@@ -717,9 +818,11 @@ export class ReaderWindowCoordinator {
     revision: number,
     apply: (win: window.Window) => Promise<boolean>,
   ): Promise<void> {
-    const operation = ReaderWindowCoordinator.state.windowPolicyTail
+    const session = ReaderWindowCoordinator.state.session;
+    const operation = session.windowPolicyTail
       .catch((_error: Error): void => {})
       .then(async (): Promise<void> => {
+        if (ReaderWindowCoordinator.state.session !== session) return;
         const win = ReaderWindowCoordinator.state.mainWindow;
         const epoch = ReaderWindowCoordinator.state.installEpoch;
         if (revision !== ReaderWindowCoordinator.state.windowPolicyRevision) return;
@@ -727,20 +830,22 @@ export class ReaderWindowCoordinator {
         if (!ReaderWindowCoordinator.windowPolicyStillCurrent(win, epoch, revision)) return;
         try {
           const applied = await apply(win);
-          if (!ReaderWindowCoordinator.windowPolicyStillCurrent(win, epoch, revision)) return;
+          if (ReaderWindowCoordinator.state.session !== session ||
+            !ReaderWindowCoordinator.windowPolicyStillCurrent(win, epoch, revision)) return;
           ReaderWindowCoordinator.state.appliedPolicyRevision = applied ? revision : -1;
           ReaderWindowCoordinator.state.limitedPolicyRevision = applied ? -1 : revision;
         } finally {
           // Successful siblings can change the real window even when another
           // write failed. Publish their geometry before rejecting to the caller.
-          if (ReaderWindowCoordinator.windowPolicyStillCurrent(win, epoch, revision)) {
+          if (ReaderWindowCoordinator.state.session === session &&
+            ReaderWindowCoordinator.windowPolicyStillCurrent(win, epoch, revision)) {
             ReaderWindowCoordinator.state.topSafeAreaAwaitingWrite = false;
             ReaderWindowCoordinator.state.bottomSafeAreaAwaitingWrite = false;
             ReaderWindowCoordinator.refreshPolicyMetrics();
           }
         }
       });
-    ReaderWindowCoordinator.state.windowPolicyTail = operation.catch((_error: Error): void => {});
+    session.windowPolicyTail = operation.catch((_error: Error): void => {});
     return operation;
   }
 
@@ -897,12 +1002,12 @@ export class ReaderWindowCoordinator {
     const keyboardInsets = ReaderWindowCoordinator.keyboardInsetsVp(keyboardArea, windowRect);
     const systemFontScale = ReaderWindowCoordinator.state.configurationFontScale ?? scaledDensity / density;
     const previous = ReaderWindowCoordinator.state.metricsSnapshot;
-    // The status-bar measurement belongs to the physical display/orientation,
-    // not to the app window rectangle.  Full-screen/immersive transitions
-    // legitimately change window and global coordinates while the system bar
-    // is hidden; keeping those values in the key discarded the last measured
-    // height and made the reader fall back to its authored top inset.
-    const statusMeasurementKey = `${density}:${displayInfo.id}:${displayInfo.rotation}`;
+    // Reuse windowSafeAreaKey and the physical display orientation across all
+    // safe-area measurements: full-screen hide/reveal retains the measured band
+    // while fold, display resize, floating or split-screen moves invalidate it.
+    const safeAreaKey = ReaderWindowCoordinator.windowSafeAreaKey(win, density, displayInfo, globalRectVp);
+    const landscape = displayInfo.width > displayInfo.height;
+    const statusMeasurementKey = safeAreaKey;
     const measuredStatusBarRect = ReaderWindowCoordinator.statusBarRectVp(density);
     // Some HarmonyOS builds publish a non-zero SYSTEM top inset before the
     // status-bar rectangle API catches up (and briefly publish an empty
@@ -917,13 +1022,11 @@ export class ReaderWindowCoordinator {
       ReaderWindowCoordinator.state.statusBarRevealPending = false;
     }
     const statusBarRect = ReaderWindowCoordinator.state.statusBarMeasurement.observeRect(statusMeasurementKey,
-      windowRect.width > windowRect.height, statusBarRectWithInset,
+      landscape, statusBarRectWithInset,
       ReaderWindowCoordinator.state.statusBarHiddenApplied || ReaderWindowCoordinator.state.statusBarRevealPending ||
       (ReaderWindowCoordinator.state.desiredWindowPolicyOwner === 'reader' &&
       ReaderWindowCoordinator.state.desiredReaderWindowPolicy.hideStatusBar));
     const statusBarHeight = statusBarRect.height;
-    const safeAreaKey = ReaderWindowCoordinator.windowSafeAreaKey(win, density, displayInfo, globalRectVp);
-    const landscape = displayInfo.width > displayInfo.height;
     const topPhase = ReaderWindowCoordinator.topSafeAreaPhase();
     const topAreas: ReaderTopAvoidAreas = { system: systemArea?.top, cutout: cutoutArea?.top,
       gesture: gestureArea?.top, navigation: navigationArea?.top };
@@ -1253,27 +1356,21 @@ export class ReaderWindowCoordinator {
       return request.style.contentColor;
     }
     // A translucent sheet/dialog scrim over dark-cover book detail stays visually dark;
-    // walk top-down below the active overlay, pruning stale entries and stopping at any
-    // opaque intervening layer so retained background details cannot bleed upward.
-    const entries = Array.from(ReaderWindowCoordinator.state.overlayStyles.entries());
+    // walk top-down below the active overlay in the single chromeCoordinator stack,
+    // skipping stale entries and stopping at any opaque intervening layer.
+    const entries = ReaderWindowCoordinator.chromeCoordinator.overlayEntries();
     let matchIndex = entries.length - 1;
-    while (matchIndex >= 0 && entries[matchIndex][1].leaseId !== active.leaseId) {
+    while (matchIndex >= 0 && entries[matchIndex].leaseId !== active.leaseId) {
       matchIndex -= 1;
     }
-    // During acquireAppOverlayChrome's synchronous callback, the new top overlay
-    // is not yet inserted into overlayStyles, so every recorded entry sits below it.
-    const startIndex = matchIndex >= 0 ? matchIndex - 1 : entries.length - 1;
-    for (let i = startIndex; i >= 0; i -= 1) {
-      const token = entries[i][0];
-      const record = entries[i][1];
+    if (matchIndex < 0) return request.style.contentColor;
+    for (let i = matchIndex - 1; i >= 0; i -= 1) {
+      const record = entries[i];
       let accepted = true;
       if (record.accepts !== undefined) {
         try { accepted = record.accepts(); } catch (_error) { accepted = false; }
       }
-      if (!accepted) {
-        ReaderWindowCoordinator.state.overlayStyles.delete(token);
-        continue;
-      }
+      if (!accepted) continue;
       if (record.owner === 'book-detail' && record.style.tone === 'light') {
         return record.style.contentColor;
       }
@@ -1297,14 +1394,16 @@ export class ReaderWindowCoordinator {
   }
 
   private static async flushChrome(): Promise<void> {
-    ReaderWindowCoordinator.state.chromeRequestedEpoch = ReaderWindowCoordinator.state.installEpoch;
-    if (ReaderWindowCoordinator.state.chromeFlushRunning) {
+    const session = ReaderWindowCoordinator.state.session;
+    session.chromeRequestedEpoch = ReaderWindowCoordinator.state.installEpoch;
+    if (session.chromeFlushRunning) {
       return;
     }
-    ReaderWindowCoordinator.state.chromeFlushRunning = true;
+    session.chromeFlushRunning = true;
     try {
-      while (ReaderWindowCoordinator.state.mainWindow !== undefined &&
-        ReaderWindowCoordinator.state.chromeRequestedEpoch === ReaderWindowCoordinator.state.installEpoch &&
+      while (ReaderWindowCoordinator.state.session === session &&
+        ReaderWindowCoordinator.state.mainWindow !== undefined &&
+        session.chromeRequestedEpoch === ReaderWindowCoordinator.state.installEpoch &&
         !ReaderWindowCoordinator.currentChromeSettled()) {
         const win = ReaderWindowCoordinator.state.mainWindow;
         const epoch = ReaderWindowCoordinator.state.installEpoch;
@@ -1325,7 +1424,8 @@ export class ReaderWindowCoordinator {
         } catch (error) {
           const code = ReaderWindowCoordinator.chromeErrorCode(error as BusinessError);
           ReaderWindowCoordinator.reportChromeWrite(win, epoch, revision, request, metricsAtRequest, false, code, contentColor);
-          if (!ReaderWindowCoordinator.installStillCurrent(epoch, win) ||
+          if (ReaderWindowCoordinator.state.session !== session ||
+            !ReaderWindowCoordinator.installStillCurrent(epoch, win) ||
             revision !== ReaderWindowCoordinator.state.desiredChromeRevision) continue;
           // Unsupported settles this style only for this window installation.
           // Other failures remain pending for an explicit retry.
@@ -1333,13 +1433,14 @@ export class ReaderWindowCoordinator {
           return;
         }
         ReaderWindowCoordinator.reportChromeWrite(win, epoch, revision, request, metricsAtRequest, true, 'none', contentColor);
-        if (ReaderWindowCoordinator.installStillCurrent(epoch, win)) {
+        if (ReaderWindowCoordinator.state.session === session &&
+          ReaderWindowCoordinator.installStillCurrent(epoch, win)) {
           ReaderWindowCoordinator.state.appliedChromeRevision = revision;
           ReaderWindowCoordinator.state.appliedStatusBarContentColor = contentColor;
         }
       }
     } finally {
-      ReaderWindowCoordinator.state.chromeFlushRunning = false;
+      session.chromeFlushRunning = false;
     }
   }
 

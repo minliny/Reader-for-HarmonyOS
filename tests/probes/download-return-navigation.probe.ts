@@ -11,19 +11,29 @@ import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
   STRICT_PERFORMANCE_KIT_STUB,
+  createRealCoreHarmonyIndexResolver,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
+
+const resolveCoreHarmony = createRealCoreHarmonyIndexResolver(import.meta.url);
 
 const hooks = registerStrictHarmonyHooks({
   loadEts: true,
   stripEtsDecorators: true,
+  resolve: resolveCoreHarmony,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    'libreader_core_napi.so': 'export default {};',
   },
   suffixes: {
     ...READING_COMMON_SUFFIXES,
     '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent() { return true; } }',
+    '/ReaderRuntimeOwner.ts': 'export class ReaderRuntimeOwner { static isCurrent() { return true; } }',
+    '/HarmonySystemTtsHost': 'export class HarmonySystemTtsHost {}',
+    '/HarmonySystemTtsHost.ts': 'export class HarmonySystemTtsHost {}',
+    '/HarmonyHttpTtsHost': 'export class HarmonyHttpTtsHost {}',
+    '/HarmonyHttpTtsHost.ts': 'export class HarmonyHttpTtsHost {}',
   },
 });
 const { ReaderDownloadJourney } =
@@ -117,12 +127,14 @@ function setupNestedScenario(admitResume: (targetBook: ShelfBook) => boolean) {
         });
         return true;
       },
-      resumeReader: (target: ShelfBook) => {
+      resumeReader: (target: ShelfBook): boolean => {
         resumed.push(target.bookId);
         if (admitResume(target)) {
           readingBook = target;
           nav.show('reading');
+          return true;
         }
+        return false;
       },
     });
   };
@@ -180,8 +192,9 @@ test('[RED-PROBE] download return: single-layer bookshelf -> reading -> download
     showSettings: () => {},
     showBook: () => {},
     restoreReader: () => false, // Real refusal: must NOT call restoreReaderReturn before refusing.
-    resumeReader: () => {
+    resumeReader: (): boolean => {
       originAfterRefusal = nav.returns.captureReaderReturn(owner, () => downloadView('D0')).originRoute;
+      return false;
     },
   });
   assert.equal(
@@ -219,6 +232,8 @@ function makeKeepAliveHarness() {
   const owner = makeOwner();
   let publishedRoute = 'reading';
   let activeBook = book('A');
+  let sessionActive = true;
+  let downloadState = downloadView('D0');
   let resumeShelfCalls = 0;
   const stepLog: string[] = [];
   nav.show('bookshelf');
@@ -227,24 +242,53 @@ function makeKeepAliveHarness() {
   const journey = new ReaderDownloadJourney(nav, {
     scope: () => ({ instance: 1, mounting: 1, inputAllowed: true }),
     runtime: () => owner,
-    downloads: () => ({ open: () => {} }) as never,
-    reading: () => ({ sessionActive: true, book: activeBook, seed: undefined }) as never,
+    downloads: () => ({
+      open: () => {},
+      captureReturn: () => downloadState,
+      restoreReturn: (_owner: unknown, state: SharedDownloadReturnState) => { downloadState = state; },
+    }) as never,
+    reading: () => ({ sessionActive, book: activeBook, seed: undefined }) as never,
     readingActions: () => ({
       resumeShelf: (b: ShelfBook) => {
         resumeShelfCalls += 1;
         stepLog.push(`resume:${b.bookId}`);
         activeBook = b;
-        nav.show('reading');
+        sessionActive = true;
+        nav.advance();
+        const next = nav.show('reading', 'pop');
+        publishedRoute = next.route;
+        return true;
       },
       openShelfEntry: () => {},
       openRemoteDetail: () => {},
+      cancelPendingDetailRead: () => {},
       openDownloadChapter: (_entry: unknown, reopen: (intent: { kind: 'fresh'; detailKey: string }) => void) => {
+        let handedOff = false;
         nav.openDownloadChapter({
-          readingActive: () => true,
+          readingActive: () => sessionActive && !handedOff,
+          requestReaderHandoff: () => {
+            handedOff = true;
+            sessionActive = false;
+            nav.openDownloadChapter({
+              readingActive: () => sessionActive,
+              openBook: () => {
+                activeBook = book('B');
+                sessionActive = true;
+                nav.advance();
+                stepLog.push('open:B');
+                const next = nav.show('reading', 'push');
+                publishedRoute = next.route;
+              },
+              restoreDownloads: () => reopen({ kind: 'fresh', detailKey: '' }),
+            });
+          },
           openBook: () => {
             activeBook = book('B');
+            sessionActive = true;
+            nav.advance();
             stepLog.push('open:B');
-            nav.show('reading');
+            const next = nav.show('reading', 'push');
+            publishedRoute = next.route;
           },
           restoreDownloads: () => reopen({ kind: 'fresh', detailKey: '' }),
         });
@@ -252,7 +296,7 @@ function makeKeepAliveHarness() {
     }) as never,
     exitActions: () => ({ requestDownloads: () => {} }) as never,
     shelfBooks: () => [book('A'), book('B')],
-    advance: () => {},
+    advance: () => { nav.advance(); },
     publish: (snap) => { publishedRoute = snap.route; },
     showBookshelf: () => { publishedRoute = 'bookshelf'; stepLog.push('bookshelf'); },
     showSettings: () => { publishedRoute = 'settings'; stepLog.push('settings'); },
@@ -266,8 +310,11 @@ function makeKeepAliveHarness() {
       deliverSystemFile: () => {},
       openDownloads: (intent) => {
         if (intent.kind === 'resume') {
-          const snap = nav.show('downloads');
-          publishedRoute = snap.route;
+          const snap = nav.openDownloads(intent, () => activeBook, () => { nav.advance(); });
+          if (snap !== undefined) {
+            publishedRoute = snap.route;
+            nav.returns.flushPendingDownloadViewRestore(owner, (state) => { downloadState = state; });
+          }
         } else {
           journey.open(intent);
         }
@@ -293,7 +340,7 @@ function makeKeepAliveHarness() {
 
 test('[RESERVED-1B] keep-alive journey A -> D -> A via ReaderDownloadJourney must admit active session without resumeShelf reopen', () => {
   const h = makeKeepAliveHarness();
-  h.journey.open({ kind: 'fresh', detailKey: '' });
+  h.journey.open({ kind: 'readerRequest', detailKey: '' });
   assert.equal(h.getRoute(), 'downloads', 'active reading A must be allowed to open downloads via keep-alive');
   h.journey.returnFromDownloads();
   assert.equal(h.getRoute(), 'reading', 'returning from D must reveal active reading A');
@@ -303,7 +350,7 @@ test('[RESERVED-1B] keep-alive journey A -> D -> A via ReaderDownloadJourney mus
 
 test('[RESERVED-1B] keep-alive journey A -> D -> B (book switch) must start from active A, never pre-built B', () => {
   const h = makeKeepAliveHarness();
-  h.journey.open({ kind: 'fresh', detailKey: '' });
+  h.journey.open({ kind: 'readerRequest', detailKey: '' });
   assert.equal(h.getRoute(), 'downloads', 'A -> D must open downloads while A remains active');
   h.journey.openChapter({ book: book('B'), chapterIndex: 0 } as never);
   assert.equal(h.getRoute(), 'reading', 'D -> B must enter reading B');
@@ -313,12 +360,12 @@ test('[RESERVED-1B] keep-alive journey A -> D -> B (book switch) must start from
 
 test('[RESERVED-1B] keep-alive journey A -> D1 -> B -> D2 -> step-by-step return must preserve full chain', () => {
   const h = makeKeepAliveHarness();
-  h.journey.open({ kind: 'fresh', detailKey: '' });
+  h.journey.open({ kind: 'readerRequest', detailKey: '' });
   assert.equal(h.getRoute(), 'downloads', 'A -> D1 must open downloads without killing active A');
   h.journey.openChapter({ book: book('B'), chapterIndex: 0 } as never);
   assert.equal(h.getRoute(), 'reading');
   assert.equal(h.getActiveBook().bookId, 'B', 'D1 -> B must open B');
-  h.journey.open({ kind: 'fresh', detailKey: '' });
+  h.journey.open({ kind: 'readerRequest', detailKey: '' });
   assert.equal(h.getRoute(), 'downloads', 'B -> D2 must open D2 without killing active B');
 
   // Step 1: D2 -> B (reading).

@@ -381,3 +381,59 @@ test('strict-baseline rejects stale headroom while default mode allows monotonic
     },
   );
 });
+
+test('P1 exempts UIAbility lifecycle methods only when UIAbility is imported from HarmonyOS SDK modules', () => {
+  withFixture(
+    {
+      'entry/src/main/ets/KitAbility.ets': [
+        "import { UIAbility } from '@kit.AbilityKit';",
+        'export class KitAbility extends UIAbility {',
+        '  onWindowStageRestore(): void {}',
+        '}',
+      ].join('\n'),
+      'entry/src/main/ets/AliasedKitAbility.ets': [
+        "import { UIAbility as BaseAbility } from '@kit.AbilityKit';",
+        'export class AliasedKitAbility extends BaseAbility {',
+        '  onWindowStageCreate(): void {}',
+        '}',
+      ].join('\n'),
+      'entry/src/main/ets/DefaultOhosAbility.ets': [
+        "import HarmonyAbility from '@ohos.app.ability.UIAbility';",
+        'export class DefaultOhosAbility extends HarmonyAbility {',
+        '  onWindowStageDestroy(): void {}',
+        '}',
+      ].join('\n'),
+      'entry/src/main/ets/FakeAbility.ts': [
+        'class UIAbility {}',
+        'export class FakeAbility extends UIAbility {',
+        '  onCreate(): void {}',
+        '}',
+      ].join('\n'),
+      'entry/src/main/ets/FakeImportedBase.ts': 'export class UIAbility {}',
+      'entry/src/main/ets/FakeImportedAbility.ts': [
+        "import { UIAbility } from './FakeImportedBase';",
+        'export class FakeImportedAbility extends UIAbility {',
+        '  onDestroy(): void {}',
+        '}',
+      ].join('\n'),
+      'tests/abilities.test.ts': [
+        "import { KitAbility } from '../entry/src/main/ets/KitAbility';",
+        "import { AliasedKitAbility } from '../entry/src/main/ets/AliasedKitAbility';",
+        "import { DefaultOhosAbility } from '../entry/src/main/ets/DefaultOhosAbility';",
+        "import { FakeAbility } from '../entry/src/main/ets/FakeAbility';",
+        "import { FakeImportedAbility } from '../entry/src/main/ets/FakeImportedAbility';",
+        'new KitAbility().onWindowStageRestore();',
+        'new AliasedKitAbility().onWindowStageCreate();',
+        'new DefaultOhosAbility().onWindowStageDestroy();',
+        'new FakeAbility().onCreate();',
+        'new FakeImportedAbility().onDestroy();',
+      ].join('\n'),
+    },
+    (dir) => {
+      const result = runProbeCli(dir, 'p1', 'none', ['--json']);
+      assert.equal(result.status, 1, result.stderr);
+      const observed = JSON.parse(result.stdout).results[0].observed.map(item => item.symbol).sort();
+      assert.deepEqual(observed, ['FakeAbility.onCreate', 'FakeImportedAbility.onDestroy']);
+    },
+  );
+});

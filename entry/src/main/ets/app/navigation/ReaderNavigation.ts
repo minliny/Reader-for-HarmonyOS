@@ -33,6 +33,28 @@ export interface ReaderReturnContext {
   readonly detailParent: DetailOriginRoute;
   readonly fromDownloads: boolean;
   readonly downloadParent?: DownloadReturnContext;
+  readonly visitId?: number;
+  readonly readerRoute?: 'reading' | 'directory';
+  readonly directoryReturnTarget?: DirectoryReturnTarget;
+  readonly detailSeed?: RemoteReadingBookSeed;
+  readonly chapterIndex?: number;
+  readonly mangaOfflineChapterId?: string;
+}
+
+export interface ReaderRouteVisit {
+  readonly visitId: number;
+  readonly route: ReaderRoute;
+  readonly generation: number;
+  readonly directoryReturnTarget: DirectoryReturnTarget;
+  readonly settingsSection: SettingsSection;
+  readonly parentVisitId?: number;
+  readingOrigin?: ReadingOriginRoute;
+  fromDownloads?: boolean;
+  detailReturnRoute?: DetailReturnRoute;
+  detailReaderReturn?: ReaderReturnContext;
+  source?: SourceOrigin;
+  download?: DownloadOrigin;
+  rulesOrigin?: RulesManagementReturnTarget;
 }
 
 export interface ReaderExitLease {
@@ -46,26 +68,32 @@ interface ReaderReturnSnapshot {
   readonly retainedReader?: ReaderReturnContext;
 }
 
-interface DownloadOrigin {
+export interface DownloadOrigin {
   readonly target: DownloadReturnTarget;
   readonly book?: ShelfBook;
   readonly detailSeed?: RemoteReadingBookSeed;
   readonly detailParent: DetailReturnRoute;
   readonly readerReturn?: ReaderReturnContext;
   readonly detailReaderReturn?: ReaderReturnContext;
+  readonly readerRoute?: 'reading' | 'directory';
+  readonly chapterIndex?: number;
+  readonly mangaOfflineChapterId?: string;
 }
 
 interface DownloadReturnContext {
   readonly owner: ReaderRuntimeOwner;
   readonly origin: DownloadOrigin;
   readonly presentation: SharedDownloadReturnState;
+  readonly visitId?: number;
 }
 
 export interface DownloadReturnPorts {
   showBookshelf: () => void;
   showSettings: () => void;
   restoreReader: (context: ReaderReturnContext | undefined) => boolean;
-  resumeReader: (book: ShelfBook) => void;
+  resumeReader: (book: ShelfBook, context?: ReaderReturnContext, origin?: DownloadOrigin) => boolean;
+  revealReader?: (book: ShelfBook, context: ReaderReturnContext | undefined, origin: DownloadOrigin,
+    commitReveal?: () => void) => boolean;
   showBook: (book: ShelfBook, parent: DetailReturnRoute, restoreDirectory: boolean, detailSeed?: RemoteReadingBookSeed) => void;
 }
 
@@ -73,6 +101,13 @@ export interface DownloadChapterNavigationPorts {
   openBook: (parent: DetailReturnRoute) => void;
   readingActive: () => boolean;
   restoreDownloads: (intent: SharedDownloadOpeningIntent) => void;
+  requestReaderHandoff?: () => void;
+}
+
+export interface DownloadReadingLaunchMeta {
+  readonly readerRoute?: 'reading' | 'directory';
+  readonly chapterIndex?: number;
+  readonly mangaOfflineChapterId?: string;
 }
 
 interface DetailReturnPorts {
@@ -107,6 +142,34 @@ interface DownloadExitDestination {
   readonly detailKey: string;
 }
 
+interface DownloadChapterExitDestination {
+  readonly readerIdentity: string;
+  readonly owner: ReaderRuntimeOwner;
+  readonly run: () => boolean;
+}
+
+interface PendingDownloadParentRestore {
+  readonly owner: ReaderRuntimeOwner;
+  readonly origin: DownloadOrigin;
+  readonly presentation: SharedDownloadReturnState;
+  readonly visitId?: number;
+}
+
+interface ReturnRollbackExtras {
+  readonly returnedBookshelfFocus: BookshelfDetailReturnFocus | undefined;
+  readonly temporaryBackLease: TemporaryBackLease | undefined;
+  readonly preparedReaderDestination: PreparedReaderDestination;
+  readonly lastRouteMotion: ReaderRouteMotionKind;
+  readonly lastPreTransitionVisitIds: number[];
+}
+
+export interface ReaderNavigationRollbackState {
+  readonly trail: ReaderRouteVisit[];
+  readonly bookshelfDetailFocus: BookshelfDetailReturnFocus | undefined;
+  readonly pendingDownloadParentRestore: PendingDownloadParentRestore | undefined;
+  readonly extras: ReturnRollbackExtras | undefined;
+}
+
 type ReaderParentExitTarget = 'detailOrigin' | 'bookshelfPreparation';
 
 interface ReaderParentExit {
@@ -118,12 +181,14 @@ interface ReaderExitDecision {
   readonly target: ReaderExitTarget;
   readonly bookInfo?: BookInfoExitDestination;
   readonly downloadDetailKey?: string;
+  readonly downloadChapter?: DownloadChapterExitDestination;
 }
 
 export interface AcceptedReaderExitPorts {
   claimSystemFileExit: () => boolean;
   deliverSystemFile: () => void;
   openDownloads: (intent: SharedDownloadOpeningIntent) => void;
+  openDownloadChapter?: (run: () => boolean) => void;
   showReaderDetail: () => void;
   afterReaderDetail: (owner: ReaderRuntimeOwner, action: () => void) => void;
   openRules: () => void;
@@ -132,52 +197,161 @@ export interface AcceptedReaderExitPorts {
   returnToReadingOrigin: () => void;
 }
 
-/** Return state survives ordinary route generations. Feature owners still
- * control admission, session handoff and the download view's retained data. */
+const DEFAULT_SOURCE_ORIGIN: SourceOrigin = { target: 'settings', keyword: '' };
+const DEFAULT_DOWNLOAD_ORIGIN: DownloadOrigin = { target: 'settings', detailParent: 'bookshelf' };
+
+function cloneVisit(visit: ReaderRouteVisit): ReaderRouteVisit {
+  return { ...visit };
+}
+
+function createInitialRouteVisit(): ReaderRouteVisit {
+  return {
+    visitId: 1,
+    route: 'bookshelf',
+    generation: 0,
+    directoryReturnTarget: 'detail',
+    settingsSection: 'home',
+    readingOrigin: 'detail',
+    detailReturnRoute: 'bookshelf',
+    fromDownloads: false,
+    source: DEFAULT_SOURCE_ORIGIN,
+    download: DEFAULT_DOWNLOAD_ORIGIN,
+  };
+}
+
+/** Return state survives ordinary route generations. Visit-owned metadata lives
+ * directly on ReaderNavigation's routeTrail visits; pendingReaderExit and
+ * bookshelfDetailFocus remain in place. Feature owners still control admission,
+ * session handoff and the download view's retained data. */
 export class ReaderReturnNavigation {
-  private readingOriginRoute: ReadingOriginRoute = 'detail';
-  private detailReturnRoute: DetailReturnRoute = 'bookshelf';
-  private detailReaderReturn: ReaderReturnContext | undefined;
+  private readonly nav: ReaderNavigation | undefined;
+  private localTrail: ReaderRouteVisit[];
   private bookshelfDetailFocus: BookshelfDetailReturnFocus | undefined;
-  private readingFromDownloads: boolean = false;
   private readerParentExit: ReaderParentExit | undefined;
   private rulesExitReader: string | undefined;
-  private source: SourceOrigin = { target: 'settings', keyword: '' };
-  private download: DownloadOrigin = { target: 'settings', detailParent: 'bookshelf' };
   private bookInfoAfterReaderExit: BookInfoExitDestination | undefined;
   private showingBookInfoFromReader = false;
   private downloadsAfterReaderExit: DownloadExitDestination | undefined;
+  private downloadChapterAfterReaderExit: DownloadChapterExitDestination | undefined;
+  private pendingDownloadParentRestore: PendingDownloadParentRestore | undefined;
+  private pushingNewReadingFromDownloads: boolean = false;
+
+  constructor(nav?: ReaderNavigation) {
+    this.nav = nav;
+    this.localTrail = [createInitialRouteVisit()];
+  }
+
+  private get routeTrail(): ReaderRouteVisit[] {
+    return this.nav !== undefined ? this.nav.getTrail() : this.localTrail;
+  }
+
+  private currentVisitNode(): ReaderRouteVisit {
+    const trail = this.routeTrail;
+    return trail[trail.length - 1];
+  }
+
+  private findLastVisit(predicate: (visit: ReaderRouteVisit) => boolean): ReaderRouteVisit | undefined {
+    const trail = this.routeTrail;
+    for (let i = trail.length - 1; i >= 0; i -= 1) {
+      if (predicate(trail[i])) return trail[i];
+    }
+    return undefined;
+  }
+
+  private updateCurrentVisit(patch: Partial<ReaderRouteVisit>): void {
+    const trail = this.routeTrail;
+    const idx = trail.length - 1;
+    trail[idx] = { ...trail[idx], ...patch };
+    this.nav?.syncTrail();
+  }
+
+  private updateVisitById(visitId: number, patch: Partial<ReaderRouteVisit>): void {
+    const trail = this.routeTrail;
+    for (let i = trail.length - 1; i >= 0; i -= 1) {
+      if (trail[i].visitId === visitId) {
+        trail[i] = { ...trail[i], ...patch };
+        this.nav?.syncTrail();
+        return;
+      }
+    }
+  }
+
+  private snapshotTrailNodes(): ReaderRouteVisit[] {
+    return this.routeTrail.map(cloneVisit);
+  }
+
+  private restoreTrailNodes(next: ReaderRouteVisit[]): void {
+    if (this.nav !== undefined) {
+      this.nav.setTrail(next);
+    } else {
+      this.localTrail = next.map(cloneVisit);
+    }
+  }
+
+  private readingOriginValue(): ReadingOriginRoute {
+    return this.currentVisitNode().readingOrigin ?? 'detail';
+  }
+
+  private detailReturnValue(): DetailReturnRoute {
+    return this.currentVisitNode().detailReturnRoute ?? 'bookshelf';
+  }
+
+  private detailReaderReturnValue(): ReaderReturnContext | undefined {
+    const cur = this.currentVisitNode();
+    return cur.detailReaderReturn;
+  }
+
+  private fromDownloadsValue(): boolean {
+    const cur = this.currentVisitNode();
+    return cur.fromDownloads === true;
+  }
+
+  private sourceValue(): SourceOrigin {
+    return this.currentVisitNode().source ?? DEFAULT_SOURCE_ORIGIN;
+  }
+
+  private downloadValue(): DownloadOrigin {
+    return this.currentVisitNode().download ?? DEFAULT_DOWNLOAD_ORIGIN;
+  }
 
   snapshot(): ReaderReturnSnapshot {
-    return { readingOrigin: this.readingOriginRoute, detailParent: this.detailReturnRoute,
-      retainedReader: this.detailReaderReturn };
+    return {
+      readingOrigin: this.readingOriginValue(),
+      detailParent: this.detailReturnValue(),
+      retainedReader: this.detailReaderReturnValue(),
+    };
   }
 
   rememberBookshelfReaderOrigin(): void {
-    this.readingOriginRoute = 'bookshelf';
+    this.updateCurrentVisit({ readingOrigin: 'bookshelf' });
   }
 
   rememberDirectoryReaderOrigin(): void {
-    this.readingOriginRoute = 'directory';
+    this.updateCurrentVisit({ readingOrigin: 'directory' });
   }
 
   beginDetailEntry(retainedParent: DetailReturnRoute | undefined): void {
-    this.readingFromDownloads = false;
-    if (retainedParent !== 'reader') this.detailReaderReturn = undefined;
-    if (retainedParent === undefined || retainedParent === 'search' || retainedParent === 'discover') this.bookshelfDetailFocus = undefined;
+    const patch: Partial<ReaderRouteVisit> = { fromDownloads: false };
+    if (retainedParent !== 'reader') patch.detailReaderReturn = undefined;
+    this.updateCurrentVisit(patch);
+    if (retainedParent === undefined || retainedParent === 'search' || retainedParent === 'discover') {
+      this.bookshelfDetailFocus = undefined;
+    }
   }
 
   completeDetailEntry(origin: ReaderRoute, retainedParent: DetailReturnRoute | undefined,
     resumeImmediately: boolean): 'bookshelf' | 'detail' {
-    const entry = resumeImmediately && this.readingOriginRoute === 'bookshelf' ? 'bookshelf' : 'detail';
-    this.readingOriginRoute = entry;
-    this.detailReturnRoute = retainedParent ?? (origin === 'search' ? 'search' : 'bookshelf');
+    const currentOrigin = this.readingOriginValue();
+    const entry = resumeImmediately && currentOrigin === 'bookshelf' ? 'bookshelf' : 'detail';
+    this.updateCurrentVisit({
+      readingOrigin: entry,
+      detailReturnRoute: retainedParent ?? (origin === 'search' ? 'search' : 'bookshelf'),
+    });
     return entry;
   }
 
   leaveDetailJourney(): void {
-    this.readingFromDownloads = false;
-    this.detailReaderReturn = undefined;
+    this.updateCurrentVisit({ fromDownloads: false, detailReaderReturn: undefined });
     this.bookshelfDetailFocus = undefined;
   }
 
@@ -192,54 +366,137 @@ export class ReaderReturnNavigation {
   }
 
   private showReaderBookInfo(context: ReaderReturnContext, showDetail: () => void): void {
-    this.readingOriginRoute = 'detail';
+    const readingVisit = this.currentVisitNode();
+    const originalReadingOrigin = readingVisit.readingOrigin;
+    this.updateCurrentVisit({ readingOrigin: 'detail' });
     this.showingBookInfoFromReader = true;
     try {
       showDetail();
     } finally {
       this.showingBookInfoFromReader = false;
     }
-    this.detailReaderReturn = context;
-    this.detailReturnRoute = 'reader';
+    if (readingVisit.route === 'reading' && readingVisit.visitId !== this.currentVisitNode().visitId) {
+      this.updateVisitById(readingVisit.visitId, { readingOrigin: originalReadingOrigin });
+    }
+    this.updateCurrentVisit({ detailReaderReturn: context, detailReturnRoute: 'reader' });
   }
 
   readingOriginMotion(): ReaderRouteMotionKind {
     return this.showingBookInfoFromReader ? 'push' : 'pop';
   }
 
+  captureRollbackState(): ReaderNavigationRollbackState {
+    return {
+      trail: this.snapshotTrailNodes(),
+      bookshelfDetailFocus: this.bookshelfDetailFocus,
+      pendingDownloadParentRestore: this.pendingDownloadParentRestore,
+      extras: this.nav?.captureRollbackExtras(),
+    };
+  }
+
+  restoreRollbackState(state: ReaderNavigationRollbackState): void {
+    this.bookshelfDetailFocus = state.bookshelfDetailFocus;
+    this.pendingDownloadParentRestore = state.pendingDownloadParentRestore;
+    if (state.extras !== undefined) this.nav?.restoreRollbackExtras(state.extras);
+    this.restoreTrailNodes(state.trail);
+  }
+
+  flushPendingDownloadViewRestore(owner: ReaderRuntimeOwner,
+    restoreDownloadView: (state: SharedDownloadReturnState) => void): boolean {
+    const pending = this.pendingDownloadParentRestore;
+    if (pending === undefined || pending.owner !== owner) return false;
+    this.pendingDownloadParentRestore = undefined;
+    restoreDownloadView(pending.presentation);
+    return true;
+  }
+
+  clearPendingDownloadParentRestore(): void {
+    this.pendingDownloadParentRestore = undefined;
+  }
+
   restoreReaderBehindDetail(restore: (context: ReaderReturnContext | undefined) => boolean): boolean {
-    if (this.detailReturnRoute !== 'reader' || !restore(this.detailReaderReturn)) return false;
-    this.detailReaderReturn = undefined;
+    const target = this.detailReturnValue();
+    const context = this.detailReaderReturnValue();
+    if (target !== 'reader' || !restore(context)) return false;
+    this.updateCurrentVisit({ detailReaderReturn: undefined });
+    if (context !== undefined) {
+      const targetVisit = context.visitId !== undefined
+        ? this.findLastVisit((v: ReaderRouteVisit): boolean => v.visitId === context.visitId)
+        : this.findLastVisit((v: ReaderRouteVisit): boolean => v.route === 'reading');
+      if (targetVisit !== undefined && targetVisit.visitId !== this.currentVisitNode().visitId) {
+        this.updateVisitById(targetVisit.visitId, {
+          readingOrigin: context.originRoute,
+          detailReturnRoute: context.detailParent,
+          fromDownloads: context.fromDownloads,
+        });
+      }
+    }
     return true;
   }
 
   detailReturnTarget(owner: ReaderRuntimeOwner | undefined): DetailReturnRoute {
-    if (this.detailReturnRoute === 'reader' && owner !== undefined && this.detailReaderReturn?.owner === owner) return 'reader';
-    return this.detailReturnRoute === 'reader' ? 'bookshelf' : this.detailReturnRoute;
+    const detailParent = this.detailReturnValue();
+    const retained = this.detailReaderReturnValue();
+    if (detailParent === 'reader' && owner !== undefined && retained?.owner === owner) return 'reader';
+    return detailParent === 'reader' ? 'bookshelf' : detailParent;
   }
 
   setSourceOrigin(target: SourceManagementReturnTarget = 'settings', keyword: string = ''): void {
-    this.source = { target, keyword };
+    this.updateCurrentVisit({ source: { target, keyword } });
   }
 
-  sourceOrigin(): SourceOrigin { return this.source; }
+  sourceOrigin(): SourceOrigin { return this.sourceValue(); }
 
   takeSourceOrigin(): SourceOrigin {
-    const origin = this.source;
+    const origin = this.sourceValue();
     this.setSourceOrigin();
     return origin;
   }
 
-  rememberDownloadOrigin(route: ReaderRoute, currentBook: () => ShelfBook | undefined, detailSeed?: RemoteReadingBookSeed): void {
+  computeDownloadOrigin(route: ReaderRoute, currentBook: () => ShelfBook | undefined, detailSeed?: RemoteReadingBookSeed): DownloadOrigin {
     const target = route === 'bookshelf' || route === 'detail' || route === 'directory' ? route : 'settings';
     const book = target === 'detail' || target === 'directory' ? currentBook() : undefined;
     const seed = book !== undefined && detailSeed?.sourceId === book.sourceId && detailSeed.bookId === book.bookId ? detailSeed : undefined;
-    this.download = { target, book, detailSeed: seed,
-      detailParent: this.detailReturnRoute,
-      detailReaderReturn: this.detailReturnRoute === 'reader' ? this.detailReaderReturn : undefined };
+    const detailParent = this.detailReturnValue();
+    return {
+      target,
+      book,
+      detailSeed: seed,
+      detailParent,
+      detailReaderReturn: detailParent === 'reader' ? this.detailReaderReturnValue() : undefined,
+    };
   }
 
-  downloadsFromSettings(): boolean { return this.download?.target === 'settings'; }
+  rememberDownloadOrigin(route: ReaderRoute, currentBook: () => ShelfBook | undefined, detailSeed?: RemoteReadingBookSeed): void {
+    this.updateCurrentVisit({ download: this.computeDownloadOrigin(route, currentBook, detailSeed) });
+  }
+
+  bindActiveReaderDownloadOrigin(book: ShelfBook, readerReturn: ReaderReturnContext | undefined,
+    detailSeed?: RemoteReadingBookSeed, meta?: DownloadReadingLaunchMeta): void {
+    const detailParent = readerReturn?.detailParent ?? this.detailReturnValue();
+    const seed = detailSeed?.sourceId === book.sourceId && detailSeed.bookId === book.bookId ? detailSeed : undefined;
+    const origin: DownloadOrigin = {
+      target: 'reading',
+      book,
+      detailSeed: seed,
+      detailParent,
+      readerReturn,
+      readerRoute: meta?.readerRoute ?? 'reading',
+      chapterIndex: meta?.chapterIndex,
+      mangaOfflineChapterId: meta?.mangaOfflineChapterId,
+    };
+    this.updateCurrentVisit({ download: origin });
+  }
+
+  currentDownloadOrigin(): DownloadOrigin {
+    return this.downloadValue();
+  }
+
+  currentReadingFromDownloads(): boolean {
+    return this.fromDownloadsValue();
+  }
+
+  downloadsFromSettings(): boolean { return this.downloadValue().target === 'settings'; }
 
   requestDownloadsAfterExit(book: ShelfBook, context: ReaderReturnContext | undefined, lease: ReaderExitLease, detailKey: string): void {
     const pending = this.downloadsAfterReaderExit;
@@ -248,72 +505,189 @@ export class ReaderReturnNavigation {
     lease.request('navigation');
   }
 
+  requestDownloadChapterAfterExit(lease: ReaderExitLease, owner: ReaderRuntimeOwner, run: () => boolean): void {
+    const pending = this.downloadChapterAfterReaderExit;
+    if (pending?.readerIdentity === lease.readerIdentity && pending.owner === owner) return;
+    this.downloadChapterAfterReaderExit = { readerIdentity: lease.readerIdentity, owner, run };
+    lease.request('navigation');
+  }
+
   private downloadReaderDetailParent(): DetailOriginRoute {
-    const origin = this.download;
+    const origin = this.downloadValue();
     if (origin.target === 'reading' && origin.readerReturn !== undefined) return origin.readerReturn.detailParent;
     if (origin.target !== 'reading' && origin.target !== 'detail' && origin.target !== 'directory') return 'bookshelf';
     return origin.detailParent === 'reader' ? origin.detailReaderReturn?.detailParent ?? 'bookshelf' : origin.detailParent;
   }
 
   openReadingFromDownloads(open: (parent: DetailReturnRoute) => boolean): boolean {
-    const previous = this.readingOriginRoute;
+    const savedTrail = this.snapshotTrailNodes();
+    const savedFocus = this.bookshelfDetailFocus;
     const parent = this.downloadReaderDetailParent();
-    this.readingOriginRoute = 'detail';
+    const downloadVisit = this.currentVisitNode();
+    const parentDownload: DownloadOrigin | undefined = downloadVisit.download;
+    this.updateCurrentVisit({ readingOrigin: 'detail', download: parentDownload });
     let admitted = false;
+    this.pushingNewReadingFromDownloads = true;
     try {
       admitted = open(parent);
-      if (admitted) this.readingFromDownloads = true;
+      if (admitted) {
+        this.updateCurrentVisit({ fromDownloads: true });
+      }
       return admitted;
     } finally {
-      if (!admitted) this.readingOriginRoute = previous;
+      this.pushingNewReadingFromDownloads = false;
+      if (!admitted) {
+        this.restoreTrailNodes(savedTrail);
+        this.bookshelfDetailFocus = savedFocus;
+      }
     }
   }
 
+  isPushingNewReadingFromDownloads(): boolean {
+    return this.pushingNewReadingFromDownloads;
+  }
+
   returnFromDownloads(ports: DownloadReturnPorts): void {
-    const origin = this.download;
-    this.readingFromDownloads = false;
+    // Read-only until target admission succeeds. Never clear fromDownloads,
+    // readerReturn, or overwrite parent D1 before admission confirms.
+    const origin = this.downloadValue();
     if (origin.target === 'bookshelf') {
+      this.updateCurrentVisit({ fromDownloads: false });
       ports.showBookshelf();
       return;
     }
     if (origin.target === 'settings' || origin.book === undefined) {
+      this.updateCurrentVisit({ fromDownloads: false });
       ports.showSettings();
       return;
     }
     if (origin.target === 'reading') {
       const context = origin.readerReturn;
-      this.download = { ...origin, readerReturn: undefined };
-      if (!ports.restoreReader(context)) this.readingOriginRoute = 'detail';
-      ports.resumeReader(origin.book);
-      // Admission can replace the parent and the download return origin.
-      ports.restoreReader(context);
+      // Primary keep-alive path: directly reveal the live reading visit without
+      // tearing down or re-calling ordinary bookshelf open flow.
+      let revealedMetadataCommitted = false;
+      const commitReveal = (): void => {
+        if (revealedMetadataCommitted) return;
+        revealedMetadataCommitted = true;
+        if (context !== undefined && context.fromDownloads && context.downloadParent !== undefined) {
+          // Defer restoring parent D1 into shared SharedDownloadPresentation until D2 finishes
+          // sliding out / D1 resumes, so D2 never flashes D1's list/filter mid-exit.
+          this.updateCurrentVisit({
+            readingOrigin: context.originRoute,
+            detailReturnRoute: context.detailParent,
+            fromDownloads: context.fromDownloads,
+            download: context.downloadParent.origin,
+          });
+          this.pendingDownloadParentRestore = {
+            owner: context.downloadParent.owner,
+            origin: context.downloadParent.origin,
+            presentation: context.downloadParent.presentation,
+            visitId: context.downloadParent.visitId,
+          };
+        } else if (context !== undefined) {
+          this.updateCurrentVisit({
+            readingOrigin: context.originRoute,
+            detailReturnRoute: context.detailParent,
+            fromDownloads: context.fromDownloads,
+          });
+        } else {
+          this.updateCurrentVisit({ fromDownloads: false });
+        }
+      };
+      if (ports.revealReader !== undefined && ports.revealReader(origin.book, context, origin, commitReveal)) {
+        commitReveal();
+        return;
+      }
+      // Rebuild path (session genuinely ended): snapshot full navigation state so a refusal
+      // or thrown error leaves D2 and its entire parent chain intact.
+      const savedState = this.captureRollbackState();
+      let admitted = false;
+      try {
+        admitted = ports.resumeReader(origin.book, context, origin) === true;
+      } finally {
+        if (!admitted) {
+          this.restoreRollbackState(savedState);
+        }
+      }
+      if (!admitted) return;
+      // Commit once after admission succeeds.
+      if (context !== undefined) {
+        if (context.fromDownloads && context.downloadParent !== undefined) {
+          this.pendingDownloadParentRestore = undefined;
+          if (!ports.restoreReader(context)) {
+            this.updateCurrentVisit({
+              readingOrigin: context.originRoute,
+              detailReturnRoute: context.detailParent,
+              fromDownloads: false,
+            });
+          }
+        } else {
+          this.updateCurrentVisit({
+            readingOrigin: context.originRoute,
+            detailReturnRoute: context.detailParent,
+            fromDownloads: false,
+          });
+        }
+      } else {
+        this.updateCurrentVisit({ readingOrigin: 'detail', fromDownloads: false });
+      }
       return;
     }
-    this.detailReaderReturn = origin.detailReaderReturn;
+    this.updateCurrentVisit({ fromDownloads: false, detailReaderReturn: origin.detailReaderReturn });
     ports.showBook(origin.book, origin.detailParent, origin.target === 'directory', origin.detailSeed);
   }
 
-  captureReaderReturn(owner: ReaderRuntimeOwner, captureDownloadView: () => SharedDownloadReturnState): ReaderReturnContext {
-    if (this.detailReturnRoute === 'reader' && this.detailReaderReturn?.owner === owner) return this.detailReaderReturn;
-    return { owner, originRoute: this.readingOriginRoute,
-      detailParent: this.detailReturnRoute === 'reader' ? this.detailReaderReturn?.detailParent ?? 'bookshelf' : this.detailReturnRoute,
-      fromDownloads: this.readingFromDownloads,
-      downloadParent: this.readingFromDownloads ? { owner, origin: this.download, presentation: captureDownloadView() } : undefined };
+  captureReaderReturn(owner: ReaderRuntimeOwner, captureDownloadView: () => SharedDownloadReturnState,
+    meta?: { detailSeed?: RemoteReadingBookSeed; chapterIndex?: number; mangaOfflineChapterId?: string }): ReaderReturnContext {
+    const cur = this.currentVisitNode();
+    if (this.detailReturnValue() === 'reader' && this.detailReaderReturnValue()?.owner === owner) {
+      return this.detailReaderReturnValue()!;
+    }
+    const fromDownloads = this.fromDownloadsValue();
+    const pendingParent = this.pendingDownloadParentRestore?.owner === owner ? this.pendingDownloadParentRestore : undefined;
+    const downloadOrigin = pendingParent?.origin ?? this.downloadValue();
+    const downloadVisit = this.findLastVisit((v: ReaderRouteVisit): boolean => v.route === 'downloads');
+    const detailParent = this.detailReturnValue();
+    return {
+      owner,
+      originRoute: this.readingOriginValue(),
+      detailParent: detailParent === 'reader' ? this.detailReaderReturnValue()?.detailParent ?? 'bookshelf' : detailParent,
+      fromDownloads,
+      visitId: cur.visitId,
+      readerRoute: cur.route === 'directory' && cur.directoryReturnTarget === 'readerControl' ? 'directory' : 'reading',
+      directoryReturnTarget: cur.directoryReturnTarget,
+      detailSeed: meta?.detailSeed,
+      chapterIndex: meta?.chapterIndex,
+      mangaOfflineChapterId: meta?.mangaOfflineChapterId,
+      downloadParent: fromDownloads
+        ? {
+            owner,
+            origin: downloadOrigin,
+            presentation: pendingParent?.presentation ?? captureDownloadView(),
+            visitId: pendingParent?.visitId ?? downloadVisit?.visitId,
+          }
+        : undefined,
+    };
   }
 
   restoreReaderReturn(context: ReaderReturnContext, restoreDownloadView: (state: SharedDownloadReturnState) => void): void {
-    this.readingOriginRoute = context.originRoute;
-    this.detailReturnRoute = context.detailParent;
-    this.readingFromDownloads = context.fromDownloads;
+    const patch: Partial<ReaderRouteVisit> = {
+      readingOrigin: context.originRoute,
+      detailReturnRoute: context.detailParent,
+      fromDownloads: context.fromDownloads,
+    };
     if (context.fromDownloads && context.downloadParent?.owner === context.owner) {
-      this.download = context.downloadParent.origin;
+      patch.download = context.downloadParent.origin;
+      this.updateCurrentVisit(patch);
       restoreDownloadView(context.downloadParent.presentation);
+      return;
     }
+    this.updateCurrentVisit(patch);
   }
 
   reopenPreservingReaderReturn(capture: () => ReaderReturnContext | undefined,
     open: (parent: DetailReturnRoute) => void, restore: (context: ReaderReturnContext | undefined) => boolean): void {
-    const parent = this.detailReturnRoute;
+    const parent = this.detailReturnValue();
     const context = capture();
     open(parent);
     restore(context);
@@ -348,13 +722,15 @@ export class ReaderReturnNavigation {
   cancelReaderExit(): void {
     this.bookInfoAfterReaderExit = undefined;
     this.downloadsAfterReaderExit = undefined;
+    this.downloadChapterAfterReaderExit = undefined;
     this.rulesExitReader = undefined;
     this.readerParentExit = undefined;
   }
 
   private consumeSystemFileExit(): void {
     this.cancelReaderExit();
-    this.readingFromDownloads = false;
+    this.pendingDownloadParentRestore = undefined;
+    this.updateCurrentVisit({ fromDownloads: false });
   }
 
   dispatchAcceptedReaderExit(readerIdentity: string, bookIdentity: string | undefined, owner: ReaderRuntimeOwner,
@@ -366,6 +742,12 @@ export class ReaderReturnNavigation {
     }
     const decision = this.takeReaderExit(readerIdentity, bookIdentity, owner);
     switch (decision.target) {
+      case 'downloadChapter': {
+        const pending = decision.downloadChapter;
+        if (pending === undefined || ports.openDownloadChapter === undefined) return;
+        ports.openDownloadChapter(pending.run);
+        return;
+      }
       case 'requestedDownloads': ports.openDownloads({ kind: 'readerRequest', detailKey: decision.downloadDetailKey ?? '' }); return;
       case 'returnToDownloads': ports.openDownloads({ kind: 'resume' }); return;
       case 'bookInfo': {
@@ -385,15 +767,19 @@ export class ReaderReturnNavigation {
 
   private takeReaderExit(readerIdentity: string, bookIdentity: string | undefined, owner: ReaderRuntimeOwner | undefined): ReaderExitDecision {
     const downloads = this.downloadsAfterReaderExit;
+    const downloadChapter = this.downloadChapterAfterReaderExit;
     const parentExit = this.readerParentExit;
     const requestedParent = parentExit?.readerIdentity === readerIdentity ? parentExit.target : undefined;
     const pendingBookInfo = this.bookInfoAfterReaderExit;
     const bookInfo = pendingBookInfo?.readerIdentity === readerIdentity ? pendingBookInfo : undefined;
     const requestedDownloads = downloads !== undefined && downloads.readerIdentity === readerIdentity &&
       (downloads.context === undefined || downloads.context.owner === owner);
+    const requestedDownloadChapter = downloadChapter !== undefined && downloadChapter.readerIdentity === readerIdentity &&
+      downloadChapter.owner === owner;
     const target = readerExitTarget({
       requestedDownloads,
-      fromDownloads: this.readingFromDownloads,
+      requestedDownloadChapter,
+      fromDownloads: this.fromDownloadsValue(),
       requestedBookInfo: bookInfo !== undefined,
       admittedBookInfo: bookInfo !== undefined && bookInfo.bookIdentity === bookIdentity && bookInfo.context.owner === owner,
       requestedRules: this.rulesExitReader === readerIdentity,
@@ -404,17 +790,37 @@ export class ReaderReturnNavigation {
     // An exit request can be cancelled while saving. Only an accepted exit
     // replaces the destination of Back in the downloads scene.
     if (target === 'requestedDownloads' && downloads !== undefined) {
-      this.download = { ...this.download, target: 'reading', book: downloads.book, readerReturn: downloads.context };
+      const existing = this.downloadValue();
+      this.updateCurrentVisit({
+        download: {
+          ...existing,
+          target: 'reading',
+          book: downloads.book,
+          readerReturn: downloads.context,
+          detailSeed: downloads.context?.detailSeed ?? existing.detailSeed,
+          readerRoute: downloads.context?.readerRoute ?? 'reading',
+          chapterIndex: downloads.context?.chapterIndex,
+          mangaOfflineChapterId: downloads.context?.mangaOfflineChapterId,
+        },
+      });
     }
-    if (target === 'returnToDownloads') this.readingFromDownloads = false;
-    return { target, bookInfo: target === 'bookInfo' ? bookInfo : undefined,
-      downloadDetailKey: target === 'requestedDownloads' ? downloads?.detailKey : undefined };
+    if (target === 'returnToDownloads') this.updateCurrentVisit({ fromDownloads: false });
+    return {
+      target,
+      bookInfo: target === 'bookInfo' ? bookInfo : undefined,
+      downloadDetailKey: target === 'requestedDownloads' ? downloads?.detailKey : undefined,
+      downloadChapter: target === 'downloadChapter' ? downloadChapter : undefined,
+    };
   }
 
   retire(): void {
-    this.download = { ...this.download, readerReturn: undefined, detailReaderReturn: undefined };
-    this.detailReaderReturn = undefined;
+    const existing = this.downloadValue();
+    this.updateCurrentVisit({
+      download: { ...existing, readerReturn: undefined, detailReaderReturn: undefined },
+      detailReaderReturn: undefined,
+    });
     this.bookshelfDetailFocus = undefined;
+    this.pendingDownloadParentRestore = undefined;
     this.cancelReaderExit();
   }
 }
@@ -435,6 +841,9 @@ export interface ReaderNavigationSnapshot {
   readonly generation: number;
   readonly directoryReturnTarget: DirectoryReturnTarget;
   readonly settingsSection: SettingsSection;
+  readonly visitId?: number;
+  readonly parentVisitId?: number;
+  readonly motion?: ReaderRouteMotionKind;
 }
 
 export type ReaderBackTarget = 'bookshelf' | 'leaveSelection' | 'bookshelfSettingsOrigin' | 'generalSettingsHome' |
@@ -479,6 +888,7 @@ export function readerBackTarget(route: ReaderRoute, section: SettingsSection): 
 
 export interface ReaderExitNavigation {
   readonly requestedDownloads: boolean;
+  readonly requestedDownloadChapter?: boolean;
   readonly fromDownloads: boolean;
   readonly requestedBookInfo: boolean;
   readonly admittedBookInfo: boolean;
@@ -487,11 +897,12 @@ export interface ReaderExitNavigation {
   readonly requestedBookshelfPreparation: boolean;
 }
 
-export type ReaderExitTarget = 'requestedDownloads' | 'returnToDownloads' | 'bookInfo' |
+export type ReaderExitTarget = 'requestedDownloads' | 'downloadChapter' | 'returnToDownloads' | 'bookInfo' |
   'rules' | ReaderParentExitTarget | 'readingOrigin';
 
 export function readerExitTarget(exit: ReaderExitNavigation): ReaderExitTarget {
   if (exit.requestedBookshelfPreparation) return 'bookshelfPreparation';
+  if (exit.requestedDownloadChapter === true) return 'downloadChapter';
   if (exit.requestedDownloads) return 'requestedDownloads';
   if (exit.fromDownloads && !exit.requestedBookInfo && !exit.requestedRules) return 'returnToDownloads';
   if (exit.admittedBookInfo) return 'bookInfo';
@@ -509,20 +920,160 @@ function isMainTabRoute(route: ReaderRoute): boolean {
   return route === 'bookshelf' || route === 'settings' || route === 'discover';
 }
 
-/** Owns destination and presentation generation. The caller still decides
+/** Owns destination, visit trail and presentation generation. The caller still decides
  * when a feature transition is admissible and when to retire its overlays. */
 export class ReaderNavigation {
-  readonly returns: ReaderReturnNavigation = new ReaderReturnNavigation();
-  private current: ReaderNavigationSnapshot = {
-    route: 'bookshelf', generation: 0, directoryReturnTarget: 'detail', settingsSection: 'home',
-  };
-  private bookshelfSettingsReturn: 'bookshelf' | 'settings' = 'bookshelf';
-  private rulesManagementReturn: RulesManagementReturnTarget = 'settings';
+  readonly returns: ReaderReturnNavigation;
+  private nextVisitId: number = 1;
+  private routeTrail: ReaderRouteVisit[] = [{
+    visitId: 1,
+    route: 'bookshelf',
+    generation: 0,
+    directoryReturnTarget: 'detail',
+    settingsSection: 'home',
+    readingOrigin: 'detail',
+    detailReturnRoute: 'bookshelf',
+    fromDownloads: false,
+    source: DEFAULT_SOURCE_ORIGIN,
+    download: DEFAULT_DOWNLOAD_ORIGIN,
+  }];
+  private current: ReaderNavigationSnapshot = this.toSnapshot(this.routeTrail[0]);
   private returnedBookshelfFocus: BookshelfDetailReturnFocus | undefined;
   private temporaryBackLease: TemporaryBackLease | undefined;
   private preparedReaderDestination: PreparedReaderDestination = 'reading';
-  private routeTrail: ReaderRoute[] = ['bookshelf'];
   private lastRouteMotion: ReaderRouteMotionKind = 'tab';
+  private lastPreTransitionVisitIds: number[] = [1];
+
+  constructor() {
+    this.returns = new ReaderReturnNavigation(this);
+  }
+
+  getTrail(): ReaderRouteVisit[] {
+    return this.routeTrail;
+  }
+
+  setTrail(next: ReaderRouteVisit[]): void {
+    this.routeTrail = next.length > 0 ? next.map(cloneVisit) : [this.createVisit('bookshelf', 0, 'detail', 'home')];
+    this.syncCurrent();
+  }
+
+  syncTrail(): void {
+    this.syncCurrent();
+  }
+
+  captureRollbackExtras(): ReturnRollbackExtras {
+    return {
+      returnedBookshelfFocus: this.returnedBookshelfFocus,
+      temporaryBackLease: this.temporaryBackLease,
+      preparedReaderDestination: this.preparedReaderDestination,
+      lastRouteMotion: this.lastRouteMotion,
+      lastPreTransitionVisitIds: this.lastPreTransitionVisitIds.slice(),
+    };
+  }
+
+  restoreRollbackExtras(extras: ReturnRollbackExtras): void {
+    this.returnedBookshelfFocus = extras.returnedBookshelfFocus;
+    this.temporaryBackLease = extras.temporaryBackLease;
+    this.preparedReaderDestination = extras.preparedReaderDestination;
+    this.lastRouteMotion = extras.lastRouteMotion;
+    this.lastPreTransitionVisitIds = extras.lastPreTransitionVisitIds.slice();
+  }
+
+  captureRollbackState(): ReaderNavigationRollbackState {
+    return this.returns.captureRollbackState();
+  }
+
+  restoreRollbackState(state: ReaderNavigationRollbackState): void {
+    this.returns.restoreRollbackState(state);
+  }
+
+  private activeVisit(): ReaderRouteVisit {
+    return this.routeTrail[this.routeTrail.length - 1];
+  }
+
+  private createVisit(route: ReaderRoute, generation: number, target: DirectoryReturnTarget,
+    section: SettingsSection, parent?: ReaderRouteVisit): ReaderRouteVisit {
+    return {
+      visitId: ++this.nextVisitId,
+      route,
+      generation,
+      directoryReturnTarget: target,
+      settingsSection: section,
+      parentVisitId: parent?.visitId,
+      readingOrigin: parent?.readingOrigin,
+      fromDownloads: false,
+      detailReturnRoute: parent?.detailReturnRoute,
+      detailReaderReturn: route === 'detail' ? parent?.detailReaderReturn : undefined,
+      source: route === 'source' || route === 'sourceTools' ? parent?.source : undefined,
+      download: route === 'downloads' ? parent?.download : undefined,
+      rulesOrigin: route === 'rulesManagement' ? (parent?.rulesOrigin ?? (parent?.route === 'reading' || parent?.route === 'directory' ? 'reader' : 'settings')) : undefined,
+    };
+  }
+
+  private toSnapshot(visit: ReaderRouteVisit): ReaderNavigationSnapshot {
+    return {
+      route: visit.route,
+      generation: visit.generation,
+      directoryReturnTarget: visit.directoryReturnTarget,
+      settingsSection: visit.settingsSection,
+      visitId: visit.visitId,
+      parentVisitId: visit.parentVisitId,
+      motion: this.lastRouteMotion,
+    };
+  }
+
+  private syncCurrent(): void {
+    const visit = this.activeVisit();
+    if (this.current.route !== visit.route ||
+      this.current.generation !== visit.generation ||
+      this.current.directoryReturnTarget !== visit.directoryReturnTarget ||
+      this.current.settingsSection !== visit.settingsSection ||
+      this.current.visitId !== visit.visitId ||
+      this.current.parentVisitId !== visit.parentVisitId ||
+      this.current.motion !== this.lastRouteMotion) {
+      this.current = this.toSnapshot(visit);
+    }
+  }
+
+  currentVisit(): ReaderRouteVisit {
+    return cloneVisit(this.activeVisit());
+  }
+
+  rootRoute(): ReaderRoute {
+    return this.routeTrail[0].route;
+  }
+
+  stackVisitIds(): number[] {
+    return this.routeTrail.map((visit: ReaderRouteVisit): number => visit.visitId);
+  }
+
+  preTransitionStackVisitIds(): number[] {
+    return this.lastPreTransitionVisitIds.slice();
+  }
+
+  findVisitIndex(visitId: number): number {
+    for (let i = this.routeTrail.length - 1; i >= 0; i -= 1) {
+      if (this.routeTrail[i].visitId === visitId) return i;
+    }
+    return -1;
+  }
+
+  private bookshelfSettingsOriginRoute(): 'bookshelf' | 'settings' {
+    const cur = this.activeVisit();
+    if (cur.route !== 'bookshelfSettings') return 'bookshelf';
+    const parent = this.routeTrail.length >= 2 ? this.routeTrail[this.routeTrail.length - 2] : undefined;
+    return parent?.route === 'settings' ? 'settings' : 'bookshelf';
+  }
+
+  private rulesManagementOriginRoute(): RulesManagementReturnTarget {
+    const cur = this.activeVisit();
+    if (cur.route === 'rulesManagement') {
+      if (cur.rulesOrigin !== undefined) return cur.rulesOrigin;
+      const parent = this.routeTrail.length >= 2 ? this.routeTrail[this.routeTrail.length - 2] : undefined;
+      return parent?.route === 'reading' || parent?.route === 'directory' ? 'reader' : 'settings';
+    }
+    return cur.rulesOrigin ?? 'settings';
+  }
 
   prepareReaderDestination(route: PreparedReaderDestination): void {
     this.preparedReaderDestination = route;
@@ -632,9 +1183,9 @@ export class ReaderNavigation {
     if (route === 'settings') return this.current.settingsSection === 'home' ? 'general' : this.current.settingsSection;
     if ((route === 'source' || route === 'sourceTools') && this.returns.sourceOrigin().target === 'settings') return 'source';
     if (route === 'sync' && isReaderProductSurfaceEnabled('sync')) return route;
-    if (route === 'bookshelfSettings' && this.bookshelfSettingsReturn === 'settings') return route;
+    if (route === 'bookshelfSettings' && this.bookshelfSettingsOriginRoute() === 'settings') return route;
     if (route === 'downloads' && this.returns.downloadsFromSettings()) return route;
-    if (route === 'rulesManagement' && this.rulesManagementReturn === 'settings') return route;
+    if (route === 'rulesManagement' && this.rulesManagementOriginRoute() === 'settings') return route;
     return undefined;
   }
 
@@ -648,26 +1199,68 @@ export class ReaderNavigation {
   show(route: ReaderRoute, motion?: ReaderRouteMotionKind): ReaderNavigationSnapshot {
     if (this.current.route === 'directory' && this.current.directoryReturnTarget === 'detail' && route === 'reading')
       this.returns.rememberDirectoryReaderOrigin();
-    return this.presentRoute(route, this.current.directoryReturnTarget, motion);
+    const resolved = motion ?? (this.current.route === 'downloads' && route === 'reading' &&
+      this.returns.isPushingNewReadingFromDownloads() ? 'push' : undefined);
+    return this.presentRoute(route, this.current.directoryReturnTarget, resolved);
+  }
+
+  private lastIndexOfRoute(route: ReaderRoute): number {
+    for (let i = this.routeTrail.length - 1; i >= 0; i -= 1) {
+      if (this.routeTrail[i].route === route) return i;
+    }
+    return -1;
   }
 
   private presentRoute(route: ReaderRoute, target: DirectoryReturnTarget,
-    preferredMotion?: ReaderRouteMotionKind): ReaderNavigationSnapshot {
-    if (route !== this.current.route) {
-      const parent = this.routeTrail.lastIndexOf(route);
-      const tabs = isMainTabRoute(this.current.route) && isMainTabRoute(route);
-      this.lastRouteMotion = preferredMotion ?? (tabs ? 'tab' : parent >= 0 ? 'pop' : 'push');
-      switch (this.lastRouteMotion) {
-        case 'tab': this.routeTrail = [route]; break;
-        case 'pop': this.routeTrail = parent >= 0 ? this.routeTrail.slice(0, parent + 1) : [route]; break;
-        case 'push': this.routeTrail.push(route); break;
+    preferredMotion?: ReaderRouteMotionKind, targetVisitId?: number): ReaderNavigationSnapshot {
+    const previous = this.activeVisit();
+    if (route !== previous.route || (targetVisitId !== undefined && targetVisitId !== previous.visitId)) {
+      this.lastPreTransitionVisitIds = this.stackVisitIds();
+      const parentIdx = targetVisitId !== undefined
+        ? this.findVisitIndex(targetVisitId)
+        : this.lastIndexOfRoute(route);
+      const tabs = isMainTabRoute(previous.route) && isMainTabRoute(route);
+      const resolvedMotion: ReaderRouteMotionKind = preferredMotion ?? (tabs ? 'tab' : parentIdx >= 0 ? 'pop' : 'push');
+      this.lastRouteMotion = resolvedMotion;
+      switch (resolvedMotion) {
+        case 'tab': {
+          const tabVisit = this.createVisit(route, previous.generation, target, previous.settingsSection);
+          tabVisit.readingOrigin = previous.readingOrigin;
+          tabVisit.detailReturnRoute = previous.detailReturnRoute;
+          this.routeTrail = [tabVisit];
+          break;
+        }
+        case 'pop': {
+          if (parentIdx >= 0) {
+            const targetVisit = this.routeTrail[parentIdx];
+            this.routeTrail = this.routeTrail.slice(0, parentIdx + 1);
+            this.routeTrail[parentIdx] = {
+              ...targetVisit,
+              generation: previous.generation,
+              directoryReturnTarget: target,
+              settingsSection: previous.settingsSection,
+            };
+          } else {
+            const fallback = this.createVisit(route, previous.generation, target, previous.settingsSection, previous);
+            this.routeTrail = [fallback];
+          }
+          break;
+        }
+        case 'push': {
+          const next = this.createVisit(route, previous.generation, target, previous.settingsSection, previous);
+          this.routeTrail.push(next);
+          break;
+        }
       }
       this.temporaryBackLease = undefined;
-      if (this.current.route === 'bookshelf') this.returnedBookshelfFocus = undefined;
+      if (previous.route === 'bookshelf') this.returnedBookshelfFocus = undefined;
+      this.syncCurrent();
+      return this.current;
     }
-    if (route !== this.current.route || target !== this.current.directoryReturnTarget)
-      this.current = { route, generation: this.current.generation, directoryReturnTarget: target,
-        settingsSection: this.current.settingsSection };
+    if (target !== previous.directoryReturnTarget) {
+      this.routeTrail[this.routeTrail.length - 1] = { ...previous, directoryReturnTarget: target };
+      this.syncCurrent();
+    }
     return this.current;
   }
 
@@ -675,8 +1268,9 @@ export class ReaderNavigation {
     this.temporaryBackLease = undefined;
     this.returnedBookshelfFocus = undefined;
     this.returns.cancelReaderExit();
-    this.current = { route: this.current.route, generation: this.current.generation + 1,
-      directoryReturnTarget: this.current.directoryReturnTarget, settingsSection: this.current.settingsSection };
+    const prev = this.activeVisit();
+    this.routeTrail[this.routeTrail.length - 1] = { ...prev, generation: prev.generation + 1 };
+    this.syncCurrent();
     return this.current;
   }
 
@@ -795,9 +1389,16 @@ export class ReaderNavigation {
     return focus;
   }
 
-  openDownloadChapter(ports: DownloadChapterNavigationPorts): void {
+  openDownloadChapter(ports: DownloadChapterNavigationPorts): boolean {
     const opening = this.current;
-    if (opening.route !== 'downloads' || ports.readingActive()) return;
+    if (opening.route !== 'downloads') return false;
+    if (ports.readingActive()) {
+      // Switch-book from downloads while a covered reading session is still alive:
+      // ask the covered reader to save and hand off first; never drop D1 or A on refusal/cancel,
+      // and never fall through to a second openBook call after handoff.
+      ports.requestReaderHandoff?.();
+      return false;
+    }
     const admitted = this.returns.openReadingFromDownloads((parent: DetailReturnRoute): boolean => {
       ports.openBook(parent);
       return this.current.generation !== opening.generation && this.current.route === 'reading' && ports.readingActive();
@@ -807,18 +1408,51 @@ export class ReaderNavigation {
     if (!admitted && this.current.generation !== opening.generation &&
       (this.current.route === 'downloads' || this.current.route === 'detail') && !ports.readingActive())
       ports.restoreDownloads({ kind: 'resume' });
+    return admitted;
   }
 
   openDownloads(intent: SharedDownloadOpeningIntent, currentBook: () => ShelfBook | undefined,
-    advance: () => void, detailSeed?: RemoteReadingBookSeed): ReaderNavigationSnapshot | undefined {
+    advance: () => void, detailSeed?: RemoteReadingBookSeed,
+    captureReaderReturn?: () => ReaderReturnContext | undefined,
+    launchMeta?: DownloadReadingLaunchMeta): ReaderNavigationSnapshot | undefined {
     const opening = this.current;
     const origin = opening.route;
+    const originDirTarget = opening.directoryReturnTarget;
+    const fromActiveReader = intent.kind === 'readerRequest' &&
+      retainedReaderRoute(origin, originDirTarget) !== undefined;
     if (intent.kind === 'fresh' && origin !== 'bookshelf' && origin !== 'settings' &&
       origin !== 'detail' && origin !== 'directory') return undefined;
-    const book = intent.kind === 'fresh' && (origin === 'detail' || origin === 'directory') ? currentBook() : undefined;
+    const book = (intent.kind === 'fresh' && (origin === 'detail' || origin === 'directory')) || fromActiveReader
+      ? currentBook()
+      : undefined;
+    if (fromActiveReader && captureReaderReturn !== undefined && book === undefined) return undefined;
     if (!this.advanceOpening(opening, advance)) return undefined;
-    if (intent.kind === 'fresh') this.returns.rememberDownloadOrigin(origin, (): ShelfBook | undefined => book, detailSeed);
-    return this.show('downloads');
+    const readerReturn = fromActiveReader && captureReaderReturn !== undefined ? captureReaderReturn() : undefined;
+    if (intent.kind === 'resume') {
+      const parentDownloadVisit = this.routeTrail.length >= 2 ?
+        this.routeTrail[this.routeTrail.length - 2] : undefined;
+      if (parentDownloadVisit?.route === 'downloads') {
+        return this.presentRoute('downloads', originDirTarget, 'pop', parentDownloadVisit.visitId);
+      }
+      const existingDownloadIndex = this.lastIndexOfRoute('downloads');
+      if (existingDownloadIndex >= 0) {
+        return this.presentRoute('downloads', originDirTarget, 'pop', this.routeTrail[existingDownloadIndex].visitId);
+      }
+      return this.show('downloads', 'pop');
+    }
+    const next = this.show('downloads', 'push');
+    // Bind origin/book/parent strictly AFTER admission succeeded.
+    if (intent.kind === 'fresh') {
+      this.returns.rememberDownloadOrigin(origin, (): ShelfBook | undefined => book, detailSeed);
+    } else if (fromActiveReader && book !== undefined && captureReaderReturn !== undefined) {
+      this.returns.bindActiveReaderDownloadOrigin(book, readerReturn, detailSeed, {
+        readerRoute: origin === 'directory' && originDirTarget === 'readerControl' ? 'directory' : 'reading',
+        chapterIndex: launchMeta?.chapterIndex,
+        mangaOfflineChapterId: launchMeta?.mangaOfflineChapterId,
+      });
+      this.returns.clearPendingDownloadParentRestore();
+    }
+    return next;
   }
 
   returnFromDownloads(ports: DownloadReturnPorts): void {
@@ -869,9 +1503,10 @@ export class ReaderNavigation {
   }
 
   setSettingsSection(section: SettingsSection): ReaderNavigationSnapshot {
-    if (section !== this.current.settingsSection) {
-      this.current = { route: this.current.route, generation: this.current.generation,
-        directoryReturnTarget: this.current.directoryReturnTarget, settingsSection: section };
+    const prev = this.activeVisit();
+    if (section !== prev.settingsSection) {
+      this.routeTrail[this.routeTrail.length - 1] = { ...prev, settingsSection: section };
+      this.syncCurrent();
     }
     return this.current;
   }
@@ -895,23 +1530,26 @@ export class ReaderNavigation {
     const origin = opening.route;
     if (origin !== 'settings' && origin !== 'bookshelf') return undefined;
     if (!this.advanceOpening(opening, advance)) return undefined;
-    this.bookshelfSettingsReturn = origin;
-    return this.show('bookshelfSettings');
+    return this.show('bookshelfSettings', 'push');
   }
 
   backFromBookshelfSettings(showSettings: () => void, showBookshelf: () => void): void {
     if (this.current.route !== 'bookshelfSettings') return;
-    if (this.bookshelfSettingsReturn === 'settings') showSettings();
+    if (this.bookshelfSettingsOriginRoute() === 'settings') showSettings();
     else showBookshelf();
   }
 
   setRulesManagementOrigin(target: RulesManagementReturnTarget): void {
-    this.rulesManagementReturn = target;
+    const prev = this.activeVisit();
+    this.routeTrail[this.routeTrail.length - 1] = { ...prev, rulesOrigin: target };
+    this.syncCurrent();
   }
 
   takeRulesManagementOrigin(): RulesManagementReturnTarget {
-    const target = this.rulesManagementReturn;
-    this.rulesManagementReturn = 'settings';
+    const target = this.rulesManagementOriginRoute();
+    const prev = this.activeVisit();
+    this.routeTrail[this.routeTrail.length - 1] = { ...prev, rulesOrigin: 'settings' };
+    this.syncCurrent();
     return target;
   }
 

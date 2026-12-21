@@ -400,6 +400,7 @@ function createHandoffHarness(useTwoArgShowDownloads: boolean) {
 
 test('reading to downloads handoff publishes downloads route before ending reading session so detail is never exposed', () => {
   const harness = createHandoffHarness(true);
+  harness.navigation.show('detail');
   harness.journey.requestFromReader('');
   harness.exitActions.accepted('id-1');
 
@@ -415,6 +416,7 @@ test('reading to downloads handoff publishes downloads route before ending readi
 
 test('ReaderExitActions.accepted openDownloads fallback never ends reading before showDownloads even when caller ignores callback', () => {
   const harness = createHandoffHarness(false);
+  harness.navigation.show('detail');
   harness.journey.requestFromReader('');
   harness.exitActions.accepted('id-1');
 

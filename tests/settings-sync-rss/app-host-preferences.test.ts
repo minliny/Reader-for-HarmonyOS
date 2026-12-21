@@ -112,7 +112,6 @@ function resetAllTestState(): void {
   globals['__appPrefsBarrierCalls'] = 0;
   globals['__appPrefsThrowBarrier'] = false;
   ReaderControlPlacementPreferences.detach();
-  ReaderNavigationAppearancePreferences.detach();
   ReaderSmartGesturePreferences.detach();
   ReaderTtsPrivacyPreferences.detach();
 }
@@ -279,6 +278,7 @@ test('ReaderNavigationAppearancePreferences persists snapshot under reader_navig
   const ctx = { filesDir } as never;
 
   ReaderNavigationAppearancePreferences.attach(ctx);
+  try {
   const beforeBarrier = barrierCalls();
   await ReaderNavigationAppearancePreferences.save({ override: 'unset', renderMode: 'performance' });
   assert.equal(barrierCalls(), beforeBarrier + 1);
@@ -312,7 +312,7 @@ test('ReaderNavigationAppearancePreferences persists snapshot under reader_navig
       },
     }),
   };
-  ReaderNavigationAppearancePreferences.detach();
+  ReaderNavigationAppearancePreferences.detach(ctx);
   ReaderNavigationAppearancePreferences.attach(ctx);
   await assert.rejects(() => ReaderNavigationAppearancePreferences.save({ override: 'systemNative' }), /FLUSH_ERR/);
   assert.equal(appStorageValues.get(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY), true);
@@ -327,13 +327,16 @@ test('ReaderNavigationAppearancePreferences persists snapshot under reader_navig
 
   // Re-attach against real preferences stub before resetDefaults and verify persisted default snapshot.
   delete globals['__strictPrefsTest'];
-  ReaderNavigationAppearancePreferences.detach();
+  ReaderNavigationAppearancePreferences.detach(ctx);
   ReaderNavigationAppearancePreferences.attach(ctx);
   await ReaderNavigationAppearancePreferences.resetDefaults(() => true);
   const expectedDefaults = { override: 'systemNative', renderMode: 'quality' };
   assert.deepEqual(appStorageValues.get(NAVIGATION_APPEARANCE_STORAGE_KEY), expectedDefaults);
   const resetRaw = persistedPreferenceMap(filesDir, 'reader_navigation_appearance_v1').get('snapshot') as string;
   assert.deepEqual(JSON.parse(resetRaw), expectedDefaults);
+  } finally {
+    ReaderNavigationAppearancePreferences.detach(ctx);
+  }
 });
 
 test('ReaderNavigationAppearancePreferences preserves original AppStorage appearance on barrier/put/flush failures in both directions', async () => {
@@ -343,6 +346,7 @@ test('ReaderNavigationAppearancePreferences preserves original AppStorage appear
   const globals = globalThis as Record<string, unknown>;
 
   ReaderNavigationAppearancePreferences.attach(ctx);
+  try {
   await ReaderNavigationAppearancePreferences.save({ override: 'systemNative', renderMode: 'quality' });
   assert.deepEqual(appStorageValues.get(NAVIGATION_APPEARANCE_STORAGE_KEY), {
     override: 'systemNative',
@@ -377,7 +381,7 @@ test('ReaderNavigationAppearancePreferences preserves original AppStorage appear
       },
     }),
   };
-  ReaderNavigationAppearancePreferences.detach();
+  ReaderNavigationAppearancePreferences.detach(ctx);
   ReaderNavigationAppearancePreferences.attach(ctx);
   await assert.rejects(() => ReaderNavigationAppearancePreferences.save({ override: 'unset' }), /MODE_SWITCH_FLUSH_ERR/);
   assert.equal(appStorageValues.get(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY), true);
@@ -400,6 +404,9 @@ test('ReaderNavigationAppearancePreferences preserves original AppStorage appear
     override: 'unset',
     renderMode: 'quality',
   });
+  } finally {
+    ReaderNavigationAppearancePreferences.detach(ctx);
+  }
 });
 
 test('ReaderSmartGesturePreferences and ReaderTtsPrivacyPreferences persist, reload deterministically after restart, and gate on barrier', async () => {

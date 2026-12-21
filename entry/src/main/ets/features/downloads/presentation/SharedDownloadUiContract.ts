@@ -142,6 +142,7 @@ export interface SharedDownloadViewState {
   detailKey: string;
   listScroll: SharedDownloadScrollSnapshot;
   chapterScroll: SharedDownloadScrollSnapshot;
+  sortTitle?: boolean;
 }
 
 export type SharedDownloadReadingControl = 'title' | 'action';

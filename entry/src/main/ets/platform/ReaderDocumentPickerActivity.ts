@@ -26,7 +26,8 @@ export class ReaderDocumentPickerTicket {
 }
 
 class ReaderDocumentPickerRuntime {
-  scope: ReaderDocumentPickerScope | undefined = undefined;
+  readonly scopes: Map<number, ReaderDocumentPickerScope> = new Map<number, ReaderDocumentPickerScope>();
+  activeWindowId: number | undefined = undefined;
   epoch: number = 0;
   foreground: boolean = false;
   readonly listeners: Set<() => void> = new Set<() => void>();
@@ -36,26 +37,46 @@ class ReaderDocumentPickerRuntime {
 export class ReaderDocumentPickerActivity {
   private static readonly runtime: ReaderDocumentPickerRuntime = new ReaderDocumentPickerRuntime();
 
+  private static activeScope(): ReaderDocumentPickerScope | undefined {
+    const id = ReaderDocumentPickerActivity.runtime.activeWindowId;
+    if (id === undefined) return undefined;
+    return ReaderDocumentPickerActivity.runtime.scopes.get(id);
+  }
+
   static bind(windowId: number): void {
     if (!Number.isSafeInteger(windowId) || windowId < 0) throw new Error('Document picker main-window identity is invalid');
-    if (ReaderDocumentPickerActivity.runtime.scope?.windowId === windowId && ReaderDocumentPickerActivity.runtime.scope.active) return;
-    ReaderDocumentPickerActivity.retireScope();
+    const existing = ReaderDocumentPickerActivity.runtime.scopes.get(windowId);
+    if (existing !== undefined && existing.active) {
+      if (ReaderDocumentPickerActivity.runtime.activeWindowId === windowId) return;
+      ReaderDocumentPickerActivity.runtime.activeWindowId = windowId;
+      ReaderDocumentPickerActivity.runtime.epoch += 1;
+      ReaderDocumentPickerActivity.notify();
+      return;
+    }
+    const scope = new ReaderDocumentPickerScope(windowId, (): void => ReaderDocumentPickerActivity.notify());
+    ReaderDocumentPickerActivity.runtime.scopes.set(windowId, scope);
+    ReaderDocumentPickerActivity.runtime.activeWindowId = windowId;
     ReaderDocumentPickerActivity.runtime.epoch += 1;
-    ReaderDocumentPickerActivity.runtime.scope = new ReaderDocumentPickerScope(windowId,
-      (): void => ReaderDocumentPickerActivity.notify());
     ReaderDocumentPickerActivity.notify();
   }
 
   /** Actual window destruction only; ordinary Root/detach keeps invocations. */
-  static destroy(): void {
-    ReaderDocumentPickerActivity.retireScope();
-    ReaderDocumentPickerActivity.runtime.epoch += 1;
-    ReaderDocumentPickerActivity.runtime.foreground = false;
+  static destroy(expectedWindowId?: number): void {
+    const targetId = expectedWindowId ?? ReaderDocumentPickerActivity.runtime.activeWindowId;
+    if (targetId === undefined) return;
+    const scope = ReaderDocumentPickerActivity.runtime.scopes.get(targetId);
+    if (scope === undefined) return;
+    ReaderDocumentPickerActivity.retireScope(scope);
+    if (ReaderDocumentPickerActivity.runtime.activeWindowId === targetId) {
+      ReaderDocumentPickerActivity.runtime.activeWindowId = undefined;
+      ReaderDocumentPickerActivity.runtime.epoch += 1;
+      ReaderDocumentPickerActivity.runtime.foreground = false;
+    }
     ReaderDocumentPickerActivity.notify();
   }
 
-  static hasWindow(): boolean { return ReaderDocumentPickerActivity.runtime.scope?.active === true; }
-  static isPending(): boolean { return (ReaderDocumentPickerActivity.runtime.scope?.pending.size ?? 0) > 0; }
+  static hasWindow(): boolean { return ReaderDocumentPickerActivity.activeScope()?.active === true; }
+  static isPending(): boolean { return (ReaderDocumentPickerActivity.activeScope()?.pending.size ?? 0) > 0; }
   static windowEpoch(): number { return ReaderDocumentPickerActivity.runtime.epoch; }
 
   static setForeground(foreground: boolean): void {
@@ -66,7 +87,7 @@ export class ReaderDocumentPickerActivity {
 
   /** Reserve synchronously before constructing/calling the system picker. */
   static begin(expectedEpoch: number = ReaderDocumentPickerActivity.windowEpoch()): ReaderDocumentPickerTicket {
-    const scope = ReaderDocumentPickerActivity.runtime.scope;
+    const scope = ReaderDocumentPickerActivity.activeScope();
     if (scope === undefined || !scope.active) throw new Error('Document picker requires a current main window');
     if (expectedEpoch !== ReaderDocumentPickerActivity.runtime.epoch) throw new Error('Document picker original main window is no longer current');
     if (!ReaderDocumentPickerActivity.runtime.foreground) throw new Error('Document picker requires the foreground main window');
@@ -82,10 +103,8 @@ export class ReaderDocumentPickerActivity {
     return (): void => { ReaderDocumentPickerActivity.runtime.listeners.delete(listener); };
   }
 
-  private static retireScope(): void {
-    const scope = ReaderDocumentPickerActivity.runtime.scope;
-    ReaderDocumentPickerActivity.runtime.scope = undefined;
-    if (scope === undefined) return;
+  private static retireScope(scope: ReaderDocumentPickerScope): void {
+    ReaderDocumentPickerActivity.runtime.scopes.delete(scope.windowId);
     scope.active = false;
     // Retiring observation never cancels or settles the original invocation.
     scope.pending.clear();

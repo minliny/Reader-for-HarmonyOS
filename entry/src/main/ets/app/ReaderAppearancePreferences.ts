@@ -20,8 +20,8 @@ class ReaderAppearancePreferencesState {
 /** Existing v3 snapshot and preferences keys remain readable across upgrades. */
 export class ReaderAppearancePreferences implements ReaderAppearancePersistence {
   private static readonly sharedStates: Map<string, ReaderAppearancePreferencesState> = new Map();
-  private readonly context: common.UIAbilityContext;
-  private readonly state: ReaderAppearancePreferencesState;
+  private readonly contextProvider: () => common.UIAbilityContext;
+  private storeContext: common.UIAbilityContext | undefined = undefined;
   private store: ReaderHostPreferencesStore | undefined = undefined;
 
   private static stateKey(context: common.UIAbilityContext): string {
@@ -49,17 +49,25 @@ export class ReaderAppearancePreferences implements ReaderAppearancePersistence 
     ReaderAppearancePreferences.sharedStates.delete(key);
   }
 
-  constructor(context: common.UIAbilityContext) {
-    this.context = context;
-    this.state = ReaderAppearancePreferences.stateForContext(context);
+  constructor(context: common.UIAbilityContext | (() => common.UIAbilityContext)) {
+    this.contextProvider = typeof context === 'function' ? context : (): common.UIAbilityContext => context;
   }
 
-  hasUnconfirmedSave(): boolean { return this.state.unconfirmedSave; }
+  private currentContext(): common.UIAbilityContext {
+    return this.contextProvider();
+  }
+
+  private currentState(): ReaderAppearancePreferencesState {
+    return ReaderAppearancePreferences.stateForContext(this.currentContext());
+  }
+
+  hasUnconfirmedSave(): boolean { return this.currentState().unconfirmedSave; }
 
   async load(): Promise<ReaderAppearanceSnapshot> {
     return this.serialized(async (): Promise<ReaderAppearanceSnapshot> => {
+      const state = this.currentState();
       const store = await this.ensureStore();
-      const pending = this.state.unconfirmedSnapshot;
+      const pending = state.unconfirmedSnapshot;
       if (pending !== undefined) return normalizeReaderAppearanceSnapshot(pending);
       const raw = await store.get('snapshot', '');
       if (typeof raw !== 'string' || raw.length === 0) return createDefaultReaderAppearanceSnapshot();
@@ -74,26 +82,29 @@ export class ReaderAppearancePreferences implements ReaderAppearancePersistence 
   async save(snapshot: ReaderAppearanceSnapshot): Promise<void> {
     const encoded = JSON.stringify(normalizeReaderAppearanceSnapshot(snapshot));
     return this.serialized(async (): Promise<void> => {
+      const state = this.currentState();
       const store = await this.ensureStore();
       // Mark before dispatch: neither rejected put nor rejected flush proves
       // that the snapshot did not persist. Only a fulfilled flush confirms it.
-      this.state.unconfirmedSnapshot = normalizeReaderAppearanceSnapshot(
+      state.unconfirmedSnapshot = normalizeReaderAppearanceSnapshot(
         JSON.parse(encoded) as ReaderAppearanceSnapshot);
-      this.state.unconfirmedSave = true;
+      state.unconfirmedSave = true;
       await store.put('snapshot', encoded);
       await store.flush();
-      this.state.unconfirmedSave = false;
-      this.state.unconfirmedSnapshot = undefined;
+      state.unconfirmedSave = false;
+      state.unconfirmedSnapshot = undefined;
     });
   }
 
   private serialized<T>(operation: () => Promise<T>): Promise<T> {
-    return this.state.ioLane.enqueue(operation);
+    return this.currentState().ioLane.enqueue(operation);
   }
 
   private async ensureStore(): Promise<ReaderHostPreferencesStore> {
-    if (this.store === undefined) {
-      this.store = await openReaderHostPreferences(this.context, READER_APPEARANCE_PREFERENCES_NAME);
+    const ctx = this.currentContext();
+    if (this.store === undefined || this.storeContext !== ctx) {
+      this.store = await openReaderHostPreferences(ctx, READER_APPEARANCE_PREFERENCES_NAME);
+      this.storeContext = ctx;
     }
     return this.store;
   }

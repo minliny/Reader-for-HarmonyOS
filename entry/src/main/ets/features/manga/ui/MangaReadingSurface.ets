@@ -2145,7 +2145,11 @@ export struct MangaReadingSurface {
   }
 
   private setBrightness(percent: number, automatic: boolean = false): void {
-    if (this.brightnessOwner === 0 || !this.mounted) return;
+    if (!this.mounted) return;
+    const writer = ReaderWindowCoordinator.brightness();
+    if (this.brightnessOwner === 0 || !writer.isCurrent(this.brightnessOwner)) {
+      this.brightnessOwner = writer.claim();
+    }
     const owner = this.brightnessOwner;
     const generation = ++this.brightnessGeneration;
     this.automaticBrightness = automatic;
@@ -2165,12 +2169,13 @@ export struct MangaReadingSurface {
   }
 
   private restoreBrightness(): void {
-    if (!this.mounted || this.brightnessOwner !== 0) return;
+    const writer = ReaderWindowCoordinator.brightness();
+    if (!this.mounted || (this.brightnessOwner !== 0 && writer.isCurrent(this.brightnessOwner))) return;
     if (this.automaticBrightness) {
       this.loadBrightness();
       return;
     }
-    this.brightnessOwner = ReaderWindowCoordinator.brightness().claim();
+    this.brightnessOwner = writer.claim();
     const owner = this.brightnessOwner;
     const generation = ++this.brightnessGeneration;
     void ReaderWindowCoordinator.brightness().request(owner, readerBrightnessWindowValue(this.brightnessPercent))
