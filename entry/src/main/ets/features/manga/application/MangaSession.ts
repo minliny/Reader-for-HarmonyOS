@@ -675,6 +675,8 @@ export class MangaChapterPreparationCoordinator {
       cancelled: false,
     };
     const jobCurrent = (): boolean => !job.cancelled && this.cacheJobs.get(key) === job && current();
+    // Publish job identity BEFORE calling start() so synchronous requireCurrent(jobCurrent) succeeds.
+    this.cacheJobs.set(key, job);
     const start = (): Promise<void> => this.materialize(
       entry.chapter,
       entry.total,
@@ -685,12 +687,10 @@ export class MangaChapterPreparationCoordinator {
         if (jobCurrent()) onComplete();
       },
     );
-    // Serialize re-activation behind a cancelled job so old.abort and new.complete never overlap.
-    const promise = existing !== undefined
-      ? existing.promise.then(start, start)
-      : start();
+    // Start the replacement job immediately while isolating the old cancelled job via
+    // job-level currentness so old.abort never clobbers cacheJobs or invokes onComplete.
+    const promise = start();
     job.promise = promise;
-    this.cacheJobs.set(key, job);
     const clear = (): void => { if (this.cacheJobs.get(key) === job) this.cacheJobs.delete(key); };
     void promise.then(clear, clear);
     return promise;

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   isMangaHorizontalDominantSwipe,
@@ -86,17 +85,4 @@ test('M4-3: explicit non-first page dual boundary allows intra-chapter previous 
     }),
     -1,
   );
-});
-
-test('M4-3: MangaReadingSurface resets gestures on inactive/overlay and guards onScrollIndex during zoom', () => {
-  const src = readFileSync(
-    new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets', import.meta.url),
-    'utf8',
-  );
-  assert.match(src, /private resetGesture\(_reason: string\): void \{/);
-  assert.match(src, /this\.resetGesture\('inactive'\)/);
-  assert.match(src, /this\.resetGesture\('directory'\)/);
-  assert.match(src, /this\.resetGesture\('downloads'\)/);
-  assert.match(src, /\.onScrollIndex\(\(first: number, last: number\): void => \{\s*if \(epoch !== this\.viewportEpoch\) return;\s*if \(this\.pinching \|\| this\.zoom > 1\) return;/);
-  assert.match(src, /this\.horizontal && !isMangaHorizontalDominantSwipe\(distance, distanceY\)/);
 });

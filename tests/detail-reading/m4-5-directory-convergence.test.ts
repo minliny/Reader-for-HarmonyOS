@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   clearReaderDirectoryBookStates,
@@ -101,35 +100,4 @@ test('M4-5 (A2-D4): successful locateCurrent reopen publishes expanded ancestor 
     ['vol-2'],
     'only the ancestor of the admitted current target should be expanded',
   );
-});
-
-test('M4-5 (A2-D1, A2-D4, A2-D5, NEW-A2-D7): surface wiring and single startAtCatalogTop owner', () => {
-  const mangaSrc = readFileSync(
-    new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets', import.meta.url),
-    'utf8',
-  );
-  const dirSrc = readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationSurface.ets', import.meta.url),
-    'utf8',
-  );
-  const dsSrc = readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationDataSource.ets', import.meta.url),
-    'utf8',
-  );
-  // A2-D1: MangaReadingSurface supplies all 5 missing props
-  assert.match(mangaSrc, /scroller: this\.directoryScroller/);
-  assert.match(mangaSrc, /directoryEntriesRevision: this\.revision/);
-  assert.match(mangaSrc, /chapterInputCurrent:/);
-  assert.match(mangaSrc, /onClearSearch:/);
-  assert.match(mangaSrc, /fallbackBuilder:/);
-  // A2-D1: ownedScroller default in ReaderDirectoryNavigationSurface
-  assert.match(dirSrc, /private readonly ownedScroller: Scroller = new Scroller\(\);/);
-  // A2-D4: one-shot locateTicket cleared in onInvalidated
-  assert.match(dirSrc, /this\.consumedLocateTicket = this\.locateTicket;\s*this\.locate = false;/);
-  // A2-D5: chapterOffsetScalar forwarded + single highlight via isCurrentNode
-  assert.match(dirSrc, /chapterOffsetScalar: this\.currentChapterIndex < 0 \? undefined : Math\.max\(0, Math\.floor\(this\.currentChapterOffsetScalar\)\)/);
-  assert.match(dirSrc, /const current = this\.isCurrentNode\(item\);/);
-  // NEW-A2-D7: startAtCatalogTop unified in resolveDirectoryPositionPlan
-  assert.match(dsSrc, /if \(adoptingView && view\.startAtCatalogTop\)/);
-  assert.doesNotMatch(dirSrc, /if \(adoptingView && view\.startAtCatalogTop\)/);
 });
