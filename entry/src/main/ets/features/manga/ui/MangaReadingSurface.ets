@@ -373,6 +373,14 @@ export struct MangaReadingSurface {
   private pendingContinuousSavePage: number | undefined = undefined;
   private knownGeometryCount: number = 0;
   private ensuringFactsController: MangaSessionController | undefined = undefined;
+  private pendingFactsRange: {
+    controller: MangaSessionController;
+    startPage: number;
+    count: number;
+    generation: number;
+    epoch: number;
+  } | undefined = undefined;
+  private failedTileIdentities: Map<string, string> = new Map<string, string>();
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -600,6 +608,7 @@ export struct MangaReadingSurface {
     this.sliderPreviewPage = -1;
     this.recoveryRequired = false;
     this.ensuringFactsController = undefined;
+    this.pendingFactsRange = undefined;
     this.resetBoundaryPull(false);
     const generation = ++this.generation;
     await this.controller?.close('chapter').catch((): void => {});
@@ -683,6 +692,7 @@ export struct MangaReadingSurface {
   private resetViewport(page: number, x: number = 0, y: number = 0): void {
     this.syncEffectiveFit();
     this.syncMangaSettingsFromGateway();
+    this.zoom = 1;
     this.panX = 0;
     this.sliderPreviewPage = -1;
     this.error = '';
@@ -701,6 +711,7 @@ export struct MangaReadingSurface {
     this.paintedRegions.clear();
     this.activeTiles.clear();
     this.failedTileKeys = [];
+    this.failedTileIdentities.clear();
     this.firstVisibleRowIndex = 0;
     this.lastVisibleRowIndex = 0;
     this.firstVisiblePage = page;
@@ -882,13 +893,16 @@ export struct MangaReadingSurface {
       const displayHeight = geometry !== undefined ? this.displayHeight(geometry) : this.unknownRowHeight();
       const startY = this.usesContinuousFlow() ? this.pageStartOffsetVp(restoreTarget.page) : 0;
       const targetOffset = resolveMangaAnchorScrollOffset(startY, displayHeight, restoreTarget.y);
+      let scrollApplied = false;
       try {
         this.scroller.scrollTo({ xOffset: 0, yOffset: targetOffset, animation: false });
+        scrollApplied = true;
       } catch (_detached) {
-        // Ignore detached scroller during teardown.
+        // Keep pendingAnchorRestore intact so the next layout/frame retry can apply it.
       }
       const finish = (): void => {
         if (!this.current() || epoch !== this.viewportEpoch || restoreGen !== this.anchorRestoreGeneration) return;
+        if (!scrollApplied) return;
         this.anchorLayoutKey = targetLayoutKey;
         this.pendingAnchorRestore = undefined;
         if (this.usesContinuousFlow() && this.explicitContinuousPage === restoreTarget.page) {
@@ -1114,7 +1128,12 @@ export struct MangaReadingSurface {
   }
 
   private ensureUpcomingContinuousFacts(controller: MangaSessionController, startPage: number, count: number): void {
-    if (this.ensuringFactsController === controller) return;
+    const generation = this.generation;
+    const epoch = this.viewportEpoch;
+    if (this.ensuringFactsController === controller) {
+      this.pendingFactsRange = { controller, startPage, count, generation, epoch };
+      return;
+    }
     let missing = false;
     const end = Math.min(controller.totalPages, startPage + count);
     for (let page = startPage; page < end; page += 1) {
@@ -1125,8 +1144,6 @@ export struct MangaReadingSurface {
     }
     if (!missing) return;
     this.ensuringFactsController = controller;
-    const generation = this.generation;
-    const epoch = this.viewportEpoch;
     void controller.ensurePageFacts(startPage, count)
       .then((added: boolean): void => {
         if (added && this.current(generation) && epoch === this.viewportEpoch && this.restore === undefined &&
@@ -1140,6 +1157,17 @@ export struct MangaReadingSurface {
       .finally((): void => {
         if (this.ensuringFactsController === controller) {
           this.ensuringFactsController = undefined;
+          const pending = this.pendingFactsRange;
+          this.pendingFactsRange = undefined;
+          if (pending !== undefined &&
+            pending.controller === controller &&
+            pending.generation === this.generation &&
+            pending.epoch === this.viewportEpoch &&
+            this.current(pending.generation) &&
+            this.controller === controller &&
+            this.usesContinuousFlow()) {
+            this.ensureUpcomingContinuousFacts(controller, pending.startPage, pending.count);
+          }
         }
       });
   }
@@ -1319,15 +1347,21 @@ export struct MangaReadingSurface {
     if (controller === undefined || paint === undefined || controller.recoveryRequired ||
       controller.chapter?.manifest.manifestVersion !== paint.manifest || controller.displayedOrdinal !== paint.page ||
       controller.tile(paint.page, paint.region)?.image?.fileUri !== paint.uri) return !required;
+    if (this.usesContinuousFlow() && this.continuousRows.length > 0) {
+      const targetRow = this.continuousRows[this.rowIndexForAnchor(this.anchor.page, this.anchor.y)];
+      if (targetRow !== undefined && (paint.page !== targetRow.page || paint.region !== targetRow.region)) {
+        return !required;
+      }
+    }
     try { await controller.savePosition(paint.page, this.anchor.x, this.anchor.y); return this.current(); }
     catch (error) { if (this.current()) this.onSaveFailure(mangaUserError(mangaErrorCodeOf(error))); return false; }
   }
 
-  private async act(action: () => void | Promise<void>): Promise<void> {
+  private async act(action: () => void | Promise<void>, save: boolean = true): Promise<void> {
     if (!this.canAct() || this.busy || this.adjacent !== undefined) return;
     this.rearmScreenAwake();
     this.busy = true;
-    try { if (await this.saveVisible(false) && this.canAct()) await action(); }
+    try { if ((!save || await this.saveVisible(false)) && this.canAct()) await action(); }
     catch (error) {
       if (this.current() && !isLoginCancelledError(error) &&
         !(error instanceof Error && error.message === 'MANGA_SESSION_CANCELLED')) {
@@ -1656,7 +1690,12 @@ export struct MangaReadingSurface {
   private tileError(page: number, region: number, revision: number): string {
     const controllerError = this.controller?.tile(page, region)?.error ||
       this.controller?.visiblePages().find(row => row.ordinal === page)?.error || '';
-    return controllerError || (this.failedTileKeys.includes(this.tileKeyOf(page, region)) ? 'MANGA_TILE_FAILED' : '');
+    const key = this.tileKeyOf(page, region);
+    const currentUri = this.tileUri(page, region, revision);
+    const identity = this.failedTileIdentities.get(key);
+    const failureMatches = this.failedTileKeys.includes(key) &&
+      (identity === undefined || identity === `${this.generation}|${currentUri}`);
+    return controllerError || (failureMatches ? 'MANGA_TILE_FAILED' : '');
   }
   private requiresLogin(code: string): boolean {
     const upper = code.toUpperCase();
@@ -1711,9 +1750,13 @@ export struct MangaReadingSurface {
       if (isPageRetry) await this.controller?.retry(page);
       else await this.controller?.retryTile(page, region, this.failedTileKeys.includes(key));
       if (this.current()) {
-        this.failedTileKeys = isPageRetry
-          ? []
-          : this.failedTileKeys.filter((value: string): boolean => value !== key);
+        if (isPageRetry) {
+          this.failedTileKeys = [];
+          this.failedTileIdentities.clear();
+        } else {
+          this.failedTileKeys = this.failedTileKeys.filter((value: string): boolean => value !== key);
+          this.failedTileIdentities.delete(key);
+        }
         this.error = '';
         const hasVisibleFailedTile = resolveVisibleMangaFailedTiles({
           continuous: this.usesContinuousFlow(),
@@ -1761,6 +1804,7 @@ export struct MangaReadingSurface {
       const key = this.tileKeyOf(page, region);
       this.paintedRegions.delete(key);
       if (this.painted?.page === page && this.painted?.region === region) this.painted = undefined;
+      this.failedTileIdentities.set(key, `${this.generation}|${uri}`);
       if (!this.failedTileKeys.includes(key)) {
         this.failedTileKeys = this.failedTileKeys.concat([key]);
       }

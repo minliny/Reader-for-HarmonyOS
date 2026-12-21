@@ -669,9 +669,29 @@ export class MangaChapterPreparationCoordinator {
     const key = JSON.stringify([scope.sourceId, scope.bookId, scope.chapterUrl, scope.contentVersion, scope.decodeRevision]);
     const existing = this.cacheJobs.get(key);
     if (existing !== undefined && !existing.cancelled && this.isInWindow(existing.entry)) return existing.promise;
-    const promise = this.materialize(entry.chapter, entry.total, 'cache', current, modeOf, onComplete);
-    this.cacheJobs.set(key, { entry, promise, cancelled: false });
-    const clear = (): void => { if (this.cacheJobs.get(key)?.promise === promise) this.cacheJobs.delete(key); };
+    const job: { entry: MangaProtectedChapter; promise: Promise<void>; cancelled: boolean } = {
+      entry,
+      promise: Promise.resolve(),
+      cancelled: false,
+    };
+    const jobCurrent = (): boolean => !job.cancelled && this.cacheJobs.get(key) === job && current();
+    const start = (): Promise<void> => this.materialize(
+      entry.chapter,
+      entry.total,
+      'cache',
+      jobCurrent,
+      modeOf,
+      (): void => {
+        if (jobCurrent()) onComplete();
+      },
+    );
+    // Serialize re-activation behind a cancelled job so old.abort and new.complete never overlap.
+    const promise = existing !== undefined
+      ? existing.promise.then(start, start)
+      : start();
+    job.promise = promise;
+    this.cacheJobs.set(key, job);
+    const clear = (): void => { if (this.cacheJobs.get(key) === job) this.cacheJobs.delete(key); };
     void promise.then(clear, clear);
     return promise;
   }
