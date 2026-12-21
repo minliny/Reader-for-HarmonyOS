@@ -580,12 +580,11 @@ export struct ReaderIslandTimerMoreRow {
       wrap: FlexWrap.Wrap,
       justifyContent: FlexAlign.SpaceBetween,
       alignItems: ItemAlign.Center,
-      alignContent: FlexAlign.Center,
       space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) },
     }) {
       this.action(true);
       this.action(false);
-    }.width('100%').constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT })
+    }.width('100%')
       .padding({ left: 12, right: 12, top: 2, bottom: 2 });
   }
 }

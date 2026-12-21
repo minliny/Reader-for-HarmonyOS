@@ -644,7 +644,7 @@ function auditQuickModuleGroup(nodes, dock, host, moduleNode, moduleSpec, fontSc
     const playbackVp = validLayoutVp(playbackCtrl);
     const timerVp = validLayoutVp(timerCtrl);
     const moreVp = validLayoutVp(moreCtrl);
-    const row3Wrapper = timerCtrl && moreCtrl
+    const row3Inner = timerCtrl && moreCtrl
       ? timerCtrl.ancestors.findLast(a =>
         moreCtrl.ancestors.includes(a) &&
         a !== group &&
@@ -652,7 +652,16 @@ function auditQuickModuleGroup(nodes, dock, host, moduleNode, moduleSpec, fontSc
         (!playbackCtrl || !playbackCtrl.ancestors.includes(a)) &&
         (!sliderCtrl || !sliderCtrl.ancestors.includes(a)))
       : undefined;
-    const row3Vp = validLayoutVp(row3Wrapper);
+    const row3Slot = timerCtrl && moreCtrl && innerScroll
+      ? timerCtrl.ancestors.find(a =>
+        moreCtrl.ancestors.includes(a) &&
+        a.parent?.type === 'Column' &&
+        a.parent.parent === innerScroll &&
+        (!playbackCtrl || !playbackCtrl.ancestors.includes(a)) &&
+        (!sliderCtrl || !sliderCtrl.ancestors.includes(a)))
+      : undefined;
+    const row3Vp = validLayoutVp(row3Slot ?? row3Inner);
+    const row3InnerVp = row3Inner && row3Inner !== row3Slot ? validLayoutVp(row3Inner) : undefined;
     const scrollContentHeight = scrollChildVp?.height ?? (
       row3Vp && playbackVp ? (row3Vp.y2 - playbackVp.y1) : undefined
     );
@@ -671,6 +680,13 @@ function auditQuickModuleGroup(nodes, dock, host, moduleNode, moduleSpec, fontSc
         const innerBottomPad = row3Vp.y2 - Math.max(timerVp.y2, moreVp.y2);
         if (innerBottomPad - innerTopPad > 6) {
           failures.push(`unbalanced bottom padding inside last row: top=${round1(innerTopPad)}vp bottom=${round1(innerBottomPad)}vp`);
+        }
+        if (row3InnerVp) {
+          const flexTopPad = Math.min(timerVp.y1, moreVp.y1) - row3InnerVp.y1;
+          const flexBottomPad = row3InnerVp.y2 - Math.max(timerVp.y2, moreVp.y2);
+          if (flexBottomPad - flexTopPad > 6) {
+            failures.push(`unbalanced bottom padding inside last row: top=${round1(flexTopPad)}vp bottom=${round1(flexBottomPad)}vp`);
+          }
         }
       } else if (tailGap > 22) {
         failures.push(`excessive empty space below last row controls: ${round1(tailGap)}vp`);

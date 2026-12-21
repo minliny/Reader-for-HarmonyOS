@@ -75,7 +75,6 @@ export struct ReaderControlQuickModuleFrame {
       .id(this.resolvedGroupId())
       .width('100%')
       .height(this.moreSheetMode ? '100%' : this.availableHeight)
-      .padding(this.moreSheetMode ? 0 : TOK_BORDER_W)
       .backgroundColor(this.moreSheetMode ? Color.Transparent : readerAppColor('TOK_READ_STRIP', this.scheme))
       .border({ width: this.moreSheetMode ? 0 : TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
       .borderRadius(this.moreSheetMode ? 0 : 14)

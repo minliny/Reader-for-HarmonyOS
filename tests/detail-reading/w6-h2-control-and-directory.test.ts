@@ -109,7 +109,8 @@ test('control dock geometry reserves the grabber, module viewport and navigation
 
 test('all four quick secondary modules share ReaderControlQuickModuleFrame with zero inner card borders', () => {
   const frameSrc = readSource('ReaderControlQuickModuleFrame.ets');
-  assert.match(frameSrc, /\.padding\(this\.moreSheetMode \? 0 : TOK_BORDER_W\)/);
+  // ArkUI .border() already insets the child Scroll; duplicating .padding(TOK_BORDER_W) double-insets and clips row 3.
+  assert.doesNotMatch(frameSrc, /\.padding\(/);
   assert.match(frameSrc, /\.border\(\{ width: this\.moreSheetMode \? 0 : TOK_BORDER_W, color: readerAppColor\('TOK_READ_STRIP_LINE'/);
   assert.match(frameSrc, /\.borderRadius\(this\.moreSheetMode \? 0 : 14\)/);
   assert.match(frameSrc, /\.borderRadius\(this\.moreSheetMode \? 0 : Math\.max\(0, 14 - TOK_BORDER_W\)\)/);
