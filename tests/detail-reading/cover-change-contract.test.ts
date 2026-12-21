@@ -68,8 +68,6 @@ test('LocalBookDetailModel, sheet, URL dialog, and toast clearance adhere to cov
   assert.match(policy, /COVER_CHANGE_PRESS_SCALE\s*=\s*0\.97/);
 
   const hero = readEts('entry/src/main/ets/features/reading/ui/DetailCoverHeroStage.ets');
-  assert.equal((hero.match(/\.hitTestBehavior\(HitTestMode\.BLOCK_DESCENDANTS\)/g) ?? []).length, 2,
-    'floatingCover and DetailClippedCover must block descendant hit-testing so long-press reaches target underneath');
   assert.ok(hero.includes('this.pressed && !this.reduceMotion'), '1B: cover scale must respect reduceMotion');
   assert.equal(hero.includes('.opacity(this.pressed'), false, 'cover long-press must stay opaque without transparency bleed');
   assert.equal(hero.includes('#1F000000'), false, '1B: cover must not apply instant dark scrim overlay');

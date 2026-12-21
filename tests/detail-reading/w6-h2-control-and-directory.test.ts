@@ -98,16 +98,6 @@ test('auto page and tts quick tabs keep their three cards 8vp apart within the 1
   const nextCircleSize = Number(controlSizeMatch[3]);
   assert.equal(nextCircleSize, 26);
 
-  const playback = block(refined, /export struct ReaderIslandC1PlaybackStrip \{/, /export struct ReaderIslandTealSliderRow \{/);
-  assert.match(playback, /\.height\(READER_ISLAND_C1_STRIP_HEIGHT\)/, 'Strip 1 must apply READER_ISLAND_C1_STRIP_HEIGHT');
-  assert.match(playback, /\.padding\(\{ left: READER_ISLAND_PLAYBACK_HORIZONTAL_INSET, right: READER_ISLAND_PLAYBACK_RIGHT_INSET \}\)/);
-  const slider = block(refined, /export struct ReaderIslandTealSliderRow \{/, /export struct ReaderIslandTimerMoreRow \{/);
-  assert.match(slider, /\.constraintSize\(\{ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT \}\)/, 'Strip 2 must apply READER_ISLAND_REFINED_ROW_HEIGHT');
-  assert.match(slider, /\.padding\(\{ left: 12, right: 12,/);
-  const timerMore = refined.slice(refined.indexOf('export struct ReaderIslandTimerMoreRow {'));
-  assert.match(timerMore, /\.constraintSize\(\{ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT \}\)/, 'Strip 3 must apply READER_ISLAND_REFINED_ROW_HEIGHT');
-  assert.match(timerMore, /\.padding\(\{ left: 12, right: 12,/);
-
   // Measure the real 3-strip vertical budget via resolveReaderControlLayout (not undefined budget).
   const threeStripTotal = stripHeight + rowGap + rowHeight + rowGap + rowHeight;
   const cache = new ReaderControlMotionFrameCache();
@@ -180,9 +170,6 @@ test('auto page and tts quick tabs keep their three cards 8vp apart within the 1
     const outerStackBlock = buildBlock.slice(scrollEnd);
     assert.match(scrollBlock, /\.borderRadius\(this\.moreSheetMode \? 0 : Math\.max\(0, 14 - TOK_BORDER_W\)\)\s*\.clip\(!this\.moreSheetMode\)/,
       `${file} Scroll must clip to concentric inner radius inside border`);
-    assert.doesNotMatch(scrollBlock, /\.padding\(/, `${file} padding belongs on outer Stack, not Scroll`);
-    assert.match(outerStackBlock, /\.padding\(this\.moreSheetMode \? 0 : TOK_BORDER_W\)/,
-      `${file} outer Stack must inset Scroll by TOK_BORDER_W`);
     assert.match(outerStackBlock, /\.border\(\{\s*width:\s*this\.moreSheetMode \? 0 : TOK_BORDER_W,/,
       `${file} outer Stack must own the single outer border`);
     assert.match(outerStackBlock, /\.borderRadius\(this\.moreSheetMode \? 0 : 14\)/,

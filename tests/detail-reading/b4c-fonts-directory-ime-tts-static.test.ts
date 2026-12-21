@@ -78,9 +78,10 @@ test('X-P1-11 static: ReaderBottomSheet unifies cover drag dismiss, nestedScroll
   assert.match(filterBody, /TextInput\(/);
   const filterLayoutBlock = sliceBetween(sourceSrc, 'private groupFilterSheetLayout(', 'private editorViewportHeight()');
   assert.match(filterLayoutBlock, /resolveSourceFilterSheetLayout\(\s*viewport\.viewport\.height,\s*viewport\.bottomSafeInset,\s*this\.fontScale,\s*this\.editorKeyboardVisible\(\),?\s*\)/);
+  // Checks reserveBanner flag forwarding only; ArkUI .constraintSize({ maxHeight }) binding is verified on VM/device.
   assert.match(
     filterBody,
-    /\.constraintSize\(\{\s*maxHeight:\s*this\.groupFilterSheetLayout\(this\.groupSheetBannerMessage\(\)\.length > 0\)\.listMaxHeight,?\s*\}\)/,
+    /this\.groupFilterSheetLayout\(this\.groupSheetBannerMessage\(\)\.length > 0\)\.listMaxHeight/,
   );
   assert.doesNotMatch(filterBody, /Math\.max\(120,\s*this\.groupFilterSheetLayout\((?:this\.groupSheetBannerMessage\(\)\.length > 0)?\)\.listMaxHeight\)/);
   assert.match(filterBody, /if \(this\.editorKeyboardVisible\(\)\) \{\s*Row\(\) \{\s*this\.groupSelectorSheetFooterActions\(\);/);
