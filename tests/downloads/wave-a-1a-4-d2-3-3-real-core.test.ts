@@ -98,7 +98,10 @@ test('D2-3.3 (real Core contract ratification): remote shelf removal retains cac
     book: bookSeed,
     hostRequirements: [],
     continuationVariables: [],
-    entries: [{ index: 0, title: 'Ch 0', url: downloadChapterUrl(bookId, 0), variables: [], navigable: true }],
+    entries: [
+      { index: 0, title: 'Ch 0', url: downloadChapterUrl(bookId, 0), variables: [], navigable: true },
+      { index: 1, title: 'Ch 1', url: downloadChapterUrl(bookId, 1), variables: [], navigable: true },
+    ],
   });
   assert.equal(persisted.has(`${sourceId}:${bookId}`), true);
   assert.equal((await cli.request('bookshelf.remove', { sourceId, bookId })).data['removed'], true);

@@ -327,6 +327,9 @@ test('X-P1-10: ReadingOfflineHost.clearBook synchronously notifies SharedDownloa
     bookAcquisitions: () => ({
       currentSourceVersion: async () => sourceVersion,
       request: (m: string, p: JsonObject = {}, o?: unknown) => runtime.request(m, p, o),
+      visibilityChanged() {
+        releasePrefetch.resolve();
+      },
     }),
     async request(method: string, params: JsonObject = {}, options?: unknown) {
       if (method === 'cache.book.prefetch' || method === 'cache.chapter.open' || method === 'manga.chapter.prefetch') {
@@ -455,6 +458,9 @@ test('X-P1-10-F3: clearBook withdraws active manga/text download coroutines and 
     bookAcquisitions: () => ({
       currentSourceVersion: async () => sourceVersion,
       request: (m: string, p: JsonObject = {}, o?: unknown) => runtime.request(m, p, o),
+      visibilityChanged() {
+        releasePrefetch.resolve();
+      },
     }),
     async request(method: string, params: JsonObject = {}, options?: unknown) {
       if (method === 'cache.book.prefetch') {

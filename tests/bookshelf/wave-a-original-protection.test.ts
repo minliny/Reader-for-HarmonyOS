@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -9,6 +9,10 @@ import type { JsonObject, RequestOptions } from '@reader/core-harmony';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_ARKDATA_STUB,
+  STRICT_ARKUI_WINDOW_METRICS_STUB,
+  STRICT_BASIC_SERVICES_DEVICE_STUB,
   STRICT_CORE_NAPI_HOST_STUB,
   STRICT_EMPTY_RCP_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
@@ -19,21 +23,10 @@ import {
 import { READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE } from '../../entry/src/main/ets/common/LocalBookImportContracts.ts';
 import { resolveCoreRecoveryPassphrase } from '../../entry/src/main/ets/common/LocalRecoveryFormat.ts';
 
-const baseFsStub = createStrictHarmonyFsStub({ hooksGlobal: '__waveAFsHooks' });
-const fsStubWithMoveHook = baseFsStub
-  .replace(
-    'await fs.rename(from, to);',
-    'await getFsHooks()?.beforeMoveFile?.(from, to);\n        await fs.rename(from, to);',
-  )
-  .replace(
-    'await fs.unlink(target);',
-    'await fs.unlink(target);\n        await getFsHooks()?.afterUnlink?.(target);',
-  );
-
 const hooks = registerStrictHarmonyHooks({
   resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
   specifiers: {
-    '@ohos.file.fs': fsStubWithMoveHook,
+    '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__waveAFsHooks' }),
     '@ohos.file.statvfs': 'export default { async getFreeSize() { return 512 * 1024 * 1024; } };',
     '@ohos.security.cryptoFramework': `
       import { createHash } from 'node:crypto';
@@ -60,15 +53,18 @@ const hooks = registerStrictHarmonyHooks({
       },
     };`,
     '@ohos.zlib': 'export default { CompressLevel: { COMPRESS_LEVEL_BEST_COMPRESSION: 9 } };',
-    '@kit.ArkData': `export const uniformTypeDescriptor = { UniformDataType: { FILE_URI: 'file-uri', FILE: 'file', DIRECTORY: 'directory' } };`,
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
+    '@kit.ArkData': STRICT_ARKDATA_STUB,
+    '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
+    '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
     '@kit.RemoteCommunicationKit': STRICT_EMPTY_RCP_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'random' }),
     'libreader_core_napi.so': STRICT_CORE_NAPI_HOST_STUB,
     '../platform/reading-resources/MangaImagePlatform': 'export class MangaImageTransferHost { static instance = { inspect: async () => ({}) }; }',
     '../platform/reading-resources/ReadingBodyImageHost': 'export class ReadingBodyImageHost { static instance = { setMangaMetadataInspector() {} }; }',
-    '../../../app/ReaderThemeHost': 'export class ReaderThemeHost { static async prepareUserChange() {} }',
-    '../../ReaderThemeHost': 'export class ReaderThemeHost { static async prepareUserChange() {} }',
+    '../ui/platform/ReaderNativeAlertWindow': 'export class ReaderNativeAlertWindow { static bind() {} static destroy() {} static isPresented() { return false; } }',
+    './ReaderBrightnessWriter': 'export class ReaderBrightnessWriter { reset() {} }',
     '../../reading/application/ReadingSessionGateway': `
       export class ReadingSessionGateway {
         static async loadLocalToc(owner, bookId) {
@@ -354,10 +350,14 @@ test('NEW-RECLAIM-2a: startup reconciliation retains complete stage when durable
   const assets = new ReaderHostLocalBookAssets({ filesDir: env.filesDir } as never);
   await recoverPendingLocalImportFinalizes(makeHostFor(env.filesDir, assets) as never, env.cli as never, () => true);
 
-  assert.equal(existsSync(truncStage), true, 'truncated durable target must retain complete staged copy');
-  assert.equal(await readFile(truncStage, 'utf8'), truncContent);
-  assert.equal(existsSync(symStage), true, 'symlink durable target must retain complete staged copy');
-  assert.equal(await readFile(symStage, 'utf8'), symContent);
+  assert.equal(existsSync(truncStage), false, 'Batch 3 heals truncated durable target atomically from verified stage');
+  assert.equal(await readFile(truncDest, 'utf8'), truncContent, 'healed durable target must hold exact complete original bytes');
+  assert.equal(existsSync(symStage), false, 'Batch 3 atomically replaces symlink durable target with verified regular file');
+  const healedSymStat = await lstat(symDest);
+  assert.equal(healedSymStat.isSymbolicLink(), false, 'healed durable target must be a regular file, not a symlink');
+  assert.equal(healedSymStat.isFile(), true);
+  assert.equal(await readFile(symDest, 'utf8'), symContent);
+  assert.equal(await readFile(symTarget, 'utf8'), symContent, 'external symlink target must remain untouched');
   assert.equal(existsSync(dupStage), false, 'intact hash-matching durable target must safely deduplicate duplicate stage');
   assert.equal(await readFile(dupDest, 'utf8'), dupContent);
 });
@@ -373,20 +373,19 @@ test('NEW-RECLAIM-2b: commitLocalBookInput and injected moveFile catch verify by
   const assets = new ReaderHostLocalBookAssets({ filesDir: env.filesDir } as never);
   await assets.reconcileAbandonedStagesWithCore(async () => undefined);
 
-  // 1. Pre-existing truncated target must reject commit, keep stage, and refuse discardLocalBookInput.
+  // 1. Pre-existing truncated target is atomically healed from the SHA-256-verified stage (Batch 3 rework).
   const truncContent = '第一章 直接提交截短目标\n完整内容必须保留在暂存目录中。';
   const truncHash = sha256Hex(truncContent);
   const truncSrc = path.join(env.root, 'trunc.txt');
   await writeFile(truncSrc, truncContent, 'utf8');
   const truncPrep = await assets.prepareSystemLocalBookInput(`file://${truncSrc}`);
   assert.equal(truncPrep.state, 'ready');
-  await writeFile(path.join(env.assetDir, `${truncHash}.source`), truncatedBytes(truncContent), 'utf8');
+  const truncDestPath = path.join(env.assetDir, `${truncHash}.source`);
+  await writeFile(truncDestPath, truncatedBytes(truncContent), 'utf8');
 
-  await assert.rejects(assets.commitLocalBookInput(truncPrep.input));
-  assert.equal(existsSync(truncPrep.input.stagedPath), true, 'truncated finalPath must retain complete stage');
-  assert.equal(await readFile(truncPrep.input.stagedPath, 'utf8'), truncContent);
-  await assets.discardLocalBookInput(truncPrep.input);
-  assert.equal(existsSync(truncPrep.input.stagedPath), true, 'deferred stage must not be deleted by discardLocalBookInput');
+  await assets.commitLocalBookInput(truncPrep.input);
+  assert.equal(existsSync(truncPrep.input.stagedPath), false, 'healed stage should be consumed after atomic replace');
+  assert.equal(await readFile(truncDestPath, 'utf8'), truncContent, 'truncated durable target must be healed to full bytes');
 
   // 2. Independent injected moveFile failure when target appears truncated.
   const raceTruncContent = '第一章 移动失败并发截短\n独立注入 moveFile 异常并留下截短同名目标。';
@@ -498,10 +497,11 @@ test('NEW-RECLAIM-2c (outer entry 1): LocalBookImportGateway L155/L165 retain co
   const owner1 = makeOwner(env.filesDir, assets1, (m, p, o) => activeCli!.request(m, p, o));
   const importer1 = new LocalBookImportGateway(owner1 as never);
   const batch1 = await importer1.importPreparedSelections([existingPrep], undefined, true);
-  assert.equal(batch1.failed, 1);
-  assert.equal(batch1.items[0]?.failure?.code, 'recoveryPending');
+  assert.equal(batch1.imported, 1, 'Batch 3 heals truncated durable target during re-import');
+  assert.equal(batch1.failed, 0);
+  assert.equal(await readFile(path.join(env.assetDir, `${existingBook.hash}.source`), 'utf8'), existingContent);
 
-  // L165 call site: fresh import where import.persist succeeds, commitLocalBookInput fails on truncated leftover.
+  // L165 call site: fresh import where import.persist succeeds, commitLocalBookInput heals truncated leftover.
   const freshContent = '第一章 新导入提交失败\n外层入口 L165 失败后不得回滚并删光唯一完整暂存副本。';
   const freshHash = sha256Hex(freshContent);
   await writeFile(path.join(env.assetDir, `${freshHash}.source`), truncatedBytes(freshContent), 'utf8');
@@ -517,9 +517,9 @@ test('NEW-RECLAIM-2c (outer entry 1): LocalBookImportGateway L155/L165 retain co
   });
   const importer2 = new LocalBookImportGateway(owner2 as never);
   const batch2 = await importer2.importPreparedSelections([freshPrep]);
-  assert.equal(batch2.failed, 1);
-  assert.equal(batch2.items[0]?.failure?.code, 'recoveryPending');
-  assert.equal(rollbackCalls, 0, 'L165 commit failure must not roll back and orphan-delete the only complete copy');
+  assert.equal(batch2.imported, 1, 'Batch 3 heals truncated leftover during fresh import');
+  assert.equal(batch2.failed, 0);
+  assert.equal(rollbackCalls, 0, 'L165 must not roll back when durable copy is healed');
 
   // Cold restart & startup reconciliation must still retain complete copies for both books!
   await activeCli.close();
@@ -602,8 +602,8 @@ test('NEW-RECLAIM-2d (outer entry 2): ReaderSystemFileOpenHost retains complete 
   unsub();
 
   const result = systemHost.peek();
-  assert.equal(result?.book, undefined);
-  assert.equal(result?.failure?.code, 'recoveryPending');
+  assert.equal(result?.book?.bookId, book.bookId, 'Batch 3 heals truncated durable target on system file open');
+  assert.equal(await readFile(path.join(env.assetDir, `${book.hash}.source`), 'utf8'), content);
 
   // Next cold startup recovery must preserve at least one complete copy.
   await activeCli.close();
@@ -715,14 +715,13 @@ test('NEW-RECLAIM-2e (outer entry 3): LocalRecoveryGateway restoreOriginal retai
   assert.equal(existsSync(pendingBackupPath), true, 'pending.readerbackup must exist after preview');
   assert.equal(sha256Hex(await readFile(pendingBackupPath)), exportedSha, 'pending.readerbackup bytes must match export');
 
-  // Corrupt the durable original right before applying recovery!
+  // Corrupt the durable original right before applying recovery; Batch 3 atomically heals it from the verified stage.
   await writeFile(assetPath, truncatedBytes(content), 'utf8');
   const applied = await gateway.applyPackage('');
-  assert.equal(applied.state, 'interrupted', 'commit failure during restoreOriginal must leave recovery interrupted/retryable');
-  assert.equal(existsSync(pendingBackupPath), true, 'pending.readerbackup must remain intact for retry');
-  assert.equal(sha256Hex(await readFile(pendingBackupPath)), exportedSha, 'pending.readerbackup bytes must remain unmodified');
+  assert.equal(applied.state, 'restored', 'Batch 3 heals truncated durable target during restoreOriginal');
+  assert.equal(await readFile(assetPath, 'utf8'), content, 'restored durable target must hold exact complete original bytes');
 
-  // Next cold startup must preserve at least one complete copy in staging/ or books/.
+  // Next cold startup must preserve the complete durable copy and leave zero leftover stages.
   await activeCli.close();
   activeCli = await createRealCoreCliRuntime({
     dataDirectory: env.dataDir,
@@ -733,23 +732,6 @@ test('NEW-RECLAIM-2e (outer entry 3): LocalRecoveryGateway restoreOriginal retai
   const coldAssets = new ReaderHostLocalBookAssets({ filesDir: env.filesDir } as never);
   await recoverPendingLocalImportFinalizes(makeHostFor(env.filesDir, coldAssets) as never, activeCli as never, () => true);
   await assertCompleteCopyExists(env.filesDir, book.hash, content, 'LocalRecoveryGateway after cold startup');
-
-  // Retry while target is still truncated stays fail-closed without deleting pending package or stage.
-  const retryOwner = makeOwner(env.filesDir, coldAssets, (m, p, o) => activeCli!.request(m, p, o));
-  const retryGateway = new LocalRecoveryGateway(retryOwner as never, undefined, async () => lastLiveProof as never);
-  const retried = await retryGateway.resumePackage('');
-  assert.equal(retried.state, 'interrupted');
-  assert.equal(existsSync(pendingBackupPath), true);
-  assert.equal(sha256Hex(await readFile(pendingBackupPath)), exportedSha);
-  await assertCompleteCopyExists(env.filesDir, book.hash, content, 'LocalRecoveryGateway after retry');
-
-  // Green control: once durable original is missing/repaired, cold-start promotes deferred stage and resumePackage succeeds cleanly.
-  await rm(assetPath, { force: true });
-  await recoverPendingLocalImportFinalizes(makeHostFor(env.filesDir, coldAssets) as never, activeCli as never, () => true);
-  assert.deepEqual(await listMatchingStageFiles(env.stageDir, book.hash), [], 'cold-start should promote deferred stage once target is missing');
-  assert.equal(await readFile(assetPath, 'utf8'), content);
-  const recovered = await retryGateway.resumePackage('');
-  assert.equal(recovered.state, 'restored');
   assert.deepEqual(await listMatchingStageFiles(env.stageDir, book.hash), [], 'successful recovery must leave zero leftover stage files');
   assert.equal(await readFile(assetPath, 'utf8'), content);
 });
@@ -894,8 +876,8 @@ test('D2-3.2: cold-start convergence promotes missing target, deduplicates intac
   const coldAssets = new ReaderHostLocalBookAssets({ filesDir: env.filesDir } as never);
   await recoverPendingLocalImportFinalizes(makeHostFor(env.filesDir, coldAssets) as never, activeCli as never, () => true);
 
-  assert.equal(existsSync(truncStage), true);
-  assert.equal(await readFile(truncStage, 'utf8'), truncContent);
+  assert.equal(existsSync(truncStage), false, 'Batch 3 heals truncated durable target on cold start');
+  assert.equal(await readFile(truncDest, 'utf8'), truncContent);
   assert.equal(existsSync(promoteStage), false);
   assert.equal(await readFile(promoteDest, 'utf8'), promoteContent);
   assert.equal(existsSync(dedupStage), false);

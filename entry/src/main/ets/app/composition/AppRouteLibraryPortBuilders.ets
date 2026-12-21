@@ -557,9 +557,13 @@ function readEnabledSources(raw: Object | undefined, contentKind: string | undef
   return sources;
 }
 
+interface ActivationGenerationState {
+  generation: number;
+}
+
 interface TrackedOwnerActivation {
   readonly owner: ReaderRuntimeOwner;
-  readonly state: { generation: number };
+  readonly state: ActivationGenerationState;
   readonly dispose: () => void;
 }
 
@@ -580,7 +584,7 @@ function buildCoverChangeScenePorts(host: DetailScenePortHost): CoverChangeScene
       return trackedActivation;
     }
     trackedActivation?.dispose();
-    const state: { generation: number } = { generation: 0 };
+    const state: ActivationGenerationState = { generation: 0 };
     const dispose = registerLibraryActivationCacheReset((): void => {
       state.generation += 1;
     }, owner);

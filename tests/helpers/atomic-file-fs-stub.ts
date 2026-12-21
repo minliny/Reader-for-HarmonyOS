@@ -377,6 +377,7 @@ export function createStrictHarmonyFsStub(options: StrictHarmonyFsStubOptions = 
       }
       try {
         await fs.access(path.dirname(to));
+        await getFsHooks()?.beforeMoveFile?.(from, to);
         await fs.rename(from, to);
       } catch (err) {
         throw mapHarmonyFsError(err);
@@ -391,6 +392,7 @@ export function createStrictHarmonyFsStub(options: StrictHarmonyFsStubOptions = 
       try {
         await getFsHooks()?.beforeUnlink?.(target);
         await fs.unlink(target);
+        await getFsHooks()?.afterUnlink?.(target);
       } catch (err) {
         throw mapHarmonyFsError(err);
       }
