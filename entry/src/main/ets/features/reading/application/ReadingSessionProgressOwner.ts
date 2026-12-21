@@ -138,11 +138,14 @@ export class ReadingSessionProgressOwner {
       this.serialBoundaries === 0 && this.backgroundTimer === -1;
   }
 
+  private activationSubscribed: boolean = false;
+
   private releaseRegistry(): void {
     const key = JSON.stringify([this.identity.sourceId, this.identity.bookId]);
     const books = owners.get(this.runtime)?.books;
     if (books?.get(key) === this) books.delete(key);
-    this.unregister();
+    // Keep the activation reset subscription alive across idle unload so a
+    // library switch still retires this owner and prevents post-switch re-registration.
     this.registered = false;
   }
 
@@ -166,7 +169,10 @@ export class ReadingSessionProgressOwner {
       return;
     }
     if (existing === undefined) progress.books.set(key, this);
-    this.unregister = registerLibraryActivationCacheReset((): void => this.retire(), this.runtime);
+    if (!this.activationSubscribed) {
+      this.unregister = registerLibraryActivationCacheReset((): void => this.retire(), this.runtime);
+      this.activationSubscribed = true;
+    }
     this.registered = true;
   }
 

@@ -115,8 +115,22 @@ export class ReaderProgressProducerHost {
     if (intent === undefined || !intent.isOwner()) return;
     const anchor = intent.anchor;
     if (this.pendingReceipt !== undefined) {
-      await this.reconcileContinuous(intent, (): boolean => current() && intent.isCurrent());
-      if (!current() || !intent.isCurrent()) return;
+      if (this.pendingReceipt.sourceId !== intent.sourceId || this.pendingReceipt.bookId !== intent.bookId) {
+        this.pendingReceipt = undefined;
+      } else {
+        try {
+          await this.reconcileContinuous(intent, (): boolean => current() && intent.isCurrent());
+        } catch (error) {
+          if (error instanceof Error && error.message === 'READING_CONTINUOUS_PROGRESS_FOREIGN') {
+            // Decouple old unresolved receipt conflict from new chapter/position sampling;
+            // the new write still carries Core CAS revision checks.
+            this.pendingReceipt = undefined;
+          } else {
+            throw error;
+          }
+        }
+        if (!current() || !intent.isCurrent()) return;
+      }
     }
     const committed = intent.committed();
     if (committed?.sourceId === intent.sourceId && committed.bookId === intent.bookId &&
@@ -200,7 +214,13 @@ export class ReaderProgressProducerHost {
   }
 
   async persistPresented(intent: ReaderProgressProducerIntent, mismatchCode: string): Promise<LocalReadingProgress> {
-    const stored = await intent.gateway.persistPresentedProgress(intent.bookId, intent.title, intent.anchor, intent.layout);
+    const stored = await intent.gateway.persistPresentedProgress(
+      intent.bookId,
+      intent.title,
+      intent.anchor,
+      intent.layout,
+      intent.isCurrent,
+    );
     this.requireExactReceipt(stored, intent, mismatchCode);
     if (intent.isCurrent()) intent.publish(stored);
     return stored;

@@ -65,8 +65,7 @@ const { ReaderPaginationController } =
   await import('../../entry/src/main/ets/features/reading/ui/ReaderPaginationController.ets');
 hooks.deregister();
 
-test('A1-2: reloadCurrentChapter defers during settlement and passes bodyVersion scope + refreshContent when idle', () => {
-  let deferredReplace = 0;
+test('A1-2: reloadCurrentChapter passes bodyVersion scope + refreshContent (deferring cleanly via openChapterByIndex during settlement)', () => {
   let scopedCall: unknown[] | undefined;
   let openCall: unknown[] | undefined;
 
@@ -75,7 +74,6 @@ test('A1-2: reloadCurrentChapter defers during settlement and passes bodyVersion
   ctrl.exitingState = false;
   ctrl.activeChapterIndex = () => 3;
   ctrl.currentAnchorScalar = () => 420;
-  ctrl.effects = { deferReplaceReload: () => { deferredReplace += 1; } };
   ctrl.openChapterByIndex = (...args: unknown[]) => { openCall = args; };
   ctrl.ctx = {
     renderState: {
@@ -100,11 +98,6 @@ test('A1-2: reloadCurrentChapter defers during settlement and passes bodyVersion
   };
 
   (ctrl as { reloadCurrentChapter: (r: string) => void }).reloadCurrentChapter('conversion');
-  assert.equal(deferredReplace, 1);
-  assert.equal(openCall, undefined);
-
-  (ctrl.ctx as { renderState: { pageTurn: { pageTurnSettlementActive: boolean } } }).renderState.pageTurn.pageTurnSettlementActive = false;
-  (ctrl as { reloadCurrentChapter: (r: string) => void }).reloadCurrentChapter('replace');
   assert.deepEqual(scopedCall?.[0], {
     sourceId: 's1',
     bookId: 'b1',
@@ -113,6 +106,13 @@ test('A1-2: reloadCurrentChapter defers during settlement and passes bodyVersion
     processingVersion: 'proc-v1',
   });
   assert.deepEqual(scopedCall?.[3], { token: 'proof-1' });
+  assert.equal(openCall?.[0], 3);
+  assert.equal(openCall?.[1], 420);
+  assert.equal(openCall?.[2], 'conversion');
+  assert.equal(openCall?.[6], true);
+
+  (ctrl.ctx as { renderState: { pageTurn: { pageTurnSettlementActive: boolean } } }).renderState.pageTurn.pageTurnSettlementActive = false;
+  (ctrl as { reloadCurrentChapter: (r: string) => void }).reloadCurrentChapter('replace');
   assert.equal(openCall?.[0], 3);
   assert.equal(openCall?.[1], 420);
   assert.equal(openCall?.[2], 'replace');
@@ -191,6 +191,7 @@ test('A1-14: publishPageRenderState clears stale continuousProjection in paged m
   };
   const ctrl = Object.create(ReaderPaginationController.prototype) as Record<string, unknown>;
   ctrl.published = published;
+  ctrl.physicalPagination = { index: { retainChapterWindow: () => 0 } };
   ctrl.syncPublishedState = () => {};
   ctrl.retainNativeParagraphResources = () => {};
   ctrl.resolvePageImagePixels = () => {};
@@ -207,7 +208,7 @@ test('A1-14: publishPageRenderState clears stale continuousProjection in paged m
 
   (ctrl as { publishPageRenderState: (p: unknown, c: unknown, s: number) => void }).publishPageRenderState(
     { startScalar: 0, fragments: [] },
-    { bookId: 'b1', chapterIndex: 1, chapterTitle: 'Ch 2' },
+    { sourceId: 's1', bookId: 'b1', chapterIndex: 1, chapterTitle: 'Ch 2' },
     2,
   );
   assert.equal(cleared, 1);

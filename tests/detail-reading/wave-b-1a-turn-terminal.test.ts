@@ -13,6 +13,7 @@ import {
   STRICT_ARKUI_WINDOW_METRICS_STUB,
   STRICT_BASIC_SERVICES_DEVICE_STUB,
   STRICT_HILOG_STUB,
+  STRICT_IMAGEKIT_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
@@ -72,7 +73,7 @@ const hooks = registerStrictHarmonyHooks({
     '@kit.ArkUI': `${STRICT_ARKUI_FRAME_CALLBACK_STUB}\n${STRICT_ARKUI_WINDOW_METRICS_STUB}\nexport class ComponentContent {}`,
     '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
     '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
-    '@kit.ImageKit': 'export const image = {};',
+    '@kit.ImageKit': STRICT_IMAGEKIT_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@ohos.hilog': STRICT_HILOG_STUB,
     '@ohos.curves': 'export default { cubicBezierCurve: () => ({ interpolate: (p) => p }) };',
@@ -240,7 +241,8 @@ test('A1-8: slots-ack timeout rotates capturedIdentities via BookTurnPresentatio
   bridge.phase = 'logicalPromoted';
   bridge.awaitingSlots = true;
   bridge.armDeadline = () => {};
-  (bridge as unknown as { scheduleSurfaceRelease: () => void }).scheduleSurfaceRelease = () => {};
+  const bridgeAny: Record<string, unknown> = bridge;
+  bridgeAny['scheduleSurfaceRelease'] = () => {};
 
   // Trigger timeout slots-ack recovery.
   bridge.recoverDeadline(7);

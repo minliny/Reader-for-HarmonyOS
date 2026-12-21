@@ -1722,16 +1722,31 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       undefined, transferOnHandoff);
   }
 
+  private lastHandoffConflict: Error | undefined = undefined;
+
+  takeLastHandoffConflict(): Error | undefined {
+    const conflict = this.lastHandoffConflict;
+    this.lastHandoffConflict = undefined;
+    return conflict;
+  }
+
   handoffPresentedProgress(bookId: string, chapterTitle: string | undefined,
-    anchor: LocalReadingAnchor, layout: LocalReadingLayout, baseline?: LocalReadingProgressState): void {
+    anchor: LocalReadingAnchor, layout: LocalReadingLayout,
+    baseline?: LocalReadingProgressState,
+    onFailure?: (error: Error) => void): void {
     this.assertBook(bookId);
     if (this.hasPendingSourceSwitch() || this.pendingSourceSwitchResolver !== undefined) {
       this.handoffPendingProgress();
       return;
     }
     void this.progressOwner.persistPresented(chapterTitle, anchor, layout, undefined, undefined, baseline)
-      .catch((): void => {
-        // The in-memory lane owns unresolved progress across page retirement.
+      .catch((error: unknown): void => {
+        const err = error instanceof Error ? error : new Error(String(error));
+        if (onFailure !== undefined) {
+          onFailure(err);
+        } else if (err.message === 'READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT') {
+          this.lastHandoffConflict = err;
+        }
       });
     this.handoffPendingProgress();
   }

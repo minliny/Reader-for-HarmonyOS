@@ -751,10 +751,6 @@ export class ReaderChapterSessionController {
 
   reloadCurrentChapter(reason: string): void {
     if (!this.mountedState || this.exitingState) return;
-    if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
-      this.effects.deferReplaceReload();
-      return;
-    }
     const chapterIndex = Math.max(0, this.activeChapterIndex());
     const anchorOffset = this.currentAnchorScalar();
     const current = this.ctx.renderState.published.currentChapter;
@@ -1522,6 +1518,10 @@ export class ReaderChapterSessionController {
 
   handoffPendingProgress(): void {
     this.gateway?.handoffPendingProgress();
+    const conflict = this.gateway?.takeLastHandoffConflict();
+    if (conflict !== undefined) {
+      hilog.warn(0x5244, 'Reader', 'Progress handoff conflict: %{private}s', errorMessageOf(conflict));
+    }
   }
 
   // ---- Exit & error recovery ----
