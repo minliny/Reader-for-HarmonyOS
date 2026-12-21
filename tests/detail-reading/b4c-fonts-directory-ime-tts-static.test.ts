@@ -80,9 +80,9 @@ test('X-P1-11 static: ReaderBottomSheet unifies cover drag dismiss, nestedScroll
   assert.match(filterLayoutBlock, /resolveSourceFilterSheetLayout\(\s*viewport\.viewport\.height,\s*viewport\.bottomSafeInset,\s*this\.fontScale,\s*this\.editorKeyboardVisible\(\),?\s*\)/);
   assert.match(
     filterBody,
-    /\.constraintSize\(\{\s*maxHeight:\s*this\.groupFilterSheetLayout\((?:this\.groupSheetBannerMessage\(\)\.length > 0)?\)\.listMaxHeight,?\s*\}\)/,
+    /\.constraintSize\(\{\s*maxHeight:\s*this\.groupFilterSheetLayout\(this\.groupSheetBannerMessage\(\)\.length > 0\)\.listMaxHeight,?\s*\}\)/,
   );
-  assert.doesNotMatch(filterBody, /Math\.max\(120,\s*this\.groupFilterSheetLayout\(\)\.listMaxHeight\)/);
+  assert.doesNotMatch(filterBody, /Math\.max\(120,\s*this\.groupFilterSheetLayout\((?:this\.groupSheetBannerMessage\(\)\.length > 0)?\)\.listMaxHeight\)/);
   assert.match(filterBody, /if \(this\.editorKeyboardVisible\(\)\) \{\s*Row\(\) \{\s*this\.groupSelectorSheetFooterActions\(\);/);
   assert.match(filterBody, /\.nestedScroll\(\{\s*scrollForward:\s*NestedScrollMode\.SELF_FIRST,\s*scrollBackward:\s*NestedScrollMode\.SELF_FIRST\s*\}\)/);
   assert.match(filterBody, /\.scrollBar\(BarState\.Auto\)/);
