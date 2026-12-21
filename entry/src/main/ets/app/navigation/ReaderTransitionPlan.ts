@@ -104,10 +104,6 @@ export function isRetainedReaderOverlayRoute(route: ReaderRoute | ReaderRouteSur
   return route === 'detail' || route === 'downloads';
 }
 
-function freezeStackCommand(cmd: ReaderStackCommand): ReaderStackCommand {
-  return cmd;
-}
-
 export function resolveSettingsSubrouteMotion(
   from: ReaderRouteSurfaceKey,
   to: ReaderRouteSurfaceKey,
@@ -241,47 +237,47 @@ export function admitTransitionCallback(
 function resolveNativeStackCommand(input: ReaderTransitionPlanInput, animated: boolean): ReaderStackCommand {
   const motion = input.routeMotion;
   if (motion === 'tab') {
-    return freezeStackCommand({
+    return {
       kind: 'switchTab',
       rootRoute: input.toLane,
       rootVisitId: input.toVisitId,
       animated,
-    });
+    };
   }
   const stack = input.stackVisitIds ?? [];
   if (motion === 'pop') {
     const targetIdx = stack.indexOf(input.toVisitId);
     if (input.rootRoute !== undefined && input.toLane === input.rootRoute) {
-      return freezeStackCommand({
+      return {
         kind: 'clearToRoot',
         rootRoute: input.toLane,
         rootVisitId: input.toVisitId,
         animated,
         switchesTab: false,
-      });
+      };
     }
     if (targetIdx >= 0 && stack.length - 1 > targetIdx) {
-      return freezeStackCommand({
+      return {
         kind: 'pop',
         targetRoute: input.toLane,
         targetVisitId: input.toVisitId,
         popCount: stack.length - 1 - targetIdx,
         animated,
-      });
+      };
     }
-    return freezeStackCommand({
+    return {
       kind: 'replace',
       route: input.toLane,
       visitId: input.toVisitId,
       animated,
-    });
+    };
   }
-  return freezeStackCommand({
+  return {
     kind: 'push',
     route: input.toLane,
     visitId: input.toVisitId,
     animated,
-  });
+  };
 }
 
 export function buildReaderTransitionPlan(input: ReaderTransitionPlanInput): ReaderTransitionPlan {
@@ -306,7 +302,7 @@ export function buildReaderTransitionPlan(input: ReaderTransitionPlanInput): Rea
       motion: 'none',
       animator: 'none',
       nativeAnimated: false,
-      stackCommand: freezeStackCommand({ kind: 'noop' }),
+      stackCommand: { kind: 'noop' },
       recovery: {
         keepRetainedReaderAlive: input.readingSessionActive,
         restoreVisitId: input.fromVisitId,
@@ -343,12 +339,12 @@ export function buildReaderTransitionPlan(input: ReaderTransitionPlanInput): Rea
       motion: 'push',
       animator: 'readerCover',
       nativeAnimated: false,
-      stackCommand: freezeStackCommand({
+      stackCommand: {
         kind: 'overlayPush',
         route: overlayRoute,
         visitId: input.toVisitId,
         animated: false,
-      }),
+      },
       recovery: {
         keepRetainedReaderAlive: true,
         restoreVisitId: input.fromVisitId,
@@ -376,12 +372,12 @@ export function buildReaderTransitionPlan(input: ReaderTransitionPlanInput): Rea
       motion: 'pop',
       animator: 'readerCover',
       nativeAnimated: false,
-      stackCommand: freezeStackCommand({
+      stackCommand: {
         kind: 'overlayPop',
         targetRoute: input.toRoute,
         targetVisitId: input.toVisitId,
         animated: false,
-      }),
+      },
       recovery: {
         keepRetainedReaderAlive: true,
         restoreVisitId: input.toVisitId,
@@ -412,7 +408,7 @@ export function buildReaderTransitionPlan(input: ReaderTransitionPlanInput): Rea
       motion: 'none',
       animator: 'local',
       nativeAnimated: false,
-      stackCommand: freezeStackCommand({ kind: 'noop' }),
+      stackCommand: { kind: 'noop' },
       recovery: {
         keepRetainedReaderAlive: input.readingSessionActive && input.toReader,
         restoreVisitId: input.fromVisitId,

@@ -47,7 +47,6 @@ export class ReaderDownloadJourney {
     const owner = this.ports.runtime();
     if (owner === undefined) return;
     const reading = this.ports.reading();
-    if (reading.sessionActive && afterRoutePublish === undefined && intent.kind === 'fresh') return;
     const activeReaderRequest = reading.sessionActive && intent.kind === 'readerRequest';
     const launchMeta: DownloadReadingLaunchMeta | undefined = activeReaderRequest ? {
       chapterIndex: reading.requestedChapterIndex ?? (reading.directoryCurrentChapterIndex >= 0 ? reading.directoryCurrentChapterIndex : undefined),

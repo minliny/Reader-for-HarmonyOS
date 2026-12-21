@@ -442,3 +442,68 @@ test('X-P1-10-F3: notifyMangaBookChanged aborts in-flight manga/text work and Re
     await textCoordinator.close();
   }
 });
+
+test('delete inner catch preserves original error and retires job even when clearPersistedQueue throws', async () => {
+  const book = makeBook();
+  const core = createCoreHandler(book);
+  offlineHooks.clearBook = async (): Promise<void> => {};
+  let failRemove = false;
+  const queueStore = {
+    loadPendingQueueEntry: async () => undefined,
+    savePendingQueueEntry: async () => {},
+    removePendingQueueEntry: async () => {
+      if (failRemove) throw new Error('QUEUE_REMOVE_IO_FAILED');
+    },
+  };
+  const runtime = createDownloadRuntimePortFixture({
+    getUIAbilityContext: () => ({ filesDir: '' }),
+    request: core.handler,
+  }, {
+    downloads: {
+      getDownloadStorageGateway: () => queueStore,
+      releaseLegacyDownloadProtection: async (): Promise<void> => {
+        throw new Error('ORIGINAL_DELETE_PROTECT_ERROR');
+      },
+    },
+  });
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true, async () => [book]);
+  try {
+    await coordinator.submitBook(book, [0, 1], undefined, { expectedCatalogVersion: 'cat-v1' });
+    assert.equal(coordinator.jobs().length, 1);
+    failRemove = true;
+    await assert.rejects(() => coordinator.operate('delete', { book }), /ORIGINAL_DELETE_PROTECT_ERROR/);
+    assert.deepEqual(coordinator.jobs(), [], 'committed clearBook must still retire the in-memory job when queue persistence fails');
+    await assert.rejects(() => coordinator.close(), /QUEUE_REMOVE_IO_FAILED/);
+  } finally {
+    delete offlineHooks.clearBook;
+  }
+});
+
+test('restoreQueuedChapters defers cleanly when book clear fence is active without setting snapshot error', async () => {
+  const { downloadKey } = await import('../../entry/src/main/ets/features/downloads/application/DownloadCore.ts');
+  const book = makeBook();
+  let statusCalls = 0;
+  const core = createCoreHandler(book);
+  const runtime = createDownloadRuntimePortFixture({
+    getUIAbilityContext: () => ({ filesDir: '' }),
+    request: async (method: string, params: JsonObject = {}) => {
+      if (method === 'cache.book.status') statusCalls += 1;
+      return core.handler(method, params);
+    },
+  });
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true, async () => [book]);
+  try {
+    const internal = coordinator as unknown as {
+      activeClearFences: Map<string, number>;
+      restoreQueuedChapters: (b: ShelfBook, current: () => boolean) => Promise<void>;
+    };
+    const key = downloadKey(book.sourceId, book.bookId);
+    internal.activeClearFences.set(key, 1);
+    await internal.restoreQueuedChapters(book, () => true);
+    assert.equal(statusCalls, 0, 'fenced restoreQueuedChapters must return early before querying core.status');
+    assert.equal(coordinator.snapshot().error, '', 'fenced restoreQueuedChapters must not pollute snapshot.error');
+    internal.activeClearFences.delete(key);
+  } finally {
+    await coordinator.close();
+  }
+});

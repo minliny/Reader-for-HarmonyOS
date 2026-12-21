@@ -490,12 +490,12 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     if (!current() || book.sourceId === 'local' || book.contentKind === 'audio') return;
     if (book.contentKind === 'manga' && this.runtime.supportsCoreCapability?.('manga.offline.v1') === false) return;
     const key = downloadKey(book.sourceId, book.bookId);
-    if (this.work.get(key)?.busy !== undefined) return;
+    if (this.work.get(key)?.busy !== undefined || this.isBookClearFenced(key)) return;
     try {
       await this.serial(key, async (): Promise<void> => {
         const item = this.work.get(key);
         const deferred = this.deferredRecovery.get(key);
-        if (!current() || item?.busy !== undefined) return;
+        if (!current() || item?.busy !== undefined || this.isBookClearFenced(key)) return;
         if (book.contentKind === 'manga') {
           await this.restoreQueuedChapters(book, current);
           return;
@@ -538,11 +538,11 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     hasLoadedPersisted: boolean = false,
   ): Promise<void> {
     const key = downloadKey(book.sourceId, book.bookId);
-    if (!current() || this.work.get(key) !== undefined) return;
+    if (!current() || this.work.get(key) !== undefined || this.isBookClearFenced(key)) return;
     const persisted = hasLoadedPersisted ? preloadedPersisted : await this.loadPersistedQueue(book, current);
-    if (!current() || this.work.get(key) !== undefined) return;
+    if (!current() || this.work.get(key) !== undefined || this.isBookClearFenced(key)) return;
     const status = await this.core.status(book, current, true);
-    if (!current() || this.work.get(key) !== undefined || status.raw['chapterStatesIncluded'] === false) return;
+    if (!current() || this.work.get(key) !== undefined || this.isBookClearFenced(key) || status.raw['chapterStatesIncluded'] === false) return;
     const isManga = book.contentKind === 'manga';
     const validRow = (row: { navigable?: boolean; url?: string }): boolean =>
       row.navigable !== false && typeof row.url === 'string' && row.url.trim().length > 0;
@@ -1246,12 +1246,20 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
             });
             if (item !== undefined && current()) {
               if (clearedBook && settled) {
-                await this.clearPersistedQueue(exactBook.sourceId, exactBook.bookId, current, exactBook);
+                try {
+                  await this.clearPersistedQueue(exactBook.sourceId, exactBook.bookId, current, exactBook);
+                } catch (_persistError) {
+                  // Failure is retained in queueOpFailures for close() and snapshot().error.
+                }
                 this.work.delete(key);
                 item = undefined;
                 this.publish(undefined, true, exactBook);
               } else {
-                await this.syncPersistedQueue(item, current);
+                try {
+                  await this.syncPersistedQueue(item, current);
+                } catch (_persistError) {
+                  // Failure is retained in queueOpFailures for close() and snapshot().error.
+                }
                 if (cleared.length > 0 || clearedBook || mangaRemovedIndexes.length > 0) {
                   this.publish(item, true, exactBook);
                 } else {
@@ -1260,12 +1268,20 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
               }
             } else if (item === undefined && current()) {
               if (clearedBook && settled) {
-                await this.clearPersistedQueue(exactBook.sourceId, exactBook.bookId, current, exactBook);
+                try {
+                  await this.clearPersistedQueue(exactBook.sourceId, exactBook.bookId, current, exactBook);
+                } catch (_persistError) {
+                  // Failure is retained in queueOpFailures for close() and snapshot().error.
+                }
                 this.publish(undefined, true, exactBook);
               } else {
                 const removedIndexes = latestSession.contentKind === 'manga' ? mangaRemovedIndexes : cleared;
                 if (removedIndexes.length > 0) {
-                  await this.prunePersistedQueue(exactBook, new Set(removedIndexes), current);
+                  try {
+                    await this.prunePersistedQueue(exactBook, new Set(removedIndexes), current);
+                  } catch (_persistError) {
+                    // Failure is retained in queueOpFailures for close() and snapshot().error.
+                  }
                   this.publish(undefined, true, exactBook);
                 }
               }

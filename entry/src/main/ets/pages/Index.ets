@@ -254,7 +254,7 @@ struct Index {
         transitionId: ++this.wideSettingsTransitionId,
         generation: snapshot.generation,
         fromRoute: fromLane,
-        fromVisitId: this.currentVisitId,
+        fromVisitId: plan.from.visitId,
         toRoute: lane,
         toVisitId: plan.to.visitId,
         rootRoute: 'settings-general',

@@ -131,3 +131,46 @@ test('ReaderRouteStackSurface callback admission, replacePath visitId sync, prev
   assert.match(journey, /origin\?\.readerRoute\s*===\s*'directory'[\s\S]*?openReaderControlDirectory/,
     'readerControl directory rebuild must call openReaderControlDirectory instead of openDetailDirectory');
 });
+
+test('ReaderRouteStackSurface settles superseded non-interactive animation with finishTransition and never leaks late proxy', () => {
+  const stack = readEts('app/navigation/ReaderRouteStackSurface.ets');
+  const reconcileBody = extractMethodBody(stack, /private\s+reconcile\s*\(\s*\)\s*:\s*void\s*\{/);
+  assert.match(
+    reconcileBody,
+    /if\s*\(\s*superseded\s*\)\s*\{[\s\S]*?this\.settleAnimation\(active,\s*true\);[\s\S]*?names\s*=\s*this\.pathStack\.getAllPathName\(\);[\s\S]*?top\s*=\s*names\.length/,
+    'superseded non-interactive animation must finishTransition and re-read names/top',
+  );
+  assert.doesNotMatch(reconcileBody, /this\.settleAnimation\(active,\s*false\)/,
+    'superseded non-interactive stack mutation must never call cancelTransition');
+
+  const nativeBody = extractMethodBody(stack, /private\s+nativeTransition\s*\([^)]*\)\s*:\s*NavigationAnimatedTransition\s*\{/);
+  assert.match(
+    nativeBody,
+    /if\s*\(\s*!isCurrentCallback\(\)\s*\)\s*\{\s*this\.settleAnimation\(animation,\s*preview\s*!==\s*undefined\s*\?\s*preview\.result\s*===\s*'commit'\s*:\s*true\);\s*return;\s*\}/,
+    'late transition(proxy) when !isCurrentCallback() must settle proxy to avoid leaking NavigationTransitionProxy',
+  );
+});
+
+test('closing cleanups: EntryAbility window guard, Index wideSettings fromVisitId, ReaderTransitionPlan freezeStackCommand removed, pendingDownloadParentRestore owned by routeTrail', () => {
+  const ability = readEts('entryability/EntryAbility.ets');
+  const onForegroundBody = extractMethodBody(ability, /onForeground\s*\(\s*\)\s*:\s*void\s*\{/);
+  assert.match(
+    onForegroundBody,
+    /if\s*\(\s*currentWindow\s*!==\s*undefined\s*\)\s*\{\s*ReaderWindowCoordinator\.reapplyChrome\(currentWindow\);\s*ReaderWindowCoordinator\.reapplyWindowPolicy\(currentWindow\);\s*\}/,
+    'EntryAbility.onForeground must guard reapplyChrome/reapplyWindowPolicy against undefined currentWindow',
+  );
+
+  const index = readEts('pages/Index.ets');
+  assert.match(index, /wideSettingsTransitionPlan\s*=\s*buildSurfaceTransitionPlan\(\{[\s\S]*?fromVisitId:\s*plan\.from\.visitId,/,
+    'wideSettingsTransitionPlan must receive plan.from.visitId instead of already-updated currentVisitId');
+
+  const plan = readEts('app/navigation/ReaderTransitionPlan.ts');
+  assert.doesNotMatch(plan, /\bfreezeStackCommand\b/, 'empty freezeStackCommand wrapper must be removed');
+
+  const nav = readEts('app/navigation/ReaderNavigation.ts');
+  assert.doesNotMatch(nav, /private\s+pendingDownloadParentRestore\b/,
+    'pendingDownloadParentRestore must not exist as a sidecar field on ReaderReturnNavigation');
+  const rollbackInterface = extractMethodBody(nav, /export\s+interface\s+ReaderNavigationRollbackState\s*\{/);
+  assert.doesNotMatch(rollbackInterface, /\bpendingDownloadParentRestore\b/,
+    'pendingDownloadParentRestore must not exist as a sidecar field on ReaderNavigationRollbackState');
+});

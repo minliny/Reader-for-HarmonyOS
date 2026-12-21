@@ -428,11 +428,19 @@ test('ReaderExitActions.accepted openDownloads fallback never ends reading befor
   assert.equal(harness.getEndedWithOwner(), harness.owner);
 });
 
-test('fresh ReaderDownloadJourney.open still refuses to open while reading session is active (control test)', () => {
+test('fresh ReaderDownloadJourney.open opens downloads from detail over active reading while direct reading route still rejects fresh', () => {
   const harness = createHandoffHarness(true);
   harness.journey.open({ kind: 'fresh', detailKey: '' });
-
   assert.deepEqual(harness.events, []);
   assert.equal(harness.navigation.snapshot().route, 'reading');
+  assert.equal(harness.entry.sessionActive, true);
+
+  harness.navigation.show('detail');
+  harness.journey.open({ kind: 'fresh', detailKey: 'detail-1' });
+  assert.deepEqual(harness.events, [
+    'publish:downloads:sessionActive=true',
+    'downloads.open:fresh',
+  ]);
+  assert.equal(harness.navigation.snapshot().route, 'downloads');
   assert.equal(harness.entry.sessionActive, true);
 });

@@ -155,9 +155,10 @@ test('[GREEN-CONTROL] download return: first allowed return from nested A -> D1 
 test('[RED-PROBE] download return: single allowed return from nested A -> D1 -> B -> D2 must restore parent D1 at most once', () => {
   const s = setupNestedScenario(() => true);
   s.returnFromD2();
-  assert.ok(
-    s.restoredParents.length <= 1,
-    `single allowed return must commit parent D1 restoration at most once (actual=${s.restoredParents.length})`,
+  assert.equal(
+    s.restoredParents.length,
+    1,
+    `single allowed return must commit parent D1 restoration exactly once (actual=${s.restoredParents.length})`,
   );
 });
 

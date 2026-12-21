@@ -339,8 +339,8 @@ export struct ReaderRouteStackSurface {
       else if (this.route !== preview.from) this.resolvePreview('cancel');
       return;
     }
-    const names = this.pathStack.getAllPathName();
-    const top = names.length > 0 ? names[names.length - 1] : this.rootRoute;
+    let names = this.pathStack.getAllPathName();
+    let top = names.length > 0 ? names[names.length - 1] : this.rootRoute;
     const showsOverlay = (plan !== undefined && plan.incomingOverlay) ||
       (this.readerDetailActive && this.route === 'detail');
     // When a newer plan arrives while an animation is still active, settle the
@@ -350,12 +350,14 @@ export struct ReaderRouteStackSurface {
       const superseded = plan !== undefined &&
         (plan.transitionId !== active.transitionId || plan.to.visitId !== active.toVisitId);
       if (superseded) {
-        this.settleAnimation(active, false);
+        this.settleAnimation(active, true);
         this.clearRouteDeadline();
         this.stopRouteAnimator();
         this.activeRouteAnimation = undefined;
         this.paint = undefined;
         this.progress = 1;
+        names = this.pathStack.getAllPathName();
+        top = names.length > 0 ? names[names.length - 1] : this.rootRoute;
       } else {
         if (!showsOverlay && names.length > 0 && top !== this.route &&
           (this.route === this.rootRoute || this.routeMotion === 'pop' || this.routeMotion === 'tab')) {
@@ -658,7 +660,7 @@ export struct ReaderRouteStackSurface {
         if (animation.settled || animation.proxy !== undefined) return;
         animation.proxy = proxy;
         if (!isCurrentCallback()) {
-          if (preview !== undefined) this.settleAnimation(animation, preview.result === 'commit');
+          this.settleAnimation(animation, preview !== undefined ? preview.result === 'commit' : true);
           return;
         }
         if (motion === 'none') {

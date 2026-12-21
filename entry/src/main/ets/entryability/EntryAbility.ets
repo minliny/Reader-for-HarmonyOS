@@ -591,8 +591,10 @@ export default class EntryAbility extends UIAbility {
     this.updateAbilityForeground(true);
     let currentWindow: window.Window | undefined = undefined;
     try { currentWindow = this.activeWindowStage?.getMainWindowSync(); } catch (_) { currentWindow = undefined; }
-    ReaderWindowCoordinator.reapplyChrome(currentWindow);
-    ReaderWindowCoordinator.reapplyWindowPolicy(currentWindow);
+    if (currentWindow !== undefined) {
+      ReaderWindowCoordinator.reapplyChrome(currentWindow);
+      ReaderWindowCoordinator.reapplyWindowPolicy(currentWindow);
+    }
   }
 
   onBackground(): void {

@@ -1014,3 +1014,37 @@ test('P1-6: genuine readerControl directory origin -> downloads -> rebuild retur
   assert.equal(h.navigation.snapshot().route, 'directory');
   assert.equal(h.navigation.snapshot().directoryReturnTarget, 'readerControl');
 });
+
+test('pendingDownloadParentRestore lives on routeTrail reading visit and is automatically dropped when popped or replaced', async () => {
+  const bookA = makeBook('local', 'book-a');
+  const bookB = makeBook('local', 'book-b');
+  const h = makeHarness();
+  await h.openBookFromShelf(bookA);
+  h.downloadJourney.requestFromReader('');
+  h.fakeDownloads.setViewForTest({ query: 'D1-query' });
+  h.downloadJourney.openChapter(makeDownloadEntry(bookB, 0));
+  await Promise.resolve();
+  h.downloadJourney.requestFromReader('');
+  h.fakeDownloads.setViewForTest({ query: 'D2-query' });
+
+  // Return from D2 -> reveal B: pendingDownloadParentRestore is attached to B's visit node in routeTrail.
+  h.downloadJourney.returnFromDownloads();
+  assert.equal(h.navigation.snapshot().route, 'reading');
+  const rollback = h.navigation.captureRollbackState();
+  assert.equal('pendingDownloadParentRestore' in rollback, false,
+    'ReaderNavigationRollbackState must not carry sidecar pendingDownloadParentRestore');
+  const readingVisit = rollback.trail[rollback.trail.length - 1];
+  assert.equal(readingVisit.route, 'reading');
+  assert.ok(readingVisit.pendingDownloadParentRestore !== undefined,
+    'pendingDownloadParentRestore must live on the revealed reading visit node');
+
+  // Exiting B to bookshelf pops B's visit node, automatically dropping pendingDownloadParentRestore.
+  h.navigation.show('bookshelf', 'pop');
+  const afterPop = h.navigation.getTrail();
+  assert.equal(afterPop.some(v => v.pendingDownloadParentRestore !== undefined), false,
+    'popping reading visit must automatically drop pendingDownloadParentRestore');
+  let restored = false;
+  const flushed = h.navigation.returns.flushPendingDownloadViewRestore(h.owner, () => { restored = true; });
+  assert.equal(flushed, false);
+  assert.equal(restored, false);
+});
