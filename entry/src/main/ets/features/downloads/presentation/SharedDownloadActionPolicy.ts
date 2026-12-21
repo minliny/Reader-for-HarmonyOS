@@ -307,7 +307,7 @@ export function resolveSelectionNewDownloadChapters(
   const active = job?.status === 'queued' || job?.status === 'downloading';
   if (!book.ready) return capabilities.canResume || active ? [] : undefined;
   const existingRequests = new Set(job?.pausedIndexes ?? []);
-  if (job !== undefined && (active || job.status === 'failed')) {
+  if (job !== undefined && (active || job.status === 'failed' || job.status === 'paused')) {
     for (const index of job.requestedIndexes) existingRequests.add(index);
   }
   return book.chapters.filter((chapter: DownloadChapter): boolean =>

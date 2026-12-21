@@ -11,10 +11,11 @@ import {
 } from '../helpers/strict-harmony-hooks.ts';
 
 interface OfflineHooks {
+  thirdChapter?: boolean;
   clearBook?: () => Promise<void>;
   clearChapter?: (index: number, options?: Record<string, unknown>) => Promise<void>;
   recoverTextRange?: (recovery: { withdrawn?: Set<number> }) => void;
-  prefetchTextRange?: () => Promise<unknown>;
+  prefetchTextRange?: (start: number, end: number) => Promise<unknown>;
   prefetchSelectedChapter?: (index: number) => Promise<{ completedChapters: number; failedChapters: number }>;
   suspendTextRange?: () => boolean;
 }
@@ -38,6 +39,8 @@ const hooks = registerStrictHarmonyHooks({
           entries: [
             { index: 0, title: 'Chapter 1', url: 'https://example.test/ch0', navigable: true, variables: [] },
             { index: 1, title: 'Chapter 2', url: 'https://example.test/ch1', navigable: true, variables: [] },
+            ...(globalThis.__wb08OfflineHooks.thirdChapter ?
+              [{ index: 2, title: 'Chapter 3', url: 'https://example.test/ch2', navigable: true, variables: [] }] : []),
           ],
           catalogVersion: 'cat-v1',
         };
@@ -47,17 +50,22 @@ const hooks = registerStrictHarmonyHooks({
     '/MangaDownloadActionsGateway': 'export class MangaDownloadActionsGateway {}',
     '/ReadingOfflineGateway': `export class TextPrefetchSuspended extends Error {}
       export class ReadingOfflineGateway {
-        constructor() {}
+        constructor(runtime, storage, book, request) { this.request = request; }
         retireLiveClears() {}
         recoverTextRange(_session, _data, _start, _end, recovery) {
           const hooks = globalThis.__wb08OfflineHooks;
           if (hooks && hooks.recoverTextRange) hooks.recoverTextRange(recovery);
           return Promise.resolve();
         }
-        prefetchTextRange() {
+        async prefetchTextRange(session, start, end) {
           const hooks = globalThis.__wb08OfflineHooks;
           if (hooks && hooks.suspendTextRange && hooks.suspendTextRange()) return Promise.reject(new TextPrefetchSuspended());
-          if (hooks && hooks.prefetchTextRange) return hooks.prefetchTextRange();
+          if (hooks && hooks.prefetchTextRange) {
+            if (hooks.thirdChapter) await this.request('cache.book.prefetch', {
+              ...session.identity, chapterRange: [start, end], requestedAt: Date.now(), progressEvents: true
+            });
+            return hooks.prefetchTextRange(start, end);
+          }
           return Promise.resolve({ completed: new Set(), failures: new Map() });
         }
         prefetchSelectedChapter(_session, index) {
@@ -806,3 +814,150 @@ test('download management can download and resume different chapters of the same
     });
   }
 });
+
+for (const mode of ['manga', 'mangaUnsaved', 'mangaHeld', 'mangaReheld', 'mangaTail', 'mangaWithdrawn', 'partialCancel', 'textRange', 'textChapter'] as const) {
+  for (const order of [['resume', 'download'], ['download', 'resume']] as const) {
+    test('download edit preserves paused, failed and new chapters: ' + mode + ' ' + order.join(' then '), async () => {
+      const { DownloadCore } = await import(
+        '../../entry/src/main/ets/features/downloads/application/DownloadCore.ts');
+      const { clearFrozenChapterMenu, dispatchFrozenChapterAction, recheckLiveDownloadDispatchTarget } = await import(
+        '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadChapterSelection.ts');
+      const manga = mode.startsWith('manga') || mode === 'partialCancel';
+      const book = makeBook({ contentKind: manga ? 'manga' : 'text' });
+      const reselected = mode === 'mangaReheld' || mode === 'mangaTail';
+      const held = mode === 'mangaWithdrawn' || mode === 'mangaHeld' || mode === 'mangaReheld';
+      const range = held || reselected;
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const states: Array<'paused' | 'missing' | 'failed' | 'completed' | 'inProgress' | 'cancelled'> = ['paused', 'missing', 'missing'];
+      if (range) states[0] = 'missing';
+      if (reselected) states[1] = 'paused';
+      if (mode === 'mangaUnsaved') states[1] = 'completed';
+      const fetched: number[] = [];
+      const core = createCoreHandler({
+        book, onStatus: () => ({ chapters: states.map((state, index) => ({ index, state,
+          mangaManifestVersion: manga && state === 'completed' ? 'm1' : undefined })) }),
+        onControl: (action, params) => {
+          states[Number(params.chapterIndex)] = action === 'pause' ? 'paused' : action === 'cancel' ? 'cancelled' : 'inProgress';
+        },
+      });
+      const runtime = createDownloadRuntimePortFixture({
+        getUIAbilityContext: () => ({ filesDir: '' }),
+        supportsCoreCapability: (capability: string) => ['manga.entry.v1', 'manga.offline.v1'].includes(capability),
+        request: async (method: string, params: JsonObject = {}) => {
+          if (method === 'manga.retention.list') return result(1, { retentions: [] });
+          if (method !== 'manga.entry.get') return core.handler(method, params);
+          const chapterIndex = Number(params.chapterIndex), pageId = 'mp1:' + 'f'.repeat(64);
+          const chapter = { sourceId: book.sourceId, bookId: book.bookId, chapterId: 'https://example.test/ch' + chapterIndex };
+          return result(1, { entry: { targetOrdinal: 0, recoveryRequired: false,
+            progress: { token: { epoch: 1, revision: 0 }, location: null },
+            chapter: { chapterIndex, chapterTitle: 'Chapter ' + (chapterIndex + 1), totalPages: 1, pageStart: 0,
+              cached: true, resources: [], manifest: { chapter, sourceRuleVersion: 's1', manifestVersion: 'm1',
+                decodeRevision: 'identity-v1', pages: [{ ordinal: 0, pageId, resourceRef: 'manga:' + pageId }] } } } });
+        },
+      }, { imageResources: {
+        isOfflineImageChapterComplete: async ({ chapterIndex }) => fetched.slice(1).includes(chapterIndex),
+      } });
+      const projection = new DownloadCore(runtime as never);
+      const coordinator = new SharedDownloadCoordinator(runtime as never, () => true, async () => [book]);
+      const settle = async (): Promise<void> => {
+        await waitFor(() => ['paused', 'failed', 'completed'].includes(coordinator.jobs()[0]?.status));
+        await flush();
+      };
+      const fetch = (index: number): boolean => {
+        fetched.push(index);
+        states[index] = fetched.length === 1 ? 'failed' : 'completed';
+        return states[index] === 'completed';
+      };
+      offlineHooks.thirdChapter = true;
+      offlineHooks.prefetchSelectedChapter = async index => {
+        if (held && fetched.length === 0) {
+          entered.resolve();
+          await release.promise;
+        }
+        if (fetch(index)) return { completedChapters: 1, failedChapters: 0 };
+        if (mode === 'mangaUnsaved') {
+          states[index] = 'completed';
+          return { completedChapters: 0, failedChapters: 0 };
+        }
+        return { completedChapters: 0, failedChapters: 1 };
+      };
+      offlineHooks.prefetchTextRange = async (start, end) => {
+        const completed = new Set<number>(), failures = new Map<number, string>();
+        for (let index = start; index < end; index++) {
+          if (fetch(index)) completed.add(index);
+          else if (mode === 'textRange') throw new Error('整段网络请求失败');
+          else failures.set(index, '单章失败');
+        }
+        return { completed, failures };
+      };
+      try {
+        if (reselected) {
+          await coordinator.operate('cancel', { book, chapterIndexes: [1] });
+          assert.equal(states[1], 'cancelled');
+        }
+        await coordinator.operate('download', { book, chapterIndexes: range ? [0, 1] : [1] });
+        if (held) {
+          await entered.promise;
+          await coordinator.operate('pause', { book, chapterIndexes: [1] });
+          assert.deepEqual(coordinator.jobs()[0].pausedIndexes, [1]);
+          release.resolve();
+        }
+        await settle();
+        assert.deepEqual(states, range ? ['failed', reselected ? 'cancelled' : 'missing', 'missing'] :
+          ['paused', mode === 'mangaUnsaved' ? 'completed' : 'failed', 'missing']);
+        if (mode === 'partialCancel') {
+          await assert.rejects(coordinator.operate('cancel', {
+            book, chapterIndexes: [0, 1], admitBeforeDispatch: () => states[0] !== 'cancelled',
+          }), /状态或筛选条件已变化/);
+          assert.deepEqual(states, ['cancelled', 'failed', 'missing']);
+          for (const action of order) {
+            await coordinator.operate(action, { book, chapterIndexes: action === 'download' ? [2] : undefined });
+            await settle();
+          }
+          assert.deepEqual(fetched, [1, ...order.map(action => action === 'download' ? 2 : 1)]);
+          assert.deepEqual(states, ['cancelled', 'completed', 'completed']);
+          return;
+        }
+        if (mode === 'mangaWithdrawn') {
+          await coordinator.operate('cancel', { book, chapterIndexes: [1] });
+          for (const action of order) {
+            // Only request the third chapter. An explicit second cancel must retire the held target.
+            await coordinator.operate(action, { book, chapterIndexes: action === 'download' ? [2] : undefined });
+            await settle();
+          }
+          assert.deepEqual(fetched, [0, ...order.map(action => action === 'download' ? 2 : 0)]);
+          return;
+        }
+        for (const action of order) {
+          const view = await projection.rows(book, () => true);
+          const decision = dispatchFrozenChapterAction(clearFrozenChapterMenu(), 'download-edit', [view],
+            coordinator.jobs(), action, [view], undefined, true);
+          assert.ok(decision.accepted, action);
+          const target = decision.targets[0];
+          const indexes = target.chapters?.map(chapter => chapter.index);
+          if (action === 'download') assert.deepEqual(indexes, [2], 'only the new chapter belongs to download');
+          await coordinator.operate(action, {
+            book, chapterIndexes: indexes, expectedCatalogVersion: target.catalogVersion, expectedAddedAt: target.addedAt,
+            expectedChapters: target.chapters?.map(chapter => ({ chapterIndex: chapter.index, chapterId: chapter.chapterId })),
+            admitBeforeDispatch: () => recheckLiveDownloadDispatchTarget(
+              target, action, [view], coordinator.jobs(), undefined) !== undefined,
+          });
+          await settle();
+          assert.deepEqual(fetched, [range ? 0 : 1, ...order.slice(0, order.indexOf(action) + 1).flatMap(a =>
+            a === 'download' ? [2] : [0, 1])]);
+        }
+        assert.deepEqual(states, ['completed', 'completed', 'completed']);
+        const final = await projection.rows(book, () => true);
+        assert.deepEqual(final.chapters.map(row => row.saved), [true, true, true]);
+      } finally {
+        release.resolve();
+        projection.dispose();
+        await coordinator.close();
+        delete offlineHooks.prefetchSelectedChapter;
+        delete offlineHooks.prefetchTextRange;
+        delete offlineHooks.thirdChapter;
+      }
+    });
+  }
+}
