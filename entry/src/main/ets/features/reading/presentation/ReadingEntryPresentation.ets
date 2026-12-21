@@ -40,6 +40,7 @@ interface PendingDirectoryProjection {
 }
 
 export interface ReadingEntryPorts {
+  afterDetailLayout: () => Promise<void>;
   current: () => boolean;
   projectionVisible: () => boolean;
   membership: () => ReadingEntryMembership;
@@ -732,7 +733,10 @@ export class ReadingEntryPresentation {
     this.directoryBackfill.retire();
     this.clearRecoveryNotice();
     const host = this.host;
-    if (host !== undefined && host.snapshot().scopeId === this.scopeId) host.retire(retireShelfPreparation);
+    if (host !== undefined && host.snapshot().scopeId === this.scopeId) {
+      this.book = host.retainedBook(this.book);
+      host.retire(retireShelfPreparation);
+    }
     this.scopeId = -1;
     this.presentedScopeId = -1;
     this.published = undefined;
@@ -987,7 +991,7 @@ export class ReadingEntryPresentation {
 
   private lease(host: ReadingEntryHost, ports: ReadingEntryPorts): ReadingEntryLease {
     const current = ports.current;
-    return { isCurrent: current,
+    return { isCurrent: current, afterDetailLayout: ports.afterDetailLayout,
       projectionAllowed: (): boolean => {
         const book = host.snapshot().book, shown = this.book;
         return current() && this.host === host && ports.projectionVisible() && book !== undefined && shown !== undefined &&

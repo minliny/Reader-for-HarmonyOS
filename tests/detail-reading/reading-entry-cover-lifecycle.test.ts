@@ -16,13 +16,14 @@ const { ReadingEntryHost } = await import('../../entry/src/main/ets/features/rea
 const { ReaderRuntimeOwner: Owner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
 hooks.deregister();
 
-const scenarios = ['known version', 'late version', 'changed version', 'different cover', 'denied revalidation', 'source stops decoding', 'default before old response', 'return to same image', 'reopen decoded image'] as const;
+const scenarios = ['known version', 'late version', 'changed version', 'different cover', 'denied revalidation', 'source stops decoding', 'default before old response', 'return to same image', 'reopen decoded image', 'return from downloads'] as const;
 
 for (const scenario of scenarios) {
   test(`detail cover projection handles ${scenario}`, async (t) => {
     const image = 'https://fixture.invalid/cover.jpg';
     const newImage = scenario === 'different cover' ? 'https://fixture.invalid/new-cover.jpg' : image;
-    const known = scenario === 'known version' || scenario === 'reopen decoded image';
+    const reopenDecoded = scenario === 'reopen decoded image' || scenario === 'return from downloads';
+    const known = scenario === 'known version' || reopenDecoded;
     const versionAtEntry = known ? 'v1' : scenario === 'changed version' ? 'v0' : undefined;
     const seed = { sourceId: 'fixture', bookId: 'https://fixture.invalid/detail', title: 'Novel', author: 'A',
       detailUrl: 'https://fixture.invalid/detail', coverUrl: image, contentKind: 'text', sourceVersion: versionAtEntry };
@@ -68,7 +69,7 @@ for (const scenario of scenarios) {
       offlineGeneration: () => 0, currentDirectory: () => [], isCurrent: () => true,
       membership: () => ({ generation: 1, value: true, blocked: false }),
       changed: (state: { book?: { displayCoverUrl?: string } }) => { snapshots.push(state.book?.displayCoverUrl); },
-      projectionAllowed: () => false, diagnostic() {}, notice() {},
+      afterDetailLayout: async () => {}, projectionAllowed: () => false, diagnostic() {}, notice() {},
     };
     const opening = entry.openRemote({ seed, fromSearch: true, shelfSnapshot: seed, sourceName: 'Public' } as never, lease as never);
     await flushTasks();
@@ -96,11 +97,18 @@ for (const scenario of scenarios) {
     resolveNewCover();
     await flushTasks();
     const visible = snapshots.filter((current, index) => index === 0 || snapshots[index - 1] !== current);
-    if (scenario === 'reopen decoded image') {
+    if (reopenDecoded) {
+      if (scenario === 'return from downloads') {
+        entry.retire();
+        assert.deepEqual(released, ['transfer-1']);
+        assert.equal(entry.snapshot().book?.displayCoverUrl, image, 'navigation must keep the original URL after releasing the transfer');
+      }
+      const beforeReopen = snapshots.length;
       const reopen = entry.openRemote({ seed, shelfSnapshot: seed, sourceName: 'Public',
         displayCoverUrl: entry.snapshot().book?.displayCoverUrl } as never, lease as never);
       await flushTasks();
       assert.equal(entry.snapshot().book?.displayCoverUrl, 'file:///2.jpg');
+      if (scenario === 'return from downloads') assert.equal(snapshots.slice(beforeReopen).includes('file:///1.jpg'), false);
       reopenedCatalog.resolve();
       await reopen;
       await flushTasks();
@@ -118,7 +126,7 @@ for (const scenario of scenarios) {
     entry.retire();
     await flushTasks();
     const expectedReleases = ['transfer-1'];
-    if ((newRequest && scenario !== 'denied revalidation' && scenario !== 'source stops decoding') || scenario === 'reopen decoded image') expectedReleases.push('transfer-2');
+    if ((newRequest && scenario !== 'denied revalidation' && scenario !== 'source stops decoding') || reopenDecoded) expectedReleases.push('transfer-2');
     if (scenario === 'return to same image') expectedReleases.push('transfer-3');
     assert.deepEqual(released, expectedReleases);
   });
@@ -160,7 +168,7 @@ test('switching books or invalidating lease during applyUpdatedCover releases pr
     offlineGeneration: () => 0, currentDirectory: () => [], isCurrent: () => leaseCurrent,
     membership: () => ({ generation: 1, value: true, blocked: false }),
     changed: () => { if (invalidateOnChange) leaseCurrent = false; },
-    projectionAllowed: () => false, diagnostic() {}, notice() {},
+    afterDetailLayout: async () => {}, projectionAllowed: () => false, diagnostic() {}, notice() {},
   };
   await entry.openRemote({ seed: seedA, shelfSnapshot: seedA, sourceName: 'Public' } as never, lease as never);
   await flushTasks();

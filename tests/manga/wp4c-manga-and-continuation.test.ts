@@ -420,7 +420,7 @@ test('N05: ReaderReadingEntryActions.resumeShelf forwards continuation chapterIn
       restoreReaderReturn: () => false,
       entryPorts: () => ({
         current: () => true,
-        projectionVisible: () => true,
+        afterDetailLayout: async () => {}, projectionVisible: () => true,
         membership: () => ({ generation: 1, blocked: false, value: true }),
         confirmChapterPay: async () => false,
         cacheDecision: async () => false,

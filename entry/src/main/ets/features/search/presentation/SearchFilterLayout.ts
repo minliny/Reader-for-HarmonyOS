@@ -180,8 +180,8 @@ export class SearchResultListLayout {
     this.columns = expanded ? 2 : 1;
   }
 
-  listIndex(item: number): number { return 1 + Math.floor(item / this.columns); }
-  firstItem(index: number): number { return Math.max(0, index - 1) * this.columns; }
+  listIndex(item: number): number { return 1 + item; }
+  firstItem(index: number): number { return Math.floor(Math.max(0, index - 1) / this.columns) * this.columns; }
   lastItem(index: number, count: number): number {
     return Math.min(count - 1, this.firstItem(index) + this.columns - 1);
   }

@@ -129,6 +129,7 @@ export interface DirectoryPositionProjection {
 }
 
 export interface ReadingEntryLease {
+  afterDetailLayout: () => Promise<void>;
   isCurrent: () => boolean;
   projectionAllowed: () => boolean;
   currentDirectory: () => LocalReadingTocEntry[];
@@ -243,12 +244,21 @@ export class ReadingEntryHost {
 
   snapshot(): ReadingEntryLifecycleSnapshot { return { ...this.state }; }
 
+  // Only the live entry owns the decoded transfer. Navigation retains its input URL,
+  // including a search fallback chosen after the primary cover failed.
+  retainedBook(book: ReadingBookDetail | undefined): ReadingBookDetail | undefined {
+    const decoded = this.decodedCover;
+    return book !== undefined && decoded !== undefined && book.displayCoverUrl === decoded.fileUri
+      ? { ...book, displayCoverUrl: decoded.imageUrl } : book;
+  }
+
   retire(retireShelfPreparation: boolean = true): void {
     this.sourceActionUnregister?.();
     this.sourceActionUnregister = undefined;
     this.lease = undefined;
     this.state = {
       ...this.state,
+      book: this.retainedBook(this.state.book),
       scopeId: this.state.scopeId + 1,
       candidateAdmissionActive: false,
       catalogLoading: false,
@@ -389,7 +399,6 @@ export class ReadingEntryHost {
     }
     const admissionStartedAt = Date.now();
     let admissionMeasured = false;
-    ReadingPrefetchHost.forRuntime(this.runtime).noteCatalogRefresh(seed, input.shelfSnapshot?.lastCheckAt);
     const seeds: RemoteReadingBookSeed[] = [seed, ...(input.fallbackSeeds ?? [])];
     const names: string[] = [input.sourceName, ...(input.fallbackSourceNames ?? [])];
     const candidates = seeds.map((candidate): BookAcquisitionCandidate => input.candidates?.find(row =>
@@ -398,9 +407,12 @@ export class ReadingEntryHost {
     let shelf = input.shelfSnapshot;
     let group = false;
     try {
-      // Let the committed detail route paint its first frame before heavy admission RPCs start.
-      await this.yieldForDetailAdmission();
+      // Search has already published the selected book. Wait for its route layout,
+      // then recheck ownership before dispatching any membership or catalog work.
+      if (input.fromSearch) await lease.afterDetailLayout();
+      else await Promise.resolve();
       if (!current()) return;
+      ReadingPrefetchHost.forRuntime(this.runtime).noteCatalogRefresh(seed, input.shelfSnapshot?.lastCheckAt);
       if (untypedShelf || (input.fromSearch && shelf === undefined)) {
         const membership = lease.membership();
         shelf = await new ReaderCoreGateway(this.runtime).loadShelfBook(seed.sourceId, seed.bookId, current);
@@ -1178,10 +1190,6 @@ export class ReadingEntryHost {
     return this.isCurrent(intent.scopeId, intent.lease) && intent.sessionGeneration === this.state.sessionGeneration &&
       intent.lease.projectionAllowed() && this.state.book !== undefined && this.state.book.sourceId !== LOCAL_SOURCE_ID &&
       !intent.lease.membership().blocked && !this.state.candidateAdmissionActive && !this.state.candidateAdmissionFailed;
-  }
-
-  private yieldForDetailAdmission(): Promise<void> {
-    return Promise.resolve();
   }
 
   private isCurrent(scope: number, lease: ReadingEntryLease): boolean {

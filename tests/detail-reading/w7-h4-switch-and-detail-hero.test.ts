@@ -133,9 +133,9 @@ test('W7-H4 #5 search and detail navigation batch publication and stop blocking 
 
   const lifecycle = readEts('entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
   const openRemote = block(lifecycle, 'async openRemote(input: RemoteReadingEntryInput, lease: ReadingEntryLease): Promise<void> {', '    if (untypedShelf || (input.fromSearch && shelf === undefined)) {');
-  assert.match(openRemote, /try \{\s*\/\/ Let the committed detail route paint its first frame before heavy admission RPCs start\.\s*await this\.yieldForDetailAdmission\(\);\s*if \(!current\(\)\) return;/);
-  const yieldFn = method(lifecycle, 'private yieldForDetailAdmission(): Promise<void> {');
-  assert.match(yieldFn, /return Promise\.resolve\(\);/);
+  assert.match(openRemote, /if \(input\.fromSearch\) await lease\.afterDetailLayout\(\);[\s\S]*?if \(!current\(\)\) return;\s*ReadingPrefetchHost/);
+  const bindings = readEts('entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets');
+  assert.match(bindings, /afterDetailLayout:[^}]*context\.postFrameCallback\(new ReaderPostLayoutFrame\(context,[^}]*resolve\(\)/);
 });
 
 test('W7-H4 #5 detail hero decode sizes stay fixed and the detail surface survives candidate admission', () => {

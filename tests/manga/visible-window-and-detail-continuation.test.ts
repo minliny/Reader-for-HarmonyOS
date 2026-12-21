@@ -106,7 +106,7 @@ function remoteDetailJourney(t: TestContext, onReaderPublished?: (entry: Instanc
     entryPorts: () => {
       const generation = navigation.snapshot().generation;
       return {
-        current: () => generation === navigation.snapshot().generation, projectionVisible: () => true,
+        current: () => generation === navigation.snapshot().generation, afterDetailLayout: async () => {}, projectionVisible: () => true,
         membership: () => ({ generation: 1, blocked: false, value: false }),
         confirmChapterPay: async () => false, cacheDecision: async () => false,
         notice: () => {}, refreshShelf: () => {},

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { KeyedListRows } from '../../entry/src/main/ets/ui/foundation/ReaderKeyedListDiff.ts';
 import { SearchHistoryWindow, SearchInputOpening } from '../../entry/src/main/ets/features/search/presentation/SearchResults.ts';
 import {
   SearchFilterCounts, SearchFilterOpening, SearchResultListLayout, buildSearchFilterSourceChoices,
@@ -111,15 +112,33 @@ test('full-height results account for the tools row in narrow and wide windows',
   for (const columns of [1, 2]) {
     const list = new SearchResultListLayout(columns === 2);
     assert.equal(list.listIndex(0), 1);
-    assert.equal(list.listIndex(4), 1 + 4 / columns);
+    assert.equal(list.listIndex(4), 5);
     assert.equal(list.firstItem(0), 0);
     assert.equal(list.firstItem(1), 0);
-    assert.equal(list.firstItem(2), columns);
+    assert.equal(list.firstItem(1 + columns), columns);
     assert.equal(list.lastItem(1, 5), columns - 1);
     assert.equal(list.lastItem(list.listIndex(4) + 1, 5), 4);
     for (let index = 0; index < 5; index++) {
       const position = list.listIndex(index);
       assert.ok(list.firstItem(position) <= index && list.lastItem(position, 5) >= index);
+    }
+  }
+});
+
+test('adding a neighbour or promoting a precise match preserves the pressed work in both layouts', () => {
+  for (const expanded of [false, true]) {
+    const layout = new SearchResultListLayout(expanded);
+    const data = new KeyedListRows<string>();
+    const sync = (works: string[]): void => {
+      data.sync(works, key => key, (before, after) => before !== after, () => {});
+    };
+    sync(['A']);
+    const id = data.renderKey('A');
+    for (const works of [['A', 'B'], ['match', 'A', 'B']]) {
+      sync(works);
+      assert.equal(data.renderKey('A'), id);
+      assert.equal(layout.listIndex(works.indexOf('A')), works.indexOf('A') + 1);
+      assert.notEqual(layout.listIndex(0), layout.listIndex(1), 'works in the same lane row need individual list items');
     }
   }
 });

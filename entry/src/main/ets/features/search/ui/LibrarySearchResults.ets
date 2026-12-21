@@ -57,13 +57,35 @@ import {
 
 type SearchResultAction = 'reset' | 'retry' | 'sources' | 'more';
 
-interface PaintedResult {
+// The work owns the click target. A late variant, cover retry or shelf tag can
+// repaint its fields without replacing the card between pointer down and up.
+@Observed
+class PaintedResult {
+  readonly queryRevision: number;
   row: SearchResultRow;
   sourceCount: number;
   intro: string;
-  renderKey: string;
-  renderRevision: number;
   cover: string | undefined;
+
+  constructor(row: SearchResultRow, failedCovers: ReadonlySet<string>, queryRevision: number) {
+    this.queryRevision = queryRevision;
+    this.row = row;
+    this.sourceCount = countUniqueSearchSources(row.variants);
+    this.intro = (row.book.intro ?? '').trim();
+    this.cover = resolveSearchRowCoverUrl(row, failedCovers);
+  }
+
+  refresh(row: SearchResultRow, failedCovers: ReadonlySet<string>): void {
+    const old = this.row;
+    if (old.book !== row.book || old.inBookshelf !== row.inBookshelf ||
+      old.variants.length !== row.variants.length ||
+      old.variants.some((book: SearchBook, index: number): boolean => book !== row.variants[index])) {
+      this.row = row;
+      this.sourceCount = countUniqueSearchSources(row.variants);
+      this.intro = (row.book.intro ?? '').trim();
+    }
+    this.cover = resolveSearchRowCoverUrl(row, failedCovers);
+  }
 }
 
 function countUniqueSearchSources(variants: readonly SearchBook[]): number {
@@ -82,21 +104,6 @@ function countUniqueSearchSources(variants: readonly SearchBook[]): number {
   return unique.size;
 }
 
-function samePaintedResult(prev: PaintedResult, row: SearchResultRow, sourceCount: number, intro: string,
-  cover: string | undefined): boolean {
-  return prev.row.inBookshelf === row.inBookshelf &&
-    prev.row.book.category === row.book.category &&
-    prev.row.book.kind === row.book.kind &&
-    prev.intro === intro &&
-    prev.row.book.sourceId === row.book.sourceId &&
-    prev.row.book.sourceName === row.book.sourceName &&
-    prev.sourceCount === sourceCount &&
-    prev.row.book.latestChapterTitle === row.book.latestChapterTitle &&
-    prev.row.book.title === row.book.title &&
-    prev.row.book.author === row.book.author &&
-    prev.cover === cover;
-}
-
 interface FilterEvidence {
   owner: number;
   page: number;
@@ -104,12 +111,6 @@ interface FilterEvidence {
   category: string;
   contentType: SearchContentType;
   rowCount: number;
-}
-
-interface ResultLine {
-  items: PaintedResult[];
-  key: string;
-  rowKeys: string;
 }
 
 interface SearchViewport {
@@ -145,12 +146,11 @@ interface SearchResultActionParams {
 struct LibrarySearchResultCard {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
-  @Prop item: PaintedResult;
+  @ObjectLink item: PaintedResult;
   @Prop interactive: boolean = true;
   @Prop pressed: boolean = false;
   @Prop reduceMotion: boolean = false;
   @Prop focusId: string = '';
-  @State private coverFailed: boolean = false;
   onSelect: (item: PaintedResult) => void = (_item: PaintedResult): void => {};
   onCoverError: (url: string) => void = (_url: string): void => {};
   onRowAppear: () => void = (): void => {};
@@ -158,7 +158,7 @@ struct LibrarySearchResultCard {
   observeTouch: (event: TouchEvent) => void = (_event: TouchEvent): void => {};
 
   private hasCover(): boolean {
-    return this.item.cover !== undefined && !this.coverFailed;
+    return this.item.cover !== undefined;
   }
 
   private stacksMetadata(): boolean {
@@ -180,12 +180,11 @@ struct LibrarySearchResultCard {
     Row({ space: 12 }) {
       Stack() {
         if (this.hasCover()) {
-          Image(this.item.cover ?? '').width(60).height(84).borderRadius(6).objectFit(ImageFit.Cover)
-            .autoResize(true).sourceSize({ width: 60, height: 84 })
-            .accessibilityLevel('no').onError((): void => {
-              this.coverFailed = true;
-              if (this.item.cover !== undefined) this.onCoverError(this.item.cover);
-            });
+          ForEach([this.item.cover ?? ''], (url: string): void => {
+            Image(url).width(60).height(84).borderRadius(6).objectFit(ImageFit.Cover)
+              .autoResize(true).sourceSize({ width: 60, height: 84 })
+              .accessibilityLevel('no').onError((): void => this.onCoverError(url));
+          }, (url: string): string => url);
         } else {
           NoCoverCover({ coverWidth: 60, coverHeight: 84, glyph: noCoverGlyph(this.item.row.book.title),
             author: this.item.row.book.author, kindLabel: bookCoverKindLabel(this.item.row.book.sourceId,
@@ -322,7 +321,7 @@ export struct LibrarySearchResults {
   @State private mediaFilter: SearchContentType = '全部类型';
   @State private filterOpening: SearchFilterOpening = new SearchFilterOpening(0, false);
   @State @Watch('panelChanged') private panel: 'none' | 'filter' | 'tasks' = 'none';
-  private readonly data: ReaderArrayDataSource<ResultLine> = new ReaderArrayDataSource<ResultLine>();
+  private readonly data: ReaderArrayDataSource<PaintedResult> = new ReaderArrayDataSource<PaintedResult>();
   private layout = new SearchResultListLayout(false);
   private restoreRequest = 0;
   private queryRevision = -1;
@@ -461,6 +460,8 @@ export struct LibrarySearchResults {
     const host = this.presentation.host, own = host.viewState;
     if (this.queryRevision !== own.revision) {
       this.cancelRestore();
+      this.rowPress.cancelActive();
+      this.latestRows.clear();
       this.queryRevision = own.revision;
     }
     this.view = host.presentation();
@@ -473,87 +474,26 @@ export struct LibrarySearchResults {
     this.latestRows.clear();
     const failedCovers = new Set<string>(BookCoverFailureCache.snapshotUrls());
     const items = rows.map((row: SearchResultRow): PaintedResult => {
-      const cover = resolveSearchRowCoverUrl(row, failedCovers);
-      const sourceCount = countUniqueSearchSources(row.variants);
-      const intro = (row.book.intro ?? '').trim();
-      const prev = previousRows.get(row.key);
-      const unchanged = prev !== undefined && samePaintedResult(prev, row, sourceCount, intro, cover);
-      const renderRevision = prev === undefined ? 1 : (unchanged ? prev.renderRevision : prev.renderRevision + 1);
-      const renderKey = unchanged ? prev.renderKey : `${row.key}#${renderRevision}`;
-      const painted: PaintedResult = {
-        row,
-        cover,
-        sourceCount,
-        intro,
-        renderKey,
-        renderRevision,
-      };
+      const existing = previousRows.get(row.key);
+      const painted = existing ?? new PaintedResult(row, failedCovers, own.revision);
+      if (existing !== undefined) existing.refresh(row, failedCovers);
       this.latestRows.set(row.key, painted);
       return painted;
     });
-    const lines: ResultLine[] = [];
-    for (let at = 0; at < items.length; at += this.layout.columns) {
-      const cells = items.slice(at, at + this.layout.columns);
-      let rowKeys = cells[0].row.key;
-      for (let i = 1; i < cells.length; i += 1) {
-        rowKeys += '\u0000' + cells[i].row.key;
-      }
-      lines.push(this.buildResultLine(cells, rowKeys));
-    }
-    this.data.syncRows(lines, (line: ResultLine): string => line.rowKeys,
-      (prev: ResultLine, next: ResultLine): boolean => prev.key !== next.key);
+    this.data.syncRows(items, (item: PaintedResult): string => `${item.queryRevision}:${item.row.key}`,
+      (previous: PaintedResult, next: PaintedResult): boolean => previous !== next);
     this.count = rows.length;
     this.counts = counts;
     this.prepareVisible();
-  }
-
-  private buildResultLine(items: PaintedResult[], rowKeys: string): ResultLine {
-    let key = items[0].renderKey;
-    for (let i = 1; i < items.length; i += 1) {
-      key += '\u0000' + items[i].renderKey;
-    }
-    return { items, rowKeys, key };
   }
 
   private recordCoverFailure(url: string): void {
     if (url.length === 0) return;
     const failedCovers = new Set<string>(BookCoverFailureCache.recordFailure(url));
     if (!this.mounted || !this.presented || !this.isCurrent()) return;
-    const count = this.data.totalCount();
-    if (count === 0) return;
-    let changed = false;
-    const nextLines: ResultLine[] = [];
-    for (let lineIndex = 0; lineIndex < count; lineIndex += 1) {
-      const line = this.data.getData(lineIndex);
-      let lineChanged = false;
-      const nextItems = line.items.map((item: PaintedResult): PaintedResult => {
-        if (item.cover !== url) return item;
-        const nextCover = resolveSearchRowCoverUrl(item.row, failedCovers);
-        if (nextCover === item.cover) return item;
-        const nextRevision = item.renderRevision + 1;
-        const updated: PaintedResult = {
-          row: item.row,
-          sourceCount: item.sourceCount,
-          intro: item.intro,
-          renderKey: `${item.row.key}#${nextRevision}`,
-          renderRevision: nextRevision,
-          cover: nextCover,
-        };
-        this.latestRows.set(item.row.key, updated);
-        lineChanged = true;
-        return updated;
-      });
-      if (!lineChanged) {
-        nextLines.push(line);
-        continue;
-      }
-      changed = true;
-      nextLines.push(this.buildResultLine(nextItems, line.rowKeys));
-    }
-    if (!changed) return;
-    this.data.syncRows(nextLines, (line: ResultLine): string => line.rowKeys,
-      (prev: ResultLine, next: ResultLine): boolean => prev.key !== next.key);
-    this.prepareVisible();
+    this.latestRows.forEach((item: PaintedResult): void => {
+      if (item.cover === url) item.cover = resolveSearchRowCoverUrl(item.row, failedCovers);
+    });
   }
 
   private applyFilter(source: string, media: SearchContentType): void {
@@ -643,8 +583,7 @@ export struct LibrarySearchResults {
     const groups: SearchBook[][] = [];
     for (let index = this.visibleStart; index < Math.min(this.count, Math.max(this.visibleEnd + 1, this.visibleStart + 3)); index += 1) {
       if (groups.length === 6) break;
-      const line = this.data.getData(Math.floor(index / this.layout.columns));
-      groups.push(line.items[index % this.layout.columns].row.variants);
+      groups.push(this.data.getData(index).row.variants);
     }
     this.presentation.prepareGroups(coordinator, groups,
       this.panel === 'none' || (this.panel === 'filter' && this.inlineFilters()));
@@ -1042,76 +981,81 @@ export struct LibrarySearchResults {
   }
 
   @Builder
+  private moreResults() {
+    this.resultAction({ action: 'more', label: '加载更多', focusId: '' });
+  }
+
+  @Builder
+  private sourceRecovery() {
+    Column() {
+      ReaderPageState({
+        variant: 'inline',
+        padded: false,
+        title: this.resultsStatus().onlineSourceFailureTitle,
+        message: this.resultsStatus().onlineSourceFailureMessage,
+        actionLabel: this.resultsStatus().onlineSourceRetryLabel,
+        actionGeneration: this.presentation.host.viewState.revision,
+        actionFocusId: 'reader-search-results-source-recovery',
+        secondaryActionLabel: '管理书源',
+        actionEnabled: this.onlineSourceRecoveryEnabled(),
+        secondaryActionEnabled: this.onlineSourceRecoveryEnabled(),
+        onAction: (expected: number): void => {
+          if (this.canRecoverOnlineSources(expected)) this.retry();
+        },
+        onSecondaryAction: (expected: number): void => {
+          if (this.canRecoverOnlineSources(expected)) this.onManageSources();
+        },
+      });
+    }
+    .width('100%')
+    .padding(16)
+    .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+    .borderRadius(14);
+  }
+
+  @Builder
+  private runningStatus() {
+    ReaderPageState({ padded: false, title: '正在并发检索书源…', message: '已响应结果会实时呈现在此处，也可随时点击右上角「停止」' })
+      .padding(16).backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) }).borderRadius(14);
+  }
+
+  @Builder
   private content() {
     if (this.count > 0 || this.view.running) {
       List({ scroller: this.scroller, space: SEARCH_RESULTS_LIST_GAP }) {
-        ListItem() { this.tools(); }
+        ListItemGroup({ header: this.tools }) {}
         if (this.count > 0) {
-          LazyForEach(this.data, (line: ResultLine): void => {
+          LazyForEach(this.data, (item: PaintedResult): void => {
             ListItem() {
-              Row({ space: 8 }) {
-                ForEach(line.items, (item: PaintedResult): void => {
-                  Column() {
-                    LibrarySearchResultCard({ item, focusId: this.rowId(item.row.key),
-                      interactive: this.presented, pressed: this.pressedKey === item.row.key, reduceMotion: this.reduceMotion,
-                      onCoverError: (url: string): void => this.recordCoverFailure(url),
-                      onRowAppear: (): void => this.focusReturned(item.row.key),
-                      onRowFocus: (): void => { if (this.pendingKey === item.row.key) this.pendingKey = ''; },
-                      observeTouch: (event: TouchEvent): void => { this.rowPress.observe(event, item.row.key, this.accepting()); },
-                      onSelect: (selected: PaintedResult): void => {
-                        if (!this.accepting()) return;
-                        const latest = this.latestRows.get(selected.row.key) ?? selected;
-                        this.onResult(latest.row.book, latest.row.variants, latest.cover, latest.row.key);
-                      },
-                    });
-                  }.layoutWeight(1);
-                }, (item: PaintedResult): string => item.renderKey);
-                if (this.expandedLayout && line.items.length === 1) {
-                  Blank().layoutWeight(1);
-                }
-              }.width('100%').alignItems(VerticalAlign.Top);
+              LibrarySearchResultCard({ item, focusId: this.rowId(item.row.key),
+                interactive: this.presented, pressed: this.pressedKey === item.row.key, reduceMotion: this.reduceMotion,
+                onCoverError: (url: string): void => this.recordCoverFailure(url),
+                onRowAppear: (): void => this.focusReturned(item.row.key),
+                onRowFocus: (): void => { if (this.pendingKey === item.row.key) this.pendingKey = ''; },
+                observeTouch: (event: TouchEvent): void => { this.rowPress.observe(event, item.row.key, this.accepting()); },
+                onSelect: (selected: PaintedResult): void => {
+                  if (!this.accepting()) return;
+                  const latest = this.latestRows.get(selected.row.key);
+                  if (latest === undefined || selected.queryRevision !== this.presentation.host.viewState.revision ||
+                    latest.queryRevision !== selected.queryRevision) return;
+                  this.onResult(latest.row.book, latest.row.variants, latest.cover, latest.row.key);
+                },
+              });
             }
-          }, (line: ResultLine): string => this.data.renderKey(line));
+          }, (item: PaintedResult): string => this.data.renderKey(item));
           if (this.view.hasMore && !this.view.running && !this.view.stopped) {
-            ListItem() { this.resultAction({ action: 'more', label: '加载更多', focusId: '' }); }
+            ListItemGroup({ header: this.moreResults }) {}
           }
           if (this.resultsStatus().onlineSourcesFailed) {
-            ListItem() {
-              Column() {
-                ReaderPageState({
-                  variant: 'inline',
-                  padded: false,
-                  title: this.resultsStatus().onlineSourceFailureTitle,
-                  message: this.resultsStatus().onlineSourceFailureMessage,
-                  actionLabel: this.resultsStatus().onlineSourceRetryLabel,
-                  actionGeneration: this.presentation.host.viewState.revision,
-                  actionFocusId: 'reader-search-results-source-recovery',
-                  secondaryActionLabel: '管理书源',
-                  actionEnabled: this.onlineSourceRecoveryEnabled(),
-                  secondaryActionEnabled: this.onlineSourceRecoveryEnabled(),
-                  onAction: (expected: number): void => {
-                    if (this.canRecoverOnlineSources(expected)) this.retry();
-                  },
-                  onSecondaryAction: (expected: number): void => {
-                    if (this.canRecoverOnlineSources(expected)) this.onManageSources();
-                  },
-                });
-              }
-              .width('100%')
-              .padding(16)
-              .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-              .borderRadius(14);
-            }
+            ListItemGroup({ header: this.sourceRecovery }) {}
           }
         } else {
-          ListItem() {
-            ReaderPageState({ padded: false, title: '正在并发检索书源…', message: '已响应结果会实时呈现在此处，也可随时点击右上角「停止」' })
-              .padding(16).backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) }).borderRadius(14);
-          }
+          ListItemGroup({ header: this.runningStatus }) {}
         }
       }
+      .lanes(this.expandedLayout ? 2 : 1, this.expandedLayout ? 8 : 0)
       .width('100%').height('100%')
       .contentStartOffset(searchResultsContentStartOffset(this.headerBottom))
       .contentEndOffset(searchResultsContentEndOffset(false))

@@ -150,7 +150,7 @@ function makeSourceSwitchHarness(sessionActive: boolean,
     } as never),
     entryPorts: () => ({
       current: () => true,
-      projectionVisible: () => true,
+      afterDetailLayout: async () => {}, projectionVisible: () => true,
       membership: () => ({ generation: 1, blocked: false, value: true }),
       confirmChapterPay: async () => false,
       cacheDecision: async () => false,
@@ -455,7 +455,7 @@ function createEntryHostHarness(options: {
   const host = new ReadingEntryHost(runtime as never);
   const lease = {
     isCurrent: () => true,
-    projectionAllowed: () => false,
+    afterDetailLayout: async () => {}, projectionAllowed: () => false,
     currentDirectory: () => [],
     offlineGeneration: () => 0,
     membership: () => ({ generation: 1, blocked: false, value: false }),
@@ -471,7 +471,30 @@ function createEntryHostHarness(options: {
   return { owner, host, lease, snapshots };
 }
 
-test('Search-to-Detail ReadingEntryHost.openRemote yields on microtask without blocking on macrotask setTimeout(0)', async (context) => {
+for (const leave of [false, true]) {
+  test(`search detail waits for the first layout before starting shelf work, leave=${leave}`, async t => {
+    let reads = 0;
+    const { owner, host, lease, snapshots } = createEntryHostHarness({ onShelfGet: () => { reads++; } });
+    const layout = Promise.withResolvers<void>();
+    t.after(() => { layout.resolve(); host.retire(); owner.retire(); });
+    const opening = host.openRemote({
+      seed: { sourceId: 's1', bookId: 'b1', detailUrl: 'https://s1/b1', title: '书', author: '作者', contentKind: 'text' },
+      sourceName: '源A', fromSearch: true,
+    }, { ...lease, afterDetailLayout: () => layout.promise } as never);
+    assert.equal(snapshots.length, 1);
+    assert.equal(host.snapshot().book?.bookId, 'b1');
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(reads, 0, 'a microtask is not a layout acknowledgement');
+    if (leave) host.retire();
+    layout.resolve();
+    await opening;
+    // An unshelved candidate rechecks the identity chosen after catalog acquisition.
+    assert.equal(reads, leave ? 0 : 2, 'retired scopes cannot start either the initial lookup or the selected-book readback');
+    assert.equal(host.snapshot().session?.identity.bookId, leave ? undefined : 'b1');
+  });
+}
+
+test('Search-to-Detail resumes immediately after layout without a setTimeout(0) delay', async (context) => {
   context.mock.timers.enable({ apis: ['setTimeout'] });
   let shelfLookupStarted = false;
   const harness = createEntryHostHarness({
@@ -503,7 +526,7 @@ test('Search-to-Detail ReadingEntryHost.openRemote yields on microtask without b
     for (let i = 0; i < 10; i += 1) {
       await Promise.resolve();
     }
-    assert.equal(shelfLookupStarted, true, 'openRemote admission must resume on microtask rather than setTimeout(0)');
+    assert.equal(shelfLookupStarted, true, 'acknowledged layout must not wait for an extra timer');
   } finally {
     context.mock.timers.tick(10);
     await openPromise?.catch(() => {});
@@ -544,4 +567,43 @@ test('Search-to-Detail cover stability: valid fallback displayCoverUrl is preser
   } finally {
     harness.owner.retire();
   }
+});
+
+test('download return reopens the presentation book with a new cover transfer', async t => {
+  const url = 'https://good.test/fallback.jpg';
+  const { owner, lease } = createEntryHostHarness({ shelfCoverUrl: url, sessionCoverUrl: url });
+  const entry = new ReadingEntryPresentation();
+  const requests: string[] = [], released: string[] = [];
+  t.after(() => { entry.retire(); owner.retire(); });
+  Object.assign(owner, {
+    supportsCoreCapability: (capability: string) => capability === 'cover.decode.transfer.v1',
+    coverDecodeGateway: {
+      resolveCover: async ({ imageUrl }: { imageUrl: string }) => {
+        requests.push(imageUrl);
+        return { kind: 'decoded', transferId: 'image-' + requests.length,
+          fileUri: 'file:///' + requests.length + '.jpg', bytes: new Uint8Array([1]), decoded: true, scriptApplied: true };
+      },
+      release: async (key: string) => { released.push(key); },
+    },
+  });
+  const open = async (displayCoverUrl: string | undefined): Promise<void> => {
+    const seed = { sourceId: 's1', bookId: 'b1', detailUrl: 'https://s1/b1',
+      title: '书', author: '作者', contentKind: 'text' as const, coverUrl: url };
+    assert.ok(entry.enterRemoteDetail(owner, { seed, sourceName: '源A', shelfSnapshot: { ...seed, addedAt: 1 },
+      displayCoverUrl }, project => {
+        project();
+        return { shelfBooks: [], candidates: [], sourceSwitchPending: false, ports: {
+          ...lease, current: () => true, projectionVisible: () => true, confirmChapterPay: async () => false,
+        } };
+      }, assert.fail));
+    await new Promise<void>(resolve => setImmediate(resolve));
+  };
+  await open(url);
+  assert.equal(entry.book?.displayCoverUrl, 'file:///1.jpg');
+  entry.retire();
+  assert.deepEqual(released, ['image-1']);
+  assert.equal(entry.book?.displayCoverUrl, url);
+  await open(entry.book?.displayCoverUrl);
+  assert.deepEqual(requests, [url, url]);
+  assert.equal(entry.book?.displayCoverUrl, 'file:///2.jpg');
 });

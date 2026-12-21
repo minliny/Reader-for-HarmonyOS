@@ -55,7 +55,7 @@ for (const onShelf of [true, false]) {
       seed: { ...identity, ...book, detailUrl: session.detailUrl, contentKind: 'text' },
       sourceName: '源A', fromSearch: true, displayCoverUrl,
     }, {
-      isCurrent: () => true, projectionAllowed: () => false, currentDirectory: () => [], offlineGeneration: () => 0,
+      isCurrent: () => true, afterDetailLayout: async () => {}, projectionAllowed: () => false, currentDirectory: () => [], offlineGeneration: () => 0,
       membership: () => ({ generation: 1, blocked: false, value: false }), changed: () => {},
       confirmChapterPay: async () => false, cacheDecision: async () => false,
       notice: () => {}, refreshShelf: () => {}, diagnostic: () => {},
@@ -72,6 +72,11 @@ for (const onShelf of [true, false]) {
     const replacement = 'https://good.test/replacement.jpg';
     await open(replacement);
     assert.deepEqual(requests, [fallback, replacement]);
+    host.retire();
+    const restored = host.snapshot().book?.displayCoverUrl;
+    assert.equal(restored, replacement, 'return to the fallback image source, never to a released file or the failed primary');
+    await open(restored);
+    assert.deepEqual(requests, [fallback, replacement, replacement]);
     assert.equal(host.snapshot().book?.displayCoverUrl, fileUri);
   });
 }

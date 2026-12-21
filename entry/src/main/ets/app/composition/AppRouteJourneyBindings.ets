@@ -1,3 +1,4 @@
+import { ReaderPostLayoutFrame } from '../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../ui/feedback/ReaderTransientFeedback';
 import {
   ReaderNativeAlertOwner,
@@ -1049,6 +1050,10 @@ export class AppRouteJourneyBindings {
     return {
       current: (): boolean => !this.shelfReceiptRetired && this.libraryAcquisition.currentOwner() === owner &&
         generation === this.navigationGeneration && mounting === this.detailShelfAdmissionMount,
+      afterDetailLayout: (): Promise<void> => new Promise<void>((resolve): void => {
+        const context = this.getUIContext();
+        context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => resolve()));
+      }),
       projectionVisible: (): boolean => this.route === 'detail' && !this.readingEntry.sessionActive && !this.sourceSwitchPresentation.isSurfacePresented(),
       membership: () => {
         const base = this.detailShelf.readingMembership();
