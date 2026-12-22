@@ -2445,6 +2445,10 @@ export struct MangaReadingSurface {
       this.bookId === bookId && this.isReaderIdentityCurrent();
   }
 
+  private preferenceWriteOwner(gateway: ReaderSettingsGateway | undefined): () => boolean {
+    return (): boolean => gateway !== undefined && this.isReaderIdentityCurrent();
+  }
+
   private syncMangaSettingsFromGateway(): void {
     const synced = this.prefsCoordinator.syncFromGateway(
       this.readConfirmedSettingsSnapshot(),
@@ -2477,7 +2481,7 @@ export struct MangaReadingSurface {
       return;
     }
     try {
-      await gateway.updateMangaPreferences(patch, current);
+      await gateway.updateMangaPreferences(patch, this.preferenceWriteOwner(gateway));
       if (current()) {
         const settled = this.prefsCoordinator.succeedWrite(
           ticket,
@@ -2521,7 +2525,7 @@ export struct MangaReadingSurface {
       persistBackground: (bg: 'paper' | 'ink'): Promise<void> =>
         gateway === undefined
           ? Promise.resolve()
-          : gateway.updateMangaPreferences({ mangaBackground: bg }, (): boolean => this.current(generation)),
+          : gateway.updateMangaPreferences({ mangaBackground: bg }, this.preferenceWriteOwner(gateway)),
       onRevertFailure: (reason: string): void => {
         hilog.warn(0x5244, 'Reader', 'Manga theme revert failed: %{private}s', reason);
       },

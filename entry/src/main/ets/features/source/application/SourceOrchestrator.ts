@@ -733,18 +733,13 @@ export class SourceOrchestrator {
         const flushConfirmedBatch = (batch: readonly string[]): void => {
           if (batch.length === 0) return;
           if (!writeCurrent()) return;
-          if (current()) {
-            this.applyConfirmedSourceToggle(batch, enabled, updatedVersions);
-            if (this.listReadError === undefined && this.status.recoveryWarning !== true) {
+          this.applyConfirmedSourceToggle(batch, enabled, updatedVersions);
+          if (this.lease !== undefined) {
+            if (current() && this.listReadError === undefined && this.status.recoveryWarning !== true) {
               this.publish('idle', '');
             } else {
               this.publishSnapshot();
             }
-          } else if (this.lease === undefined) {
-            this.applyConfirmedSourceToggle(batch, enabled, updatedVersions);
-          } else {
-            this.invalidateStaleSourceReads(false, true);
-            this.scheduleSourceRefresh(this.lease.identity);
           }
         };
         if (uniqueIds.length === 1) {

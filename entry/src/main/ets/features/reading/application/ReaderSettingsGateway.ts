@@ -136,6 +136,9 @@ export class ReaderSettingsGateway {
     const state = this.state;
     try {
       await (state.startupLoads.get(this.runtimeOwner) ?? this.load());
+      if (state.acceptedRevision !== state.savedRevision) {
+        await this.withSettingsAccess(async (): Promise<void> => {});
+      }
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'Manga reading settings unavailable: %{private}s', (error as Error).message);
     }

@@ -728,7 +728,7 @@ export struct RulesManagementPage {
   }
   private closeDialog(): void {
     if (!this.current() || this.snapshot.busy || this.submitting) return;
-    if (this.editor) { this.editor = false; this.draftTicket += 1; }
+    if (this.editor) { this.editor = false; this.draftError = ''; this.draftTicket += 1; }
     else this.actions()?.dismissSubscriptionPreview(this.identity);
   }
   @Builder private dialog(width: number, height: number) {
@@ -781,14 +781,14 @@ export struct RulesManagementPage {
       RulesDraftField({ scheme: this.scheme, label: '名称', text: this.name,
         locked: this.tab === 'dict' && this.original !== undefined, draftTicket: this.draftTicket,
         editorOpen: this.editor, editingHost: this.editing, canWrite: (): boolean => this.current(true),
-        onValueChange: (value: string): void => { this.name = value; } });
+        onValueChange: (value: string): void => { this.name = value; this.draftError = ''; } });
       if (this.tab === 'replace') {
         RulesDraftField({ scheme: this.scheme, label: '匹配表达式', text: this.detail,
           draftTicket: this.draftTicket, editorOpen: this.editor, editingHost: this.editing,
-          canWrite: (): boolean => this.current(true), onValueChange: (value: string): void => { this.detail = value; } });
+          canWrite: (): boolean => this.current(true), onValueChange: (value: string): void => { this.detail = value; this.draftError = ''; } });
         RulesDraftField({ scheme: this.scheme, label: '替换内容', text: this.output,
           draftTicket: this.draftTicket, editorOpen: this.editor, editingHost: this.editing,
-          canWrite: (): boolean => this.current(true), onValueChange: (value: string): void => { this.output = value; } });
+          canWrite: (): boolean => this.current(true), onValueChange: (value: string): void => { this.output = value; this.draftError = ''; } });
         RulesDraftField({ scheme: this.scheme, label: '分组', text: this.group,
           draftTicket: this.draftTicket, editorOpen: this.editor, editingHost: this.editing,
           canWrite: (): boolean => this.current(true), onValueChange: (value: string): void => { this.group = value; } });

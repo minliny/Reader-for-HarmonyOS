@@ -1370,6 +1370,7 @@ export struct SourceJourneySurface {
   @State private focused: BookSource | undefined = undefined;
   @State private editorDraft: string = '';
   @State private error: string = '';
+  @State private checkSheetError: string = '';
   @State @Watch('onListInputsChanged') private busy: boolean = false;
   private pendingSourceIds: string[] = [];
   @State private pendingDelete: SourceDeleteRequest | undefined = undefined;
@@ -1871,6 +1872,7 @@ export struct SourceJourneySurface {
 
   private closeCheck(): void {
     const background = this.host()?.isCheckSessionRunning() === true;
+    this.checkSheetError = '';
     this.checkPanel.close();
     this.publishBack();
     if (background) {
@@ -3674,11 +3676,11 @@ export struct SourceJourneySurface {
         identity: this.identity,
         checkIds: this.checkPanel.ids,
         sources: this.snapshot().sources,
-        errorMessage: this.error,
+        errorMessage: this.checkSheetError,
         host: (): SourceOrchestrator | undefined => this.host(),
         isCurrent: (): boolean => this.current(),
         acceptsAction: (): boolean => this.acceptsAction(),
-        onError: (message: string): void => { this.error = message; },
+        onError: (message: string): void => { this.checkSheetError = message; },
         onTogglingChange: this.checkPanel.togglingHandler(),
         onClose: (): void => this.closeCheck(),
       });
