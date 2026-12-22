@@ -20,7 +20,7 @@ import {
   resumeReaderControlSessionTarget,
   type ReaderControlLaunchSource, type ReaderControlLocation, type ReaderControlPage, type ReaderControlSessionState,
 } from '../presentation/ReaderControlState';
-import { setReaderSessionChromeOverlayActive } from '../presentation/ReaderPageChromeModel';
+import { releaseReaderSessionChromeOverlayActive, setReaderSessionChromeOverlayActive } from '../presentation/ReaderPageChromeModel';
 import {
   ReaderPageChromeLayoutSnapshot,
   ReaderPageChromeMeasurements,
@@ -961,7 +961,7 @@ export class ReaderAuxiliarySessionHost {
   }
 
   private syncLaunchChromeOverlayState(): void {
-    setReaderSessionChromeOverlayActive(this.ctx.renderState.overlay.launchChromeOverlayActive());
+    setReaderSessionChromeOverlayActive(this.ctx.renderState.overlay.launchChromeOverlayActive(), this);
   }
 
   private settlePresentedStage(next: ReaderSessionLaunchTransaction): void {
@@ -1019,7 +1019,7 @@ export class ReaderAuxiliarySessionHost {
     this.clearStaticCapsuleOrigin();
     this.ctx.renderState.overlay.sessionLaunch = undefined;
     this.resetSessionFooterState();
-    setReaderSessionChromeOverlayActive(false);
+    releaseReaderSessionChromeOverlayActive(this);
     this.resolveMotionWaiters();
     this.launchController?.dispose();
     this.launchController = undefined;

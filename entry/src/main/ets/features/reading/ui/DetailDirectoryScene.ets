@@ -17,6 +17,7 @@ interface DetailDirectoryPaint {
   opening: number;
   chapterTitle: string;
   currentChapterIndex: number;
+  currentChapterOffsetScalar: number;
   entries: LocalReadingTocEntry[];
   catalogMessage: string;
   catalogBusy: boolean;
@@ -83,6 +84,7 @@ export struct DetailDirectoryScene {
       book, opening, chapterTitle: this.reading.directoryChapterTitle,
       currentChapterIndex: book.contentKind === 'manga' ?
         book.mangaPosition?.chapterIndex ?? this.reading.directoryCurrentChapterIndex : this.reading.directoryCurrentChapterIndex,
+      currentChapterOffsetScalar: book.contentKind === 'manga' ? 0 : this.reading.directoryCurrentChapterOffsetScalar,
       entries: this.reading.toc, catalogMessage: this.reading.loadingMessage, catalogBusy: this.reading.catalogBusy,
       recovery: this.operations?.recovery(this.reading.directoryOperation, this.reading.offlineOperation) ??
         EMPTY_READING_DIRECTORY_RECOVERY,
@@ -101,6 +103,7 @@ export struct DetailDirectoryScene {
         sourceId: this.paint.book.sourceId, bookId: this.paint.book.bookId,
         bookKind: this.paint.book.kind ?? '', bookTitle: this.paint.book.title,
         chapterTitle: this.paint.chapterTitle, currentChapterIndex: this.paint.currentChapterIndex,
+        currentChapterOffsetScalar: this.paint.currentChapterOffsetScalar,
         currentPageOrdinal: this.paint.book.mangaPosition?.pageOrdinal ?? -1,
         currentPageTotal: this.paint.book.mangaPosition?.totalPages ?? -1,
         entries: this.paint.entries, catalogMessage: this.paint.catalogMessage, catalogBusy: this.paint.catalogBusy,

@@ -30,8 +30,9 @@ export interface AppWindowOverlayInput {
   readonly webBounds: ArkWebInteractiveBounds | undefined;
   readonly topInset: number;
   readonly route?: ReaderRoute;
-  readonly onWebBack: (handler: (() => boolean) | undefined) => void;
-  readonly onWebInputCaptured: (captured: boolean) => void;
+  readonly allocateWebToken: () => string;
+  readonly onWebBack: (handler: (() => boolean) | undefined, token: string) => void;
+  readonly onWebInputCaptured: (captured: boolean, token: string) => void;
 }
 
 /** Window peers stay above the complete route input and accessibility boundary. */
@@ -48,6 +49,7 @@ export function AppWindowOverlays($$: AppWindowOverlayInput) {
   Stack({ alignContent: Alignment.TopStart }) {
     ArkWebExecutionHost({
       interactiveBounds: $$.webBounds,
+      allocateMountToken: $$.allocateWebToken,
       onBackBridge: $$.onWebBack,
       onInputCaptureChange: $$.onWebInputCaptured,
     });
@@ -165,9 +167,14 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
         mangaRecoveryVisible: $$.feedback.mangaVisible,
         mangaRecovery: $$.sourceSwitch.source.mangaRecovery,
         mangaRecoveryActionLabel: $$.sourceSwitch.source.mangaRecoveryActionLabel,
+        mangaRecoverySecondaryActionLabel: $$.sourceSwitch.source.mangaRecoverySecondaryActionLabel,
         mangaRecoveryBusy: $$.sourceSwitch.source.mangaRecoveryBusy,
+        mangaRecoverySecondaryBusy: $$.sourceSwitch.source.mangaRecoverySecondaryBusy,
         onMangaRecovery: (generation: number): void => {
           if ($$.feedback.canRetryManga()) $$.sourceSwitch.source.retryMangaRecovery(generation);
+        },
+        onMangaRecoverySecondary: (generation: number): void => {
+          if ($$.feedback.canRetryManga()) $$.sourceSwitch.source.replayMangaRecovery(generation);
         },
       });
       if (typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD) {

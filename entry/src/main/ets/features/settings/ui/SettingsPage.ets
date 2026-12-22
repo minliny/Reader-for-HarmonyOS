@@ -214,6 +214,7 @@ export struct SettingsPage {
   @State private remoteRequestPending: boolean = false;
   @State private remoteRequestAbortable: boolean = false;
   @State private webdavBusy: boolean = false;
+  private webdavBusyOpening: number = 0;
   @State private configRevision: number = 0;
   @State private restoreRevision: number = 0;
   private license: LicenseDocument = LICENSES[0];
@@ -276,7 +277,10 @@ export struct SettingsPage {
     this.clearAppearanceSwitchCooldown();
     this.versionTapCount = 0;
     this.versionTapTimestamp = 0;
-    if (this.subpage === 'webdav') this.webdavBusy = false;
+    if (this.subpage === 'webdav') {
+      this.webdavBusyOpening += 1;
+      this.webdavBusy = false;
+    }
     this.subpage = 'root';
     this.syncSubrouteMotion(this.route());
     this.alerts.retire();
@@ -318,14 +322,25 @@ export struct SettingsPage {
   }
   private popSubpage(): boolean {
     if (this.subpage === 'root' || this.saving) return false;
+    if (this.subpage === 'webdav') {
+      this.webdavBusyOpening += 1;
+      this.webdavBusy = false;
+    }
     this.subpage = this.subpage === 'license' ? 'licenses' : 'root';
     this.syncSubrouteMotion(this.route());
     return true;
   }
+  private updateWebDavBusy(opening: number | undefined, busy: boolean, abortable?: boolean): void {
+    if (!this.current() || this.subpage !== 'webdav' || opening !== this.webdavBusyOpening) return;
+    this.webdavBusy = busy && abortable !== true;
+  }
   private syncSubrouteMotion(next: ReaderRouteSurfaceKey): void {
+    const root = this.embeddedWide ? this.rootRoute() : 'settings-home';
+    if (!this.subrouteVisitIds.has(root)) {
+      this.subrouteVisitIds.set(root, 1);
+    }
     if (next !== this.lastSettingsRoute) {
       const from = this.lastSettingsRoute;
-      const root = this.embeddedWide ? this.rootRoute() : 'settings-home';
       const motion = resolveSettingsSubrouteMotion(from, next);
       this.subrouteMotion = motion;
       const fromVisitId = this.subrouteVisitIds.get(from) ?? 1;
@@ -402,7 +417,9 @@ export struct SettingsPage {
     return true;
   }
   build() {
-    ReaderRouteStackSurface({ route: this.route(), initialRoot: this.embeddedWide ? this.rootRoute() : 'settings-home', routeMotion: this.subrouteMotion,
+    ReaderRouteStackSurface({ route: this.route(), initialRoot: this.embeddedWide ? this.rootRoute() : 'settings-home',
+      rootVisitId: this.subrouteVisitIds.get(this.embeddedWide ? this.rootRoute() : 'settings-home') ?? 1,
+      routeMotion: this.subrouteMotion,
       transitionPlan: this.subrouteTransitionPlan,
       surfaceId: this.embeddedWide ? `reader-wide-settings-${this.activeSection}-subroute-stack` : 'reader-settings-subroute-stack',
       extendsToWindowEdges: !this.embeddedWide, viewportWidth: this.paneWidth, reduceMotion: this.reduceMotion,
@@ -437,11 +454,21 @@ export struct SettingsPage {
 
   @Builder private scene(route: ReaderRouteSurfaceKey, secondaryChrome: ReaderSecondaryChrome | undefined) {
     if (route === 'settings-webdav-config') {
-      ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(), embeddedWide: this.embeddedWide,
+      ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(),
+        opening: this.webdavBusyOpening,
+        isOpeningCurrent: (opening: number): boolean =>
+          this.mounted && opening === this.webdavBusyOpening && this.subpage === 'webdav' && this.isOpeningCurrent(),
+        embeddedWide: this.embeddedWide,
         headerTopSafeInset: this.headerTopSafeInset, secondaryChrome, editingHost: this.editing, onBack: (): void => this.back(),
-        onBusy: (busy: boolean, abortable?: boolean): void => { this.webdavBusy = busy && abortable !== true; },
+        onBusy: (busy: boolean, abortable?: boolean, opening?: number): void => {
+          this.updateWebDavBusy(opening, busy, abortable);
+        },
         onSaved: (): void => {
-          if (this.current() && this.subpage === 'webdav') { this.configRevision += 1; this.popSubpage(); this.notice('WebDAV 配置已保存'); }
+          if (this.current() && this.subpage === 'webdav') {
+            this.configRevision += 1;
+            this.popSubpage();
+            this.notice('WebDAV 配置已保存');
+          }
         } });
     } else if (route === 'settings-license') {
       SettingsLicensePage({ document: this.license, opening: this.licenseOpening, secondaryChrome,
@@ -687,6 +714,8 @@ export struct SettingsPage {
       isInputAllowed: (): boolean => this.current() && this.subpage === 'root' && !this.localBusy && !this.saving,
       onOpenConfig: (): void => {
         if (this.current() && !this.localBusy && !this.remoteBusy) {
+          this.webdavBusyOpening += 1;
+          this.webdavBusy = false;
           this.subpage = 'webdav';
           this.syncSubrouteMotion(this.route());
         }

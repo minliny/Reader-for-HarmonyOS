@@ -1,3 +1,4 @@
+import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import type { util } from '@kit.ArkTS';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { decodeReaderDirectoryDisplayMetadata } from '../../../common/reading/ReaderDirectoryDisplayMetadata.ts';
@@ -501,40 +502,99 @@ export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigati
 
 
 
-const pendingNavigationBackfill: Set<string> = new Set<string>();
 export interface ReaderDirectoryBackfillResult {
   status: ReaderDirectoryNavigationOpen['status'];
   reason?: string;
 }
 type NavigationBackfillRequest = (retry: boolean) => Promise<ReaderDirectoryBackfillResult> | undefined;
-interface NavigationBackfillObserver { bookId: string; onMissing: NavigationBackfillRequest; }
-let navigationBackfillObserver: NavigationBackfillObserver | undefined;
+interface NavigationBackfillObserver {
+  key: string;
+  onMissing: NavigationBackfillRequest;
+}
+const DEFAULT_BACKFILL_RUNTIME: ReadingGatewayRuntime = {} as ReadingGatewayRuntime;
+const navigationBackfillObservers: WeakMap<ReadingGatewayRuntime, Map<string, Set<NavigationBackfillObserver>>> =
+  new WeakMap<ReadingGatewayRuntime, Map<string, Set<NavigationBackfillObserver>>>();
+const pendingNavigationBackfillByRuntime: WeakMap<ReadingGatewayRuntime, Set<string>> =
+  new WeakMap<ReadingGatewayRuntime, Set<string>>();
+
+function backfillKey(bookId: string, sourceId: string = 'local'): string {
+  return readerDirectoryScopeKey(sourceId, bookId);
+}
+
+function backfillRuntime(runtime?: ReadingGatewayRuntime): ReadingGatewayRuntime {
+  return runtime ?? DEFAULT_BACKFILL_RUNTIME;
+}
+
+function backfillPendingSet(runtime?: ReadingGatewayRuntime, create: boolean = false): Set<string> | undefined {
+  const owner = backfillRuntime(runtime);
+  let pending = pendingNavigationBackfillByRuntime.get(owner);
+  if (pending === undefined && create) {
+    pending = new Set<string>();
+    pendingNavigationBackfillByRuntime.set(owner, pending);
+  }
+  return pending;
+}
+
+function backfillObserverMap(runtime?: ReadingGatewayRuntime,
+  create: boolean = false): Map<string, Set<NavigationBackfillObserver>> | undefined {
+  const owner = backfillRuntime(runtime);
+  let observers = navigationBackfillObservers.get(owner);
+  if (observers === undefined && create) {
+    observers = new Map<string, Set<NavigationBackfillObserver>>();
+    navigationBackfillObservers.set(owner, observers);
+  }
+  return observers;
+}
 
 /** A missing old EPUB navigation is remembered until its readable session is
  * ready. No archive work is started by a directory opening. */
 export function readerDirectoryNoteMissingNavigation(bookId: string, reason: string,
-  retry: boolean = false): Promise<ReaderDirectoryBackfillResult> | undefined {
+  retry: boolean = false, sourceId: string = 'local',
+  runtime?: ReadingGatewayRuntime): Promise<ReaderDirectoryBackfillResult> | undefined {
   if (reason !== 'navigationMissingOrStale' || bookId.length === 0) return undefined;
-  pendingNavigationBackfill.add(bookId);
-  if (pendingNavigationBackfill.size > 8)
-    pendingNavigationBackfill.delete(pendingNavigationBackfill.values().next().value as string);
-  if (navigationBackfillObserver?.bookId === bookId) return navigationBackfillObserver.onMissing(retry);
-  return undefined;
+  const key = backfillKey(bookId, sourceId);
+  const pending = backfillPendingSet(runtime, true);
+  if (pending !== undefined) {
+    pending.add(key);
+    while (pending.size > 8) {
+      pending.delete(pending.values().next().value as string);
+    }
+  }
+  const observers = backfillObserverMap(runtime)?.get(key);
+  if (observers === undefined || observers.size === 0) return undefined;
+  let first: Promise<ReaderDirectoryBackfillResult> | undefined;
+  for (const observer of Array.from(observers)) {
+    const result = observer.onMissing(retry);
+    if (first === undefined && result !== undefined) first = result;
+  }
+  return first;
 }
 
-/** One active reading session owns the observer. Detail can report a miss
- * before this observer exists; the pending book is delivered when attached. */
-export function readerDirectoryObserveMissingNavigation(bookId: string, onMissing: NavigationBackfillRequest): () => void {
-  const observer: NavigationBackfillObserver = { bookId, onMissing };
-  navigationBackfillObserver = observer;
-  if (pendingNavigationBackfill.has(bookId)) void onMissing(false);
+/** Independent subscriptions keyed by (runtime, sourceId, bookId). Multiple
+ * observers never overwrite or prematurely unsubscribe one another. */
+export function readerDirectoryObserveMissingNavigation(bookId: string, onMissing: NavigationBackfillRequest,
+  sourceId: string = 'local', runtime?: ReadingGatewayRuntime): () => void {
+  const key = backfillKey(bookId, sourceId);
+  const map = backfillObserverMap(runtime, true)!;
+  let observers = map.get(key);
+  if (observers === undefined) {
+    observers = new Set<NavigationBackfillObserver>();
+    map.set(key, observers);
+  }
+  const observer: NavigationBackfillObserver = { key, onMissing };
+  observers.add(observer);
+  if (backfillPendingSet(runtime)?.has(key) === true) void onMissing(false);
   return (): void => {
-    if (navigationBackfillObserver === observer) navigationBackfillObserver = undefined;
+    const currentSet = map.get(key);
+    if (currentSet === undefined) return;
+    currentSet.delete(observer);
+    if (currentSet.size === 0) map.delete(key);
   };
 }
 
-export function readerDirectoryTakeMissingNavigation(bookId: string): boolean {
-  return pendingNavigationBackfill.delete(bookId);
+export function readerDirectoryTakeMissingNavigation(bookId: string,
+  sourceId: string = 'local', runtime?: ReadingGatewayRuntime): boolean {
+  return backfillPendingSet(runtime)?.delete(backfillKey(bookId, sourceId)) ?? false;
 }
 
 /** Call only after the readable first frame. The retained archive is read-only;
@@ -571,6 +631,7 @@ export async function backfillRetainedReaderDirectoryNavigation(runtime: Reading
 export interface ReaderDirectoryBackfillOpening {
   key: string;
   bookId: string;
+  sourceId?: string;
   format: string;
   runtime: ReadingGatewayRuntime;
   current: () => boolean;
@@ -615,11 +676,12 @@ export class ReaderDirectoryBackfill {
     const current = (): boolean => this.opening === opening && opening.current();
     const readableFrame = new Promise<boolean>((resolve): void => { this.settleFrame = resolve; });
     try {
+      const sourceId = opening.sourceId ?? 'local';
       this.disposeObserver = readerDirectoryObserveMissingNavigation(opening.bookId,
         (retry: boolean): Promise<ReaderDirectoryBackfillResult> | undefined => {
-          if (!current() || !readerDirectoryTakeMissingNavigation(opening.bookId)) return undefined;
+          if (!current() || !readerDirectoryTakeMissingNavigation(opening.bookId, sourceId, opening.runtime)) return undefined;
           return this.prepare(opening, current, readableFrame, retry);
-        });
+        }, sourceId, opening.runtime);
       opening.postFrame((): void => {
         if (!current()) {
           if (this.opening === opening) this.retire();
@@ -659,6 +721,12 @@ export class ReaderDirectoryBackfill {
   }
 }
 
+export interface ReaderDirectorySurfaceScope {
+  runtime?: ReadingGatewayRuntime;
+  surfaceId?: string;
+  windowId?: string;
+}
+
 /** Session-only visible tree row. Fractions survive Quick/Full row-height
  * changes without trusting a virtual List's estimated total offset. */
 export interface ReaderDirectoryViewportAnchor {
@@ -670,6 +738,9 @@ export interface ReaderDirectoryViewportAnchor {
   rowFraction: number;
   /** Progress through the fixed manga catalog's leading inset before its first row. */
   leadingInsetProgress?: number;
+  runtimeScope?: number;
+  surfaceId?: string;
+  windowId?: string;
 }
 
 /** One book-scoped UI session owns both folds and viewport; neither is progress. */
@@ -683,9 +754,45 @@ type DirectoryPages = util.LRUCache<string, ReaderDirectoryNavigationNode[]>;
 /** Folds, view proofs and the shared page budget retire at the same activation boundary. */
 class ReaderDirectorySession {
   readonly books: Map<string, ReaderDirectoryBookState> = new Map<string, ReaderDirectoryBookState>();
+  readonly booksByRuntime: WeakMap<ReadingGatewayRuntime, Map<string, ReaderDirectoryBookState>> =
+    new WeakMap<ReadingGatewayRuntime, Map<string, ReaderDirectoryBookState>>();
+  readonly anchors: Map<string, ReaderDirectoryViewportAnchor> = new Map<string, ReaderDirectoryViewportAnchor>();
+  readonly activePagePrefixes: Map<string, number> = new Map<string, number>();
   byRuntime: WeakMap<ReadingGatewayRuntime, RuntimeDirectoryViews> = new WeakMap();
   pages?: DirectoryPages;
   private nextScope: number = 0;
+  private nextSurfaceId: number = 0;
+
+  bookMap(runtime?: ReadingGatewayRuntime, create: boolean = false): Map<string, ReaderDirectoryBookState> | undefined {
+    if (runtime === undefined) return this.books;
+    let map = this.booksByRuntime.get(runtime);
+    if (map === undefined && create) {
+      map = new Map<string, ReaderDirectoryBookState>();
+      this.booksByRuntime.set(runtime, map);
+    }
+    return map;
+  }
+
+  allocateSurfaceId(): string {
+    this.nextSurfaceId += 1;
+    return `surface:${this.nextSurfaceId}`;
+  }
+
+  retainPagePrefix(prefix: string): void {
+    if (prefix.length === 0) return;
+    this.activePagePrefixes.set(prefix, (this.activePagePrefixes.get(prefix) ?? 0) + 1);
+  }
+
+  releasePagePrefix(prefix: string): number {
+    if (prefix.length === 0) return 0;
+    const remaining = (this.activePagePrefixes.get(prefix) ?? 0) - 1;
+    if (remaining > 0) {
+      this.activePagePrefixes.set(prefix, remaining);
+      return remaining;
+    }
+    this.activePagePrefixes.delete(prefix);
+    return 0;
+  }
 
   owner(runtime: ReadingGatewayRuntime): RuntimeDirectoryViews {
     let owner = this.byRuntime.get(runtime);
@@ -696,22 +803,70 @@ class ReaderDirectorySession {
     return owner;
   }
 
-  clear(): void {
-    this.books.clear();
-    this.pages?.clear();
-    this.byRuntime = new WeakMap<ReadingGatewayRuntime, RuntimeDirectoryViews>();
+  clearForRuntime(runtime: ReadingGatewayRuntime): void {
+    const owner = this.byRuntime.get(runtime);
+    this.byRuntime.delete(runtime);
+    if (owner !== undefined) {
+      const prefix = `[${owner.scope},`;
+      if (this.pages !== undefined) {
+        for (const key of Array.from(this.pages.keys())) {
+          if (key.startsWith(prefix)) this.pages.remove(key);
+        }
+      }
+      for (const key of Array.from(this.anchors.keys())) {
+        if (key.startsWith(prefix)) this.anchors.delete(key);
+      }
+      for (const key of Array.from(this.activePagePrefixes.keys())) {
+        if (key.startsWith(prefix)) this.activePagePrefixes.delete(key);
+      }
+      for (const key of Array.from(scrollIntentObservers.keys())) {
+        if (key.startsWith(prefix)) scrollIntentObservers.delete(key);
+      }
+      for (const key of Array.from(scrollCommandObservers.keys())) {
+        if (key.startsWith(prefix)) scrollCommandObservers.delete(key);
+      }
+    }
+    this.booksByRuntime.delete(runtime);
+    if (isCurrentRuntimeOwner(runtime)) this.books.clear();
   }
 }
 
 const directorySession = new ReaderDirectorySession();
+
+function runtimeScopeToken(runtime?: ReadingGatewayRuntime): number {
+  return runtime === undefined ? 0 : directorySession.owner(runtime).scope;
+}
+
+export function readerDirectorySurfaceKey(bookScope: string, surfaceScope?: ReaderDirectorySurfaceScope): string {
+  if (surfaceScope === undefined) return bookScope;
+  const rt = runtimeScopeToken(surfaceScope.runtime);
+  const surf = surfaceScope.surfaceId ?? '';
+  const win = surfaceScope.windowId ?? '';
+  if (rt === 0 && surf.length === 0 && win.length === 0) return bookScope;
+  return JSON.stringify([rt, win, surf, bookScope]);
+}
+
+export function allocateReaderDirectorySurfaceId(): string {
+  return directorySession.allocateSurfaceId();
+}
+
+export function retainReaderDirectoryPagePrefix(prefix: string): void {
+  directorySession.retainPagePrefix(prefix);
+}
+
+export function releaseReaderDirectoryPagePrefix(prefix: string): number {
+  return directorySession.releasePagePrefix(prefix);
+}
 
 export function readerDirectoryPages(create: () => DirectoryPages): DirectoryPages {
   if (directorySession.pages === undefined) directorySession.pages = create();
   return directorySession.pages;
 }
 
-export function readerDirectoryBookState(scope: string, create: boolean = false): ReaderDirectoryBookState | undefined {
-  const books = directorySession.books;
+export function readerDirectoryBookState(scope: string, create: boolean = false,
+  runtime?: ReadingGatewayRuntime): ReaderDirectoryBookState | undefined {
+  const books = directorySession.bookMap(runtime, create);
+  if (books === undefined) return undefined;
   let state = books.get(scope);
   if (state === undefined && !create) return undefined;
   if (state === undefined) state = { ids: new Set<string>() };
@@ -721,87 +876,141 @@ export function readerDirectoryBookState(scope: string, create: boolean = false)
   return state;
 }
 
-export function clearReaderDirectoryBookStates(): void {
-  directorySession.clear();
-  pendingNavigationBackfill.clear();
+export function clearReaderDirectoryBookStatesForRuntime(runtime: ReadingGatewayRuntime): void {
+  directorySession.clearForRuntime(runtime);
+  pendingNavigationBackfillByRuntime.delete(runtime);
+  navigationBackfillObservers.delete(runtime);
 }
 
 const scrollIntentObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();
 const scrollCommandObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();
 
-export function readerDirectoryViewportAnchor(bookId: string, current?: () => boolean): ReaderDirectoryViewportAnchor | undefined {
-  return current?.() === false ? undefined : readerDirectoryBookState(bookId)?.anchor;
+export function readerDirectoryViewportAnchor(bookId: string, current?: () => boolean,
+  surfaceScope?: ReaderDirectorySurfaceScope): ReaderDirectoryViewportAnchor | undefined {
+  if (current?.() === false) return undefined;
+  if (surfaceScope !== undefined) {
+    return directorySession.anchors.get(readerDirectorySurfaceKey(bookId, surfaceScope));
+  }
+  return readerDirectoryBookState(bookId)?.anchor;
 }
 
-export function readerDirectorySaveViewportAnchor(anchor: ReaderDirectoryViewportAnchor, current?: () => boolean): void {
+export function readerDirectorySaveViewportAnchor(anchor: ReaderDirectoryViewportAnchor, current?: () => boolean,
+  surfaceScope?: ReaderDirectorySurfaceScope): void {
   if (current?.() === false || anchor.bookId.length === 0 || anchor.nodeId.length === 0 ||
     !Number.isSafeInteger(anchor.visibleIndex) || anchor.visibleIndex < 0 ||
     !Number.isFinite(anchor.rowFraction)) return;
   const retained: ReaderDirectoryViewportAnchor = { ...anchor,
     rowFraction: Math.max(0, Math.min(0.999999, anchor.rowFraction)) };
+  if (surfaceScope !== undefined) {
+    const key = readerDirectorySurfaceKey(anchor.bookId, surfaceScope);
+    retained.runtimeScope = runtimeScopeToken(surfaceScope.runtime);
+    retained.surfaceId = surfaceScope.surfaceId;
+    retained.windowId = surfaceScope.windowId;
+    const anchors = directorySession.anchors;
+    anchors.delete(key);
+    anchors.set(key, retained);
+    while (anchors.size > 16) {
+      anchors.delete(anchors.keys().next().value as string);
+    }
+    return;
+  }
   // Refresh insertion order; keep only books visited in this UI session.
   const state = readerDirectoryBookState(anchor.bookId, true);
   if (state !== undefined) state.anchor = retained;
 }
 
-export function readerDirectoryClearViewportAnchors(): void { clearReaderDirectoryBookStates(); }
+function clearAnchorsForBookScope(bookScope: string, runtime?: ReadingGatewayRuntime): void {
+  const targetRuntimeScope = runtime === undefined ? undefined : runtimeScopeToken(runtime);
+  for (const [key, anchor] of directorySession.anchors) {
+    if (anchor.bookId !== bookScope) continue;
+    if (targetRuntimeScope !== undefined && anchor.runtimeScope !== targetRuntimeScope) continue;
+    directorySession.anchors.delete(key);
+  }
+}
+
+export function readerDirectoryDeleteViewportAnchor(bookId: string,
+  surfaceScope?: ReaderDirectorySurfaceScope): void {
+  if (surfaceScope !== undefined) {
+    directorySession.anchors.delete(readerDirectorySurfaceKey(bookId, surfaceScope));
+    return;
+  }
+  const state = readerDirectoryBookState(bookId);
+  if (state !== undefined) state.anchor = undefined;
+}
 
 /** Toolbar Top/Bottom is user navigation even though List does not report a
  * native drag. Notify the mounted tree before Scroller moves its viewport. */
-export function readerDirectoryObserveScrollIntent(bookId: string, onIntent: () => void): () => void {
-  let observers = scrollIntentObservers.get(bookId);
+export function readerDirectoryObserveScrollIntent(bookId: string, onIntent: () => void,
+  surfaceScope?: ReaderDirectorySurfaceScope): () => void {
+  const key = readerDirectorySurfaceKey(bookId, surfaceScope);
+  let observers = scrollIntentObservers.get(key);
   if (observers === undefined) {
     observers = new Set<() => void>();
-    scrollIntentObservers.set(bookId, observers);
+    scrollIntentObservers.set(key, observers);
   }
   observers.add(onIntent);
   return (): void => {
     observers?.delete(onIntent);
-    if (observers?.size === 0) scrollIntentObservers.delete(bookId);
+    if (observers !== undefined && scrollIntentObservers.get(key) === observers && observers.size === 0) {
+      scrollIntentObservers.delete(key);
+    }
   };
 }
 
-export function readerDirectorySignalScrollIntent(bookId: string): void {
-  scrollIntentObservers.get(bookId)?.forEach((onIntent: () => void): void => onIntent());
+export function readerDirectorySignalScrollIntent(bookId: string,
+  surfaceScope?: ReaderDirectorySurfaceScope): void {
+  const key = readerDirectorySurfaceKey(bookId, surfaceScope);
+  scrollIntentObservers.get(key)?.forEach((onIntent: () => void): void => onIntent());
 }
 
 /** Called after a toolbar's synchronous scrollEdge command. A List also
  * receives native onScrollStop for real motion; this covers an edge no-op. */
-export function readerDirectoryObserveScrollCommand(bookId: string, onCommand: () => void): () => void {
-  let observers = scrollCommandObservers.get(bookId);
+export function readerDirectoryObserveScrollCommand(bookId: string, onCommand: () => void,
+  surfaceScope?: ReaderDirectorySurfaceScope): () => void {
+  const key = readerDirectorySurfaceKey(bookId, surfaceScope);
+  let observers = scrollCommandObservers.get(key);
   if (observers === undefined) {
     observers = new Set<() => void>();
-    scrollCommandObservers.set(bookId, observers);
+    scrollCommandObservers.set(key, observers);
   }
   observers.add(onCommand);
   return (): void => {
     observers?.delete(onCommand);
-    if (observers?.size === 0) scrollCommandObservers.delete(bookId);
+    if (observers !== undefined && scrollCommandObservers.get(key) === observers && observers.size === 0) {
+      scrollCommandObservers.delete(key);
+    }
   };
 }
 
-export function readerDirectorySignalScrollCommand(bookId: string): void {
-  scrollCommandObservers.get(bookId)?.forEach((onCommand: () => void): void => onCommand());
+export function readerDirectorySignalScrollCommand(bookId: string,
+  surfaceScope?: ReaderDirectorySurfaceScope): void {
+  const key = readerDirectorySurfaceKey(bookId, surfaceScope);
+  scrollCommandObservers.get(key)?.forEach((onCommand: () => void): void => onCommand());
 }
 
 /** Session-only fold state shared by Quick, Full and detail; never persisted as reading progress. */
-export function readerDirectoryCollapsedIds(bookId: string): string[] {
-  return Array.from(readerDirectoryBookState(bookId)?.ids ?? []);
+export function readerDirectoryCollapsedIds(bookId: string, runtime?: ReadingGatewayRuntime): string[] {
+  return Array.from(readerDirectoryBookState(bookId, false, runtime)?.ids ?? []);
 }
 
-export function readerDirectoryAdmitRevision(bookId: string, revision: string): boolean {
-  const existing = readerDirectoryBookState(bookId, true);
+export function readerDirectoryAdmitRevision(bookId: string, revision: string, runtime?: ReadingGatewayRuntime): boolean {
+  const existing = readerDirectoryBookState(bookId, true, runtime);
   if (existing === undefined) return false;
   const accepted = existing.revision === undefined || existing.revision === revision;
-  if (!accepted) { existing.ids.clear(); existing.anchor = undefined; }
+  if (!accepted) {
+    existing.ids.clear();
+    existing.anchor = undefined;
+    clearAnchorsForBookScope(bookId, runtime);
+  }
   existing.revision = revision;
   return accepted;
 }
 
-export function readerDirectoryToggleCollapsed(bookId: string, revision: string, nodeId: string, current?: () => boolean): string[] {
+export function readerDirectoryToggleCollapsed(bookId: string, revision: string, nodeId: string,
+  current?: () => boolean, runtime?: ReadingGatewayRuntime): string[] {
   if (current?.() === false) return [];
-  readerDirectoryAdmitRevision(bookId, revision);
-  const state = readerDirectoryBookState(bookId, true);
+  readerDirectoryAdmitRevision(bookId, revision, runtime);
+  const state = readerDirectoryBookState(bookId, true, runtime);
   if (state === undefined) return [];
   // Use current session state, not a rendered row's possibly stale expanded
   // bit. A second tap before Core answers must undo the first tap.
@@ -809,27 +1018,27 @@ export function readerDirectoryToggleCollapsed(bookId: string, revision: string,
   return Array.from(state.ids);
 }
 
-export function readerDirectoryClearSessionState(): void { clearReaderDirectoryBookStates(); }
-
 export async function openReaderDirectoryNavigation(gateway: ReaderDirectoryNavigationPort,
   query: ReaderDirectoryNavigationQuery, isCurrent: () => boolean,
-  onUnavailable?: (reason: string) => void): Promise<ReaderDirectoryNavigationReady | undefined> {
+  onUnavailable?: (reason: string) => void,
+  runtime?: ReadingGatewayRuntime): Promise<ReaderDirectoryNavigationReady | undefined> {
   if (!isCurrent()) return undefined;
   const stateKey = readerDirectoryScopeKey(query.sourceId ?? 'local', query.bookId);
   if (query.locateCurrent) {
-    const state = readerDirectoryBookState(stateKey);
+    const state = readerDirectoryBookState(stateKey, false, runtime);
     if (state !== undefined && query.collapsedNodeIds === undefined) state.anchor = undefined;
+    if (query.collapsedNodeIds === undefined) clearAnchorsForBookScope(stateKey, runtime);
     query = { ...query, anchorNodeId: undefined };
   }
   // An explicit display override belongs to this view; Full keeps its folds.
-  const collapsedNodeIds = query.collapsedNodeIds ?? readerDirectoryCollapsedIds(stateKey);
+  const collapsedNodeIds = query.collapsedNodeIds ?? readerDirectoryCollapsedIds(stateKey, runtime);
   let activeCollapsedIds: string[] = collapsedNodeIds;
   let opened = await gateway.open({ ...query, collapsedNodeIds }, isCurrent);
   if (opened.status !== 'ready' || !isCurrent()) {
     if (isCurrent() && opened.status === 'unavailable') onUnavailable?.(opened.reason);
     return undefined;
   }
-  if (!readerDirectoryAdmitRevision(stateKey, opened.navigationRevision)) {
+  if (!readerDirectoryAdmitRevision(stateKey, opened.navigationRevision, runtime)) {
     // A new source revision invalidates stored node ids. Reopen with the
     // documented default-expanded state before publishing a visible view.
     activeCollapsedIds = [];
@@ -838,13 +1047,13 @@ export async function openReaderDirectoryNavigation(gateway: ReaderDirectoryNavi
       if (isCurrent() && opened.status === 'unavailable') onUnavailable?.(opened.reason);
       return undefined;
     }
-    readerDirectoryAdmitRevision(stateKey, opened.navigationRevision);
+    readerDirectoryAdmitRevision(stateKey, opened.navigationRevision, runtime);
   }
   if (query.locateCurrent) {
     // Core supplies the nearest visible ancestor of a collapsed target.
     // Stage ancestor expansion in a cloned set and publish only after the final
     // target view is admitted, so a failed or cancelled reopen never mutates shared folds.
-    const sharedState = query.collapsedNodeIds === undefined ? readerDirectoryBookState(stateKey) : undefined;
+    const sharedState = query.collapsedNodeIds === undefined ? readerDirectoryBookState(stateKey, false, runtime) : undefined;
     const expandedIds = new Set<string>(activeCollapsedIds);
     let expandedAny = false;
     for (let depth = 0; depth < 33 && opened.currentAncestorNodeId !== undefined; depth += 1) {

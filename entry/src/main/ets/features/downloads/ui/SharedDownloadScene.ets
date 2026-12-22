@@ -1159,7 +1159,11 @@ export struct SharedDownloadScene {
       content: (width: number, _height: number): void => {
         this.confirmationCard({ width });
       },
-    }).onAppear((): void => publishReaderLayoutModal(this.dialogModalId, true, true, 0))
+    }).onAppear((): void => {
+      let windowId: number | undefined = undefined;
+      try { windowId = this.getUIContext().getWindowId(); } catch (_) { windowId = undefined; }
+      publishReaderLayoutModal(this.dialogModalId, true, true, 0, windowId);
+    })
       .onDisAppear((): void => publishReaderLayoutModal(this.dialogModalId, false, false, 0));
   }
 

@@ -126,6 +126,7 @@ export interface ReadingEntryMembership {
 export interface DirectoryPositionProjection {
   chapterIndex: number;
   chapterProgress: number;
+  chapterOffset: number;
 }
 
 export interface ReadingEntryLease {
@@ -561,8 +562,14 @@ export class ReadingEntryHost {
     const state = await new ReadingPositionGateway(this.runtime).read({ sourceId, bookId }, current);
     if (!current()) return undefined;
     return state.kind === 'restored'
-      ? { chapterIndex: state.progress.chapterIndex, chapterProgress: state.progress.chapterProgress }
-      : { chapterIndex: -1, chapterProgress: -1 };
+      ? {
+          chapterIndex: state.progress.chapterIndex,
+          chapterProgress: state.progress.chapterProgress,
+          chapterOffset: Number.isFinite(state.progress.chapterOffset)
+            ? Math.max(0, Math.floor(state.progress.chapterOffset))
+            : 0,
+        }
+      : { chapterIndex: -1, chapterProgress: -1, chapterOffset: 0 };
   }
 
   acceptSession(session: RemoteReadingSession | undefined, readableRevision?: number,

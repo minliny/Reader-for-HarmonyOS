@@ -65,6 +65,7 @@ export const STATIC_HOST_TESTS = new Set([
 const WAVE_0_HOST_TRIAGE_TEST = 'tests/delivery/w0-host-triage.test.ts';
 
 export const CORE_CLI_HOST_TESTS = new Set([
+  'tests/bookshelf/d2-5-2-already-finalized-proof.test.ts',
   'tests/bookshelf/local-book-rematerialization.test.ts',
   'tests/bookshelf/local-import-reconcile.test.ts',
   'tests/bookshelf/local-stage-recovery.test.ts',
@@ -114,6 +115,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/source-management/source-toggle-cookie-policy.test.ts',
   'tests/source-management/wave8-cookie-and-reading-regressions.test.ts',
   'tests/source-switch/intent-store-and-settle.test.ts',
+  'tests/source-switch/stage3-2e-2-regressions.test.ts',
 ]);
 
 export const CORE_DEPENDENT_SCRIPTS_LIB_TESTS = new Set([

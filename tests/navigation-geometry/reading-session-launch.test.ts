@@ -43,7 +43,7 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.curves': 'export default { cubicBezierCurve: () => ({ interpolate: (p) => p }), initCurve: () => ({ interpolate: (x) => x }), springMotion: () => ({}) };',
     '../../../app/ReaderTtsPrivacyPreferences':
       'export class ReaderTtsPrivacyPreferences { static isHidden() { return false; } static subscribe() { return () => {}; } static async read() { return {}; } }',
-    '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } }',
+    '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } createSessionToken() { return {}; } retireSession() {} }',
     '../application/ReaderTtsPreferenceHost': 'export class ReaderTtsPreferenceHost {}',
     '../application/ReaderTtsPreferencesGateway': 'export class ReaderTtsPreferencesGateway {}',
     './ReaderUIFrameCallback': 'export class ReaderUIFrameCallback { constructor(cb) { this.cb = cb; } onFrame(ts) { this.cb(ts); } }',

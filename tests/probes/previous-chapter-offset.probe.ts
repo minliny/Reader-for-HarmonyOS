@@ -132,6 +132,7 @@ function makeController(options: {
   };
   let selectionToken = 1;
   const gateway = {
+    attachLiveSession: () => {},
     captureEntryContentValidity: () => () => true,
     observeRemoteSession: () => () => {},
     supportsExactContentMetrics: () => false,

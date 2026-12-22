@@ -161,6 +161,8 @@ export class SourceSwitchHost {
   private previewPreparation: { generation: number; scopeId: number } | undefined;
   private pickQualification: { generation: number; scopeId: number } | undefined;
   private activePreviewTarget: { sourceId: string; bookId: string; match: PreviewChapterMatch } | undefined;
+  private activeRollback: { token: number; transactionId: string; scopeId: number; generation: number } | undefined;
+  private rollbackTokenSeq: number = 0;
   private discoveryPublishTimer: number | undefined;
   private snapshot: SourceSwitchSnapshot = { scopeId: 0, visible: false, state: { kind: 'discovering' },
     failureMessage: '', rollbackInFlight: false, pendingCommand: false };
@@ -262,8 +264,21 @@ export class SourceSwitchHost {
         (pending.fromSourceId === context.query.sourceId && pending.fromBookId === context.query.bookId));
     const ownsFailure = this.failedCandidate !== undefined && this.failedIdentity !== undefined &&
       this.snapshot.failureMessage.length > 0 && this.sameIdentity(this.failedIdentity, context.query);
-    if ((!ownsPending && !ownsFailure) || this.snapshot.visible || this.snapshot.state.kind === 'switching' ||
+    const previewTarget = this.activePreviewTarget;
+    const ownsPreview = previewTarget !== undefined &&
+      previewTarget.sourceId === context.query.sourceId &&
+      previewTarget.bookId === context.query.bookId &&
+      (previewTarget.match.kind === 'ambiguous' || previewTarget.match.kind === 'unmatched');
+    if ((!ownsPending && !ownsFailure && !ownsPreview) || this.snapshot.visible || this.snapshot.state.kind === 'switching' ||
       !ReaderRuntimeOwner.isCurrent(this.runtime)) return false;
+    if (ownsPreview && !ownsPending && !ownsFailure && this.context !== undefined &&
+      this.sameIdentity(this.context.query, context.query) && this.lease !== undefined && this.currentLease()) {
+      this.context = context;
+      this.lease = lease;
+      if (!this.currentLease()) { this.retire(); return false; }
+      this.publish();
+      return true;
+    }
     this.retire(); this.context = context; this.lease = lease;
     if (!this.currentLease()) { this.retire(); return false; }
     this.patch({ scopeId: ++this.scopeGeneration });
@@ -485,7 +500,10 @@ export class SourceSwitchHost {
             chapterIndex: chapterMatch.chapterIndex,
           });
         } finally {
-          this.activePreviewTarget = undefined;
+          if (chapterMatch.kind !== 'ambiguous' && chapterMatch.kind !== 'unmatched' &&
+            this.activePreviewTarget?.sourceId === seed.sourceId && this.activePreviewTarget?.bookId === seed.bookId) {
+            this.activePreviewTarget = undefined;
+          }
         }
       } catch (error) { if (admitted()) this.acquisitionFailed(candidate, this.publicFailure(error)); }
       finally {
@@ -557,7 +575,8 @@ export class SourceSwitchHost {
       try {
         const outcome = await this.gateway.commitSwitch(command, current, evidence, (): void => { this.runtime.trackLibraryOperation(task); });
         if (this.currentLibrary(activation) && this.context !== undefined &&
-          this.ownsCommand(this.context.query, command) && (!retry || evidence.confirmation() === 'confirmed')) {
+          this.ownsCommand(this.context.query, command) && (!retry || evidence.confirmation() === 'confirmed') &&
+          (evidence.confirmation() !== 'undispatched' || generation === this.generation)) {
           this.recordWrite(generation, 'commit', evidence, outcome.status === 'failed' ? this.publicFailure(outcome.error) : undefined, command.operationId);
         }
         return outcome;
@@ -594,8 +613,16 @@ export class SourceSwitchHost {
     return this.mangaSwitchIntents().inspectMangaRecovery();
   }
 
+  reconcileMangaRecovery(operationId: string): Promise<MangaSwitchRecoveryItem | undefined> {
+    return this.mangaSwitchIntents().reconcileMangaRecovery(operationId);
+  }
+
+  replayMangaRecovery(operationId: string): Promise<MangaSwitchRecoveryItem | undefined> {
+    return this.mangaSwitchIntents().replayMangaRecovery(operationId);
+  }
+
   retryMangaRecovery(operationId: string): Promise<MangaSwitchRecoveryItem | undefined> {
-    return this.mangaSwitchIntents().retryMangaRecovery(operationId);
+    return this.replayMangaRecovery(operationId);
   }
 
   async resolveTransaction(identity: RemoteReadingIdentity, isCurrent: () => boolean): Promise<string | undefined> {
@@ -618,9 +645,25 @@ export class SourceSwitchHost {
   targetCommitted(identity: RemoteReadingIdentity, transactionId: string): SourceSwitchPendingTransaction | undefined {
     const pending = this.snapshot.pending;
     if (pending === undefined || pending.transactionId !== transactionId || this.currentTransactionId(identity) === undefined) return undefined;
-    this.patch({ pending: undefined, rollbackInFlight: false });
+    this.patch({ pending: undefined });
     this.publish();
     return pending;
+  }
+
+  private beginRollback(transactionId: string, scopeId: number, generation: number):
+    { token: number; transactionId: string; scopeId: number; generation: number } | undefined {
+    if (this.activeRollback !== undefined) return undefined;
+    const owner = { token: ++this.rollbackTokenSeq, transactionId, scopeId, generation };
+    this.activeRollback = owner;
+    this.patch({ rollbackInFlight: true });
+    return owner;
+  }
+
+  private endRollback(owner: { token: number; transactionId: string; scopeId: number; generation: number }): boolean {
+    if (this.activeRollback !== owner) return false;
+    this.activeRollback = undefined;
+    this.patch({ rollbackInFlight: false });
+    return true;
   }
 
   private rollbackTransaction(transactionId: string, readerTarget?: RemoteReadingIdentity): Promise<void> {
@@ -628,13 +671,15 @@ export class SourceSwitchHost {
   }
 
   private async executeRollback(transactionId: string, readerTarget?: RemoteReadingIdentity): Promise<void> {
-    if (this.snapshot.rollbackInFlight) return;
+    if (this.activeRollback !== undefined) return;
     const scope = this.snapshot.scopeId, activation = this.libraryActivation, previous = this.snapshot.write;
     const generation = ++this.generation, evidence = new ReaderWriteEvidence();
+    const rollbackOwner = this.beginRollback(transactionId, scope, generation);
+    if (rollbackOwner === undefined) return;
     const admitted = (): boolean => this.admitted(generation);
     const stillPending = (): boolean => readerTarget === undefined || this.currentTransactionId(readerTarget) === transactionId;
     this.stopDiscovery();
-    this.patch({ rollbackInFlight: true, state: { kind: 'switching', targetSourceId: '' } });
+    this.patch({ state: { kind: 'switching', targetSourceId: '' } });
     this.publish();
     try {
       const result = await rollbackSwitch(this.runtime, transactionId, (): boolean => admitted() && stillPending(), evidence);
@@ -661,9 +706,9 @@ export class SourceSwitchHost {
       this.writeFailure(this.publicFailure(error), this.snapshot.write!);
       if (evidence.confirmation() === 'unknown') await this.reconcileRollback(false);
     } finally {
-      if (scope === this.snapshot.scopeId) {
-        this.patch({ rollbackInFlight: false }); this.publish();
-        this.settleRetired(generation, scope);
+      if (this.endRollback(rollbackOwner)) {
+        this.publish();
+        if (scope === this.snapshot.scopeId) this.settleRetired(generation, scope);
       }
     }
   }
@@ -898,7 +943,8 @@ export class SourceSwitchHost {
         await this.reconcileRollback(false); return;
       }
       if (this.commandFor(this.identity()) !== undefined || this.snapshot.write?.readbackFailed) {
-        await this.reconcileCommit(false, forceDiscovery); return;
+        const releasedBeforeReconcile = await this.reconcileCommit(false, forceDiscovery);
+        if (!releasedBeforeReconcile || !current()) return;
       }
       if (this.context?.inBookshelf === true) {
         const identity = this.identity();
@@ -939,17 +985,22 @@ export class SourceSwitchHost {
     return matches[0] === undefined ? undefined : { ...matches[0], targetChapterIndex: -1 };
   }
 
-  private async reconcileCommit(retry: boolean, discoverOnTarget?: boolean): Promise<void> {
+  private async reconcileCommit(retry: boolean, discoverOnTarget?: boolean): Promise<boolean> {
     const generation = this.generation, current = (): boolean => this.admitted(generation);
     const command = this.commandFor(this.identity());
     const original = this.snapshot.write;
     const operationId = command?.operationId ?? original?.transactionId;
-    if (operationId === undefined) return;
+    if (operationId === undefined) return false;
     try {
       let recovered: SourceSwitchTransactionProjection | undefined;
       let rejected: string | undefined;
+      let commandReleased = false;
       await this.position.runSerial(async (): Promise<void> => {
-        if (!current() || this.commandFor(this.identity()) !== command) return;
+        if (!current()) return;
+        if (this.commandFor(this.identity()) !== command) {
+          commandReleased = true;
+          return;
+        }
         let result = await this.gateway.queryTransaction(operationId, command, current);
         if (!current()) return;
         if (result.transaction === undefined && command !== undefined) {
@@ -979,13 +1030,16 @@ export class SourceSwitchHost {
           throw new SourceSwitchReconciliationError('尚未取得换源精确回执，请重试核对原操作');
         }
       });
-      if (!current()) return;
+      if (!current()) return false;
+      if (commandReleased && command !== undefined && this.snapshot.write?.readbackFailed !== true) {
+        return true;
+      }
       if (recovered === undefined) {
-        if (rejected === undefined) return;
+        if (rejected === undefined) return false;
         this.releaseCommand(operationId);
         this.patch({ write: undefined, state: { kind: 'discoveryError', message: rejected } });
         this.publish();
-        return;
+        return false;
       }
       this.publishRecovered(recovered, generation);
       if (discoverOnTarget !== undefined && recovered.phase === 'pending' && this.sameIdentity(this.identity(), recovered.target)) {
@@ -994,11 +1048,13 @@ export class SourceSwitchHost {
       } else {
         await this.deliverRecovered(recovered, generation);
       }
+      return false;
     } catch (error) {
-      if (!current()) return;
+      if (!current()) return false;
       const write = this.snapshot.write;
       this.writeFailure(this.publicFailure(error), write?.transactionId === operationId ? write :
         { generation, action: 'commit', confirmation: 'unknown', transactionId: operationId });
+      return false;
     }
   }
 
@@ -1084,26 +1140,32 @@ export class SourceSwitchHost {
         this.patch({ state: { kind: 'discoveryError', message: '换源已完成，暂时无法读取书架，请重试' } });
         this.publish(); return;
       }
-      this.patch({ rollbackInFlight: true });
+      const rollbackOwner = this.beginRollback(transactionId, this.snapshot.scopeId, generation);
+      if (rollbackOwner === undefined) return;
       this.publish();
       try {
         const restored = await this.shelf.loadShelfBook(write.restoredBook.sourceId, write.restoredBook.bookId, current);
         if (!this.admitted(generation)) return;
         if (restored === undefined) {
-          this.patch({ write: undefined, rollbackInFlight: false,
+          this.patch({ write: undefined,
             state: { kind: 'discoveryError', message: '换源已完成，目标书籍已移出书架' } });
+          this.endRollback(rollbackOwner);
           this.publish(); return;
         }
-        this.patch({ write: undefined, rollbackInFlight: false });
+        this.patch({ write: undefined });
+        this.endRollback(rollbackOwner);
+        this.publish();
         this.deliver({ kind: 'restoredForNextChoice', book: restored });
         await this.discover(true);
       } catch (error) {
         if (this.admitted(generation)) {
-          this.patch({ rollbackInFlight: false,
-            state: { kind: 'discoveryError', message: '换源已完成，暂时无法读取书架，请重试' } });
+          this.endRollback(rollbackOwner);
+          this.patch({ state: { kind: 'discoveryError', message: '换源已完成，暂时无法读取书架，请重试' } });
           this.publish();
         }
-      } finally { if (this.snapshot.write === write) this.patch({ rollbackInFlight: false }); }
+      } finally {
+        if (this.endRollback(rollbackOwner)) this.publish();
+      }
       return;
     }
     try {
@@ -1204,7 +1266,14 @@ export class SourceSwitchHost {
       title: candidate.bookName, author: candidate.author ?? '', sourceVersion: candidate.sourceVersion,
       authorIdentity: candidate.authorIdentity, coverUrl: candidate.coverUrl, searchVariables: candidate.searchVariables };
   }
-  /** Read-once chapter match exposed only during synchronous previewReady delivery. */
+  /** Reads the pending preview chapter match without clearing it. */
+  peekPendingPreviewTarget(sourceId: string, bookId: string): PreviewChapterMatch | undefined {
+    const target = this.activePreviewTarget;
+    if (target === undefined || target.sourceId !== sourceId || target.bookId !== bookId) return undefined;
+    return target.match;
+  }
+
+  /** Read-once chapter match consumed after unique match or user directory selection/cancel. */
   consumePendingPreviewTarget(sourceId: string, bookId: string): PreviewChapterMatch | undefined {
     const target = this.activePreviewTarget;
     if (target === undefined || target.sourceId !== sourceId || target.bookId !== bookId) return undefined;
@@ -1314,6 +1383,8 @@ export class SourceSwitchHost {
     this.mangaIntents = undefined;
     this.failedCandidate = undefined;
     this.failedIdentity = undefined;
+    this.activePreviewTarget = undefined;
+    this.activeRollback = undefined;
     this.retire();
     this.snapshot = { scopeId: ++this.scopeGeneration, visible: false, state: { kind: 'discovering' },
       failureMessage: '', rollbackInFlight: false, pendingCommand: false };

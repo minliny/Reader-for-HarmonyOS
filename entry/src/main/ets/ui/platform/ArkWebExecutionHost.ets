@@ -88,8 +88,10 @@ struct ArkWebBrowserActionButton {
 export struct ArkWebExecutionHost {
   // Supplied only by the DEBUG/cold-start pilot; undefined on the app shell.
   diagnosticResourceProvider: ((url: string) => WebResourceResponse) | undefined = undefined;
-  onBackBridge: (handler: (() => boolean) | undefined) => void = (): void => {};
-  onInputCaptureChange: (captured: boolean) => void = (): void => {};
+  allocateMountToken: () => string = (): string => '';
+  onBackBridge: (handler: (() => boolean) | undefined, token: string) => void = (): void => {};
+  onInputCaptureChange: (captured: boolean, token: string) => void = (): void => {};
+  private mountToken: string = '';
   @Prop interactiveBounds?: ArkWebInteractiveBounds = undefined;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
@@ -190,8 +192,9 @@ export struct ArkWebExecutionHost {
     }
     const surface = this.currentSurface;
     if (presentation.visible && surface !== undefined) {
+      if (!this.mounted || this.mountToken.length === 0) return;
       this.interactiveBackSurface = surface;
-      this.onInputCaptureChange(true);
+      this.onInputCaptureChange(true, this.mountToken);
       this.updateAddress(presentation.currentUrl ?? '');
       this.canClear = presentation.canClear === true;
       this.updateHistory(surface);
@@ -204,22 +207,29 @@ export struct ArkWebExecutionHost {
   };
 
   aboutToAppear(): void {
+    this.mountToken = this.allocateMountToken();
     this.mounted = true;
     requireArkWebExecutionHost().attachSurfaceHost(this.surfaceListener);
     requireArkWebExecutionHost().attachPresentation(this.presentationListener);
-    this.onBackBridge((): boolean => this.consumeBack());
+    if (this.mountToken.length > 0) {
+      this.onBackBridge((): boolean => this.consumeBack(), this.mountToken);
+    }
   }
 
   aboutToDisappear(): void {
+    const token = this.mountToken;
+    this.mountToken = '';
     this.mounted = false;
     this.resetToolbarPress();
     this.alertOwner.retire();
     this.hostArea = undefined;
-    this.onBackBridge(undefined);
+    if (token.length > 0) {
+      this.onBackBridge(undefined, token);
+      this.onInputCaptureChange(false, token);
+    }
     this.interactiveBackSurface = undefined;
     this.feedbackHostSurface = undefined;
     this.transientFeedback.reset();
-    this.onInputCaptureChange(false);
     this.diagnosticResourceProvider = undefined;
     requireArkWebExecutionHost().detachPresentation(this.presentationListener);
     requireArkWebExecutionHost().detachSurfaceHost(this.surfaceListener);
@@ -507,7 +517,7 @@ export struct ArkWebExecutionHost {
           .onDisAppear((): void => {
             if (this.interactiveBackSurface === surface) {
               this.interactiveBackSurface = undefined;
-              this.onInputCaptureChange(false);
+              if (this.mountToken.length > 0) this.onInputCaptureChange(false, this.mountToken);
             }
             requireArkWebExecutionHost().detachController(surface);
           })

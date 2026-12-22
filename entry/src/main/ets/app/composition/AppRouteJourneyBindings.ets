@@ -86,6 +86,7 @@ import { ReaderNativeLaunchBridge, type NativeLaunchDispatchPort } from './Reade
 import { ReaderContinuationState, type ReaderContinuationPayload } from '../ReaderContinuationState';
 import {
   ReaderNavigation,
+  TokenBackStack,
   retainedReaderRoute,
   type DirectoryReturnTarget,
   type ReaderNavigationSnapshot,
@@ -153,6 +154,7 @@ export interface AppRouteJourneyPorts {
   readonly scheme: () => string;
   readonly ui: () => UIContext;
   readonly publish: (snapshot: ReaderNavigationSnapshot) => void;
+  readonly onDetailBackChanged?: () => void;
 }
 
 /** Owns the current mount and its original route presentations. The page
@@ -178,9 +180,9 @@ export class AppRouteJourneyBindings {
   private catalog?: AppBookshelfCatalog;
   readonly bookRemovalConfirmation: BookRemovalDialogPresentation;
   readonly shelfManagement: BookshelfManagementPresentation;
-  private arkWebBack: (() => boolean) | undefined;
-  private detailMoreBack: (() => boolean) | undefined;
-  private detailMoreBackIdentity: string;
+  private readonly arkWebBackStack: TokenBackStack;
+  private arkWebMountSequence: number = 0;
+  private readonly detailMoreBackStack: TokenBackStack;
   readonly jsonImportPresentation: JsonImportPresentation;
   readonly readingEntryActions: ReaderReadingEntryActions;
   readonly rulesPresentation: RulesManagementPresentation;
@@ -243,9 +245,8 @@ export class AppRouteJourneyBindings {
     this.bookRemovalConfirmation = new BookRemovalDialogPresentation();
     this.shelfManagement = new BookshelfManagementPresentation();
     this.shelfGroupPresentation = this.shelfManagement;
-    this.arkWebBack = undefined;
-    this.detailMoreBack = undefined;
-    this.detailMoreBackIdentity = '';
+    this.arkWebBackStack = new TokenBackStack();
+    this.detailMoreBackStack = new TokenBackStack();
     this.jsonImportPresentation = new JsonImportPresentation();
     this.rulesPresentation = new RulesManagementPresentation();
     this.discoverPresentation = new DiscoverScenePresentation();
@@ -496,8 +497,8 @@ export class AppRouteJourneyBindings {
       settingsNavigation: this.settingsNavigation,
       advanceNavigation: (publish: boolean = true): number => this.nextNavigationGeneration(publish),
       publishNavigation: (snapshot: ReaderNavigationSnapshot): void => this.publishNavigation(snapshot),
-      openFullDirectory: (): void => this.directoryJourney.open('detail'),
-      openReaderControlDirectory: (): void => this.directoryJourney.open('readerControl'),
+      openFullDirectory: (): void => { this.directoryJourney.open('detail'); },
+      openReaderControlDirectory: (): void => { this.directoryJourney.open('readerControl'); },
       showOfflineDownloadFeedback: (message: string): void => this.showOfflineDownloadFeedback(message),
     }));
 
@@ -545,14 +546,14 @@ export class AppRouteJourneyBindings {
       shelfRead: this.shelfRead,
       downloadNavigation: this.downloadNavigation,
       openReading: (chapterIndex?: number): void => { this.readingEntryActions.openReading(chapterIndex); },
-      openFullDirectory: (): void => this.directoryJourney.open('detail'),
+      openFullDirectory: (): void => { this.directoryJourney.open('detail'); },
       openDetailSourceSwitch: (focusId?: string): void => this.openDetailSourceSwitch(focusId),
       openCurrentDetailGroup: (identity: string, focusId?: string): Promise<void> =>
         openAppCurrentDetailGroup(this.overlayHost, identity, focusId),
       registerDetailMoreBack: (handler: (() => boolean) | undefined, identity: string): void => {
-        if (handler === undefined && this.detailMoreBackIdentity !== identity) return;
-        this.detailMoreBackIdentity = handler === undefined ? '' : identity;
-        this.detailMoreBack = handler;
+        const hadAny = this.detailMoreBackStack.hasAny();
+        this.detailMoreBackStack.set(identity, handler);
+        if (this.detailMoreBackStack.hasAny() !== hadAny) this.ports.onDetailBackChanged?.();
       },
       openSourceManagement: (): void => this.sourceNavigation.openManagement(),
       refreshBookshelf: (): void => this.shelfRead.refresh(),
@@ -638,11 +639,14 @@ export class AppRouteJourneyBindings {
       attachReadingExitRequest: (request, identity, current, mangaGeneration): (() => void) | undefined =>
         this.readingExitActions.attach(request, identity, current, mangaGeneration),
       onReaderExited: (identity: string): void => this.readingExitActions.accepted(identity),
-      cancelReaderExitDestination: (identity: string): void => this.readingExitActions.cancel(identity),
+      cancelReaderExitDestination: (identity: string): void => {
+        this.readingExitActions.cancel(identity);
+        this.nativeLaunchBridge.clearExitRequest();
+      },
       registerDirectoryBackBridge: (target: DirectoryReturnTarget, opening: number,
         handler: (() => boolean) | undefined, identity: string): void =>
         this.directoryJourney.registerBack(target, opening, handler, identity),
-      openReaderControlDirectory: (): void => this.directoryJourney.open('readerControl'),
+      openReaderControlDirectory: (): void => { this.directoryJourney.open('readerControl'); },
       closeDirectory: (): void => this.directoryJourney.close(),
       openSourceSwitch: (focusId?: string): void => this.openSourceSwitch(focusId),
       directoryNavigationPorts: () => this.directoryJourney.navigationPorts(),
@@ -710,6 +714,9 @@ export class AppRouteJourneyBindings {
     this.ports.publish(snapshot);
     if (enteringShelf) this.shelfMutations.restore();
     this.syncNativeReading(this.readingEntry.book, this.readingEntry.directoryCurrentChapterIndex);
+    if (!this.readingEntry.sessionActive) {
+      this.nativeLaunchBridge.dispatchPending(this.nativeLaunchPort());
+    }
   }
 
   private syncNativeReading(book: ReadingBookDetail | undefined, chapterIndex: number): void {
@@ -730,15 +737,25 @@ export class AppRouteJourneyBindings {
 
   retireOpening(): void { this.shelfReceiptRetired = true; }
 
-  bindWebBack(handler: (() => boolean) | undefined): void { this.arkWebBack = handler; }
-
-  retireDetailBack(): void {
-    this.detailMoreBack = undefined;
-    this.detailMoreBackIdentity = '';
+  nextArkWebMountToken(): string {
+    return `arkweb-host:${this.instanceIdentity}:${++this.arkWebMountSequence}`;
   }
 
-  hasDetailBack(): boolean { return this.detailMoreBack !== undefined; }
-  navigationSettled(): void { this.readingExitActions.navigationSettled(); }
+  bindWebBack(handler: (() => boolean) | undefined, token: string): void {
+    this.arkWebBackStack.set(token, handler);
+  }
+
+  retireDetailBack(): void {
+    const hadAny = this.detailMoreBackStack.hasAny();
+    this.detailMoreBackStack.clear();
+    if (hadAny) this.ports.onDetailBackChanged?.();
+  }
+
+  hasDetailBack(): boolean { return this.detailMoreBackStack.hasAny(); }
+  navigationSettled(): void {
+    this.readingExitActions.navigationSettled();
+    this.nativeLaunchBridge.dispatchPending(this.nativeLaunchPort());
+  }
   refreshDetailDirectoryPosition(): void { this.directoryJourney.refreshDetailPosition(); }
 
   private mountPresentations(owner: ReaderRuntimeOwner): void {
@@ -800,6 +817,8 @@ export class AppRouteJourneyBindings {
     this.nativeAlertWindowUnsubscribe = undefined;
     this.documentPickerUnsubscribe?.();
     this.documentPickerUnsubscribe = undefined;
+    this.arkWebBackStack.clear();
+    this.detailMoreBackStack.clear();
     this.nativeLaunchBridge.dispose();
     this.readingExitActions.dispose();
     this.transientFeedback.reset();
@@ -829,11 +848,10 @@ export class AppRouteJourneyBindings {
 
   onBackPress(): boolean {
     if (this.currentReadingRuntime() === undefined) return false;
-    if (this.ports.detailPopping()) return true;
     return this.navigationOwner.dispatchBack({
       wideSettings: this.ports.wideSettings(),
-      nativeSurface: (): boolean => this.arkWebBack?.() === true ||
-        (this.route === 'detail' && this.detailMoreBack?.() === true),
+      nativeSurface: (): boolean => this.arkWebBackStack.consume() ||
+        (this.route === 'detail' && this.detailMoreBackStack.consume()),
       mangaSelection: this.mangaSourceSwitch.selectionVisible ? (): void => this.mangaSourceSwitch.backFromSelection() : undefined,
       bookRemoval: this.bookRemovalConfirmation.isOpen() ? (): void => { this.bookRemovalConfirmation.dismiss(); } : undefined,
       jsonImport: this.jsonImportPresentation.opening !== undefined ? (): void => this.jsonImportPresentation.dismiss() : undefined,
@@ -845,6 +863,7 @@ export class AppRouteJourneyBindings {
       onTemporaryFailure: (error: Error): void => {
         try { hilog.error(DOMAIN, 'Reader', 'Temporary surface Back failed: %{private}s', errorMessageOf(error)); } catch (_) { /* hilog itself failing must not break the temporary-surface Back path. */ }
       },
+      exitAdmission: (): boolean => this.ports.detailPopping(),
       shelfPreparation: this.readingEntryActions.shelfPreparing ? (): void => this.readingExitActions.cancelShelfPreparation() : undefined,
       destination: (target): void => dispatchAppBackDestination({
         wideSettings: (): boolean => this.ports.wideSettings(),
@@ -1161,8 +1180,9 @@ export class AppRouteJourneyBindings {
     const owner = this.currentReadingRuntime();
     if (owner === undefined) return;
     const book = this.readingEntry.book;
+    const sourceHost = this.sourceSwitchJourney.host();
     const pendingPreview = this.readingEntry.requestedChapterIndex === undefined && book !== undefined
-      ? this.sourceSwitchJourney.host()?.consumePendingPreviewTarget(book.sourceId, book.bookId)
+      ? sourceHost?.peekPendingPreviewTarget(book.sourceId, book.bookId)
       : undefined;
     // ReadingEntryLifecycle.openRemote clears toc synchronously while awaiting
     // validatedSession; SourceSwitchHost already matched chapterIndex against
@@ -1172,7 +1192,8 @@ export class AppRouteJourneyBindings {
       Number.isSafeInteger(pendingPreview.chapterIndex) && pendingPreview.chapterIndex >= 0
       ? pendingPreview.chapterIndex
       : undefined;
-    if (matchedChapterIndex !== undefined) {
+    if (matchedChapterIndex !== undefined && book !== undefined) {
+      sourceHost?.consumePendingPreviewTarget(book.sourceId, book.bookId);
       if (this.readingEntry.contentKind === 'manga') {
         this.readingEntry.requestMangaChapterBeginning(matchedChapterIndex);
       } else {
@@ -1186,8 +1207,10 @@ export class AppRouteJourneyBindings {
       this.transientFeedback.show((): Object => this.getUIContext(),
         { message: '已从目标书源的本章开头继续', key: 'preview-switch-chapter' },
         (): boolean => this.searchAppForeground && this.readingEntry.readerPresentationIdentity() === identity);
-    } else if (pendingPreview?.kind === 'ambiguous' || pendingPreview?.kind === 'unmatched') {
+    } else if ((pendingPreview?.kind === 'ambiguous' || pendingPreview?.kind === 'unmatched') && book !== undefined) {
       const identity = this.readingEntry.readerPresentationIdentity();
+      const targetSourceId = book.sourceId;
+      const targetBookId = book.bookId;
       this.transientFeedback.show((): Object => this.getUIContext(),
         {
           message: pendingPreview.kind === 'ambiguous'
@@ -1196,7 +1219,29 @@ export class AppRouteJourneyBindings {
           key: 'preview-switch-chapter',
         },
         (): boolean => this.searchAppForeground && this.readingEntry.readerPresentationIdentity() === identity);
-      this.directoryJourney.open('readerControl');
+      const opened = this.directoryJourney.open('readerControl', {
+        sourceId: targetSourceId,
+        bookId: targetBookId,
+        settle: (): void => { sourceHost?.consumePendingPreviewTarget(targetSourceId, targetBookId); },
+      });
+      if (!opened) {
+        if (this.readingEntry.sessionActive && this.readingEntry.toc.length === 0) {
+          this.readingEntry.deferDirectoryUntilTocReady(targetSourceId, targetBookId, (): void => {
+            const retryOpened = this.directoryJourney.open('readerControl', {
+              sourceId: targetSourceId,
+              bookId: targetBookId,
+              settle: (): void => { sourceHost?.consumePendingPreviewTarget(targetSourceId, targetBookId); },
+            });
+            if (!retryOpened) {
+              sourceHost?.consumePendingPreviewTarget(targetSourceId, targetBookId);
+            }
+          }, (): void => {
+            sourceHost?.consumePendingPreviewTarget(targetSourceId, targetBookId);
+          });
+        } else {
+          sourceHost?.consumePendingPreviewTarget(targetSourceId, targetBookId);
+        }
+      }
     }
   }
 
@@ -1405,6 +1450,16 @@ export class AppRouteJourneyBindings {
         !this.readingEntryActions.shelfPreparing && !this.readingEntry.sessionActive &&
         !this.bookshelfModalVisible() && !this.bookRemovalConfirmation.isOpen() &&
         this.jsonImportPresentation.opening === undefined && !this.sourceSwitchPresentation.isSurfacePresented(),
+      readingActive: (): boolean => !this.shelfReceiptRetired && this.searchAppForeground && !this.arkWebCapturesInput &&
+        this.mountedRuntimeOwner !== undefined && this.isCurrentRuntime(this.mountedRuntimeOwner) &&
+        this.readingEntry.sessionActive && !this.readingEntryActions.shelfPreparing &&
+        !this.bookshelfModalVisible() && !this.bookRemovalConfirmation.isOpen() &&
+        this.jsonImportPresentation.opening === undefined && !this.sourceSwitchPresentation.isSurfacePresented(),
+      requestReadingExit: (): boolean => {
+        if (!this.readingEntry.sessionActive) return false;
+        this.readingExitActions.requestExit();
+        return true;
+      },
       shelfReady: (): boolean => this.shelfRead.snapshot.value !== undefined,
       shelfBooks: (): ShelfBook[] => this.shelfRead.snapshot.books,
       loadShelfBook: (sourceId: string, bookId: string, current: () => boolean): Promise<ShelfBook | undefined> => {
@@ -1439,7 +1494,7 @@ export class AppRouteJourneyBindings {
             author: payload.bookAuthor ?? '',
             coverUrl: '',
             intro: '',
-            contentKind: 'text',
+            contentKind: payload.contentKind,
           },
           sourceName: this.sourceDisplayName(payload.sourceId),
         }, 'bookshelf', undefined, undefined, payload.chapterIndex);

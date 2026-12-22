@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -783,7 +783,7 @@ test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activat
         supportsCoreCapability: (cap: string): boolean =>
           cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.subscription.v1',
         readLibraryBackupIdentity: async () => currentLibrary,
-        async request(method: string, params: JsonObject): Promise<ReaderCoreResultEvent> {
+        async request(method: string, params: JsonObject, reqOpts?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
           if (method === 'rules.mutation.query') {
             const opId = params['operationId'] as string | undefined;
             const receipt = opId === undefined ? null : (receipts.get(opId) ?? null);
@@ -836,30 +836,70 @@ test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activat
     assert.equal(await ownerLib2.hasPendingPersistedRecovery(), false);
     assert.equal((await ownerLib2.pendingCookieCleanupOperationId()) !== undefined, false);
 
-    // H-4163-14: when persistedCookieOnly is true and Core sequence >= original.sequence with null receipt,
-    // recoverOriginal must NOT delete reader-source-cookie-cleanup-v1.json.
+    // H-4163-14 (#01): unconfirmed persistedCookieOnly (missing stage / stage:'dispatching')
+    // encountering sequence drift with null receipt must quarantine and NEVER blindly wipe cookies.
     currentLibrary = { libraryId: 'lib-1', writerInstanceId: 'writer-1' };
     seq = 5;
-    const opCookie = '12345678-1234-4234-8123-000000000202/2';
+    const opCookieUnconfirmed = '12345678-1234-4234-8123-000000000202/2';
     await writeFile(join(dir, 'reader-source-cookie-cleanup-v1.json'), JSON.stringify({
-      operationId: opCookie,
+      operationId: opCookieUnconfirmed,
       sequence: 2,
       method: 'source.delete',
+      stage: 'dispatching',
       sourceIds: ['src-del'],
       libraryId: 'lib-1',
       writerInstanceId: 'writer-1',
     }));
-    const ownerCookie = makePort();
-    assert.equal((await ownerCookie.pendingCookieCleanupOperationId()) !== undefined, true);
-    const snap = await ownerCookie.recoverOriginal(() => true, () => {}, false, 'source-management');
-    assert.equal(snap.blocked, true);
-    assert.equal(snap.writeStage, 'cleanup');
-    assert.equal(snap.canRetryOriginal, true);
-    const retainedRaw = readFileSync(join(dir, 'reader-source-cookie-cleanup-v1.json'), 'utf8');
-    assert.ok(retainedRaw.includes(opCookie), 'cookie cleanup proof must remain intact when execution is unproven');
+    const ownerCookieUnconfirmed = makePort();
+    assert.equal((await ownerCookieUnconfirmed.pendingCookieCleanupOperationId()) !== undefined, true);
+    const cleanedUnconfirmed: Array<{ method: string; params: JsonObject }> = [];
+    const driftSnap = await ownerCookieUnconfirmed.recoverOriginal(
+      () => true,
+      () => {},
+      true,
+      'source-management',
+      async (method, params) => {
+        cleanedUnconfirmed.push({ method, params });
+        return true;
+      },
+    );
+    assert.equal(cleanedUnconfirmed.length, 0, 'unconfirmed record must never blindly wipe cookies on sequence drift');
+    assert.equal(driftSnap.blocked, false);
+    assert.equal(driftSnap.canRetryOriginal, false);
+    assert.equal(driftSnap.confirmation, 'undispatched');
+    const quarantined = readdirSync(dir).filter((name) => name.startsWith('reader-source-cookie-cleanup-v1.json.corrupt-'));
+    assert.ok(quarantined.length >= 1, 'unconfirmed drifted cookie proof must be quarantined');
+    assert.ok(readFileSync(join(dir, quarantined.at(-1)!), 'utf8').includes(opCookieUnconfirmed));
 
-    // Retrying with cleanup callback clears persistedCookieOnly proof even when Core receipt is unavailable.
-    const cleanedCalls: Array<{ method: string; params: JsonObject }> = [];
+    // Confirmed record (stage:'cleanup') retains cleanup right across subsequent Core sequence drift.
+    const opCookieConfirmed = '12345678-1234-4234-8123-000000000203/2';
+    await writeFile(join(dir, 'reader-source-cookie-cleanup-v1.json'), JSON.stringify({
+      operationId: opCookieConfirmed,
+      sequence: 2,
+      method: 'source.delete',
+      stage: 'cleanup',
+      sourceIds: ['src-del-confirmed'],
+      libraryId: 'lib-1',
+      writerInstanceId: 'writer-1',
+    }));
+    const ownerCookieConfirmed = makePort();
+    const inspectSnap = await ownerCookieConfirmed.recoverOriginal(
+      () => true,
+      () => {},
+      false,
+      'source-management',
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    assert.equal(inspectSnap.blocked, true);
+    assert.equal(inspectSnap.writeStage, 'cleanup');
+    assert.equal(inspectSnap.confirmation, 'confirmed');
+    assert.equal(inspectSnap.canRetryOriginal, true);
+    assert.ok(readFileSync(join(dir, 'reader-source-cookie-cleanup-v1.json'), 'utf8').includes(opCookieConfirmed));
+
+    const cleanedConfirmed: Array<{ method: string; params: JsonObject }> = [];
     const ownerCookieRetry = makePort();
     const retrySnap = await ownerCookieRetry.recoverOriginal(
       () => true,
@@ -867,13 +907,14 @@ test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activat
       true,
       'source-management',
       async (method, params) => {
-        cleanedCalls.push({ method, params });
+        cleanedConfirmed.push({ method, params });
         return true;
       },
     );
     assert.equal(retrySnap.blocked, false);
+    assert.equal(retrySnap.confirmation, 'confirmed');
     assert.equal(retrySnap.canRetryOriginal, false);
-    assert.deepEqual(cleanedCalls, [{ method: 'source.delete', params: { sourceIds: ['src-del'] } }]);
+    assert.deepEqual(cleanedConfirmed, [{ method: 'source.delete', params: { sourceIds: ['src-del-confirmed'] } }]);
     assert.equal(readFileSync(join(dir, 'reader-source-cookie-cleanup-v1.json'), 'utf8'), '');
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -1378,3 +1419,147 @@ for (const withExport of [false, true]) {
     }
   });
 }
+
+test('#01: source.delete pre-dispatch persists dispatching proof, survives lost ACK + cleanup failure + drift, and cleans cookies once; rejection clears file', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-issue01-cookie-'));
+  try {
+    const cookiePath = join(dir, 'reader-source-cookie-cleanup-v1.json');
+    const fingerprint = 'b'.repeat(64);
+    let seq = 0;
+    let lastReceipt: JsonObject | null = null;
+    let dropNextApplyAck = false;
+    let rejectNextApply = false;
+    let preApplyDisk: JsonObject | undefined;
+    const makeOwner = () => {
+      const port = {
+        getUIAbilityContext: () => ({ filesDir: dir }),
+        supportsCoreCapability: (cap: string): boolean =>
+          cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.source-management.v1',
+        async request(method: string, params: JsonObject, reqOpts?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
+          if (method === 'rules.mutation.query') {
+            const head = seq === 0 ? null : { operationId: (lastReceipt?.['binding'] as JsonObject | undefined)?.['operationId'] ?? `other/${seq}`, sequence: seq, payloadFingerprint: fingerprint };
+            const opId = params['operationId'] as string | undefined;
+            const receiptBinding = lastReceipt?.['binding'] as JsonObject | undefined;
+            const receipt = opId !== undefined && receiptBinding?.['operationId'] === opId ? lastReceipt : null;
+            return { type: 'result', protocolVersion: 1, requestId: 1, data: { head, receipt } } as unknown as ReaderCoreResultEvent;
+          }
+          if (method === 'rules.mutation.apply') {
+            preApplyDisk = JSON.parse(readFileSync(cookiePath, 'utf8')) as JsonObject;
+            reqOpts?.onDispatch?.();
+            if (rejectNextApply) {
+              rejectNextApply = false;
+              const rejected: JsonObject = {
+                binding: { operationId: params['operationId'], sequence: params['sequence'], payloadFingerprint: fingerprint },
+                method: 'source.delete',
+                ackFingerprint: fingerprint,
+                outcome: 'rejected',
+                data: { error: { message: 'source locked' } },
+              };
+              seq = params['sequence'] as number;
+              lastReceipt = rejected;
+              return { type: 'result', protocolVersion: 1, requestId: 2, data: rejected } as unknown as ReaderCoreResultEvent;
+            }
+            seq = params['sequence'] as number;
+            lastReceipt = {
+              binding: { operationId: params['operationId'], sequence: seq, payloadFingerprint: fingerprint },
+              method: 'source.delete',
+              ackFingerprint: fingerprint,
+              outcome: 'applied',
+              data: { deleted: 1 },
+            };
+            if (dropNextApplyAck) {
+              dropNextApplyAck = false;
+              throw new Error('TRANSPORT_RESPONSE_LOST');
+            }
+            return { type: 'result', protocolVersion: 1, requestId: 2, data: lastReceipt } as unknown as ReaderCoreResultEvent;
+          }
+          throw new Error(`unexpected ${method}`);
+        },
+      } as unknown as ReaderRuntimeRequestPort;
+      registerRuntimeRequestPort(() => port, (c) => c === port);
+      return RulesMutationOwner.forRuntime(port as unknown as ReadingGatewayRuntime);
+    };
+
+    // Part A: rejected source.delete clears the pre-dispatching file before finishing.
+    rejectNextApply = true;
+    const ownerReject = makeOwner();
+    await assert.rejects(
+      () => ownerReject.run(
+        '删除书源',
+        () => true,
+        async (request) => (await request('source.delete', { sourceIds: ['src-reject'] })).data,
+        undefined,
+        async () => { assert.fail('rejected delete must never clean cookies'); },
+      ),
+      /source locked/,
+    );
+    assert.equal(preApplyDisk?.['stage'], 'dispatching');
+    assert.equal(readFileSync(cookiePath, 'utf8'), '', 'rejected source.delete must clear pre-dispatch file');
+
+    // Part B: Core deletes -> ACK lost -> restart -> recover finds exact receipt -> first cleanup fails (upgrades to stage: cleanup)
+    // -> Core sequence drifts -> restart again -> cleanup succeeds exactly once and clears file.
+    preApplyDisk = undefined;
+    dropNextApplyAck = true;
+    const owner1 = makeOwner();
+    await assert.rejects(
+      () => owner1.run(
+        '删除书源',
+        () => true,
+        async (request, confirmed) => {
+          const ev = await request('source.delete', { sourceIds: ['src-lost-ack'] });
+          confirmed();
+          return ev.data;
+        },
+        undefined,
+        async () => true,
+      ),
+      /TRANSPORT_RESPONSE_LOST/,
+    );
+    assert.equal(preApplyDisk?.['stage'], 'dispatching');
+    const savedAfterLost = JSON.parse(readFileSync(cookiePath, 'utf8')) as JsonObject;
+    assert.equal(savedAfterLost['stage'], 'dispatching');
+    assert.deepEqual(savedAfterLost['sourceIds'], ['src-lost-ack']);
+
+    // Simulate process restart and first recovery where cleanup fails.
+    const owner2 = makeOwner();
+    const cleaned: string[][] = [];
+    const firstRecover = await owner2.recoverOriginal(
+      () => true,
+      () => {},
+      true,
+      'source-management',
+      async (_method, params) => {
+        cleaned.push(params['sourceIds'] as string[]);
+        return false;
+      },
+    );
+    assert.equal(firstRecover.confirmation, 'confirmed');
+    assert.equal(firstRecover.writeStage, 'cleanup');
+    assert.equal(firstRecover.blocked, true);
+    const upgraded = JSON.parse(readFileSync(cookiePath, 'utf8')) as JsonObject;
+    assert.equal(upgraded['stage'], 'cleanup', 'Core-confirmed cleanup failure must upgrade file to stage=cleanup');
+
+    // Subsequent unrelated writes drift Core sequence forward and drop original receipt.
+    seq = 10;
+    lastReceipt = null;
+
+    // Simulate second process restart: confirmed stage=cleanup still cleans cookies exactly once.
+    const owner3 = makeOwner();
+    const secondRecover = await owner3.recoverOriginal(
+      () => true,
+      () => {},
+      true,
+      'source-management',
+      async (_method, params) => {
+        cleaned.push(params['sourceIds'] as string[]);
+        return true;
+      },
+    );
+    assert.equal(secondRecover.confirmation, 'confirmed');
+    assert.equal(secondRecover.blocked, false);
+    assert.deepEqual(cleaned, [['src-lost-ack'], ['src-lost-ack']]);
+    assert.equal(readFileSync(cookiePath, 'utf8'), '');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

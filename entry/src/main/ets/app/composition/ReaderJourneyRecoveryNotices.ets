@@ -26,8 +26,11 @@ export struct ReaderJourneyRecoveryNotices {
   @Prop mangaRecoveryVisible: boolean = false;
   @Prop mangaRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
   @Prop mangaRecoveryActionLabel: string = '';
+  @Prop mangaRecoverySecondaryActionLabel: string = '';
   @Prop mangaRecoveryBusy: boolean = false;
+  @Prop mangaRecoverySecondaryBusy: boolean = false;
   onMangaRecovery: (generation: number) => void = (_generation: number): void => {};
+  onMangaRecoverySecondary: (generation: number) => void = (_generation: number): void => {};
 
   private detailNoticeVisible(): boolean {
     return this.detail.addRecovery() !== undefined || this.detail.removalRecovery() !== undefined;
@@ -84,9 +87,15 @@ export struct ReaderJourneyRecoveryNotices {
         ReaderRecoveryNotice({ grouped: true,
           follows: (this.startupRecoveryVisible && this.startupRecovery.visible) || this.detailNoticeVisible() || this.reading.recoveryNoticeVisible(),
           layoutWidthVp: this.noticeWidth(), view: this.mangaRecovery, tag: '漫画换源',
-          actionLabel: this.mangaRecoveryActionLabel, busy: this.mangaRecoveryBusy,
+          actionLabel: this.mangaRecoveryActionLabel,
+          secondaryActionLabel: this.mangaRecoverySecondaryActionLabel,
+          busy: this.mangaRecoveryBusy,
+          secondaryBusy: this.mangaRecoverySecondaryBusy,
           onReconcile: (_expected: number): void => {
             if (this.interactive && this.canInteract() && this.mangaRecoveryVisible) this.onMangaRecovery(generation);
+          },
+          onSecondaryAction: (_expected: number): void => {
+            if (this.interactive && this.canInteract() && this.mangaRecoveryVisible) this.onMangaRecoverySecondary(generation);
           } });
       }, (generation: number): string => generation.toString());
     }

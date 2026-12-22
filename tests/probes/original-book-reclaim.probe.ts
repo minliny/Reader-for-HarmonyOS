@@ -135,8 +135,9 @@ async function withCoreAssets(fn: (ctx: {
     supportsCoreCapability: () => true,
     localBooks: assets,
     request: overrides.request ?? cli.request,
-    async releaseLocalBookAsset(bookId: string) {
-      await assets.releaseLocalBookAsset(bookId);
+    async releaseLocalBookAsset(bookId: string, originalLibrary: () => boolean, beforeUnlink?: () => Promise<boolean>) {
+      if (!originalLibrary()) throw new Error('BOOKSHELF_REMOVAL_CLEANUP_RETIRED');
+      await assets.releaseLocalBookAsset(bookId, beforeUnlink);
     },
   });
   try {
@@ -157,7 +158,9 @@ async function stageOriginal(stageDir: string, bytes: Buffer, ext = 'source') {
   const hash = sha256Hex(bytes);
   const bookId = `local:${hash}`;
   const stagedPath = path.join(stageDir, `${Date.now()}-${++probeStageSeq}-${hash}.${ext}`);
-  await writeFile(stagedPath, bytes);
+  const tempPath = `${stagedPath}.tmp`;
+  await writeFile(tempPath, bytes);
+  await (await import('node:fs/promises')).rename(tempPath, stagedPath);
   return { hash, bookId, stagedPath, input: { bookId, fileName: `book.${ext === 'source' ? 'txt' : ext}`, stagedPath } };
 }
 

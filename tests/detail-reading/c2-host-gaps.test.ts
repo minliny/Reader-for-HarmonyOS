@@ -56,7 +56,7 @@ const hooks = registerStrictHarmonyHooks({
       'export function beginBookTurnMotion() {} export function bookTurnInput() { return {}; } ' +
       'export function stopBookTurnMotion() {} export function updateBookTurnMotionInPlace() {}',
     './ReaderPageGeometryHost': 'export function firstReaderParagraphStart() { return 0; }',
-    '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } }',
+    '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } createSessionToken() { return {}; } retireSession() {} }',
     '../application/ReadingMeasurementPipeline': 'export function readingGestureInset(floor, gesture, nav) { return Math.max(floor, gesture, nav); }',
     '../application/ReaderAppearanceGateway': 'export class ReaderAppearanceGateway {}',
     '../application/ReaderChineseConversionGateway': 'export class ReaderChineseConversionGateway {}',

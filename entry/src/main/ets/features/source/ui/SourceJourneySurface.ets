@@ -1351,6 +1351,7 @@ export struct SourceJourneySurface {
   @State private recoveryHeight: number = 0;
   @State private grouping: SourceGroupingPresentation = new SourceGroupingPresentation();
   @State private recoveryState: SourceRecoveryPresentation = new SourceRecoveryPresentation();
+  private registeredImportRecovery: SourceImportRecoveryTarget | undefined = undefined;
   @State private subscriptions: SourceSubscriptionsPresentation = new SourceSubscriptionsPresentation();
   @State private checkPanel: SourceCheckPanelPresentation = new SourceCheckPanelPresentation();
   @State private pane: SourcePane = 'catalog';
@@ -1445,7 +1446,9 @@ export struct SourceJourneySurface {
     this.retainedHost = undefined;
     this.press = undefined;
     this.underPane = undefined;
-    this.recoveryState.clearImportRecovery();
+    const importTarget = this.registeredImportRecovery;
+    this.registeredImportRecovery = undefined;
+    if (importTarget !== undefined) this.recoveryState.clearImportRecovery(importTarget);
     this.transientFeedback.reset();
     this.clearPaneTimer();
     ++this.paneRevision;
@@ -1647,7 +1650,9 @@ export struct SourceJourneySurface {
     if (this.grouping.addingGroupMembers && next !== 'group-detail') this.editGroupMembers(false);
     if (this.pane === 'review' && next !== 'review') this.subscriptions.retireReviews();
     if (this.pane === 'import' && next !== 'import') {
-      this.recoveryState.clearImportRecovery();
+      const importTarget = this.registeredImportRecovery;
+      this.registeredImportRecovery = undefined;
+      if (importTarget !== undefined) this.recoveryState.clearImportRecovery(importTarget);
       this.creating = false;
     }
     if (this.pane === 'groups' && next !== 'groups') {
@@ -3284,7 +3289,10 @@ export struct SourceJourneySurface {
           acceptsAction: (): boolean => this.acceptsAction(),
           runTask: (action: (host: SourceOrchestrator) => Promise<void>): Promise<void> => this.run(action),
           captureImportSearchAction: this.captureImportSearchAction,
-          onPendingImport: (target: SourceImportRecoveryTarget): void => { this.recoveryState.registerImportRecovery(target); },
+          onPendingImport: (target: SourceImportRecoveryTarget): void => {
+            this.registeredImportRecovery = target;
+            this.recoveryState.registerImportRecovery(target);
+          },
           offerSearchAction: $$.passive === true
             ? (_action: (() => void) | undefined): void => {}
             : (action: (() => void) | undefined): void => this.presentation.offerSearchAction(this.identity, action),

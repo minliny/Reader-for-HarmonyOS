@@ -17,7 +17,7 @@ const playbackHooks = registerStrictHarmonyHooks({
     '../../../ui/foundation/ReaderMotionPolicy': 'export function readerMotionReducedFadeParam() { return {}; }',
     '../../../ui/foundation/ReaderThemeRegistry': 'export function readerThemeDefinition() { return {}; }',
     '@kit.ArkUI': STRICT_ARKUI_FRAME_CALLBACK_STUB,
-    '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } }',
+    '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } createSessionToken() { return {}; } retireSession() {} }',
     '../application/ReaderTtsConfigurationHost': 'export class ReaderTtsConfigurationHost {}',
     '../application/ReadingPlatformBridge': 'export class ReaderTtsCredentialStore {}',
     '../application/ReaderTtsPreferenceHost': 'export class ReaderTtsPreferenceHost {}',

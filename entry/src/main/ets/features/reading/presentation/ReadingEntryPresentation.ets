@@ -128,6 +128,14 @@ export interface ReadingDirectoryRouteContext {
 
 /** Page/session projection of the original ReadingEntryHost. No durable
  * acquisition, progress, directory or source-switch state is duplicated. */
+interface DeferredPreviewDirectory {
+  sourceId: string;
+  bookId: string;
+  scopeId: number;
+  open: () => void;
+  cancel: () => void;
+}
+
 @Observed
 export class ReadingEntryPresentation {
   private readonly onChapterCommitted: (book: ReadingBookDetail, chapterIndex: number) => void;
@@ -151,6 +159,7 @@ export class ReadingEntryPresentation {
   sessionActive: boolean = false;
   readyGeneration: number = 0;
   directoryCurrentChapterIndex: number = -1;
+  directoryCurrentChapterOffsetScalar: number = 0;
   directoryReadProgress: number = -1;
   directoryChapterProgress: number = -1;
   directoryChapterTitle: string = '';
@@ -211,7 +220,7 @@ export class ReadingEntryPresentation {
     const current = (): boolean => ready.current() && this.matchesReady(ready.sourceId, ready.bookId, ready.generation);
     if (ready.sourceId !== LOCAL_SOURCE_ID || !['epub', 'txt', 'local', 'mobi', 'azw', 'azw3', 'kf8'].includes(format) || !current()) return;
     this.directoryBackfill.arm({ key: JSON.stringify([ready.sourceId, ready.bookId, ready.generation, ready.navigation]),
-      bookId: ready.bookId, format, runtime: ready.owner, current, postFrame: ready.postFrame });
+      sourceId: ready.sourceId, bookId: ready.bookId, format, runtime: ready.owner, current, postFrame: ready.postFrame });
   }
 
   startReading(owner: ReaderRuntimeOwner | undefined): void {
@@ -233,6 +242,7 @@ export class ReadingEntryPresentation {
 
   endReading(owner?: ReaderRuntimeOwner): void {
     this.sessionActive = false;
+    this.cancelDeferredDirectory();
     this.directoryBackfill.retire();
     this.releaseReaderExit(owner);
   }
@@ -320,6 +330,20 @@ export class ReadingEntryPresentation {
     this.exitRequestCurrent = undefined;
   }
 
+  private deferredPreviewDirectory: DeferredPreviewDirectory | undefined = undefined;
+
+  deferDirectoryUntilTocReady(sourceId: string, bookId: string, open: () => void, cancel: () => void): void {
+    this.cancelDeferredDirectory();
+    this.deferredPreviewDirectory = { sourceId, bookId, scopeId: this.scopeId, open, cancel };
+  }
+
+  private cancelDeferredDirectory(): void {
+    const deferred = this.deferredPreviewDirectory;
+    if (deferred === undefined) return;
+    this.deferredPreviewDirectory = undefined;
+    deferred.cancel();
+  }
+
   prepareDirectory(fromReader: boolean): boolean {
     if (this.book === undefined || fromReader !== this.sessionActive || (fromReader && this.toc.length === 0)) return false;
     if (fromReader) {
@@ -339,11 +363,15 @@ export class ReadingEntryPresentation {
     chapterTitle: string,
     readProgress: number = -1,
     chapterProgress: number = -1,
+    chapterOffsetScalar: number = 0,
   ): void {
     this.directoryCurrentChapterIndex = chapterIndex;
     this.directoryChapterTitle = chapterTitle;
     this.directoryReadProgress = readProgress;
     this.directoryChapterProgress = chapterProgress;
+    this.directoryCurrentChapterOffsetScalar = Number.isFinite(chapterOffsetScalar)
+      ? Math.max(0, Math.floor(chapterOffsetScalar))
+      : 0;
   }
 
   resetDirectoryPosition(): void {
@@ -499,6 +527,7 @@ export class ReadingEntryPresentation {
       return false;
     const opening = prepare();
     this.bookmarkWriteEnabled = false;
+    this.cancelDeferredDirectory();
     this.clearExitRequest();
     this.beginReaderPresentation();
     this.groupReadGeneration += 1;
@@ -551,6 +580,7 @@ export class ReadingEntryPresentation {
       chapterTitle,
       sameChapter ? this.directoryReadProgress : -1,
       sameChapter ? this.directoryChapterProgress : -1,
+      sameChapter ? this.directoryCurrentChapterOffsetScalar : 0,
     );
     this.protectReadingChapter(owner, chapterIndex);
     if (this.contentKind === 'manga') this.mangaCommittedRequestGeneration = this.mangaChapterRequestGeneration;
@@ -691,9 +721,14 @@ export class ReadingEntryPresentation {
     const current = (): boolean => visible() && !this.sessionActive && this.detailDirectoryPresentationGeneration === opening &&
       this.book?.sourceId === sourceId && this.book?.bookId === bookId &&
       this.book.contentKind !== 'manga';
-    const publishChapter = (index: number, readProgress: number, chapterProgress: number): void => {
+    const publishChapter = (
+      index: number,
+      readProgress: number,
+      chapterProgress: number,
+      chapterOffsetScalar: number = 0,
+    ): void => {
       const entry = this.toc.find((chapter: LocalReadingTocEntry): boolean => chapter.index === index);
-      this.setDirectoryPosition(index, entry?.title ?? '', readProgress, chapterProgress);
+      this.setDirectoryPosition(index, entry?.title ?? '', readProgress, chapterProgress, chapterOffsetScalar);
     };
     const saved = books?.find((item: ShelfBook): boolean => item.sourceId === sourceId && item.bookId === bookId);
     const savedChapterIndex = saved?.readingPosition?.chapterIndex ?? saved?.currentChapterIndex;
@@ -719,7 +754,8 @@ export class ReadingEntryPresentation {
         if (current() && restored !== undefined && (restored.chapterIndex >= 0 || this.directoryCurrentChapterIndex < 0)) {
           publishChapter(restored.chapterIndex,
             retainedSavedReadProgress(restored.chapterIndex, restored.chapterProgress),
-            restored.chapterIndex >= 0 ? restored.chapterProgress : -1);
+            restored.chapterIndex >= 0 ? restored.chapterProgress : -1,
+            restored.chapterIndex >= 0 ? (restored.chapterOffset ?? 0) : 0);
         }
       }).catch((): void => { /* Keep the exact shelf projection when the display read is unavailable. */ });
   }
@@ -732,6 +768,7 @@ export class ReadingEntryPresentation {
 
   retire(retireShelfPreparation: boolean = true): void {
     this.bookmarkWriteEnabled = false;
+    this.cancelDeferredDirectory();
     this.directoryBackfill.retire();
     this.clearRecoveryNotice();
     const host = this.host;
@@ -810,6 +847,7 @@ export class ReadingEntryPresentation {
 
   projectReaderFailure(sourceId: string, bookId: string, message: string, kind?: RemoteReadingFailureKind): void {
     if (!this.sessionActive || this.book?.sourceId !== sourceId || this.book?.bookId !== bookId) return;
+    this.cancelDeferredDirectory();
     this.loadingMessage = message;
     this.catalogBusy = false;
     hilog.warn(DOMAIN, 'Reader', 'Reading error retained in reader: %{private}s %{private}s',
@@ -1071,6 +1109,18 @@ export class ReadingEntryPresentation {
     this.loadingMessage = snapshot.loadingMessage;
     this.catalogBusy = snapshot.catalogLoading === true;
     this.verdict = snapshot.verdict;
+    const deferred = this.deferredPreviewDirectory;
+    if (deferred !== undefined) {
+      if (snapshot.book?.sourceId !== deferred.sourceId || snapshot.book?.bookId !== deferred.bookId ||
+        (changedScope && snapshot.scopeId !== deferred.scopeId)) {
+        this.cancelDeferredDirectory();
+      } else if (snapshot.toc.length > 0 && this.sessionActive) {
+        this.deferredPreviewDirectory = undefined;
+        deferred.open();
+      } else if (!this.catalogBusy && snapshot.toc.length === 0) {
+        this.cancelDeferredDirectory();
+      }
+    }
   }
 }
 

@@ -73,7 +73,7 @@ const hooks = registerStrictHarmonyHooks({
     './ReaderPageGeometryHost':
       'export function firstReaderParagraphStart() { return 0; }',
     '../application/ReadingPrefetchHost':
-      'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } retire() {} }',
+      'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } createSessionToken() { return {}; } retireSession() {} retire() {} }',
     '../application/ReaderTtsConfigurationHost': 'export class ReaderTtsConfigurationHost {}',
     '../application/ReaderTtsPreferenceHost': 'export class ReaderTtsPreferenceHost {}',
     '../application/ReaderTtsPreferencesGateway': 'export class ReaderTtsPreferencesGateway {}',

@@ -121,7 +121,9 @@ export class ReaderPageChromeAndContinuousController {
   private clockTimer: number = -1;
   private continuousChrome: ReaderPageChromeSnapshot | undefined = undefined;
   private continuousScroller: Scroller | undefined = undefined;
+  private continuousScrollerToken: object | undefined = undefined;
   private continuousProgrammaticScroll: (() => void) | undefined = undefined;
+  private continuousProgrammaticScrollToken: object | undefined = undefined;
   private continuousAnchorRevision: number = 0;
   private continuousInitialFragmentIndex: number = 0;
   private continuousInitialFragmentProgress: number = 0;
@@ -1169,12 +1171,32 @@ export class ReaderPageChromeAndContinuousController {
     return { kind: 'started' };
   }
 
-  bindContinuousScroller(scroller: Scroller | undefined): void {
+  bindContinuousScroller(scroller: Scroller | undefined, mountToken?: object): void {
+    if (scroller === undefined) {
+      if (mountToken !== undefined && this.continuousScrollerToken !== undefined &&
+        this.continuousScrollerToken !== mountToken) {
+        return;
+      }
+      this.continuousScroller = undefined;
+      this.continuousScrollerToken = undefined;
+      return;
+    }
     this.continuousScroller = scroller;
+    this.continuousScrollerToken = mountToken;
   }
 
-  bindContinuousProgrammaticScroll(begin: (() => void) | undefined): void {
+  bindContinuousProgrammaticScroll(begin: (() => void) | undefined, mountToken?: object): void {
+    if (begin === undefined) {
+      if (mountToken !== undefined && this.continuousProgrammaticScrollToken !== undefined &&
+        this.continuousProgrammaticScrollToken !== mountToken) {
+        return;
+      }
+      this.continuousProgrammaticScroll = undefined;
+      this.continuousProgrammaticScrollToken = undefined;
+      return;
+    }
     this.continuousProgrammaticScroll = begin;
+    this.continuousProgrammaticScrollToken = mountToken;
   }
 
   continuousTtsHighlight(_renderRevision: number): ReaderContinuousHighlight | undefined {

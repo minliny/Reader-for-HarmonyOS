@@ -60,7 +60,7 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
-const { ReaderProgressProducerHost } =
+const { ReadingExitProgressCoordinator, ReaderProgressProducerHost } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingProgressCoordinator.ts');
 const { ReadingSessionGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts');
@@ -205,64 +205,135 @@ test('A1-4: same-book foreign write rejects without overwriting Core; same-book 
   assert.equal((ownHost as unknown as { pendingReceipt: unknown }).pendingReceipt, undefined);
 });
 
-test('A1-5: handoffPresentedProgress reports conflict without dead slot; owner accepts own revision transition', async () => {
-  const conflict = new Error('READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT');
-  let reported: Error | undefined;
-  const gw = Object.create(ReadingSessionGateway.prototype) as Record<string, unknown>;
-  gw.assertBook = () => {};
-  gw.hasPendingSourceSwitch = () => false;
-  gw.pendingSourceSwitchResolver = undefined;
-  gw.handoffPendingProgress = () => {};
-  gw.progressOwner = {
-    persistPresented: () => Promise.reject(conflict),
+test('A1-5 (#09): ReadingExitProgressCoordinator.handoff forwards onFailure to caller; real gateway + owner allow own transition and reject foreign conflict', async () => {
+  const layout = { viewportWidth: 400, viewportHeight: 800, fontScale: 1, lineHeight: 24 } as never;
+  let liveRevision = 'rev-foreign';
+  let saveCalls = 0;
+  let stored = {
+    bookId: 'b-a15',
+    chapterIndex: 0,
+    chapterOffset: 0,
+    chapterProgress: 0,
+    updatedAt: 1,
+    bodyVersion: 'b1',
+    processingVersion: 'p1',
+  };
+  const runtime = {
+    supportsCoreCapability: (cap: string) => cap === 'reading.progress.compareAndSet.v1',
+    async request(command: string, params: Record<string, unknown>) {
+      if (command === 'reading.progress.get') {
+        return {
+          type: 'result',
+          protocolVersion: 1,
+          requestId: 'get',
+          data: {
+            found: true,
+            progressRevision: liveRevision,
+            progress: { sourceId: 'local', ...stored, progressRevision: liveRevision },
+          },
+        };
+      }
+      if (command === 'reading.progress.update') {
+        saveCalls += 1;
+        liveRevision = `rev-saved-${saveCalls}`;
+        stored = {
+          bookId: 'b-a15',
+          chapterIndex: params['chapterIndex'] as number,
+          chapterOffset: params['chapterOffset'] as number,
+          chapterProgress: params['chapterProgress'] as number,
+          updatedAt: 1 + saveCalls,
+          bodyVersion: 'b1',
+          processingVersion: 'p1',
+        };
+        return {
+          type: 'result',
+          protocolVersion: 1,
+          requestId: `save-${saveCalls}`,
+          data: {
+            stored: true,
+            sourceId: 'local',
+            ...stored,
+            progressRevision: liveRevision,
+            locationRevision: `loc-${saveCalls}`,
+            operationId: params['operationId'],
+          },
+        };
+      }
+      throw new Error(`unexpected command ${command}`);
+    },
   };
 
-  (gw as {
-    handoffPresentedProgress: (b: string, t: string | undefined, a: unknown, l: unknown, base?: unknown, onFail?: (e: Error) => void) => void;
-  }).handoffPresentedProgress('b1', 'Ch 1', {}, {}, undefined, (e: Error) => { reported = e; });
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(reported, conflict);
-  assert.equal('takeLastHandoffConflict' in gw, false);
-
-  // Verify ReadingSessionProgressOwner allows own (fromRevision -> toRevision) transition but rejects foreign revision.
-  const owner = new ReadingSessionProgressOwner({ sourceId: 's1', libraryActivation: {} } as never, 's1', 'b-cas', async (op) => { await op(); });
-  let liveRevision = 'rev-2';
-  (owner as unknown as { position: unknown }).position = {
-    read: async () => ({
-      kind: 'restored',
-      progress: { bookId: 'b-cas', chapterIndex: 0, chapterOffset: 10, updatedAt: 1 },
-      progressRevision: liveRevision,
-    }),
-    runSerial: async (op: () => Promise<void>) => { await op(); },
-  };
-  (owner as unknown as { lastConfirmedTransition: unknown }).lastConfirmedTransition = {
-    fromRevision: 'rev-1',
-    toRevision: 'rev-2',
-  };
-  const req = await (owner as unknown as {
-    prepare: (intent: unknown) => Promise<{ expectedProgressRevision: string }>;
-  }).prepare({
-    title: 'Ch 1',
-    anchor: { chapterIndex: 0, chapterOffset: 20, chapterProgress: 0.2 },
-    layout: {},
-    valid: () => true,
-    admitted: () => true,
-    baseline: { kind: 'restored', progress: { bookId: 'b-cas', chapterIndex: 0, chapterOffset: 0, updatedAt: 0 }, progressRevision: 'rev-1' },
-  });
-  assert.equal(req.expectedProgressRevision, 'rev-2');
-
-  liveRevision = 'rev-foreign';
-  await assert.rejects(
-    () => (owner as unknown as { prepare: (intent: unknown) => Promise<unknown> }).prepare({
-      title: 'Ch 1',
-      anchor: { chapterIndex: 0, chapterOffset: 30, chapterProgress: 0.3 },
-      layout: {},
-      valid: () => true,
-      admitted: () => true,
-      baseline: { kind: 'restored', progress: { bookId: 'b-cas', chapterIndex: 0, chapterOffset: 0, updatedAt: 0 }, progressRevision: 'rev-1' },
-    }),
-    /READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT/,
+  const gw = new ReadingSessionGateway('local', 'b-a15', { kind: 'local' }, runtime as never);
+  const exitCoordinator = new ReadingExitProgressCoordinator(new ReaderProgressProducerHost());
+  exitCoordinator.admitCommitted(
+    { sourceId: 'local', bookId: 'b-a15' },
+    { ...stored, progressRevision: 'rev-1' },
+    () => {},
+    () => {},
   );
+
+  // 1) Foreign revision conflict must reach caller's onFailure through ReadingExitProgressCoordinator.handoff()
+  //    and MUST NOT dispatch reading.progress.save.
+  let reported: Error | undefined;
+  const captureSample = (offset: number) => () => ({
+    identity: { sourceId: 'local', bookId: 'b-a15' },
+    chapter: {
+      sourceId: 'local',
+      bookId: 'b-a15',
+      chapterIndex: 0,
+      chapterTitle: 'Ch 1',
+      content: 'x'.repeat(100),
+      contentVersion: 'v1',
+      bodyVersion: 'b1',
+      processingVersion: 'p1',
+      images: [],
+    } as never,
+    continuous: false,
+    ttsOwnsPosition: () => false,
+    visibleCurrent: () => true,
+    visibleScalar: () => offset,
+    continuousScalar: () => offset,
+    scalarCount: () => 100,
+    layout: () => layout,
+  });
+
+  exitCoordinator.handoff(gw, undefined, captureSample(25), (err: Error) => {
+    reported = err;
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(reported?.message, 'READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT');
+  assert.equal(saveCalls, 0, 'foreign revision conflict must not overwrite Core');
+
+  // 2) Real own transition (rev-1 -> rev-saved-1) recorded by owner.persistPresented allows follow-up handoff.
+  liveRevision = 'rev-1';
+  await gw.persistPresentedProgress(
+    'b-a15',
+    'Ch 1',
+    { chapterIndex: 0, chapterOffset: 10, chapterProgress: 0.1, bodyVersion: 'b1', processingVersion: 'p1' },
+    layout,
+  );
+  assert.equal(saveCalls, 1);
+  assert.equal(liveRevision, 'rev-saved-1');
+
+  let ownError: Error | undefined;
+  exitCoordinator.handoff(gw, undefined, captureSample(40), (err: Error) => {
+    ownError = err;
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(ownError, undefined, 'own predecessor transition must succeed without conflict');
+  assert.equal(saveCalls, 2);
+  assert.equal(stored.chapterOffset, 40);
+
+  // 3) After foreign drift away from owner's own transition, subsequent handoff is still rejected & reported.
+  liveRevision = 'rev-other-device';
+  let secondForeignError: Error | undefined;
+  exitCoordinator.handoff(gw, undefined, captureSample(60), (err: Error) => {
+    secondForeignError = err;
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(secondForeignError?.message, 'READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT');
+  assert.equal(saveCalls, 2, 'foreign write must remain protected');
+  assert.equal(stored.chapterOffset, 40);
 });
 
 test('A1-7: prepareOnly cancellation keeps published draft; explicit draft arg avoids mutating owner.draft', () => {

@@ -52,18 +52,19 @@ export interface ReaderTtsHost {
    */
   setEventListener(listener: ((event: ReaderTtsHostEvent) => void) | undefined, owner: string): void;
   clearEventListener(owner: string): void;
+  isEventListenerOwner?(owner: string): boolean;
   selectEngine(engine?: string): Promise<boolean>;
   probe(language?: string, person?: number, exactVoice?: boolean): Promise<ReaderTtsHostProbe>;
   isAvailable(): Promise<boolean>;
-  activateAudioSession(allowMixing: boolean): Promise<void>;
-  deactivateAudioSession(intent?: 'pause'): Promise<void>;
+  activateAudioSession(allowMixing: boolean, owner?: string): Promise<void>;
+  deactivateAudioSession(intent?: 'pause', owner?: string): Promise<void>;
   speak(request: ReaderTtsHostSpeakRequest): Promise<void>;
   /** Optional one-slice lookahead; implementations must bound and cancel it. */
   prefetchNext?(request: ReaderTtsHostSpeakRequest): void;
-  stop(): Promise<void>;
-  publishPlaybackState(state: ReaderTtsHostPlaybackState, rate?: number): void;
+  stop(owner?: string): Promise<void>;
+  publishPlaybackState(state: ReaderTtsHostPlaybackState, rate?: number, owner?: string): void;
   /** Optional policy gate for the platform continuous-task lease. */
-  setBackgroundPlaybackEnabled?(enabled: boolean): void;
+  setBackgroundPlaybackEnabled?(enabled: boolean, owner?: string): void;
   /** Optional AVSession lock-screen / media-center metadata update. */
-  updateMediaMetadata?(metadata: ReaderTtsMediaMetadata): void;
+  updateMediaMetadata?(metadata: ReaderTtsMediaMetadata, owner?: string): void;
 }

@@ -21,7 +21,7 @@ import {
 import { readerMotionValueDurationMs } from '../../../ui/foundation/ReaderMotionDurationPolicy';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
-import { ReadingPrefetchHost, type ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
+import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import type { ReadingSurfacePageFragment } from './ReadingSurface';
 import {
@@ -126,7 +126,6 @@ export class ReaderPlaybackAndControlController {
   private readonly rearmScreenAwake: () => void;
   private readonly refreshTtsWindowPolicy: () => void;
   readonly sourceSwitchReveal: ReaderSourceSwitchReveal = new ReaderSourceSwitchReveal();
-  readonly prefetchHost: ReadingPrefetchHost;
 
   private ttsBinding: ReaderTtsRuntimeBinding | undefined = undefined;
   private ttsConfigHostValue: ReaderTtsConfigurationHost | undefined = undefined;
@@ -154,7 +153,6 @@ export class ReaderPlaybackAndControlController {
     this.syncControlWindowChrome = syncControlWindowChrome;
     this.rearmScreenAwake = rearmScreenAwake;
     this.refreshTtsWindowPolicy = refreshTtsWindowPolicy;
-    this.prefetchHost = ReadingPrefetchHost.forRuntime(ctx.shared.replaceRuntime);
   }
 
   // ---- Control Presentation, Search & Replace ----
@@ -1477,7 +1475,6 @@ export class ReaderPlaybackAndControlController {
   dispose(): void {
     this.pendingChapterControlClose = undefined;
     this.observePrefetchActivity(false, false, true);
-    this.prefetchHost.retire();
     this.ctx.shared.autoPage.reset();
     this.resetQuickSearch();
     this.invalidateSpeechFollow();

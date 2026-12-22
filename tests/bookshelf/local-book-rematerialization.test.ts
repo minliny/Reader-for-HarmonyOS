@@ -38,7 +38,7 @@ const novel = Buffer.from('第一章 开始\n星光慢慢落在安静的河面�
 // SHA-256: 9a08bcfcabc2855fadeff554e427e439ba60f6b6612ec3fea6b18766c2b91a8e.
 const epubFixture = new URL('./fixtures/local-import.epub', import.meta.url);
 const importSteps = ['import.parse', 'import.persist', 'bookshelf.add', 'import.finalize'];
-const rematerializeSteps = ['import.parse', 'import.persist', 'import.finalize'];
+const rematerializeSteps = ['bookshelf.get', 'import.parse', 'bookshelf.get', 'import.persist', 'import.finalize'];
 
 type BookInput = { bookId: string; fileName: string; stagedPath: string; assetKind: 'source' };
 type Core = Awaited<ReturnType<typeof createRealCoreCliRuntime>>;
@@ -178,7 +178,9 @@ test('rematerializeRetainedLocalBook deduplicates concurrent calls, runs parse/p
 
   assert.deepEqual(rig.methods(), rematerializeSteps);
   assert.deepEqual(rig.finalizes, [{ shelfAckDelivered: false, finalized: true }]);
-  assert.equal((rig.calls[0].params.input as JsonObject).fileName, 'ReaderFramework.txt');
+  const parseCall = rig.calls.find(call => call.method === 'import.parse');
+  assert.ok(parseCall);
+  assert.equal((parseCall.params.input as JsonObject).fileName, 'ReaderFramework.txt');
   assert.deepEqual(await readFile(rig.sourcePath(bookId)), novel);
   await assertReadable(rig.cli, bookId);
 });
@@ -236,7 +238,7 @@ test('rematerializeRetainedLocalBook records migration failure copy separately a
   await writeFile(rig.sourcePath(bookId), changedOriginal, 'utf8');
 
   assert.equal(await rig.gateway.rematerializeRetainedLocalBook(bookId, 'Novel'), false);
-  assert.deepEqual(rig.methods(), ['import.parse']);
+  assert.deepEqual(rig.methods(), ['bookshelf.get', 'import.parse']);
   assert.equal(rig.parseErrors.length, 1);
   const [error] = rig.parseErrors;
   assert.ok(error instanceof ReaderCoreRequestError, String(error));
@@ -301,7 +303,12 @@ test('rematerializeRetainedLocalBook isolates in-flight promises by runtimeOwner
   const first = await createRig(t, { beforeParse: () => { enteredParse.resolve(); return allowParse.promise; } });
   const second = await createRig(t);
   const bookId = bookIdFor(novel);
-  await Promise.all([writeFile(first.sourcePath(bookId), novel), writeFile(second.sourcePath(bookId), novel)]);
+  await Promise.all([
+    putOnShelf(first.cli, bookId, 'BookA'),
+    putOnShelf(second.cli, bookId, 'BookB'),
+    writeFile(first.sourcePath(bookId), novel),
+    writeFile(second.sourcePath(bookId), novel),
+  ]);
   const firstPromise = first.gateway.rematerializeRetainedLocalBook(bookId, 'BookA');
   recovery = firstPromise;
   await Promise.race([enteredParse.promise, firstPromise.then(() => assert.fail('first owner did not reach import.parse'))]);

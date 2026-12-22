@@ -118,6 +118,9 @@ const { ReaderControlGeometryHost } = await import(
 const { SETTINGS_TTS_HIDE_TITLE_DESCRIPTION } = await import(
   '../../entry/src/main/ets/features/settings/presentation/SettingsPresentation.ets'
 );
+const { flushRegisteredLibraryCaches } = await import(
+  '../../entry/src/main/ets/common/ReaderLibraryActivationRegistry.ts'
+);
 hooks.deregister();
 
 function makeFakeWindow() {
@@ -457,6 +460,117 @@ test('S12: ReadingSessionGateway.releaseProgressOwnerIfIdle evicts idle owner an
   rejectRead(new Error('cleanup'));
   await assert.rejects(pending, /cleanup/);
   busyBefore.retire();
+});
+
+test('#04: live session A keeps saving across idle release and pre-open B slot takeover; library switch still rejects A', async () => {
+  let stored = {
+    chapterIndex: 0,
+    chapterOffset: 0,
+    chapterProgress: 0,
+    updatedAt: 1,
+    bodyVersion: 'b1',
+    processingVersion: 'p1',
+  };
+  let revision = 'rev-0';
+  let saveSeq = 0;
+  const runtime = {
+    supportsCoreCapability: (cap: string) => cap === 'reading.progress.compareAndSet.v1',
+    async request(command: string, params: Record<string, unknown>) {
+      if (command === 'reading.progress.get') {
+        return {
+          type: 'result',
+          protocolVersion: 1,
+          requestId: 'get',
+          data: {
+            found: true,
+            progressRevision: revision,
+            progress: { sourceId: 'local', bookId: 'book-04', ...stored, progressRevision: revision },
+          },
+        };
+      }
+      if (command === 'reading.progress.update') {
+        if (params['expectedProgressRevision'] !== revision) {
+          throw new Error('READING_PROGRESS_CHANGED');
+        }
+        saveSeq += 1;
+        revision = `rev-${saveSeq}`;
+        stored = {
+          chapterIndex: params['chapterIndex'] as number,
+          chapterOffset: params['chapterOffset'] as number,
+          chapterProgress: params['chapterProgress'] as number,
+          updatedAt: 1 + saveSeq,
+          bodyVersion: 'b1',
+          processingVersion: 'p1',
+        };
+        return {
+          type: 'result',
+          protocolVersion: 1,
+          requestId: `save-${saveSeq}`,
+          data: {
+            stored: true,
+            sourceId: 'local',
+            bookId: 'book-04',
+            ...stored,
+            progressRevision: revision,
+            locationRevision: `loc-${saveSeq}`,
+            operationId: params['operationId'],
+          },
+        };
+      }
+      throw new Error(`unexpected command ${command}`);
+    },
+  } as unknown as ReadingGatewayRuntime;
+
+  const layout = { viewportWidth: 360, viewportHeight: 720, fontScale: 1, lineHeight: 28 };
+  // A opens and becomes idle/unregistered.
+  const gwA = new ReadingSessionGateway('local', 'book-04', { kind: 'local' }, runtime);
+  gwA.releaseProgressOwnerIfIdle();
+
+  // B pre-opens the same book and takes the registry slot.
+  const gwB = new ReadingSessionGateway('local', 'book-04', { kind: 'local' }, runtime);
+  assert.ok(gwB);
+
+  // Live A saves progress -> must succeed without retiring permanently.
+  const firstSaved = await gwA.persistPresentedProgress(
+    'book-04',
+    'Ch 1',
+    { chapterIndex: 1, chapterOffset: 100, chapterProgress: 0.25, bodyVersion: 'b1', processingVersion: 'p1' },
+    layout,
+  );
+  assert.equal(firstSaved.chapterIndex, 1);
+  assert.equal(firstSaved.chapterOffset, 100);
+
+  // B cancels and releases.
+  gwB.releaseProgressOwnerIfIdle();
+
+  // Live A saves progress again -> must succeed and re-read matches latest position.
+  const secondSaved = await gwA.persistPresentedProgress(
+    'book-04',
+    'Ch 2',
+    { chapterIndex: 2, chapterOffset: 240, chapterProgress: 0.6, bodyVersion: 'b1', processingVersion: 'p1' },
+    layout,
+  );
+  assert.equal(secondSaved.chapterIndex, 2);
+  assert.equal(secondSaved.chapterOffset, 240);
+
+  const reread = await gwA.loadProgress('book-04', () => true);
+  assert.equal(reread.kind, 'restored');
+  if (reread.kind === 'restored') {
+    assert.equal(reread.progress.chapterIndex, 2);
+    assert.equal(reread.progress.chapterOffset, 240);
+  }
+
+  // Library switch must still strictly reject old session A.
+  flushRegisteredLibraryCaches(undefined, runtime);
+  await assert.rejects(
+    () => gwA.persistPresentedProgress(
+      'book-04',
+      'Ch 3',
+      { chapterIndex: 3, chapterOffset: 10, chapterProgress: 0.1, bodyVersion: 'b1', processingVersion: 'p1' },
+      layout,
+    ),
+    /READING_PRESENTED_PROGRESS_INVALIDATED/,
+  );
 });
 
 test('Group 5: ReaderAutoPageCoordinator.endAtBookEnd stops running session', () => {
@@ -865,14 +979,14 @@ test('F2-U03/M11: detailIsTopRoute gates book-detail lease across pushed routes,
     'utf8',
   );
   const routeAssignIdx = indexSource.indexOf('this.route = snapshot.route;');
-  const syncAllowedIdx = indexSource.indexOf("ReaderWindowCoordinator.setDetailChromeAllowed(snapshot.route === 'detail');", routeAssignIdx);
+  const syncAllowedIdx = indexSource.indexOf("ReaderWindowCoordinator.setDetailChromeAllowed(snapshot.route === 'detail', this.mountedWindowId);", routeAssignIdx);
   const pruneIdx = indexSource.indexOf('ReaderWindowCoordinator.pruneStaleAppOverlayChrome();', routeAssignIdx);
   assert.ok(routeAssignIdx >= 0 && syncAllowedIdx > routeAssignIdx && pruneIdx > syncAllowedIdx,
     'Index.ets must assign this.route, unconditionally sync setDetailChromeAllowed, then pruneStaleAppOverlayChrome()');
   // Ensure setDetailChromeAllowed is not nested inside if (routeChanged) { ... } immediately after this.route = snapshot.route;
   assert.match(
     indexSource.slice(routeAssignIdx, pruneIdx + 60),
-    /this\.route = snapshot\.route;\s*ReaderWindowCoordinator\.setDetailChromeAllowed\(snapshot\.route === 'detail'\);\s*if \(routeChanged\) \{\s*ReaderWindowCoordinator\.pruneStaleAppOverlayChrome\(\);/,
+    /this\.route = snapshot\.route;\s*ReaderWindowCoordinator\.setDetailChromeAllowed\(snapshot\.route === 'detail', this\.mountedWindowId\);\s*if \(routeChanged\) \{\s*ReaderWindowCoordinator\.pruneStaleAppOverlayChrome\(\);/,
   );
   assert.match(
     indexSource,

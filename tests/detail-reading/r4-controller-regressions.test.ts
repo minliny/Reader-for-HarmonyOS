@@ -488,6 +488,7 @@ test('F2-S12: ReaderChapterSessionController releases idle progress owner when e
           pendingPresentedProgress: () => undefined,
           admitPreparedEntry() {},
           observeRemoteSession: () => () => { throw new Error('UNSUBSCRIBE_FAILED'); },
+          attachLiveSession: () => {},
           releaseProgressOwnerIfIdle: () => {},
         };
       }
@@ -495,6 +496,7 @@ test('F2-S12: ReaderChapterSessionController releases idle progress owner when e
         pendingPresentedProgress: () => undefined,
         admitPreparedEntry() {},
         observeRemoteSession: () => () => {},
+        attachLiveSession: () => {},
         releaseProgressOwnerIfIdle: () => { secondReleased += 1; },
       };
     },

@@ -4,7 +4,7 @@ import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingF
 import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingEntryPresentation } from './ReadingEntryPresentation';
 import { sameRemoteSessionEvidence } from '../application/RemoteReadingEvidence';
-import { ReadingPrefetchHost, type ReadingPrefetchActivity, type ReadingPrefetchLease } from '../application/ReadingPrefetchHost';
+import { ReadingPrefetchHost, type ReadingPrefetchActivity, type ReadingPrefetchLease, type ReadingPrefetchSessionToken } from '../application/ReadingPrefetchHost';
 import type { SourceSwitchPendingTransaction } from '../../source/application/SourceSwitchHost';
 import { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
 
@@ -37,13 +37,34 @@ export interface ReadingCommitPorts {
 export class ReadingCommitPresentation {
   completion: SourceSwitchCompletionPresentation | undefined;
   private readonly ports: ReadingCommitPorts;
+  private prefetchSessionHost: ReadingPrefetchHost | undefined;
+  private prefetchSessionToken: ReadingPrefetchSessionToken | undefined;
 
   constructor(ports: ReadingCommitPorts) { this.ports = ports; }
+
+  private activePrefetchToken(host: ReadingPrefetchHost): ReadingPrefetchSessionToken {
+    if (this.prefetchSessionHost !== host || this.prefetchSessionToken === undefined || !this.prefetchSessionToken.isActive()) {
+      const previousHost = this.prefetchSessionHost;
+      const previousToken = this.prefetchSessionToken;
+      if (previousToken !== undefined && previousHost !== host) {
+        if (previousHost !== undefined) previousHost.retireSession(previousToken);
+        else previousToken.cancel();
+      }
+      this.prefetchSessionHost = host;
+      this.prefetchSessionToken = host.createSessionToken();
+    }
+    return this.prefetchSessionToken;
+  }
 
   accept(commit: ReadingCommit): void {
     const entry = this.ports.entry();
     if (commit.sourceId.trim().length === 0 || commit.bookId.trim().length === 0 ||
       entry.book?.sourceId !== commit.sourceId || entry.book?.bookId !== commit.bookId) return;
+    if (entry.contentKind === 'text' && entry.directoryCurrentChapterIndex === commit.chapterIndex) {
+      entry.directoryCurrentChapterOffsetScalar = Number.isFinite(commit.chapterOffset)
+        ? Math.max(0, Math.floor(commit.chapterOffset))
+        : 0;
+    }
     const transactionId = commit.sourceSwitchTransactionId;
     if (transactionId !== undefined) {
       const showReaderCompletion = this.ports.readerSwitchPresentationOwns(commit.sourceId, commit.bookId, transactionId);
@@ -73,8 +94,14 @@ export class ReadingCommitPresentation {
 
   retire(): void {
     this.completion = undefined;
-    const owner = this.ports.scene().owner;
-    if (owner !== undefined && this.ports.ownsRuntime(owner)) ReadingPrefetchHost.forRuntime(owner).retireDeepReading();
+    const host = this.prefetchSessionHost;
+    const token = this.prefetchSessionToken;
+    this.prefetchSessionHost = undefined;
+    this.prefetchSessionToken = undefined;
+    if (token !== undefined) {
+      if (host !== undefined) host.retireSession(token);
+      else token.cancel();
+    }
   }
 
   observeReading(sourceId: string, bookId: string, activity: ReadingPrefetchActivity): void {
@@ -83,8 +110,9 @@ export class ReadingCommitPresentation {
     if (owner === undefined || !this.ports.ownsRuntime(owner) || session === undefined ||
       session.identity.sourceId !== sourceId || session.identity.bookId !== bookId) return;
     const lease = this.lease(session, owner, true);
-    ReadingPrefetchHost.forRuntime(owner).observeReading(session, activity, lease,
-      (): boolean => this.ports.entry().inBookshelf);
+    const host = ReadingPrefetchHost.forRuntime(owner);
+    host.observeReading(session, activity, lease,
+      (): boolean => this.ports.entry().inBookshelf, this.activePrefetchToken(host));
   }
 
   async prefetch(session: RemoteReadingSession, preferredChapterIndex?: number,
@@ -95,8 +123,10 @@ export class ReadingCommitPresentation {
     const readerOwned = shelfCurrent === undefined && preferredChapterIndex !== undefined;
     const lease = this.lease(session, owner, readerOwned, shelfCurrent);
     if (!lease.isCurrent()) return;
-    await ReadingPrefetchHost.forRuntime(owner).prefetch(session, preferredChapterIndex, lease,
-      shelfCurrent !== undefined ? 'shelf' : readerOwned ? 'reader' : 'opportunistic', canDispatch);
+    const host = ReadingPrefetchHost.forRuntime(owner);
+    const token = readerOwned ? this.activePrefetchToken(host) : undefined;
+    await host.prefetch(session, preferredChapterIndex, lease,
+      shelfCurrent !== undefined ? 'shelf' : readerOwned ? 'reader' : 'opportunistic', canDispatch, token);
   }
 
   refreshNearEnd(session: RemoteReadingSession, chapterIndex: number): void {
@@ -106,7 +136,9 @@ export class ReadingCommitPresentation {
       book?.sourceId !== session.identity.sourceId || book?.bookId !== session.identity.bookId ||
       !sameRemoteSessionEvidence(entry.session, session)) return;
     const host = ReadingPrefetchHost.forRuntime(owner);
-    if (host.nearEnd(session, chapterIndex)) void host.refreshNearEnd(session, this.lease(session, owner, true));
+    if (host.nearEnd(session, chapterIndex)) {
+      void host.refreshNearEnd(session, this.lease(session, owner, true), this.activePrefetchToken(host));
+    }
   }
 
   private lease(session: RemoteReadingSession, owner: ReaderRuntimeOwner,

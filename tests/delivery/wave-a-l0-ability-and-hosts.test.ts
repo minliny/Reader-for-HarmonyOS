@@ -255,11 +255,6 @@ const hooks = registerStrictHarmonyHooks({
       export const ConfigurationConstant = {
         ColorMode: { COLOR_MODE_NOT_SET: -1, COLOR_MODE_DARK: 0, COLOR_MODE_LIGHT: 1 },
       };
-      export const wantAgent = {
-        OperationType: { START_ABILITY: 1 },
-        WantAgentFlags: { UPDATE_PRESENT_FLAG: 1 },
-        async getWantAgent(info) { return info; },
-      };
       export class UIAbility {
         constructor() { this.context = undefined; }
       }

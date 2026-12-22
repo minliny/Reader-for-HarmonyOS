@@ -2,6 +2,8 @@ import { util } from '@kit.ArkTS';
 import {
   readerDirectoryScopeKey,
   readerDirectoryPages,
+  retainReaderDirectoryPagePrefix,
+  releaseReaderDirectoryPagePrefix,
   type ReaderDirectoryNavigationNode,
   type ReaderDirectoryNavigationPage,
   type ReaderDirectoryNavigationReady,
@@ -70,14 +72,21 @@ export class ReaderDirectoryPageWindow {
   private prefix: string = '';
 
   bind(view: ReaderDirectoryNavigationReady): void {
-    this.prefix = directoryPagePrefix(view);
+    const nextPrefix = directoryPagePrefix(view);
+    if (this.prefix === nextPrefix) return;
+    releaseReaderDirectoryPagePrefix(this.prefix);
+    this.prefix = nextPrefix;
+    retainReaderDirectoryPagePrefix(nextPrefix);
   }
 
   rebind(view: ReaderDirectoryNavigationReady): void {
     const nextPrefix = directoryPagePrefix(view);
     const previousPrefix = this.prefix;
     if (previousPrefix.length === 0 || previousPrefix === nextPrefix) {
-      this.prefix = nextPrefix;
+      if (previousPrefix !== nextPrefix) {
+        this.prefix = nextPrefix;
+        retainReaderDirectoryPagePrefix(nextPrefix);
+      }
       return;
     }
     const cache = directoryPages();
@@ -89,17 +98,23 @@ export class ReaderDirectoryPageWindow {
         migrated.push({ key, offset: key.substring(previousPrefix.length), nodes });
       }
     }
-    for (const entry of migrated) cache.remove(entry.key);
+    const remaining = releaseReaderDirectoryPagePrefix(previousPrefix);
+    if (remaining === 0) {
+      for (const entry of migrated) cache.remove(entry.key);
+    }
     for (const entry of migrated) cache.put(`${nextPrefix}${entry.offset}`, entry.nodes);
     this.prefix = nextPrefix;
+    retainReaderDirectoryPagePrefix(nextPrefix);
   }
 
   clear(): void {
     if (this.prefix.length === 0) return;
-    for (const key of Array.from(directoryPages().keys())) {
-      if (key.startsWith(this.prefix)) directoryPages().remove(key);
-    }
+    const prefix = this.prefix;
     this.prefix = '';
+    if (releaseReaderDirectoryPagePrefix(prefix) > 0) return;
+    for (const key of Array.from(directoryPages().keys())) {
+      if (key.startsWith(prefix)) directoryPages().remove(key);
+    }
   }
 
   get(offset: number): ReaderDirectoryNavigationNode[] | undefined {
