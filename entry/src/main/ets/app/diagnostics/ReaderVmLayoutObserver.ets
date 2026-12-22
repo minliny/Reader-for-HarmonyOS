@@ -176,7 +176,9 @@ export struct ReaderVmLayoutObserver {
 
   private reportInvariants(scanned: boolean): void {
     const metrics = ReaderWindowCoordinator.metrics();
-    for (const tag of readerOwnedLayoutModals()) this.invariantNodes.push({ tag, opacity: 0, intercepts: tag.intercepts });
+    let windowId: number | undefined = undefined;
+    try { windowId = this.getUIContext().getWindowId(); } catch (_) { windowId = undefined; }
+    for (const tag of readerOwnedLayoutModals(windowId)) this.invariantNodes.push({ tag, opacity: 0, intercepts: tag.intercepts });
     const modals = this.invariantNodes.filter((node: LayoutInvariantNode): boolean => node.tag.role === 'modal-overlay');
     const modalOpen = modals.some((node: LayoutInvariantNode): boolean => node.tag.active === true);
     const now = readerMotionNowMs();

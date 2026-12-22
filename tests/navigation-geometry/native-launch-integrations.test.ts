@@ -347,7 +347,7 @@ test('N05 an empty or rejected desktop continue-reading shortcut does not discar
         version: 1, sourceId: target.sourceId, bookId: target.bookId, bookTitle: target.title, chapterIndex: 21,
       }) });
       receiveContinueReadingShortcut();
-      assert.equal(ReaderAppShortcutHost.peek(), undefined);
+      assert.equal(ReaderAppShortcutHost.peek(), currentBook === undefined ? undefined : 'continueReading');
       assert.equal(ReaderContinuationState.peekIncoming()?.bookId, target.bookId);
       lookup.resolve(target);
       await new Promise(resolve => setImmediate(resolve));

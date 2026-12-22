@@ -650,7 +650,7 @@ export struct SourceCheckSheet {
       this.onSessionInputsChanged();
       return;
     }
-    const snap = this.boundSession.attachView(undefined, this.projectionOptions());
+    const snap = this.boundSession.attachView(this.sessionListener, this.projectionOptions());
     this.applySessionSnapshot(snap);
   }
 
@@ -747,7 +747,7 @@ export struct SourceCheckSheet {
     this.toggling = value;
     this.onTogglingChange(value);
     if (this.mounted && this.visible && this.boundSession !== undefined) {
-      const snap = this.boundSession.attachView(undefined, this.projectionOptions());
+      const snap = this.boundSession.attachView(this.sessionListener, this.projectionOptions());
       this.applySessionSnapshot(snap);
     }
   }

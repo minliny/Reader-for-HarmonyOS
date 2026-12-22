@@ -26,7 +26,10 @@ import {
 } from '../../../common/reading/ReaderSettingsState';
 import { prepareReaderFontFamily, readerFontFamilyReady } from '../../../ui/foundation/ReaderFonts';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import { setReaderTopInfoSuppressed } from '../presentation/ReaderPageChromeModel';
+import {
+  releaseReaderTopInfoSuppressed,
+  setReaderTopInfoSuppressed,
+} from '../presentation/ReaderPageChromeModel';
 import { ReaderAppearanceGateway } from '../application/ReaderAppearanceGateway';
 import {
   copyReaderAppearanceSnapshot,
@@ -118,14 +121,25 @@ export class ReaderViewportAndPrefsController {
   private deferredWindowSettings: ReaderSettingsSnapshot | undefined = undefined;
   private conversionLoaded: boolean = false;
   private continuousAnchorSampler: (() => void) | undefined = undefined;
+  private continuousAnchorSamplerToken: object | undefined = undefined;
 
   constructor(ctx: ReaderViewportInputs, effects: ReaderViewportEffects) {
     this.ctx = ctx;
     this.effects = effects;
   }
 
-  bindContinuousAnchorSampler(sample: (() => void) | undefined): void {
+  bindContinuousAnchorSampler(sample: (() => void) | undefined, mountToken?: object): void {
+    if (sample === undefined) {
+      if (mountToken !== undefined && this.continuousAnchorSamplerToken !== undefined &&
+        this.continuousAnchorSamplerToken !== mountToken) {
+        return;
+      }
+      this.continuousAnchorSampler = undefined;
+      this.continuousAnchorSamplerToken = undefined;
+      return;
+    }
     this.continuousAnchorSampler = sample;
+    this.continuousAnchorSamplerToken = mountToken;
   }
 
   sampleContinuousAnchor(): void {
@@ -739,7 +753,11 @@ export class ReaderViewportAndPrefsController {
       launchRenderWorkBlocked: this.ctx.renderState.overlay.launchRenderWorkBlocked(),
       windowControlsPresented: controlsPresented,
     });
-    setReaderTopInfoSuppressed(this.ctx.route.windowChromeActive() && statusBarTemporarilyVisible);
+    if (this.ctx.route.windowChromeActive()) {
+      setReaderTopInfoSuppressed(statusBarTemporarilyVisible, this, true);
+    } else {
+      releaseReaderTopInfoSuppressed(this);
+    }
     if (this.ctx.route.windowChromeActive() && this.ctx.route.appForeground()) {
       void this.applyReaderWindowPolicy(this.settingsSnapshot(), statusBarTemporarilyVisible)
         .catch((_error: Error): void => { /* Window policy update is best-effort on transition. */ });
@@ -1078,7 +1096,7 @@ export class ReaderViewportAndPrefsController {
     this.appearanceSaveUnsubscribe?.();
     this.appearanceSaveUnsubscribe = undefined;
     this.releaseWindowPolicyOwnership();
-    setReaderTopInfoSuppressed(false);
+    releaseReaderTopInfoSuppressed(this);
     this.ctx.shared.brightnessSession.restore();
   }
 }

@@ -15,19 +15,26 @@ export function parseReaderShortcutAction(
   return undefined;
 }
 
+export interface ReaderShortcutIntent {
+  readonly id: number;
+  readonly action: ReaderShortcutAction;
+}
+
 class ReaderAppShortcutState {
-  pendingAction: ReaderShortcutAction | undefined = undefined;
+  nextIntentId: number = 0;
+  pendingIntent: ReaderShortcutIntent | undefined = undefined;
   readonly listeners: Set<() => void> = new Set();
 }
 
-/** Transient launcher shortcut queue; UI/composition consumes and acknowledges the latest pending action. */
+/** Transient launcher shortcut queue; UI/composition consumes and acknowledges the exact pending intent. */
 export class ReaderAppShortcutHost {
   private static readonly state: ReaderAppShortcutState = new ReaderAppShortcutState();
 
   static receive(want: Want | undefined): void {
     const action = parseReaderShortcutAction(want?.parameters);
     if (action === undefined) return;
-    ReaderAppShortcutHost.state.pendingAction = action;
+    const id = ++ReaderAppShortcutHost.state.nextIntentId;
+    ReaderAppShortcutHost.state.pendingIntent = { id, action };
     for (const listener of Array.from(ReaderAppShortcutHost.state.listeners)) {
       if (!ReaderAppShortcutHost.state.listeners.has(listener)) continue;
       try {
@@ -36,13 +43,23 @@ export class ReaderAppShortcutHost {
     }
   }
 
+  static peekIntent(): ReaderShortcutIntent | undefined {
+    return ReaderAppShortcutHost.state.pendingIntent;
+  }
+
   static peek(): ReaderShortcutAction | undefined {
-    return ReaderAppShortcutHost.state.pendingAction;
+    return ReaderAppShortcutHost.state.pendingIntent?.action;
+  }
+
+  static consumeIf(id: number): boolean {
+    if (ReaderAppShortcutHost.state.pendingIntent?.id !== id) return false;
+    ReaderAppShortcutHost.state.pendingIntent = undefined;
+    return true;
   }
 
   static consume(): ReaderShortcutAction | undefined {
-    const action = ReaderAppShortcutHost.state.pendingAction;
-    ReaderAppShortcutHost.state.pendingAction = undefined;
+    const action = ReaderAppShortcutHost.state.pendingIntent?.action;
+    ReaderAppShortcutHost.state.pendingIntent = undefined;
     return action;
   }
 
@@ -54,6 +71,6 @@ export class ReaderAppShortcutHost {
   }
 
   static clear(): void {
-    ReaderAppShortcutHost.state.pendingAction = undefined;
+    ReaderAppShortcutHost.state.pendingIntent = undefined;
   }
 }

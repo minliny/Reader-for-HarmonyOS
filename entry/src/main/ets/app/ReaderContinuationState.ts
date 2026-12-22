@@ -5,6 +5,7 @@ export interface ReaderContinuationPayload {
   readonly chapterIndex?: number;
   readonly bookTitle: string;
   readonly bookAuthor?: string;
+  readonly contentKind?: 'text' | 'manga' | 'audio';
 }
 
 const CONTINUATION_PARAM_KEY = 'readerContinuationPayload';
@@ -39,6 +40,19 @@ export function parseReaderContinuationPayload(raw: unknown): ReaderContinuation
     ? rawChapter
     : undefined;
   const bookAuthor = nonEmptyString(record['bookAuthor']);
+  const rawKind = record['contentKind'];
+  const contentKind = rawKind === 'text' || rawKind === 'manga' || rawKind === 'audio' ? rawKind : undefined;
+  if (contentKind !== undefined) {
+    return {
+      version: 1,
+      sourceId,
+      bookId,
+      chapterIndex,
+      bookTitle,
+      bookAuthor,
+      contentKind,
+    };
+  }
   return {
     version: 1,
     sourceId,
@@ -51,6 +65,7 @@ export function parseReaderContinuationPayload(raw: unknown): ReaderContinuation
 
 class ReaderContinuationStore {
   active: ReaderContinuationPayload | undefined = undefined;
+  activeOwner: object | undefined = undefined;
   incoming: ReaderContinuationPayload | undefined = undefined;
   readonly listeners: Set<() => void> = new Set();
 }
@@ -59,13 +74,25 @@ class ReaderContinuationStore {
 export class ReaderContinuationState {
   private static readonly store: ReaderContinuationStore = new ReaderContinuationStore();
 
-  static setActive(payload: ReaderContinuationPayload | undefined): void {
+  static setActive(payload: ReaderContinuationPayload | undefined, owner?: object): void {
+    if (payload === undefined && owner !== undefined &&
+      ReaderContinuationState.store.activeOwner !== undefined &&
+      ReaderContinuationState.store.activeOwner !== owner) {
+      return;
+    }
     ReaderContinuationState.store.active = payload;
+    ReaderContinuationState.store.activeOwner = payload === undefined ? undefined : owner;
   }
 
-  static clear(): void {
+  static clear(owner?: object): void {
+    if (owner !== undefined &&
+      ReaderContinuationState.store.activeOwner !== undefined &&
+      ReaderContinuationState.store.activeOwner !== owner) {
+      return;
+    }
     ReaderContinuationState.store.active = undefined;
-    ReaderContinuationState.store.incoming = undefined;
+    ReaderContinuationState.store.activeOwner = undefined;
+    if (owner === undefined) ReaderContinuationState.store.incoming = undefined;
   }
 
   static writeToWantParam(wantParam: Record<string, Object>): boolean {

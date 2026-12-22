@@ -865,14 +865,14 @@ test('F2-U03/M11: detailIsTopRoute gates book-detail lease across pushed routes,
     'utf8',
   );
   const routeAssignIdx = indexSource.indexOf('this.route = snapshot.route;');
-  const syncAllowedIdx = indexSource.indexOf("ReaderWindowCoordinator.setDetailChromeAllowed(snapshot.route === 'detail');", routeAssignIdx);
+  const syncAllowedIdx = indexSource.indexOf("ReaderWindowCoordinator.setDetailChromeAllowed(snapshot.route === 'detail', this.mountedWindowId);", routeAssignIdx);
   const pruneIdx = indexSource.indexOf('ReaderWindowCoordinator.pruneStaleAppOverlayChrome();', routeAssignIdx);
   assert.ok(routeAssignIdx >= 0 && syncAllowedIdx > routeAssignIdx && pruneIdx > syncAllowedIdx,
     'Index.ets must assign this.route, unconditionally sync setDetailChromeAllowed, then pruneStaleAppOverlayChrome()');
   // Ensure setDetailChromeAllowed is not nested inside if (routeChanged) { ... } immediately after this.route = snapshot.route;
   assert.match(
     indexSource.slice(routeAssignIdx, pruneIdx + 60),
-    /this\.route = snapshot\.route;\s*ReaderWindowCoordinator\.setDetailChromeAllowed\(snapshot\.route === 'detail'\);\s*if \(routeChanged\) \{\s*ReaderWindowCoordinator\.pruneStaleAppOverlayChrome\(\);/,
+    /this\.route = snapshot\.route;\s*ReaderWindowCoordinator\.setDetailChromeAllowed\(snapshot\.route === 'detail', this\.mountedWindowId\);\s*if \(routeChanged\) \{\s*ReaderWindowCoordinator\.pruneStaleAppOverlayChrome\(\);/,
   );
   assert.match(
     indexSource,

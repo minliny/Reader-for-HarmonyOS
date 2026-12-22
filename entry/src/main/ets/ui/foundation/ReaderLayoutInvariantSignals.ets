@@ -14,8 +14,12 @@ export const READER_LAYOUT_FOOTER: string = 'readerLayoutFooter';
 export const READER_LAYOUT_DECORATIVE_TABS: string = 'readerLayoutDecorativeTabs';
 // Native inspector serialization may report BLOCK_DESCENDANTS as Default.
 export const READER_LAYOUT_INPUT_SUBTREE_BLOCKED: string = 'readerLayoutInputSubtreeBlocked';
+interface OwnedLayoutModalEntry {
+  tag: LayoutInvariantTag;
+  windowId?: number;
+}
 let nextModalId: number = 0;
-let ownedModals: Map<number, LayoutInvariantTag> | undefined;
+let ownedModals: Map<number, OwnedLayoutModalEntry> | undefined;
 let overlayRoots: ReaderLayoutOverlayRoots | undefined;
 
 /** Attach to the rendered native root's onAppear/onDisAppear lifecycle. */
@@ -58,18 +62,35 @@ export function newReaderLayoutModalId(): number { return ++nextModalId; }
 
 // bindContentCover may be mounted outside the normal page's FrameNode tree.
 // Keep its lifecycle receipt until the cover stops owning its input layer.
-export function publishReaderLayoutModal(id: number, active: boolean, intercepts: boolean, closeDurationMs: number): void {
+export function publishReaderLayoutModal(
+  id: number,
+  active: boolean,
+  intercepts: boolean,
+  closeDurationMs: number,
+  windowId?: number,
+): void {
   if (!active && !intercepts) {
     if (ownedModals?.delete(id) === true) readerLayoutInvariantChanged();
     return;
   }
-  if (ownedModals === undefined) ownedModals = new Map<number, LayoutInvariantTag>();
+  if (ownedModals === undefined) ownedModals = new Map<number, OwnedLayoutModalEntry>();
   const before = ownedModals.get(id);
-  if (before?.active === active && before.intercepts === intercepts && before.closeDurationMs === closeDurationMs) return;
-  ownedModals.set(id, { role: 'modal-overlay', id: `sheet-owner:${id}`, active, intercepts, closeDurationMs });
+  if (before?.tag.active === active && before.tag.intercepts === intercepts &&
+    before.tag.closeDurationMs === closeDurationMs && before.windowId === windowId) return;
+  ownedModals.set(id, {
+    tag: { role: 'modal-overlay', id: `sheet-owner:${id}`, active, intercepts, closeDurationMs },
+    windowId,
+  });
   readerLayoutInvariantChanged();
 }
 
-export function readerOwnedLayoutModals(): LayoutInvariantTag[] {
-  return ownedModals === undefined ? [] : Array.from(ownedModals.values());
+export function readerOwnedLayoutModals(windowId?: number): LayoutInvariantTag[] {
+  if (ownedModals === undefined) return [];
+  const result: LayoutInvariantTag[] = [];
+  ownedModals.forEach((entry: OwnedLayoutModalEntry): void => {
+    if (windowId === undefined || entry.windowId === undefined || entry.windowId === windowId) {
+      result.push(entry.tag);
+    }
+  });
+  return result;
 }

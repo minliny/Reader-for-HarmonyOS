@@ -156,9 +156,199 @@ interface PendingDownloadParentRestore {
   readonly visitId?: number;
 }
 
+export type BackGesturePreviewKind =
+  | 'liveInstancePreview'
+  | 'readonlySnapshotPreview'
+  | 'backGestureCommitOnly'
+  | 'awaitTargetReady'
+  | 'blockedByActiveLayer'
+  | 'targetInvalid';
+
+export interface BackGesturePreviewContext {
+  readonly targetVisitExists: boolean;
+  readonly libraryCurrent: boolean;
+  readonly blockedByExitOrModal: boolean;
+  readonly targetRequiresReload: boolean;
+  readonly targetReady: boolean;
+  readonly sharedPresentationOverwritten: boolean;
+  readonly liveInstanceMatches: boolean;
+  readonly hasReliableReadonlySnapshot: boolean;
+}
+
+export interface BackGesturePreviewDecision {
+  readonly kind: BackGesturePreviewKind;
+  readonly allowInteractivePreview: boolean;
+  readonly allowCommit: boolean;
+}
+
+/** Classifies edge-back gesture start state into the 6 exact admission categories. */
+export function classifyBackGesturePreview(context: BackGesturePreviewContext): BackGesturePreviewDecision {
+  if (context.blockedByExitOrModal) {
+    return { kind: 'blockedByActiveLayer', allowInteractivePreview: false, allowCommit: false };
+  }
+  if (!context.targetVisitExists || !context.libraryCurrent) {
+    return { kind: 'targetInvalid', allowInteractivePreview: false, allowCommit: false };
+  }
+  if (context.targetRequiresReload && !context.targetReady) {
+    return { kind: 'awaitTargetReady', allowInteractivePreview: false, allowCommit: false };
+  }
+  if (context.sharedPresentationOverwritten) {
+    return { kind: 'backGestureCommitOnly', allowInteractivePreview: false, allowCommit: true };
+  }
+  if (context.liveInstanceMatches) {
+    return { kind: 'liveInstancePreview', allowInteractivePreview: true, allowCommit: true };
+  }
+  if (context.hasReliableReadonlySnapshot) {
+    return { kind: 'readonlySnapshotPreview', allowInteractivePreview: true, allowCommit: true };
+  }
+  return { kind: 'backGestureCommitOnly', allowInteractivePreview: false, allowCommit: true };
+}
+
+export interface BackGesturePreviewInput {
+  readonly route: ReaderRoute;
+  readonly parentVisit: ReaderRouteVisit | undefined;
+  readonly detailPresented: boolean;
+  readonly hasDetailBack: boolean;
+  readonly detailPopping: boolean;
+  readonly recoveryInputAllowed: boolean;
+  readonly routeModalPresented: boolean;
+  readonly awaitingBookshelfPreparationExit: boolean;
+  readonly libraryCurrent: boolean;
+  readonly readingSessionActive: boolean;
+  readonly sharedPresentationOverwritten: boolean;
+}
+
+/** Builds the 6-class edge-back preview context from live navigation and surface state. */
+export function buildBackGesturePreviewContext(input: BackGesturePreviewInput): BackGesturePreviewContext {
+  const blockedByExitOrModal = input.detailPresented ||
+    (input.route === 'detail' && input.hasDetailBack) ||
+    !input.recoveryInputAllowed ||
+    input.routeModalPresented ||
+    input.awaitingBookshelfPreparationExit ||
+    input.detailPopping;
+  const targetRequiresReload = input.parentVisit !== undefined &&
+    retainedReaderRoute(input.parentVisit.route, input.parentVisit.directoryReturnTarget) !== undefined;
+  const targetReady = !targetRequiresReload || input.readingSessionActive;
+  const liveInstanceMatches = input.parentVisit !== undefined &&
+    (!targetRequiresReload || input.readingSessionActive) &&
+    !input.sharedPresentationOverwritten;
+  return {
+    targetVisitExists: input.parentVisit !== undefined,
+    libraryCurrent: input.libraryCurrent,
+    blockedByExitOrModal,
+    targetRequiresReload,
+    targetReady,
+    sharedPresentationOverwritten: input.sharedPresentationOverwritten,
+    liveInstanceMatches,
+    hasReliableReadonlySnapshot: false,
+  };
+}
+
+export function resolvePreviewTargetVisitId(
+  stackLength: number,
+  destinationVisitIds: readonly number[],
+  rootVisitId: number,
+): number {
+  if (stackLength >= 2 && destinationVisitIds.length >= stackLength - 1) {
+    return destinationVisitIds[stackLength - 2] ?? 0;
+  }
+  return rootVisitId;
+}
+
+interface TokenBackEntry {
+  readonly token: string;
+  readonly handler: () => boolean;
+}
+
+/** LIFO handler stack keyed by unique mount/opening token. Unregistering removes only the matching token. */
+export class TokenBackStack {
+  private readonly stack: TokenBackEntry[] = [];
+
+  push(token: string, handler: () => boolean): void {
+    if (token.length === 0) return;
+    this.remove(token);
+    this.stack.push({ token, handler });
+  }
+
+  remove(token: string): boolean {
+    if (token.length === 0) return false;
+    for (let i = this.stack.length - 1; i >= 0; i -= 1) {
+      if (this.stack[i].token === token) {
+        this.stack.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  set(token: string, handler: (() => boolean) | undefined): void {
+    if (handler === undefined) this.remove(token);
+    else this.push(token, handler);
+  }
+
+  hasAny(): boolean {
+    return this.stack.length > 0;
+  }
+
+  consume(): boolean {
+    const candidates: TokenBackEntry[] = [];
+    for (let i = this.stack.length - 1; i >= 0; i -= 1) {
+      candidates.push(this.stack[i]);
+    }
+    for (let i = 0; i < candidates.length; i += 1) {
+      const entry = candidates[i];
+      if (this.stack.indexOf(entry) < 0) continue;
+      if (entry.handler()) return true;
+    }
+    return false;
+  }
+
+  clear(): void {
+    this.stack.length = 0;
+  }
+}
+
+export type SourceBackPreviewRoute = 'source' | 'sourceTools';
+
+/** Tracks back-preview blocking independently per (route, openingIdentity) so stale unmounts cannot clear live pages. */
+export class SourceBackPreviewState {
+  private readonly blockedByKey: Map<string, boolean> = new Map<string, boolean>();
+
+  private key(route: SourceBackPreviewRoute, identity: string): string {
+    return `${route}\u0000${identity}`;
+  }
+
+  setBlocked(
+    route: SourceBackPreviewRoute,
+    identity: string,
+    blocked: boolean,
+    openingCurrent: boolean,
+    identityCurrent: boolean,
+  ): boolean {
+    if (identity.length === 0) return false;
+    const entryKey = this.key(route, identity);
+    if (!blocked) {
+      return this.blockedByKey.delete(entryKey);
+    }
+    if (!openingCurrent || !identityCurrent) return false;
+    if (this.blockedByKey.get(entryKey) === true) return false;
+    this.blockedByKey.set(entryKey, true);
+    return true;
+  }
+
+  isBlocked(route: SourceBackPreviewRoute, identity: string): boolean {
+    if (identity.length === 0) return false;
+    return this.blockedByKey.get(this.key(route, identity)) === true;
+  }
+
+  clearAll(): void {
+    this.blockedByKey.clear();
+  }
+}
+
 interface ReturnRollbackExtras {
   readonly returnedBookshelfFocus: BookshelfDetailReturnFocus | undefined;
-  readonly temporaryBackLease: TemporaryBackLease | undefined;
+  readonly temporaryBackLeases: TemporaryBackLease[];
   readonly preparedReaderDestination: PreparedReaderDestination;
   readonly lastRouteMotion: ReaderRouteMotionKind;
   readonly lastPreTransitionVisitIds: number[];
@@ -838,6 +1028,8 @@ export class ReaderReturnNavigation {
 export type TemporaryBackScope = 'bookshelf' | 'settings' | 'source' | 'sourceTools' | 'downloads' | 'directory' | 'rulesManagement';
 
 interface TemporaryBackLease {
+  readonly token: string;
+  readonly visitId: number;
   readonly scope: TemporaryBackScope;
   readonly generation: number;
   readonly owner: ReaderRuntimeOwner;
@@ -871,6 +1063,7 @@ export interface ReaderBackPorts {
   bookshelfGroup: () => boolean;
   temporaryOwner: () => ReaderRuntimeOwner | undefined;
   onTemporaryFailure: (error: Error) => void;
+  exitAdmission?: () => boolean;
   shelfPreparation?: () => void;
   destination: (target: ReaderBackTarget) => void;
 }
@@ -949,7 +1142,7 @@ export class ReaderNavigation {
   }];
   private current: ReaderNavigationSnapshot = this.toSnapshot(this.routeTrail[0]);
   private returnedBookshelfFocus: BookshelfDetailReturnFocus | undefined;
-  private temporaryBackLease: TemporaryBackLease | undefined;
+  private temporaryBackLeases: TemporaryBackLease[] = [];
   private preparedReaderDestination: PreparedReaderDestination = 'reading';
   private lastRouteMotion: ReaderRouteMotionKind = 'tab';
   private lastPreTransitionVisitIds: number[] = [1];
@@ -964,6 +1157,7 @@ export class ReaderNavigation {
 
   setTrail(next: ReaderRouteVisit[]): void {
     this.routeTrail = next.length > 0 ? next.map(cloneVisit) : [this.createVisit('bookshelf', 0, 'detail', 'home')];
+    this.pruneTemporaryBackLeases();
     this.syncCurrent();
   }
 
@@ -974,7 +1168,7 @@ export class ReaderNavigation {
   captureRollbackExtras(): ReturnRollbackExtras {
     return {
       returnedBookshelfFocus: this.returnedBookshelfFocus,
-      temporaryBackLease: this.temporaryBackLease,
+      temporaryBackLeases: this.temporaryBackLeases.slice(),
       preparedReaderDestination: this.preparedReaderDestination,
       lastRouteMotion: this.lastRouteMotion,
       lastPreTransitionVisitIds: this.lastPreTransitionVisitIds.slice(),
@@ -983,7 +1177,7 @@ export class ReaderNavigation {
 
   restoreRollbackExtras(extras: ReturnRollbackExtras): void {
     this.returnedBookshelfFocus = extras.returnedBookshelfFocus;
-    this.temporaryBackLease = extras.temporaryBackLease;
+    this.temporaryBackLeases = extras.temporaryBackLeases.slice();
     this.preparedReaderDestination = extras.preparedReaderDestination;
     this.lastRouteMotion = extras.lastRouteMotion;
     this.lastPreTransitionVisitIds = extras.lastPreTransitionVisitIds.slice();
@@ -1093,42 +1287,132 @@ export class ReaderNavigation {
     return this.preparedReaderDestination;
   }
 
+  rootVisitId(): number {
+    return this.routeTrail[0]?.visitId ?? 0;
+  }
+
+  /** Returns the visitId occupying the shared native root lane when returning from a single destination above it. */
+  rootLaneVisitId(): number {
+    const trail = this.routeTrail;
+    if (trail.length >= 2) {
+      const parent = trail[trail.length - 2];
+      if (parent.route === 'bookshelf' || parent.route === 'search') return parent.visitId;
+    }
+    return trail[0]?.visitId ?? 0;
+  }
+
+  parentVisit(): ReaderRouteVisit | undefined {
+    return this.routeTrail.length >= 2 ? this.routeTrail[this.routeTrail.length - 2] : undefined;
+  }
+
+  hasParentVisit(): boolean {
+    return this.routeTrail.length >= 2;
+  }
+
+  private isSharedPresentationRoute(route: ReaderRoute): boolean {
+    return route === 'downloads' || route === 'detail' || route === 'source' || route === 'sourceTools';
+  }
+
+  underlyingVisitSharesPresentation(): boolean {
+    if (this.routeTrail.length < 2) return false;
+    const current = this.routeTrail[this.routeTrail.length - 1];
+    const underlying = this.routeTrail[this.routeTrail.length - 2];
+    if (underlying.pendingDownloadParentRestore !== undefined ||
+      current.pendingDownloadParentRestore !== undefined) {
+      return true;
+    }
+    if (this.isSharedPresentationRoute(current.route)) {
+      for (let i = this.routeTrail.length - 2; i >= 0; i -= 1) {
+        if (this.routeTrail[i].route === current.route) return true;
+      }
+    }
+    if (this.isSharedPresentationRoute(underlying.route)) {
+      for (let i = this.routeTrail.length - 3; i >= 0; i -= 1) {
+        if (this.routeTrail[i].route === underlying.route) return true;
+      }
+    }
+    return false;
+  }
+
+  private pruneTemporaryBackLeases(): void {
+    if (this.temporaryBackLeases.length === 0) return;
+    const liveVisitIds = new Set<number>();
+    for (let i = 0; i < this.routeTrail.length; i += 1) {
+      liveVisitIds.add(this.routeTrail[i].visitId);
+    }
+    this.temporaryBackLeases = this.temporaryBackLeases.filter(
+      (lease: TemporaryBackLease): boolean => liveVisitIds.has(lease.visitId),
+    );
+  }
+
   setTemporaryBack(scope: TemporaryBackScope, generation: number, owner: ReaderRuntimeOwner,
     handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean): void {
-    if (identity.length === 0 || scope !== this.current.route || generation !== this.current.generation) return;
+    if (identity.length === 0) return;
     if (handler === undefined) {
-      const lease = this.temporaryBackLease;
-      if (lease?.scope === scope && lease.generation === generation && lease.owner === owner &&
-        lease.identity === identity) this.temporaryBackLease = undefined;
+      // Unregister unconditionally by (scope, generation, owner, identity) so child pushes
+      // or generation advances never strand zombie leases.
+      for (let i = this.temporaryBackLeases.length - 1; i >= 0; i -= 1) {
+        const lease = this.temporaryBackLeases[i];
+        if (lease.scope === scope && lease.generation === generation &&
+          lease.owner === owner && lease.identity === identity) {
+          this.temporaryBackLeases.splice(i, 1);
+          return;
+        }
+      }
       return;
     }
-    this.temporaryBackLease = { scope, generation, owner, identity, handler, blocksSettingsSwitch };
+    if (scope !== this.current.route || generation !== this.current.generation) return;
+    const visitId = this.activeVisit().visitId;
+    const token = `${scope}\u0000${visitId}\u0000${generation}\u0000${identity}`;
+    for (let i = this.temporaryBackLeases.length - 1; i >= 0; i -= 1) {
+      if (this.temporaryBackLeases[i].token === token) {
+        this.temporaryBackLeases.splice(i, 1);
+      }
+    }
+    this.temporaryBackLeases.push({ token, visitId, scope, generation, owner, identity, handler, blocksSettingsSwitch });
   }
 
   canSwitchSettingsPane(owner: ReaderRuntimeOwner | undefined): boolean {
-    const lease = this.temporaryBackLease;
-    return owner !== undefined && (lease?.owner !== owner || lease.blocksSettingsSwitch?.() !== true);
+    if (owner === undefined) return false;
+    const activeVisitId = this.activeVisit().visitId;
+    for (let i = this.temporaryBackLeases.length - 1; i >= 0; i -= 1) {
+      const lease = this.temporaryBackLeases[i];
+      if (lease.visitId === activeVisitId && lease.owner === owner && lease.blocksSettingsSwitch?.() === true) {
+        return false;
+      }
+    }
+    return true;
   }
 
   consumeTemporaryBack(isCurrentOwner: (owner: ReaderRuntimeOwner) => boolean,
     onFailure: (error: Error) => void): boolean {
-    const lease = this.temporaryBackLease;
-    if (lease === undefined) return false;
-    if (!isCurrentOwner(lease.owner)) {
-      this.temporaryBackLease = undefined;
-      return false;
+    const activeVisitId = this.activeVisit().visitId;
+    const candidates: TemporaryBackLease[] = [];
+    for (let i = this.temporaryBackLeases.length - 1; i >= 0; i -= 1) {
+      const lease = this.temporaryBackLeases[i];
+      if (lease.visitId === activeVisitId) candidates.push(lease);
     }
-    try {
-      return lease.handler();
-    } catch (error) {
-      // Keep Back inside the foreground page if closing its surface failed.
-      onFailure(error as Error);
-      return true;
+    for (let i = 0; i < candidates.length; i += 1) {
+      const lease = candidates[i];
+      const liveIndex = this.temporaryBackLeases.indexOf(lease);
+      if (liveIndex < 0) continue;
+      if (!isCurrentOwner(lease.owner)) {
+        this.temporaryBackLeases.splice(liveIndex, 1);
+        continue;
+      }
+      try {
+        if (lease.handler()) return true;
+      } catch (error) {
+        // Keep Back inside the foreground page if closing its surface failed.
+        onFailure(error as Error);
+        return true;
+      }
     }
+    return false;
   }
 
   retire(): void {
-    this.temporaryBackLease = undefined;
+    this.temporaryBackLeases = [];
     this.returnedBookshelfFocus = undefined;
     this.returns.retire();
   }
@@ -1142,6 +1426,9 @@ export class ReaderNavigation {
   }
 
   dispatchBack(ports: ReaderBackPorts): boolean {
+    // Fixed synchronous boolean chain:
+    // 1. Native interaction -> 2. App modals & overlays -> 3. Page local state
+    // -> 4. Page exit admission -> 5. Global navigation back decision.
     if (ports.nativeSurface?.() === true) return true;
     for (const layer of APP_OVERLAY_BACK_ORDER) {
       if (layer === 'bookRemoval' && ports.bookRemoval !== undefined) {
@@ -1172,6 +1459,7 @@ export class ReaderNavigation {
     }
     if (this.consumeTemporaryBack((owner: ReaderRuntimeOwner): boolean => owner === ports.temporaryOwner(),
       ports.onTemporaryFailure)) return true;
+    if (ports.exitAdmission?.() === true) return true;
     if (this.current.route === 'bookshelf') {
       if (this.returns.awaitingBookshelfPreparationExit()) return true;
       if (ports.shelfPreparation !== undefined) {
@@ -1262,7 +1550,7 @@ export class ReaderNavigation {
           break;
         }
       }
-      this.temporaryBackLease = undefined;
+      this.pruneTemporaryBackLeases();
       if (previous.route === 'bookshelf') this.returnedBookshelfFocus = undefined;
       this.syncCurrent();
       return this.current;
@@ -1275,10 +1563,12 @@ export class ReaderNavigation {
   }
 
   advance(): ReaderNavigationSnapshot {
-    this.temporaryBackLease = undefined;
+    const prev = this.activeVisit();
+    this.temporaryBackLeases = this.temporaryBackLeases.filter(
+      (lease: TemporaryBackLease): boolean => !(lease.visitId === prev.visitId && lease.generation === prev.generation),
+    );
     this.returnedBookshelfFocus = undefined;
     this.returns.cancelReaderExit();
-    const prev = this.activeVisit();
     this.routeTrail[this.routeTrail.length - 1] = { ...prev, generation: prev.generation + 1 };
     this.syncCurrent();
     return this.current;

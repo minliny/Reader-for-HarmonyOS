@@ -1066,6 +1066,7 @@ export struct ReadingExperience {
   };
 
   private renderStageAttached: boolean = false;
+  private renderStageMountToken: object | undefined = undefined;
   private afterRenderStageDetached: (() => void) | undefined = undefined;
   private readonly sceneView: ReaderMountedReadingSceneView = {
     bookTurnSurfaceId: this.bookTurnSurfaceId,
@@ -1095,9 +1096,17 @@ export struct ReadingExperience {
     sourceSwitchVisible: (): boolean => this.sourceSwitchCompletionVisible || this.sourceSwitchPresentationVisible,
     chapterSelectionToken: (): number => this.chapterSelectionToken,
     inputRevision: (): number => this.pageTurnState.pageTurnInputRevision,
-    onRenderStageAttached: (): void => { this.renderStageAttached = true; },
-    onRenderStageDetached: (): void => {
+    onRenderStageAttached: (token?: object): void => {
+      if (token === undefined) return;
+      this.renderStageAttached = true;
+      this.renderStageMountToken = token;
+    },
+    onRenderStageDetached: (token?: object): void => {
+      if (token === undefined || token !== this.renderStageMountToken) {
+        return;
+      }
       this.renderStageAttached = false;
+      this.renderStageMountToken = undefined;
       this.finishRenderStageRetirement();
     },
     textSelectionAllowed: (): boolean => {

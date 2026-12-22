@@ -6,7 +6,8 @@ import { LocalBookImportGateway } from '../../../features/bookshelf/application/
 import { ReaderCoreGateway, type ShelfBook } from '../../ReaderCoreGateway';
 import type { ReaderRuntimeOwner } from '../../ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../ReaderThemeHost';
-import { ReaderSystemFileOpenQueue, type ReaderSystemFileOpenOutcome,
+import { ReaderSystemFileOpenQueue, SystemFileOpenRecoveryPendingError,
+  type ReaderSystemFileOpenOutcome,
   type ReaderSystemFileOpenResult } from './ReaderSystemFileOpenQueue';
 import { extractSystemFileOpenUris } from './SystemFileOpenUriParser';
 
@@ -31,11 +32,19 @@ export class ReaderSystemFileOpenHost {
       let handedToImport = false;
       let stageOwnedByCommit = false;
       try {
-        await (typeof ready === 'function' ? ready() : ready);
+        try {
+          await (typeof ready === 'function' ? ready() : ready);
+        } catch (error) {
+          throw new SystemFileOpenRecoveryPendingError(errorMessageOf(error));
+        }
         if (!isCurrent()) return {};
         // Startup permits a recoverable UI after a failed recovery attempt;
         // that is not permission to mutate data over an unfinished restore.
-        await ReaderThemeHost.prepareUserChange();
+        try {
+          await ReaderThemeHost.prepareUserChange();
+        } catch (error) {
+          throw new SystemFileOpenRecoveryPendingError(errorMessageOf(error));
+        }
         if (!isCurrent()) return {};
         const core = new ReaderCoreGateway(owner);
         const existing = await core.loadShelfBook('local', selection.input.bookId);
