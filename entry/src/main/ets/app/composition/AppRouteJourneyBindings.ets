@@ -639,7 +639,10 @@ export class AppRouteJourneyBindings {
       attachReadingExitRequest: (request, identity, current, mangaGeneration): (() => void) | undefined =>
         this.readingExitActions.attach(request, identity, current, mangaGeneration),
       onReaderExited: (identity: string): void => this.readingExitActions.accepted(identity),
-      cancelReaderExitDestination: (identity: string): void => this.readingExitActions.cancel(identity),
+      cancelReaderExitDestination: (identity: string): void => {
+        this.readingExitActions.cancel(identity);
+        this.nativeLaunchBridge.clearExitRequest();
+      },
       registerDirectoryBackBridge: (target: DirectoryReturnTarget, opening: number,
         handler: (() => boolean) | undefined, identity: string): void =>
         this.directoryJourney.registerBack(target, opening, handler, identity),
@@ -711,6 +714,9 @@ export class AppRouteJourneyBindings {
     this.ports.publish(snapshot);
     if (enteringShelf) this.shelfMutations.restore();
     this.syncNativeReading(this.readingEntry.book, this.readingEntry.directoryCurrentChapterIndex);
+    if (!this.readingEntry.sessionActive) {
+      this.nativeLaunchBridge.dispatchPending(this.nativeLaunchPort());
+    }
   }
 
   private syncNativeReading(book: ReadingBookDetail | undefined, chapterIndex: number): void {
@@ -746,7 +752,10 @@ export class AppRouteJourneyBindings {
   }
 
   hasDetailBack(): boolean { return this.detailMoreBackStack.hasAny(); }
-  navigationSettled(): void { this.readingExitActions.navigationSettled(); }
+  navigationSettled(): void {
+    this.readingExitActions.navigationSettled();
+    this.nativeLaunchBridge.dispatchPending(this.nativeLaunchPort());
+  }
   refreshDetailDirectoryPosition(): void { this.directoryJourney.refreshDetailPosition(); }
 
   private mountPresentations(owner: ReaderRuntimeOwner): void {
@@ -1415,7 +1424,8 @@ export class AppRouteJourneyBindings {
         !this.readingEntryActions.shelfPreparing && !this.readingEntry.sessionActive &&
         !this.bookshelfModalVisible() && !this.bookRemovalConfirmation.isOpen() &&
         this.jsonImportPresentation.opening === undefined && !this.sourceSwitchPresentation.isSurfacePresented(),
-      readingActive: (): boolean => !this.shelfReceiptRetired && this.searchAppForeground &&
+      readingActive: (): boolean => !this.shelfReceiptRetired && this.searchAppForeground && !this.arkWebCapturesInput &&
+        this.mountedRuntimeOwner !== undefined && this.isCurrentRuntime(this.mountedRuntimeOwner) &&
         this.readingEntry.sessionActive && !this.readingEntryActions.shelfPreparing &&
         !this.bookshelfModalVisible() && !this.bookRemovalConfirmation.isOpen() &&
         this.jsonImportPresentation.opening === undefined && !this.sourceSwitchPresentation.isSurfacePresented(),

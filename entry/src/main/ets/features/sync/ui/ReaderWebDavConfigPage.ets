@@ -59,13 +59,15 @@ export struct ReaderWebDavConfigPage {
       secondaryChrome: this.secondaryChrome, embeddedWide: this.embeddedWide,
       paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
       paneWidthVp: this.embeddedWide ? this.paneWidthVp : -1,
-      onBack: (): void => { if (this.current && (!this.busy || this.busyAbortable)) this.onBack(); } });
+      onBack: (): void => {
+        if (this.current && this.isOpeningCurrent(this.opening) && (!this.busy || this.busyAbortable)) this.onBack();
+      } });
   }
 
   @Builder
   private content() {
     CategorySection({ title: 'WebDAV 配置' }) {
-      WebDavConfigurationForm({ formActive: this.isOpeningCurrent(this.opening), editingHost: this.editingHost,
+      WebDavConfigurationForm({ formActive: this.current && this.isOpeningCurrent(this.opening), editingHost: this.editingHost,
         onBusy: (busy: boolean, abortable?: boolean): void => {
           this.busy = busy;
           this.busyAbortable = abortable === true;

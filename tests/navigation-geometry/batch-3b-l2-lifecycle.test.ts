@@ -280,18 +280,21 @@ test('Batch 3B / D1-A4: retiring stale WebDavConfigurationForm does not emit ung
   // Verify real ReaderWebDavConfigPage keeps immutable opening and rejects stale aboutToDisappear after rapid re-entry.
   let liveOpening = 1;
   let webdavBusy = true;
+  let onBusyCalls = 0;
   const page1 = new ReaderWebDavConfigPage();
   page1.opening = 1;
   page1.current = true;
   page1.busyOwned = true;
   page1.isOpeningCurrent = (opening: number): boolean => opening === liveOpening;
   page1.onBusy = (busy: boolean, abortable?: boolean, opening?: number): void => {
+    onBusyCalls += 1;
     if (opening !== liveOpening) return;
     webdavBusy = busy && abortable !== true;
   };
   // Rapid re-entry bumps liveOpening to 2 while page1 is still tearing down with current=true.
   liveOpening = 2;
   page1.aboutToDisappear();
+  assert.equal(onBusyCalls, 0, 'old ReaderWebDavConfigPage disappearing after rapid re-entry must NOT even emit onBusy');
   assert.equal(webdavBusy, true, 'old ReaderWebDavConfigPage disappearing after rapid re-entry must NOT unlock opening #2');
   assert.equal(page1.opening, 1, 'old page instance opening identity stays immutable');
 });
@@ -609,6 +612,12 @@ test('Batch 3B / D1-B10: ReaderTransientFeedback dedupe does not retire and host
     unregisterReaderTransientHost(hostB);
     assert.equal((store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible?: boolean } | undefined)?.visible, true,
       'unregistering window B host must not retire window A toast');
+    // Same-window higher-priority sheet host on window A still retires window A's toast even when another window exists.
+    const hostC = registerReaderTransientHost(1, 303);
+    const hostASheet = registerReaderTransientHost(5, 101);
+    assert.equal(publishReaderTransientFeedbackFromHost('窗口 A 新提示', 2000, 'win-a-2'), true);
+    unregisterReaderTransientHost(hostASheet);
+    unregisterReaderTransientHost(hostC);
     unregisterReaderTransientHost(hostA);
   });
 });
@@ -668,6 +677,10 @@ test('Batch 3B / D4-3: shortcut retries after rejection, continuation keeps mang
   allowExit = true;
   bridge.dispatchPending(readingPort);
   assert.equal(exitRequests, 2, 'refused exit must clear handshake flag so retry works');
+  // Cancelling exit destination clears exitRequestedIntent so the pending intent can re-trigger exit.
+  bridge.clearExitRequest();
+  bridge.dispatchPending(readingPort);
+  assert.equal(exitRequests, 3, 'clearExitRequest must allow pending intent to re-request exit');
   assert.equal(ReaderAppShortcutHost.peek(), 'search', 'shortcut stays pending until reading exits');
   readingActive = false;
   bridge.dispatchPending(readingPort);

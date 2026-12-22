@@ -108,6 +108,10 @@ export class ReaderNativeLaunchBridge {
     }, this.ownerToken);
   }
 
+  clearExitRequest(): void {
+    this.exitRequestedIntent = '';
+  }
+
   dispatchPending(port: NativeLaunchDispatchPort): void {
     const pendingShortcut = ReaderAppShortcutHost.peek();
     const pendingContinuation = ReaderContinuationState.peekIncoming();

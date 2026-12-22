@@ -91,7 +91,7 @@ export function claimReaderTransientAnnouncement(hostId: number, generation: num
 
 /** Native covers/sheets have their own compositor layer. Exactly one shared
  * host presents a fact; changing layers retires the prior presentation. */
-function publishTransientHost(changedWindowId?: number, removedHost?: ReaderTransientHostRegistration): void {
+function publishTransientHost(removedHost?: ReaderTransientHostRegistration): void {
   let active: ReaderTransientHostRegistration | undefined = undefined;
   transientHosts.forEach((host: ReaderTransientHostRegistration): void => {
     if (active === undefined || host.priority >= active.priority) active = host;
@@ -102,11 +102,9 @@ function publishTransientHost(changedWindowId?: number, removedHost?: ReaderTran
   const toast = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
   const previousHost = transientHosts.find((host: ReaderTransientHostRegistration): boolean => host.id === previous) ??
     (removedHost !== undefined && removedHost.id === previous ? removedHost : undefined);
-  const hasOtherWindowHost = changedWindowId !== undefined &&
-    transientHosts.some((host: ReaderTransientHostRegistration): boolean =>
-      host.windowId !== undefined && host.windowId !== changedWindowId);
-  const sameWindowTransition = changedWindowId === undefined || previousHost === undefined ||
-    previousHost.windowId === undefined || (previousHost.windowId === changedWindowId && !hasOtherWindowHost);
+  const nextWindowId = active?.windowId;
+  const sameWindowTransition = previousHost === undefined || previousHost.windowId === undefined ||
+    nextWindowId === undefined || previousHost.windowId === nextWindowId;
   if (previous > 0 && toast?.visible && sameWindowTransition) retireReaderTransientToast(toast.generation);
   AppStorage.setOrCreate<number>(READER_TRANSIENT_HOST_STORAGE_KEY, id);
 }
@@ -114,7 +112,7 @@ function publishTransientHost(changedWindowId?: number, removedHost?: ReaderTran
 export function registerReaderTransientHost(priority: number, windowId?: number): number {
   const id = ++nextHostId;
   transientHosts.push({ id, priority, windowId });
-  publishTransientHost(windowId);
+  publishTransientHost();
   return id;
 }
 
@@ -123,7 +121,7 @@ export function unregisterReaderTransientHost(id: number): void {
   if (index < 0) return;
   const removed = transientHosts[index];
   transientHosts.splice(index, 1);
-  publishTransientHost(removed.windowId, removed);
+  publishTransientHost(removed);
 }
 
 export function retireReaderTransientToast(generation: number): void {
@@ -236,8 +234,6 @@ export function publishReaderTransientFeedbackFromHost(message: string, duration
       const published = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
       if (published?.visible === true && published.generation === generation) {
         notifyTransientTextRetired(previousText);
-      } else if (transientTextRegistration === undefined && published?.generation === generation) {
-        transientTextRegistration = previousText;
       }
     }
     return true;
@@ -321,8 +317,6 @@ export class ReaderTransientFeedback {
             if (registration !== undefined && transientTextRegistration === registration) {
               registration.observer.onPublished(generation, duration);
             }
-          } else if (transientTextRegistration === registration && published?.generation === generation) {
-            transientTextRegistration = previousText;
           }
         } catch (_) { /* Publication observers are diagnostic; the toast is already published. */ }
       }
