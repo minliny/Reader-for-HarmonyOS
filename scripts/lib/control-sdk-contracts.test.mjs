@@ -2831,11 +2831,11 @@ test('R5-09: bookshelf group sheet and local recovery dialog bind scoped editing
   const groupBody = method(groupCard, 'dialogBody');
   const [groupList] = componentAttributes(groupBody, 'List');
   assert.equal(nodeProperties(groupList.component.arguments[0])['scroller'], 'this.listScroller');
-  assert.equal(groupList.attributes.get('id')?.getText(), 'this.editingScroll.idFor(scope)');
+  assert.equal(groupList.attributes.get('id')?.getText(), "this.editingScroll.idFor('group-list')");
   assert.equal(groupList.attributes.get('onAppear')?.getText(),
-    '(): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.listScroller, (): number => 0, scope)');
+    "(): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.listScroller, (): number => 0, 'group-list')");
   assert.equal(groupList.attributes.get('onDisAppear')?.getText(),
-    '(): void => this.editingScroll.unmount(scope)');
+    "(): void => this.editingScroll.unmount('group-list')");
   const onArea = groupList.attributes.get('onAreaChange');
   assert.ok(onArea && findNodes(onArea, node =>
     ts.isCallExpression(node) && node.expression.getText() === 'readerEditableLocalAreaChanged').length === 1,

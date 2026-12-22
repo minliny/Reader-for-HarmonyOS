@@ -169,6 +169,7 @@ struct BookshelfGroupDialogCard {
 
   aboutToDisappear(): void {
     this.clearPress();
+    this.editingHost.dismiss();
     this.alertOwner.retire();
   }
   private clearPress(): void { this.rowPress.cancel(); }
@@ -637,70 +638,63 @@ struct BookshelfGroupDialogCard {
     );
   }
 
-  private listScrollScope(): string {
-    const chrome = this.sheetChromeLayout();
-    return chrome.pinHeader || chrome.pinFooter ? 'pinned' : 'inline';
-  }
-
   @Builder
   private dialogBody() {
-    ForEach([this.listScrollScope()], (scope: string): void => {
-      List({ space: TOK_SPACE_SM, scroller: this.listScroller }) {
-        if (!this.sheetChromeLayout().pinHeader) {
-          ListItem() { this.sheetHeader(); }
+    List({ space: TOK_SPACE_SM, scroller: this.listScroller }) {
+      if (!this.sheetChromeLayout().pinHeader) {
+        ListItem() { this.sheetHeader(); }
+      }
+      if (this.mode === 'manage') {
+        ListItem() {
+          Column() { this.manageGroups(); }
+            .width('100%')
+            .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
         }
-        if (this.mode === 'manage') {
+        LazyForEach(this.groups, (group: BookGroup): void => {
           ListItem() {
-            Column() { this.manageGroups(); }
+            Column() { this.manageRow(group); }
               .width('100%')
               .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
           }
-          LazyForEach(this.groups, (group: BookGroup): void => {
-            ListItem() {
-              Column() { this.manageRow(group); }
-                .width('100%')
-                .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
-            }
-          }, (group: BookGroup): string => this.groups.renderKey(group));
-        } else {
+        }, (group: BookGroup): string => this.groups.renderKey(group));
+      } else {
+        ListItem() {
+          Column() { this.choices(); }
+            .width('100%')
+            .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
+        }
+        ListItem() {
+          Column() { this.choice(''); }
+            .width('100%')
+            .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
+        }
+        LazyForEach(this.groups, (group: BookGroup): void => {
           ListItem() {
-            Column() { this.choices(); }
+            Column() { this.choice(group.groupName); }
               .width('100%')
               .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
           }
-          ListItem() {
-            Column() { this.choice(''); }
-              .width('100%')
-              .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
-          }
-          LazyForEach(this.groups, (group: BookGroup): void => {
-            ListItem() {
-              Column() { this.choice(group.groupName); }
-                .width('100%')
-                .padding({ left: this.sheetHorizontalInset(), right: this.sheetHorizontalInset() });
-            }
-          }, (group: BookGroup): string => this.groups.renderKey(group));
+        }, (group: BookGroup): string => this.groups.renderKey(group));
+      }
+      if (!this.sheetChromeLayout().pinFooter) {
+        ListItem() { this.sheetFooter(); }
+      }
+    }.id(this.editingScroll.idFor('group-list'))
+      .width('100%')
+      .constraintSize(!this.sheetChromeLayout().pinHeader && !this.sheetChromeLayout().pinFooter &&
+        this.sheetChromeLayout().listMaxHeight > 0 ? { maxHeight: this.sheetChromeLayout().listMaxHeight } : {})
+      .scrollBar(BarState.Auto)
+      .onAppear((): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.listScroller, (): number => 0, 'group-list'))
+      .onDisAppear((): void => this.editingScroll.unmount('group-list'))
+      .onAreaChange((oldArea: Area, newArea: Area): void => {
+        if (readerEditableLocalAreaChanged(
+          { width: readerPageAreaLength(oldArea.width), height: readerPageAreaLength(oldArea.height), x: 0, y: 0 },
+          { width: readerPageAreaLength(newArea.width), height: readerPageAreaLength(newArea.height), x: 0, y: 0 },
+        )) {
+          this.editingHost.refresh();
         }
-        if (!this.sheetChromeLayout().pinFooter) {
-          ListItem() { this.sheetFooter(); }
-        }
-      }.id(this.editingScroll.idFor(scope))
-        .width('100%')
-        .constraintSize(!this.sheetChromeLayout().pinHeader && !this.sheetChromeLayout().pinFooter &&
-          this.sheetChromeLayout().listMaxHeight > 0 ? { maxHeight: this.sheetChromeLayout().listMaxHeight } : {})
-        .scrollBar(BarState.Auto)
-        .onAppear((): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.listScroller, (): number => 0, scope))
-        .onDisAppear((): void => this.editingScroll.unmount(scope))
-        .onAreaChange((oldArea: Area, newArea: Area): void => {
-          if (readerEditableLocalAreaChanged(
-            { width: readerPageAreaLength(oldArea.width), height: readerPageAreaLength(oldArea.height), x: 0, y: 0 },
-            { width: readerPageAreaLength(newArea.width), height: readerPageAreaLength(newArea.height), x: 0, y: 0 },
-          )) {
-            this.editingHost.refresh();
-          }
-        })
-        .onScrollStart((): void => this.clearPress());
-    }, (scope: string): string => scope);
+      })
+      .onScrollStart((): void => this.clearPress());
   }
 
   @Builder

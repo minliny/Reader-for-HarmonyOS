@@ -1812,10 +1812,17 @@ export struct SourceJourneySurface {
       if (request === undefined || generation !== this.deleteConfirmationGeneration) return;
       if (action === 'cancel' && this.busy) return;
       if (action === 'delete' && !this.canConfirmDelete(request)) return;
-      this.closeDeleteConfirm();
       if (action === 'delete') {
-        void this.run((host): Promise<void> => host.deleteSources(this.identity, request));
+        void this.run(async (host): Promise<void> => {
+          await host.deleteSources(this.identity, request);
+          if (generation === this.deleteConfirmationGeneration) {
+            this.pendingDelete = undefined;
+            this.publishBack();
+          }
+        });
+        return;
       }
+      this.closeDeleteConfirm();
     };
   }
 

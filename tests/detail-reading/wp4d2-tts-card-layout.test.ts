@@ -131,5 +131,6 @@ test('FB-10 gives tall recovery and status text the same scroll viewport as TTS 
   const spaceBelowHeader = 240 - 2 * narrow.padding - narrow.headerHeight - narrow.gap;
   assert.ok(narrow.recoverySlotHeight + narrow.messageSlotHeight > spaceBelowHeader,
     'the minimum notice budgets alone are taller than the space below the header');
-  assert.equal(narrow.listMaxHeight, spaceBelowHeader, 'the list still scrolls from the first notice through the last choice');
+  assert.equal(narrow.listMaxHeight, 240, 'large-font short viewport keeps 120*scale list height for outer dialog scrolling');
+  assert.equal(narrow.height, narrow.chromeHeight + narrow.listMaxHeight);
 });
