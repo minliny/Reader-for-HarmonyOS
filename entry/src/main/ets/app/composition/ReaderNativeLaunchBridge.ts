@@ -39,6 +39,7 @@ export class ReaderNativeLaunchBridge {
   private lastShareKey: string = '';
   private continuationLookup: NativeContinuationLookup | undefined;
   private exitRequestedIntent: string = '';
+  private inFlightShortcutId: number | undefined = undefined;
 
   private readonly ownerToken: object = new Object();
 
@@ -56,6 +57,7 @@ export class ReaderNativeLaunchBridge {
     this.unsubContinuation = undefined;
     this.continuationLookup = undefined;
     this.exitRequestedIntent = '';
+    this.inFlightShortcutId = undefined;
     this.lastShareKey = '';
     ReaderKnockShareHost.setPayload(undefined, this.ownerToken);
     ReaderContinuationState.setActive(undefined, this.ownerToken);
@@ -113,11 +115,12 @@ export class ReaderNativeLaunchBridge {
   }
 
   dispatchPending(port: NativeLaunchDispatchPort): void {
-    const pendingShortcut = ReaderAppShortcutHost.peek();
+    if (this.inFlightShortcutId !== undefined) return;
+    const pendingShortcut = ReaderAppShortcutHost.peekIntent();
     const pendingContinuation = ReaderContinuationState.peekIncoming();
     if (port.readingActive?.() === true && (pendingShortcut !== undefined || pendingContinuation !== undefined)) {
       const intentKey = pendingShortcut !== undefined
-        ? `shortcut:${pendingShortcut}`
+        ? `shortcut:${pendingShortcut.id}:${pendingShortcut.action}`
         : `continuation:${pendingContinuation!.sourceId}:${pendingContinuation!.bookId}:${pendingContinuation!.chapterIndex ?? -1}`;
       if (this.exitRequestedIntent !== intentKey && port.requestReadingExit !== undefined) {
         this.exitRequestedIntent = intentKey;
@@ -131,30 +134,49 @@ export class ReaderNativeLaunchBridge {
     }
     this.exitRequestedIntent = '';
     if (!port.canDispatch()) return;
-    const shortcut = ReaderAppShortcutHost.peek();
-    if (shortcut !== undefined) {
-      if (shortcut === 'continueReading' && !port.shelfReady()) return;
+
+    // Iteratively dispatch up to one follow-up intent if a newer shortcut arrives synchronously mid-dispatch.
+    let followUpAllowed = true;
+    while (true) {
+      const shortcut = ReaderAppShortcutHost.peekIntent();
+      if (shortcut === undefined) break;
+      if (shortcut.action === 'continueReading' && !port.shelfReady()) return;
       const previous = ReaderContinuationState.peekIncoming();
       let admitted = false;
       let settledWithoutTarget = false;
-      if (shortcut === 'search') admitted = port.openSearch();
-      else if (shortcut === 'importLocal') admitted = port.openImport();
-      else {
-        const target = port.continueReadingBook();
-        if (target !== undefined) admitted = port.openShelfBook(target);
-        else settledWithoutTarget = true;
+      let threw = false;
+      this.inFlightShortcutId = shortcut.id;
+      try {
+        if (shortcut.action === 'search') admitted = port.openSearch();
+        else if (shortcut.action === 'importLocal') admitted = port.openImport();
+        else {
+          const target = port.continueReadingBook();
+          if (target !== undefined) admitted = port.openShelfBook(target);
+          else settledWithoutTarget = true;
+        }
+      } catch (error) {
+        threw = true;
+        throw error;
+      } finally {
+        this.inFlightShortcutId = undefined;
       }
       if (admitted || settledWithoutTarget) {
-        // Consume the shortcut only after admission succeeds (or shelf authoritatively has no continueReading book).
-        if (ReaderAppShortcutHost.peek() === shortcut) ReaderAppShortcutHost.consume();
+        // Consume strictly the exact intent id we just dispatched; never wipe a newer same-name intent.
+        ReaderAppShortcutHost.consumeIf(shortcut.id);
       }
       if (admitted) {
         // Only an accepted launcher action supersedes the handoff it replaced.
         if (ReaderContinuationState.peekIncoming() === previous) ReaderContinuationState.consumeIncoming();
         if (this.continuationLookup?.payload === previous) this.continuationLookup = undefined;
-        return;
       }
+      const nextShortcut = ReaderAppShortcutHost.peekIntent();
+      if (!threw && followUpAllowed && nextShortcut !== undefined && nextShortcut.id !== shortcut.id && port.canDispatch()) {
+        followUpAllowed = false;
+        continue;
+      }
+      if (admitted) return;
       if (!port.canDispatch()) return;
+      break;
     }
     const continuation = ReaderContinuationState.peekIncoming();
     if (continuation === undefined || !port.shelfReady() || this.continuationLookup?.payload === continuation) return;

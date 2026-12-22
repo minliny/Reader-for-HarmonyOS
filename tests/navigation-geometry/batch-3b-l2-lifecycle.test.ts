@@ -19,11 +19,13 @@ import { SourceCheckSession } from '../../entry/src/main/ets/features/source/app
 import {
   ReaderTransientFeedback,
   READER_TRANSIENT_TOAST_STORAGE_KEY,
+  invokeReaderTransientAction,
   publishReaderTransientFeedbackFromHost,
   registerReaderTransientHost,
   unregisterReaderTransientHost,
   type ReaderTransientTextObserver,
 } from '../../entry/src/main/ets/ui/feedback/ReaderTransientFeedback.ts';
+import { ReaderNavigation } from '../../entry/src/main/ets/app/navigation/ReaderNavigation.ts';
 import { ReaderAppShortcutHost } from '../../entry/src/main/ets/app/composition/ReaderAppShortcutHost.ts';
 import {
   ReaderContinuationState,
@@ -837,4 +839,123 @@ test('Batch 3B / D1-B3: ownedModals filters by windowId and launch bridge dispos
   bridgeB.dispose();
   const afterB: Record<string, Object> = {};
   assert.equal(ReaderContinuationState.writeToWantParam(afterB), false, 'disposing owning bridge B clears continuation');
+});
+
+// ⑨ #02 (Fail-First): Shortcut intent-level re-entrancy guard with real ReaderNavigation + synchronous publishNavigation -> dispatchPending.
+test('Patch B-1 / #02: shortcut dispatch blocks sync re-entrancy, preserves rejected intent, and does not consume newer same-name intent', async () => {
+  ReaderAppShortcutHost.clear();
+  ReaderContinuationState.clear();
+  const shareHooks = registerShareStub();
+  let ReaderNativeLaunchBridge: typeof import('../../entry/src/main/ets/app/composition/ReaderNativeLaunchBridge.ts').ReaderNativeLaunchBridge;
+  try {
+    ({ ReaderNativeLaunchBridge } = await import('../../entry/src/main/ets/app/composition/ReaderNativeLaunchBridge.ts'));
+  } finally {
+    shareHooks.deregister();
+  }
+
+  const nav = new ReaderNavigation();
+  const bridge = new ReaderNativeLaunchBridge();
+  let openSearchCalls = 0;
+  let allowSearch = false;
+  let enqueueSecondSearch = false;
+  const port = {
+    canDispatch: () => true,
+    shelfReady: () => true,
+    shelfBooks: () => [],
+    loadShelfBook: async () => undefined,
+    continueReadingBook: () => undefined,
+    openSearch: () => {
+      openSearchCalls += 1;
+      if (!allowSearch) return false;
+      // Simulate real ReaderNavigation advance + synchronous publishNavigation -> dispatchPending re-entry.
+      if (nav.snapshot().route !== 'search') nav.openLibrarySearch(() => { nav.advance(); }, () => true);
+      if (enqueueSecondSearch) {
+        enqueueSecondSearch = false;
+        ReaderAppShortcutHost.receive({ parameters: { readerShortcutAction: 'search' } } as never);
+      }
+      bridge.dispatchPending(port);
+      return true;
+    },
+    openImport: () => false,
+    openShelfBook: () => false,
+    openRemoteContinuation: () => false,
+  };
+
+  // 1) First shortcut rejected -> NOT consumed, retry succeeds once with zero recursion.
+  bridge.mount(port);
+  ReaderAppShortcutHost.receive({ parameters: { readerShortcutAction: 'search' } } as never);
+  assert.equal(openSearchCalls, 1, 'initial rejected shortcut tried once');
+  assert.equal(ReaderAppShortcutHost.peek(), 'search', 'rejected shortcut must remain queued');
+
+  allowSearch = true;
+  bridge.dispatchPending(port);
+  assert.equal(openSearchCalls, 2, 'sync re-entry from publishNavigation must NOT recurse openSearch');
+  assert.equal(nav.snapshot().route, 'search');
+  assert.equal(ReaderAppShortcutHost.peek(), undefined, 'admitted shortcut is consumed');
+
+  // 2) Second same-name 'search' arriving mid-dispatch must NOT be wiped by first consumeIf(id) and must dispatch once after finally.
+  openSearchCalls = 0;
+  enqueueSecondSearch = true;
+  ReaderAppShortcutHost.receive({ parameters: { readerShortcutAction: 'search' } } as never);
+  assert.equal(openSearchCalls, 2, 'both distinct search intents dispatch sequentially without recursion');
+  assert.equal(ReaderAppShortcutHost.peek(), undefined, 'second search intent consumed after its own dispatch');
+
+  bridge.dispose();
+  ReaderAppShortcutHost.clear();
+});
+
+// ⑩ #07 (Fail-First): Full-chain windowId isolation for toast action execution and last-host-removed retirement.
+test('Patch B-1 / #07: cross-window toast action is blocked without destroying owner toast; removing last host of owner window retires action', () => {
+  withMockAppStorage((store) => {
+    store.set('readerAppForeground', true);
+    const hostA = registerReaderTransientHost(1, 101);
+    const hostB = registerReaderTransientHost(10, 202); // Higher priority on another window B!
+    const feedback = new ReaderTransientFeedback();
+    let undoCalls = 0;
+    const ok = feedback.show(
+      () => ({ getWindowId: () => 101 }),
+      {
+        message: '已移除书籍',
+        key: 'undo-remove-101',
+        duration: 5000,
+        action: { label: '撤销', onAction: () => { undoCalls += 1; } },
+      },
+      () => true,
+    );
+    assert.equal(ok, true);
+    const toast = store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible: boolean; generation: number; windowId?: number };
+    assert.equal(toast.visible, true);
+
+    // 1) Window B (even with higher priority!) MUST NOT invoke or destroy window A's action toast.
+    assert.equal(invokeReaderTransientAction(toast.generation, hostB), false, 'window B must not invoke window A undo action');
+    assert.equal(undoCalls, 0, 'window A undo callback must not execute from window B');
+    assert.equal((store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible: boolean }).visible, true,
+      'window A toast must remain visible after rejected window B click');
+
+    // 2) Window A's own host CAN still invoke its undo callback once.
+    assert.equal(invokeReaderTransientAction(toast.generation, hostA), true, 'window A host must invoke its own undo action');
+    assert.equal(undoCalls, 1, 'window A undo callback executes exactly once');
+
+    // 3) Removing the LAST host of window A retires window A's pending action toast immediately.
+    const ok2 = feedback.show(
+      () => ({ getWindowId: () => 101 }),
+      {
+        message: '已移除第二本书',
+        key: 'undo-remove-101-2',
+        duration: 5000,
+        action: { label: '撤销', onAction: () => { undoCalls += 1; } },
+      },
+      () => true,
+    );
+    assert.equal(ok2, true);
+    const toast2 = store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible: boolean; generation: number };
+    unregisterReaderTransientHost(hostA);
+    assert.equal((store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible: boolean }).visible, false,
+      'closing last host of window A must retire window A toast');
+    assert.equal(invokeReaderTransientAction(toast2.generation, hostA), false,
+      'retired action must return false after window A closes');
+    assert.equal(undoCalls, 1, 'retired action callback must never fire');
+
+    unregisterReaderTransientHost(hostB);
+  });
 });
