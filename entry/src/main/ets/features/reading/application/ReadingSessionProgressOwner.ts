@@ -112,6 +112,7 @@ export class ReadingSessionProgressOwner {
   private readonly position: ReadingPositionGateway;
   private readonly activationGeneration: number;
   private registered: boolean = true;
+  private liveSessions: number = 0;
   private readonly serialize: (operation: () => Promise<void>) => Promise<void>;
   private retired: boolean = false;
   private acceptingNew: boolean = true;
@@ -159,8 +160,26 @@ export class ReadingSessionProgressOwner {
     this.registered = false;
   }
 
+  isDetachedIdleSameActivation(): boolean {
+    if (this.retired || this.registered || !this.isIdle()) return false;
+    const progress = runtimeProgressOwners(this.runtime);
+    return progress.acceptingNew && this.activationGeneration === progress.activationGeneration;
+  }
+
+  acquireSession(): void {
+    if (this.retired) return;
+    this.ensureRegistered();
+    if (this.retired) return;
+    this.liveSessions += 1;
+  }
+
+  releaseSession(): void {
+    if (this.liveSessions > 0) this.liveSessions -= 1;
+    this.releaseIfIdle();
+  }
+
   releaseIfIdle(): void {
-    if (!this.retired && this.registered && this.isIdle()) {
+    if (!this.retired && this.registered && this.liveSessions === 0 && this.isIdle()) {
       this.releaseRegistry();
     }
   }

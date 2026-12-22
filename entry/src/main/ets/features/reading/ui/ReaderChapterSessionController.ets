@@ -574,7 +574,10 @@ export class ReaderChapterSessionController {
   handoffBeforeRetiringPlayback(): void {
     this.ctx.shared.directoryJumpProof.clear();
     this.ctx.shared.readingRecordHost.retire();
-    this.handoffReadingPosition(this.effects.captureExitSpeech()?.capture());
+    this.handoffReadingPosition(
+      this.effects.captureExitSpeech()?.capture(),
+      (error: Error): void => this.reportExitFailure('progress', error),
+    );
     this.ctx.shared.progressProducers.retireContinuous();
   }
 
@@ -618,7 +621,10 @@ export class ReaderChapterSessionController {
     this.gatewayIdentity = undefined;
   }
 
-  private handoffReadingPosition(spoken: ReaderTtsProgressCommit | undefined): void {
+  private handoffReadingPosition(
+    spoken: ReaderTtsProgressCommit | undefined,
+    onFailure?: (error: Error) => void,
+  ): void {
     const gateway = this.gateway;
     const identity = this.gatewayIdentity;
     if (gateway === undefined || identity === undefined) return;
@@ -648,17 +654,22 @@ export class ReaderChapterSessionController {
         layout: (): CoreReadingLayout =>
           this.ctx.shared.pageGeometry.progressLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()),
       };
-    });
+    }, onFailure);
   }
 
   private installGateway(gateway: ReadingSessionGateway, identity: ReadingProgressIdentity, lifecycle: number): void {
     this.remoteSessionSubscription?.();
-    this.gateway = gateway;
-    this.gatewayIdentity = identity;
+    const previousGateway = this.gateway;
     this.remoteSessionSubscription = gateway.observeRemoteSession((session: RemoteReadingSession): void => {
       if (this.gateway === gateway && lifecycle === this.lifecycleToken &&
         this.ctx.route.matchesReaderIdentity(identity.sourceId, identity.bookId)) this.ctx.route.onRemoteSessionReady(session);
     });
+    if (previousGateway !== undefined && previousGateway !== gateway) {
+      previousGateway.releaseProgressOwnerIfIdle();
+    }
+    gateway.attachLiveSession();
+    this.gateway = gateway;
+    this.gatewayIdentity = identity;
   }
 
   onCatalogChanged(): void {
@@ -1564,7 +1575,10 @@ export class ReaderChapterSessionController {
         this.ctx.shared.readingRecordHost.retire();
       },
       speech: () => this.effects.captureExitSpeech(),
-      handoffProgress: (spoken): void => this.handoffReadingPosition(spoken),
+      handoffProgress: (spoken): void => this.handoffReadingPosition(
+        spoken,
+        (error: Error): void => this.reportExitFailure('progress', error),
+      ),
       retainEntry: (): void => {
         const page = this.ctx.renderState.published.currentPage;
         const context = this.ctx.renderState.published.materializedContext();
@@ -1597,10 +1611,12 @@ export class ReaderChapterSessionController {
         retainConfirmedReadingPage(retained);
       },
       exit: (): void => this.ctx.route.onExit(),
-      reportFailure: (phase, error: Error): void => {
-        hilog.warn(0x5244, 'Reader', 'Exit phase=%{public}s warning: %{private}s', phase, errorMessageOf(error));
-      },
+      reportFailure: (phase, error: Error): void => this.reportExitFailure(phase, error),
     });
+  }
+
+  private reportExitFailure(phase: 'duration' | 'progress' | 'speech' | 'retention', error: Error): void {
+    hilog.warn(0x5244, 'Reader', 'Exit phase=%{public}s warning: %{private}s', phase, errorMessageOf(error));
   }
 
   onMeasurementFailed(error: Error): void {

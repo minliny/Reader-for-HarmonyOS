@@ -291,7 +291,8 @@ export interface ReadingContinuousProgressHost extends ReadingProgressPublicatio
 export interface ReadingExitProgressGateway {
   handoffPendingProgress(): void;
   handoffPresentedProgress(bookId: string, title: string | undefined, anchor: LocalReadingAnchor,
-    layout: LocalReadingLayout, baseline?: LocalReadingProgressState): void;
+    layout: LocalReadingLayout, baseline?: LocalReadingProgressState,
+    onFailure?: (error: Error) => void): void;
 }
 
 export interface ReadingExitProgressSample {
@@ -541,6 +542,7 @@ export class ReadingExitProgressCoordinator {
     gateway: ReadingExitProgressGateway,
     spoken: ReaderTtsProgressCommit | undefined,
     capture: () => ReadingExitProgressSample | undefined,
+    onFailure?: (error: Error) => void,
   ): void {
     gateway.handoffPendingProgress();
     const sample = capture();
@@ -568,7 +570,7 @@ export class ReadingExitProgressCoordinator {
     const baseline: LocalReadingProgressState | undefined = committed?.progressRevision !== undefined &&
       committed.sourceId === identity.sourceId && committed.bookId === identity.bookId ?
       { kind: 'restored', progress: committed, progressRevision: committed.progressRevision } : undefined;
-    gateway.handoffPresentedProgress(identity.bookId, chapter.chapterTitle, anchor, layout, baseline);
+    gateway.handoffPresentedProgress(identity.bookId, chapter.chapterTitle, anchor, layout, baseline, onFailure);
     if (renewal) this.retireRetainedVisit();
   }
 

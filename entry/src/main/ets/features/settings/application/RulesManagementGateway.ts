@@ -40,6 +40,7 @@ interface OriginalRuleWrite {
   journey?: RulesJourney;
   persisted?: boolean;
   persistedCookieOnly?: boolean;
+  cleanupAuthorized?: boolean;
   libraryId?: string;
   writerInstanceId?: string;
 }
@@ -72,6 +73,7 @@ interface DeletedSourceCookies {
   operationId: string;
   sequence: number;
   method?: 'source.delete' | 'source.update';
+  stage?: 'dispatching' | 'cleanup';
   sourceIds: string[];
   libraryId?: string;
   writerInstanceId?: string;
@@ -278,20 +280,27 @@ export class RulesMutationOwner {
         return undefined;
       }
     }
+    const cleanupAuthorized = proof.stage === 'cleanup';
     const original: OriginalRuleWrite = {
       operationId: proof.operationId,
       sequence: proof.sequence,
       persistedCookieOnly: true,
+      cleanupAuthorized,
       libraryId: proof.libraryId,
       writerInstanceId: proof.writerInstanceId,
       delta: { method: 'source.delete', params: { sourceIds: proof.sourceIds } },
     };
     return {
       original,
-      state: { generation: this.state.generation + 1, busy: false, confirmation: 'unknown',
-        label: '删除书源',
-        method: original.delta.method, operationId: original.operationId, sequence: original.sequence, original: original.delta,
-        blocked: true, canRetryOriginal: false, writeStage: 'cleanup', message: '正在核对原书源登录会话' },
+      state: cleanupAuthorized
+        ? { generation: this.state.generation + 1, busy: false, confirmation: 'confirmed',
+          label: '删除书源',
+          method: original.delta.method, operationId: original.operationId, sequence: original.sequence, original: original.delta,
+          blocked: true, canRetryOriginal: true, writeStage: 'cleanup', message: '书源修改已确认，请继续清理登录会话' }
+        : { generation: this.state.generation + 1, busy: false, confirmation: 'unknown',
+          label: '删除书源',
+          method: original.delta.method, operationId: original.operationId, sequence: original.sequence, original: original.delta,
+          blocked: true, canRetryOriginal: false, writeStage: 'core', message: '正在核对原书源删除结果' },
     };
   }
 
@@ -418,7 +427,11 @@ export class RulesMutationOwner {
       await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-steps-v1.json', dir);
   }
 
-  private async writeDeletedSources(original: OriginalRuleWrite, clear: boolean): Promise<void> {
+  private async writeDeletedSources(
+    original: OriginalRuleWrite,
+    clear: boolean,
+    stage: 'dispatching' | 'cleanup' = 'cleanup',
+  ): Promise<void> {
     if (!this.needsCleanup(original.delta)) return;
     const dir = this.cookieDirectory();
     if (dir === undefined) throw new Error('书源登录会话清理存储不可用');
@@ -428,6 +441,7 @@ export class RulesMutationOwner {
       operationId: original.operationId,
       sequence: original.sequence,
       method: 'source.delete',
+      stage,
       sourceIds,
       ...(activation?.status === 'ok' && activation.identity !== undefined
         ? { libraryId: activation.identity.libraryId, writerInstanceId: activation.identity.writerInstanceId }
@@ -451,6 +465,7 @@ export class RulesMutationOwner {
         const event = await this.apply(original, current, evidence, onDispatch);
         const receipt = this.receipt(event.data, original);
         if (!receipt.applied) {
+          await this.writeDeletedSources(original, true);
           this.finish('undispatched', rejectionMessage(receipt.data));
           evidence?.rejectedBeforeExecution();
           throw new RulesMutationError(this.state.message, false, true, sourceVersionConflict(receipt.data));
@@ -461,12 +476,13 @@ export class RulesMutationOwner {
       }, (): void => {
         if (!received || this.state.confirmation === 'confirmed') throw new Error('规则回执尚未核实');
         this.state.confirmation = 'confirmed';
+        if (this.pending !== undefined) this.pending.cleanupAuthorized = true;
         evidence?.confirmed();
       });
       if (!received || this.state.confirmation !== 'confirmed') throw new Error('规则回执尚未核实');
       if (cleanup !== undefined && !await this.cleanup(cleanup)) {
         if (this.pending !== undefined) {
-          try { await this.writeDeletedSources(this.pending, false); } catch (_) { /* Keep in-memory pending for retry. */ }
+          try { await this.writeDeletedSources(this.pending, false, 'cleanup'); } catch (_) { /* Keep in-memory pending for retry. */ }
         }
         return value;
       }
@@ -533,6 +549,27 @@ export class RulesMutationOwner {
     try {
       if (original.journey !== undefined && owns && !inspectOnly) {
         await this.advanceJourney(current, qualify, mayRetry);
+      } else if (original.cleanupAuthorized === true && this.needsCleanup(delta)) {
+        this.state.confirmation = 'confirmed';
+        this.state.writeStage = 'cleanup';
+        this.state.canRetryOriginal = owns;
+        if (!owns) {
+          this.state.message = '请返回原页面处理规则结果';
+          this.state.busy = false;
+          return this.snapshot();
+        }
+        if (cleanup === undefined || (!mayRetry && inspectOnly) ||
+          !await this.cleanup((): Promise<boolean> => cleanup(delta.method, delta.params))) {
+          this.state.writeStage = 'cleanup';
+          this.state.blocked = true;
+          this.state.canRetryOriginal = true;
+          this.state.message = '书源修改已确认，请继续清理登录会话';
+          this.state.busy = false;
+          return this.snapshot();
+        }
+        await this.writeDeletedSources(original, true);
+        if (!original.persistedCookieOnly) await this.writePersistedJourney(original);
+        this.finish('confirmed', '');
       } else {
         const query = await this.query(current, original);
         let receipt = query.receipt;
@@ -560,6 +597,7 @@ export class RulesMutationOwner {
           return this.snapshot();
         }
         if (receipt.applied && owns) qualify(delta.method, delta.params, receipt.data);
+        if (receipt.applied) original.cleanupAuthorized = true;
         this.state.confirmation = receipt.applied ? 'confirmed' : 'undispatched';
         if (!owns) {
           this.state.message = '请返回原页面处理规则结果';
@@ -568,6 +606,7 @@ export class RulesMutationOwner {
         }
         if (receipt.applied && cleanup !== undefined && this.needsCleanup(delta) &&
           ((!mayRetry && inspectOnly) || !await this.cleanup((): Promise<boolean> => cleanup(delta.method, delta.params)))) {
+          try { await this.writeDeletedSources(original, false, 'cleanup'); } catch (_) { /* Keep in-memory pending for retry. */ }
           this.state.writeStage = 'cleanup';
           this.state.blocked = true;
           this.state.canRetryOriginal = true;
@@ -577,6 +616,7 @@ export class RulesMutationOwner {
         }
         if (!inspectOnly) {
           if (this.needsCleanup(delta) && receipt.applied && cleanup === undefined) {
+            try { await this.writeDeletedSources(original, false, 'cleanup'); } catch (_) { /* Keep in-memory pending for retry. */ }
             this.state.writeStage = 'cleanup';
             this.state.blocked = true;
             this.state.canRetryOriginal = true;
@@ -681,6 +721,13 @@ export class RulesMutationOwner {
     const query = await this.query(current);
     if (!current()) throw new Error('规则操作已关闭');
     const original = this.original(method, params, query.sequence + 1, journey);
+    if (this.needsCleanup(original.delta)) {
+      await this.writeDeletedSources(original, false, 'dispatching');
+      if (!current()) {
+        await this.writeDeletedSources(original, true);
+        throw new Error('规则操作已关闭');
+      }
+    }
     this.setPending(original);
     return original;
   }
