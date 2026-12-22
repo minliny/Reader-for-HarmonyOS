@@ -1476,6 +1476,7 @@ export struct SharedDownloadScene {
       secondaryHeaderCovered: this.covered || this.sheet.length > 0,
       backFocusId: this.listSelecting() ? 'reader-download:manage-cancel' : 'reader-download:page-back',
       showBack: this.listSelecting() || !this.embeddedWide || this.view.detailKey.length > 0,
+      embeddedWide: this.embeddedWide,
       backSymbol: this.listSelecting() ? 'close' : 'back',
       backLabel: this.listSelecting() ? '关闭' : '返回',
       floating: true, centered: true, trailingWidthVp: 44,

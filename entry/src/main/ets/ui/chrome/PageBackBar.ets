@@ -62,7 +62,7 @@ export struct PageBackBar {
   @Prop @Watch('publishSecondaryHeader') leadingActionLabel: string = '';
   onLeadingAction: () => void = (): void => {};
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
-  @Prop @Watch('publishSecondaryHeader') secondaryTitleOpacity: number = 1;
+  @Prop @Watch('publishSecondaryHeader') secondaryTitleOpacity: number = 0;
   @Prop @Watch('publishSecondaryHeader') secondaryOverDarkBackdrop: boolean = false;
   @Prop @Watch('publishSecondaryHeader') secondaryHeaderCovered: boolean = false;
   @Prop @Watch('publishSecondaryHeader') secondaryActions: ReaderSecondaryAction[] = [];

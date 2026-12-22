@@ -1,4 +1,4 @@
-import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderCustomSurfacePaint, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import type { ReaderFooterMode } from '../layout/ReaderPageChromeFrame';
 import { ReaderBackgroundEffectModifier } from '../layout/ReaderPageNativeAttributes';
 import { readerClassicFloatingSurface, readerFrostedBarMaterial, readerFrostedSurfaceElevation,
@@ -33,6 +33,10 @@ export struct ReaderBottomActionDock {
     return this.scheme.length > 0 ? this.scheme : this.appThemeScheme;
   }
 
+  private isFloatingGlass(): boolean {
+    return this.mode !== 'solid' && isReaderNativeChromeStyle(this.appearancePreferences);
+  }
+
   private effectiveRadius(): number {
     return this.mode === 'solid' ? 0 : this.topRadius;
   }
@@ -54,26 +58,36 @@ export struct ReaderBottomActionDock {
       .alignItems(HorizontalAlign.Center)
       .padding({
         top: this.paddingTop,
-        bottom: this.paddingBottom,
+        bottom: this.isFloatingGlass() ? this.paddingTop : this.paddingBottom,
         left: this.paddingLeft,
         right: this.paddingRight,
       })
-      .borderRadius(this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0)
+      .borderRadius(this.isFloatingGlass()
+        ? this.effectiveRadius()
+        : (this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0))
       .attributeModifier(new ReaderBackgroundEffectModifier(
         this.usesMaterialBacking() && this.material().frosted ? Color.Transparent :
           readerClassicFloatingSurface(this.effectiveScheme()),
         this.usesMaterialBacking() && this.material().frosted ? readerFrostedBarMaterial(this.effectiveScheme()) : undefined))
       .border({
-        width: this.mode === 'solid' ? { top: 1 } : { top: this.dockStrokeWidth, left: this.dockStrokeWidth,
+        width: this.mode === 'solid' ? { top: 1 } : this.isFloatingGlass() ? this.dockStrokeWidth : { top: this.dockStrokeWidth, left: this.dockStrokeWidth,
           right: this.dockStrokeWidth, bottom: 0 },
         color: readerSurfaceLayerSpec('chromeBar', this.effectiveScheme(),
           this.usesMaterialBacking() && this.material().frosted ? 'frosted' : 'solid').outline,
       })
+      .shadow(this.isFloatingGlass() ?
+        (this.usesMaterialBacking() && this.material().frosted ? readerFrostedSurfaceElevation('sheet', this.effectiveScheme()) :
+          readerSurfaceElevation('sheet', this.effectiveScheme())) : READER_NO_SHADOW)
       .clip(this.effectiveRadius() > 0);
     }
     .width('100%')
-    .borderRadius(this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0)
-    .shadow(this.mode !== 'solid' && this.dockElevated ?
+    .padding(this.isFloatingGlass()
+      ? { left: 16, right: 16, bottom: Math.max(8, this.paddingBottom) }
+      : 0)
+    .borderRadius(this.isFloatingGlass()
+      ? 0
+      : (this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0))
+    .shadow(this.mode !== 'solid' && this.dockElevated && !this.isFloatingGlass() ?
       (this.usesMaterialBacking() && this.material().frosted ? readerFrostedSurfaceElevation('sheet', this.effectiveScheme()) :
         readerSurfaceElevation('sheet', this.effectiveScheme())) : READER_NO_SHADOW)
     .clip(false)

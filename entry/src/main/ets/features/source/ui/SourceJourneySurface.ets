@@ -8,7 +8,8 @@ import { ReaderPageFooterGeometry } from '../../../ui/layout/ReaderPageGeometry'
 import { readerLayoutCarrierResponseRegion, ReaderTopBlurAttachment, ReaderTopBlurModifier }
   from '../../../ui/layout/ReaderPageNativeAttributes';
 import { readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
-import { READER_TOP_BAR_HEIGHT_VP, READER_TOP_FEATHER_VP, readerFloatingFooterVeilPaint, readerTopFadeProgress,
+import { READER_TOP_BAR_HEIGHT_VP, READER_TOP_FEATHER_VP, readerFloatingFooterVeilPaint,
+  readerNativeSecondaryContentStartInset, readerTopFadeProgress,
   readerTopGradientBlurOptions, type ReaderFloatingFooterVeilPaint, type ReaderTopGradientBlur }
   from '../../../ui/layout/ReaderScrollLayout';
 import {
@@ -170,6 +171,8 @@ interface SourcePaneSelection {
 
 @Component
 struct SourceGroupsPane {
+  @Prop contentStartInset: number = 0;
+  @Prop bottomInset: number = 0;
   scroller: Scroller = new Scroller();
   onDetailScroll: () => void = (): void => {};
   @Prop scheme: string = 'day';
@@ -339,7 +342,7 @@ struct SourceGroupsPane {
           });
         }
       }
-    }.width('100%').height('100%').contentEndOffset(16).scrollBar(BarState.Off)
+    }.width('100%').height('100%').contentStartOffset(this.contentStartInset).contentEndOffset(16 + this.bottomInset).scrollBar(BarState.Off)
       .onDidScroll((): void => this.onDetailScroll());
   }
 }
@@ -348,6 +351,8 @@ struct SourceGroupsPane {
 struct SourceImportPane {
   @StorageProp('readerSystemFontScale') private fontScale: number = 1;
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
+  @Prop contentStartInset: number = 0;
+  @Prop bottomInset: number = 0;
   scroller: Scroller = new Scroller();
   onDetailScroll: () => void = (): void => {};
   @Prop preferences: ReaderNavigationPreferences = defaultNavigationPreferences();
@@ -806,12 +811,12 @@ struct SourceImportPane {
             }.width('100%').alignItems(HorizontalAlign.Start);
           }
         }
-      }.width('100%').height('100%').contentEndOffset(92).cachedCount(8).scrollBar(BarState.Off)
+      }.width('100%').height('100%').contentStartOffset(this.contentStartInset).contentEndOffset(92 + this.bottomInset).cachedCount(8).scrollBar(BarState.Off)
         .onDidScroll((): void => this.onDetailScroll());
       if (this.importDockVisible()) {
         Column() {
           this.importFloatingDock();
-        }.width('100%').padding({ bottom: 18 }).hitTestBehavior(HitTestMode.Default);
+        }.width('100%').padding({ bottom: 18 + this.bottomInset }).hitTestBehavior(HitTestMode.Default);
       }
     }.id('reader-source-v9-import').width('100%').height('100%');
   }
@@ -819,6 +824,8 @@ struct SourceImportPane {
 
 @Component
 struct SourceSubscriptionsPane {
+  @Prop contentStartInset: number = 0;
+  @Prop bottomInset: number = 0;
   scroller: Scroller = new Scroller();
   onDetailScroll: () => void = (): void => {};
   @Prop scheme: string = 'day';
@@ -1073,7 +1080,7 @@ struct SourceSubscriptionsPane {
           }, (sub: ManagedRuleSubscription): string => this.replaceRows.renderKey(sub));
         }
       }
-    }.width('100%').height('100%').contentEndOffset(16).scrollBar(BarState.Off)
+    }.width('100%').height('100%').contentStartOffset(this.contentStartInset).contentEndOffset(16 + this.bottomInset).scrollBar(BarState.Off)
       .onDidScroll((): void => this.onDetailScroll());
   }
 }
@@ -1090,6 +1097,8 @@ interface ReviewListRow {
 
 @Component
 struct SourceSubscriptionReviewPane {
+  @Prop contentStartInset: number = 0;
+  @Prop bottomInset: number = 0;
   scroller: Scroller = new Scroller();
   onDetailScroll: () => void = (): void => {};
   @Prop reduceMotion: boolean = false;
@@ -1213,7 +1222,7 @@ struct SourceSubscriptionReviewPane {
           }.width('100%').alignItems(HorizontalAlign.Start);
         }
       }
-    }.width('100%').height('100%').contentEndOffset(16).scrollBar(BarState.Off)
+    }.width('100%').height('100%').contentStartOffset(this.contentStartInset).contentEndOffset(16 + this.bottomInset).scrollBar(BarState.Off)
       .onDidScroll((): void => this.onDetailScroll());
   }
 }
@@ -1617,6 +1626,12 @@ export struct SourceJourneySurface {
 
   private nativeSecondaryTitle(): boolean {
     return !this.embeddedWide && this.secondaryChrome?.nativeTitle(this.navigationAppearance) === true;
+  }
+
+  private paneContentStartInset(): number {
+    return this.nativeSecondaryTitle()
+      ? readerNativeSecondaryContentStartInset(this.headerTopSafeInset)
+      : this.headerTopSafeInset + READER_TOP_BAR_HEIGHT_VP + 16;
   }
 
   private updateTopFade(scroller: Scroller): void {
@@ -2277,7 +2292,7 @@ export struct SourceJourneySurface {
           this.catalogFooterContent();
         }
           .width('100%')
-          .padding({ bottom: 18 })
+          .padding({ bottom: 18 + this.bottomSafeInset() })
           .layoutGravity(LocalizedAlignment.BOTTOM)
           .zIndex(20)
           .hitTestBehavior($$.interactive ? HitTestMode.Default : HitTestMode.None)
@@ -2523,7 +2538,8 @@ export struct SourceJourneySurface {
         }
       }
     }.id('reader-source-content').width('100%').height('100%')
-      .contentEndOffset(this.catalogDockVisible() ? 92 : 16)
+      .contentStartOffset(this.paneContentStartInset())
+      .contentEndOffset((this.catalogDockVisible() ? 92 : 16) + this.bottomSafeInset())
       .attributeModifier(new ReaderTopBlurModifier(this.catalogBottomBlur(), this.catalogBlurAttachment))
       .scrollBar(BarState.Off)
       .onScrollStart((): void => { this.scrollCancelSeq += 1; })
@@ -3225,6 +3241,8 @@ export struct SourceJourneySurface {
     Column() {
       if ($$.pane === 'groups') {
         SourceGroupsPane({
+          contentStartInset: this.paneContentStartInset(),
+          bottomInset: this.bottomSafeInset(),
           scroller: this.detailScroller, onDetailScroll: (): void => this.updateTopFade(this.detailScroller),
           scheme: this.scheme,
           busy: this.busy || this.snapshot().original?.blocked === true,
@@ -3239,6 +3257,8 @@ export struct SourceJourneySurface {
         });
       } else if ($$.pane === 'import') {
         SourceImportPane({
+          contentStartInset: this.paneContentStartInset(),
+          bottomInset: this.bottomSafeInset(),
           scroller: this.detailScroller, onDetailScroll: (): void => this.updateTopFade(this.detailScroller),
           preferences: this.navigationAppearance,
           viewportWidth: this.viewportWidth,
@@ -3264,6 +3284,8 @@ export struct SourceJourneySurface {
         });
       } else if ($$.pane === 'subscriptions') {
         SourceSubscriptionsPane({
+          contentStartInset: this.paneContentStartInset(),
+          bottomInset: this.bottomSafeInset(),
           scroller: this.detailScroller, onDetailScroll: (): void => this.updateTopFade(this.detailScroller),
           scheme: this.scheme,
           busy: this.busy,
@@ -3283,6 +3305,8 @@ export struct SourceJourneySurface {
         });
       } else if ($$.pane === 'review' && this.subscriptions.reviews.length > 0) {
         SourceSubscriptionReviewPane({
+          contentStartInset: this.paneContentStartInset(),
+          bottomInset: this.bottomSafeInset(),
           scroller: this.detailScroller, onDetailScroll: (): void => this.updateTopFade(this.detailScroller),
           reduceMotion: this.reduceMotion, scrollCancelSeq: this.scrollCancelSeq,
           scheme: this.scheme,
@@ -3319,7 +3343,7 @@ export struct SourceJourneySurface {
                 });
               },
             });
-          }.width('100%').padding({ bottom: this.editorBottomPadding() });
+          }.width('100%').padding({ top: this.paneContentStartInset(), bottom: this.editorBottomPadding() + this.bottomSafeInset() });
         }.width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
           .onDidScroll((): void => this.updateTopFade(this.detailScroller));
       }
