@@ -101,6 +101,7 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
       this.markTrace('tts.owner-revoke');
       this.traceRequest = undefined;
       this.traceOperationId = undefined;
+      this.transportOwner = undefined;
     }
     this.listener = listener;
     this.listenerOwner = owner;

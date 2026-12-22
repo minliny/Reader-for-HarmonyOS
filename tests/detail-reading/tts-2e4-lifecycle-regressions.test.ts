@@ -1010,3 +1010,54 @@ test('#06: old/idle coordinator dispose must not stop, deactivate, or clear meta
     await router.close();
   }
 });
+
+test('#06b: listener takeover clears stale transportOwner so successor setBackgroundPlaybackEnabled(false) is applied', async () => {
+  let bgActivates = 0;
+  let bgActive = false;
+  const bg: ReaderTtsBackgroundSessionBridge = {
+    isActive: () => bgActive,
+    activate: async () => {
+      bgActivates += 1;
+      bgActive = true;
+      return true;
+    },
+    deactivate: async () => { bgActive = false; },
+    close: async () => { bgActive = false; },
+  };
+  const sys = fakeTransport();
+  const router = new HarmonyTtsHostRouter(sys.host, fakeTransport().host, createFakeMediaSession().bridge, bg);
+  const coordA = new ReaderTtsSessionCoordinator(fakeGateway('system'), router);
+  const coordB = new ReaderTtsSessionCoordinator(fakeGateway('system'), router);
+  try {
+    // A starts with backgroundPlayback = true, then pauses (transportOwner stays A).
+    await coordA.start({
+      chapter: fakeChapter(0),
+      content: '第一段第二段',
+      contentVersion: 1,
+      scalarPosition: 0,
+      backgroundPlayback: true,
+    });
+    sys.emit({ type: 'start', requestId: coordA.getTransportState().currentRequestId! });
+    await coordA.whenSettled();
+    await coordA.pause();
+    assert.equal(bgActivates, 1);
+
+    // B takes over with backgroundPlayback = false BEFORE activateAudioSession.
+    // Stale transportOwner from A must NOT drop B's setBackgroundPlaybackEnabled(false).
+    bgActivates = 0;
+    await coordB.start({
+      chapter: fakeChapter(1),
+      content: '第一段第二段',
+      contentVersion: 1,
+      scalarPosition: 0,
+      backgroundPlayback: false,
+    });
+    sys.emit({ type: 'start', requestId: coordB.getTransportState().currentRequestId! });
+    await coordB.whenSettled();
+    assert.equal(bgActivates, 0, 'B backgroundPlayback=false must not be dropped by stale A transportOwner');
+  } finally {
+    await coordA.dispose();
+    await coordB.dispose();
+    await router.close();
+  }
+});
