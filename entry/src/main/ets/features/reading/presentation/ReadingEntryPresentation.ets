@@ -128,6 +128,14 @@ export interface ReadingDirectoryRouteContext {
 
 /** Page/session projection of the original ReadingEntryHost. No durable
  * acquisition, progress, directory or source-switch state is duplicated. */
+interface DeferredPreviewDirectory {
+  sourceId: string;
+  bookId: string;
+  scopeId: number;
+  open: () => void;
+  cancel: () => void;
+}
+
 @Observed
 export class ReadingEntryPresentation {
   private readonly onChapterCommitted: (book: ReadingBookDetail, chapterIndex: number) => void;
@@ -318,6 +326,20 @@ export class ReadingEntryPresentation {
   clearExitRequest(): void {
     this.exitRequest = undefined;
     this.exitRequestCurrent = undefined;
+  }
+
+  private deferredPreviewDirectory: DeferredPreviewDirectory | undefined = undefined;
+
+  deferDirectoryUntilTocReady(sourceId: string, bookId: string, open: () => void, cancel: () => void): void {
+    this.cancelDeferredDirectory();
+    this.deferredPreviewDirectory = { sourceId, bookId, scopeId: this.scopeId, open, cancel };
+  }
+
+  private cancelDeferredDirectory(): void {
+    const deferred = this.deferredPreviewDirectory;
+    if (deferred === undefined) return;
+    this.deferredPreviewDirectory = undefined;
+    deferred.cancel();
   }
 
   prepareDirectory(fromReader: boolean): boolean {
@@ -1071,6 +1093,18 @@ export class ReadingEntryPresentation {
     this.loadingMessage = snapshot.loadingMessage;
     this.catalogBusy = snapshot.catalogLoading === true;
     this.verdict = snapshot.verdict;
+    const deferred = this.deferredPreviewDirectory;
+    if (deferred !== undefined) {
+      if (snapshot.book?.sourceId !== deferred.sourceId || snapshot.book?.bookId !== deferred.bookId ||
+        (changedScope && snapshot.scopeId !== deferred.scopeId)) {
+        this.cancelDeferredDirectory();
+      } else if (snapshot.toc.length > 0 && this.sessionActive) {
+        this.deferredPreviewDirectory = undefined;
+        deferred.open();
+      } else if (!this.catalogBusy && snapshot.toc.length === 0 && !this.sessionActive) {
+        this.cancelDeferredDirectory();
+      }
+    }
   }
 }
 

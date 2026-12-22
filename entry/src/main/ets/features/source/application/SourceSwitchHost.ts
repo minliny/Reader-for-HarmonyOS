@@ -275,6 +275,7 @@ export class SourceSwitchHost {
       this.sameIdentity(this.context.query, context.query) && this.lease !== undefined && this.currentLease()) {
       this.context = context;
       this.lease = lease;
+      if (!this.currentLease()) { this.retire(); return false; }
       this.publish();
       return true;
     }
@@ -934,7 +935,8 @@ export class SourceSwitchHost {
         await this.reconcileRollback(false); return;
       }
       if (this.commandFor(this.identity()) !== undefined || this.snapshot.write?.readbackFailed) {
-        await this.reconcileCommit(false, forceDiscovery); return;
+        const releasedBeforeReconcile = await this.reconcileCommit(false, forceDiscovery);
+        if (!releasedBeforeReconcile || !current()) return;
       }
       if (this.context?.inBookshelf === true) {
         const identity = this.identity();
@@ -975,17 +977,22 @@ export class SourceSwitchHost {
     return matches[0] === undefined ? undefined : { ...matches[0], targetChapterIndex: -1 };
   }
 
-  private async reconcileCommit(retry: boolean, discoverOnTarget?: boolean): Promise<void> {
+  private async reconcileCommit(retry: boolean, discoverOnTarget?: boolean): Promise<boolean> {
     const generation = this.generation, current = (): boolean => this.admitted(generation);
     const command = this.commandFor(this.identity());
     const original = this.snapshot.write;
     const operationId = command?.operationId ?? original?.transactionId;
-    if (operationId === undefined) return;
+    if (operationId === undefined) return false;
     try {
       let recovered: SourceSwitchTransactionProjection | undefined;
       let rejected: string | undefined;
+      let commandReleased = false;
       await this.position.runSerial(async (): Promise<void> => {
-        if (!current() || this.commandFor(this.identity()) !== command) return;
+        if (!current()) return;
+        if (this.commandFor(this.identity()) !== command) {
+          commandReleased = true;
+          return;
+        }
         let result = await this.gateway.queryTransaction(operationId, command, current);
         if (!current()) return;
         if (result.transaction === undefined && command !== undefined) {
@@ -1015,13 +1022,16 @@ export class SourceSwitchHost {
           throw new SourceSwitchReconciliationError('尚未取得换源精确回执，请重试核对原操作');
         }
       });
-      if (!current()) return;
+      if (!current()) return false;
+      if (commandReleased && command !== undefined && this.snapshot.write?.readbackFailed !== true) {
+        return true;
+      }
       if (recovered === undefined) {
-        if (rejected === undefined) return;
+        if (rejected === undefined) return false;
         this.releaseCommand(operationId);
         this.patch({ write: undefined, state: { kind: 'discoveryError', message: rejected } });
         this.publish();
-        return;
+        return false;
       }
       this.publishRecovered(recovered, generation);
       if (discoverOnTarget !== undefined && recovered.phase === 'pending' && this.sameIdentity(this.identity(), recovered.target)) {
@@ -1030,11 +1040,13 @@ export class SourceSwitchHost {
       } else {
         await this.deliverRecovered(recovered, generation);
       }
+      return false;
     } catch (error) {
-      if (!current()) return;
+      if (!current()) return false;
       const write = this.snapshot.write;
       this.writeFailure(this.publicFailure(error), write?.transactionId === operationId ? write :
         { generation, action: 'commit', confirmation: 'unknown', transactionId: operationId });
+      return false;
     }
   }
 

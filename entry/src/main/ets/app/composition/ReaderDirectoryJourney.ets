@@ -113,18 +113,19 @@ export class ReaderDirectoryJourney {
     };
   }
 
-  open(target: DirectoryReturnTarget, pendingPreview?: PendingPreviewChapterSelection): void {
-    if (target === 'detail' && this.ports.removalPending()) return;
+  open(target: DirectoryReturnTarget, pendingPreview?: PendingPreviewChapterSelection): boolean {
+    if (target === 'detail' && this.ports.removalPending()) return false;
     const entry = this.ports.entry();
     const next = this.navigation.openDirectory(target, (): boolean => entry.prepareDirectory(target === 'readerControl'));
-    if (next === undefined) return;
+    if (next === undefined) return false;
+    this.settlePendingPreview();
     if (pendingPreview !== undefined) {
-      this.settlePendingPreview();
       this.pendingPreviewSelection = pendingPreview;
     }
     this.ports.publish(next);
     this.operations.loadDirectory();
     if (target === 'detail') this.refreshDetailPosition();
+    return true;
   }
 
   refreshDetailPosition(): void {

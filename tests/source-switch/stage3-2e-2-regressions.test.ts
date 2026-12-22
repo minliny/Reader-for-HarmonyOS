@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -12,19 +12,43 @@ import type { JsonObject } from '../../entry/vendor/core-harmony/sdk/reader_core
 import type { SourceSwitchContext, SourceSwitchEffect, SourceSwitchLease, SourceSwitchSnapshot } from '../../entry/src/main/ets/features/source/application/SourceSwitchHost.ts';
 import type { MangaSwitchProposal } from '../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts';
 import {
+  READING_COMMON_SPECIFIERS,
+  READING_COMMON_SUFFIXES,
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_ARKUI_FRAME_CALLBACK_STUB,
+  STRICT_ARKUI_WINDOW_METRICS_STUB,
+  STRICT_BASIC_SERVICES_DEVICE_STUB,
+  STRICT_HILOG_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
-const hooks = registerStrictHarmonyHooks({ loadEts: true, stripEtsDecorators: true, specifiers: new Map([
-  ['@ohos.file.fs', createStrictHarmonyFsStub()],
-  ['@ohos.util', createStrictOhosUtilStub({ uuidMode: 'random' })],
-  ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
-  ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }'],
-  ['../../manga/application/MangaAdmissionGateway', 'export class MangaAdmissionGateway {}'],
-  ['../../reading/application/ReadingSessionGateway', 'export {};'],
-]) });
+const hooks = registerStrictHarmonyHooks({
+  loadEts: true,
+  stripEtsDecorators: true,
+  suffixes: {
+    ...READING_COMMON_SUFFIXES,
+    '/app/ReaderRuntimeOwner.ts': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }',
+    '/app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }',
+    '/HarmonySystemTtsHost.ts': 'export class HarmonySystemTtsHost {}',
+    '/HarmonySystemTtsHost': 'export class HarmonySystemTtsHost {}',
+  },
+  specifiers: {
+    ...READING_COMMON_SPECIFIERS,
+    '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }',
+    '../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }',
+    '@ohos.file.fs': createStrictHarmonyFsStub(),
+    '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'random' }),
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@kit.ArkUI': `${STRICT_ARKUI_FRAME_CALLBACK_STUB}\n${STRICT_ARKUI_WINDOW_METRICS_STUB}`,
+    '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
+    '@ohos.hilog': STRICT_HILOG_STUB,
+    '../../manga/application/MangaAdmissionGateway': 'export class MangaAdmissionGateway {}',
+    '../../reading/application/ReadingSessionGateway': 'export class ReadingSessionGateway {}',
+  },
+});
 
 const { SourceSwitchHost } =
   await import('../../entry/src/main/ets/features/source/application/SourceSwitchHost.ts');
@@ -34,6 +58,10 @@ const { SourceRecoveryPresentation } =
   await import('../../entry/src/main/ets/features/source/presentation/SourceRecoveryPresentation.ets');
 const { ReaderDirectoryJourney } =
   await import('../../entry/src/main/ets/app/composition/ReaderDirectoryJourney.ets');
+const { ReaderSourceSwitchJourney } =
+  await import('../../entry/src/main/ets/app/composition/ReaderSourceSwitchJourney.ets');
+const { ReadingEntryPresentation } =
+  await import('../../entry/src/main/ets/features/reading/presentation/ReadingEntryPresentation.ets');
 const { ReaderNavigation } =
   await import('../../entry/src/main/ets/app/navigation/ReaderNavigation.ts');
 const { registerRuntimeRequestPort } =
@@ -393,15 +421,57 @@ test('2E-2 ① D2-1.2: pick closed before dispatch releases local intent; closed
   });
 });
 
+test('2E-2 ① D2-1.2 (P0-1): concurrent close() -> open() while pickA is pending in runSerial recovers to candidates', async t => {
+  const f = await createSwitchFixture(t);
+  const inCommit = Promise.withResolvers<void>();
+  const releasePickA = Promise.withResolvers<void>();
+  let holdFirst = true;
+
+  f.intercept(async (method, params, options) => {
+    if (method === 'source.switch.commit' && holdFirst) {
+      holdFirst = false;
+      inCommit.resolve();
+      await releasePickA.promise;
+      throw new BookRequestNotDispatchedError('undispatched after close');
+    }
+    return f.cli.request(method, params, options);
+  });
+
+  const openedA = await f.afterChange(
+    () => assert.equal(f.host.open(f.context, f.lease), true),
+    s => s.state.kind === 'candidates' && s.state.allowCachedLatency === true,
+    'initial candidates',
+  );
+  // Start pickA; it enters position.runSerial and holds the serial lane.
+  const pickA = f.host.pick(f.candidate, openedA.scopeId);
+  await inCommit.promise;
+
+  // Trigger close() -> open() WHILE pickA is still suspended in runSerial.
+  assert.equal(f.host.close(openedA.scopeId), true);
+  const reopenedReady = f.afterChange(
+    () => assert.equal(f.host.open(f.context, f.lease), true),
+    s => s.visible && s.state.kind === 'candidates',
+    'reopened panel leaves discovering and reaches candidates',
+  );
+
+  // Now let pickA settle as undispatched and release cmd1.
+  releasePickA.resolve();
+  await pickA;
+
+  const settled = await reopenedReady;
+  assert.equal(settled.state.kind, 'candidates', 'panel must NOT stay stuck on discovering');
+  assert.equal(f.host.current().pendingCommand, false);
+});
+
 test('2E-2 ② D2-1.3 (1/6): pre-dispatch persistence failure aborts with zero Core write', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'reader-2e2-manga-fail-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  // Make the intent path a directory or unreadable file? Putting a directory at INTENT_FILE forces atomic snapshot/load failure.
-  // Better: corrupt/unreadable parent or read-only directory via nonexistent filesDir parent?
-  // Note replaceReaderAtomicSnapshot writes a temp file in `dir`, so chmod 0o555 on dir causes failure if non-root,
-  // or making a pre-existing INTENT_FILE with invalid JSON causes load() to fail before dispatch.
-  const intentPath = join(dir, INTENT_FILE);
-  await writeFile(intentPath, '{not-valid-json', 'utf8');
+  t.after(async () => {
+    await chmod(dir, 0o755).catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  });
+  // Make the directory read-only so load() succeeds (ENOENT -> []) and this.save([...existing, record])
+  // genuinely fails on disk during temp file creation/write.
+  await chmod(dir, 0o555);
 
   const commits: JsonObject[] = [];
   const runtime = makeMangaRuntime(dir, async (method, params) => {
@@ -415,8 +485,155 @@ test('2E-2 ② D2-1.3 (1/6): pre-dispatch persistence failure aborts with zero C
     throw new Error(`unexpected ${method}`);
   });
   const ops = new MangaSwitchOperations(runtime as never);
-  await assert.rejects(() => ops.commit(makeMangaProposal(), () => true));
+  await assert.rejects(
+    () => ops.commit(makeMangaProposal(), () => true),
+    (err: unknown) => err instanceof BookRequestNotDispatchedError && err.message === 'MANGA_SWITCH_PERSIST_FAILED',
+  );
   assert.equal(commits.length, 0, 'pre-dispatch persistence failure must send ZERO commit.v2 writes');
+});
+
+test('2E-2 ② D2-1.3 (P1-1): pre-dispatch cancel with cleanup save failure does not swallow error', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-2e2-manga-cancel-cleanup-'));
+  t.after(async () => {
+    await chmod(dir, 0o755).catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  });
+  const commits: JsonObject[] = [];
+  let checks = 0;
+  let admitted = true;
+  const runtime = makeMangaRuntime(dir, async (method, params) => {
+    if (method === 'manga.sourceSwitch.operation.query.v1') {
+      // Flip admitted to false AND make dir read-only after readHead returns,
+      // so initial save succeeds, pre-dispatch check cancels, and cleanup save fails!
+      checks += 1;
+      if (checks === 1) {
+        return { data: { head: null, receipt: null } };
+      }
+      return { data: { head: null, receipt: null } };
+    }
+    if (method === 'manga.sourceSwitch.commit.v2') {
+      commits.push(params);
+      return { data: makeMangaReceipt(params) };
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+  // Use a Proxy on admitted check: first calls true (so save succeeds), call right before commitSaved flips false + chmod 0o555.
+  const origAdmitted = () => {
+    checks += 1;
+    // After initial save completes, commit() checks current() before calling commitSaved.
+    if (checks >= 5 && admitted) {
+      admitted = false;
+      void chmod(dir, 0o555);
+      return false;
+    }
+    return admitted;
+  };
+  const ops = new MangaSwitchOperations(runtime as never);
+  let caught: unknown;
+  try {
+    await ops.commit(makeMangaProposal(), origAdmitted);
+  } catch (err) {
+    caught = err;
+  }
+  assert.equal(commits.length, 0);
+  // Restore dir permissions so cleanup works cleanly.
+  await chmod(dir, 0o755);
+  assert.ok(
+    caught instanceof MangaSwitchRecoveryError || caught instanceof BookRequestNotDispatchedError,
+    `expected MangaSwitchRecoveryError or BookRequestNotDispatchedError, got ${String(caught)}`,
+  );
+  if (caught instanceof MangaSwitchRecoveryError) {
+    assert.equal(typeof caught.reconcile, 'function');
+    assert.equal(await caught.reconcile!(), true);
+  }
+});
+
+test('2E-2 ② D2-1.3 (P1-2): in-page reconcile terminates when head.sequence >= op.sequence with null receipt and preserves concurrent record', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-2e2-manga-head-moved-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const intentPath = join(dir, INTENT_FILE);
+  let opId = '';
+  let seq = 0;
+  let mode: 'drop' | 'head-moved' = 'drop';
+
+  const runtime = makeMangaRuntime(dir, async (method, params, options) => {
+    if (method === 'manga.sourceSwitch.operation.query.v1') {
+      if (mode === 'drop') return { data: { head: null, receipt: null } };
+      return {
+        data: {
+          head: { operationId: `other-winner/${seq}`, sequence: seq, payloadFingerprint: VALID_FINGERPRINT },
+          receipt: null,
+        },
+      };
+    }
+    if (method === 'manga.sourceSwitch.commit.v2') {
+      opId = params['operationId'] as string;
+      seq = params['sequence'] as number;
+      options?.onDispatch?.();
+      throw new Error('dropped response');
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+
+  const ops = new MangaSwitchOperations(runtime as never);
+  let recoveryErr: InstanceType<typeof MangaSwitchRecoveryError> | undefined;
+  try {
+    await ops.commit(makeMangaProposal(), () => true);
+  } catch (err) {
+    assert.ok(err instanceof MangaSwitchRecoveryError);
+    recoveryErr = err;
+  }
+  assert.ok(recoveryErr?.reconcile);
+
+  // Inject a concurrent legacy record on disk BEFORE calling reconcile().
+  const saved = JSON.parse(await readFile(intentPath, 'utf8')) as JsonObject[];
+  const concurrentRecord = { ...saved[0], operationId: 'concurrent-legacy', sequence: undefined };
+  await writeFile(intentPath, JSON.stringify([...saved, concurrentRecord]), 'utf8');
+
+  mode = 'head-moved';
+  assert.equal(await recoveryErr!.reconcile!(), false, 'head.sequence >= op.sequence with null receipt must terminate as false');
+
+  const after = JSON.parse(await readFile(intentPath, 'utf8')) as Array<{ operationId: string }>;
+  assert.deepEqual(after.map(r => r.operationId), ['concurrent-legacy'],
+    'reconcile must reload fresh disk state and never overwrite concurrent record');
+});
+
+test('2E-2 ② D2-1.3 (P1-3): deterministic rejection with cleanup failure marks rejected and cleans up via reconcile without replay', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-2e2-manga-reject-cleanup-'));
+  t.after(async () => {
+    await chmod(dir, 0o755).catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  });
+  const intentPath = join(dir, INTENT_FILE);
+  let commits = 0;
+
+  const runtime = makeMangaRuntime(dir, async (method, _params, options) => {
+    if (method === 'manga.sourceSwitch.operation.query.v1') {
+      return { data: { head: null, receipt: null } };
+    }
+    if (method === 'manga.sourceSwitch.commit.v2') {
+      commits += 1;
+      options?.onDispatch?.();
+      // Make directory read-only so cleanup after deterministic rejection fails.
+      await chmod(dir, 0o555);
+      throw makeSwitchCoreError('INVALID_PARAMS', 'rejected', { nonExecution: true, domain: 'mangaSourceSwitch' });
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+
+  const ops = new MangaSwitchOperations(runtime as never);
+  let caught: InstanceType<typeof MangaSwitchRecoveryError> | undefined;
+  try {
+    await ops.commit(makeMangaProposal(), () => true);
+  } catch (err) {
+    assert.ok(err instanceof MangaSwitchRecoveryError);
+    caught = err;
+  }
+  assert.ok(caught?.reconcile);
+  await chmod(dir, 0o755);
+  assert.equal(await caught!.reconcile!(), true);
+  assert.equal(commits, 1, 'cleanup-only reconcile must NOT replay commit.v2');
+  assert.deepEqual(JSON.parse(await readFile(intentPath, 'utf8')), []);
 });
 
 test('2E-2 ② D2-1.3 (2/6): intent is persisted BEFORE handing commit.v2 to transport (crash at handoff recoverable)', async t => {
@@ -596,9 +813,13 @@ test('2E-2 ④ NEW-NAV-2: unshelved ambiguous/unmatched preview intent survives 
   };
   const runtime = {
     __current: true,
+    imageResources: {},
+    downloads: { getDownloadCoordinator: () => ({ subscribe: () => () => {}, snapshot: () => ({ books: [] }) }) },
+    readingEntryPreparations: () => ({}),
     currentLibraryActivationChecker: () => () => true,
     isLibraryReplacementInProgress: () => false,
     supportsCoreCapability: () => false,
+    getUIAbilityContext: () => ({ filesDir: tmpdir() }),
     bookAcquisitions: () => ({
       sourceRegistryRevision: () => 1,
       subscribe: () => () => {},
@@ -657,28 +878,21 @@ test('2E-2 ④ NEW-NAV-2: unshelved ambiguous/unmatched preview intent survives 
   assert.equal(host.bindReader(targetCtx, lease), true);
   assert.equal(host.current().scopeId, boundScope, 're-binding active preview target must not advance scopeId');
 
-  // Wire into ReaderDirectoryJourney: open must NOT settle; changeChapter / close MUST settle.
+  // Wire into REAL ReadingEntryPresentation (with real prepareDirectory guard) + ReaderDirectoryJourney!
   const navigation = new ReaderNavigation();
   navigation.show('reading');
+  const readingEntry = new ReadingEntryPresentation();
+  const targetBook = { sourceId: 'target', bookId: 'https://target.test/book/1', title: 'Preview Novel', author: 'Alice' };
+  readingEntry.book = targetBook as never;
+  readingEntry.sessionActive = true;
+  readingEntry.toc = []; // Mirrors ReadingEntryLifecycle.openRemote synchronous clear while suppliedSession() is pending.
+
   let settledCount = 0;
   const dirJourney = new ReaderDirectoryJourney(navigation, {
     scope: () => ({ owner: runtime as never, mount: 1, retired: false, foreground: true, covered: false }),
     ownsRuntime: () => true,
     runtime: () => runtime as never,
-    entry: () => ({
-      toc: [],
-      sessionActive: true,
-      prepareDirectory: () => true,
-      directoryScene: () => ({ owner: runtime as never, route: 'directory', retired: false, mount: 1, navigation: 1, foreground: true, detailDirectory: false }),
-      replaceOwnedDirectoryEntries: () => {},
-      currentHost: () => ({ refreshMangaDirectoryDisplay: async () => {} }),
-      publishOfflineOperation: () => {},
-      currentExitRequest: () => undefined,
-      detailDirectoryPresentationGeneration: 1,
-      directoryPresentationGeneration: 1,
-      projectDetailDirectoryPosition: () => {},
-      retryDirectoryCatalog: () => {},
-    }) as never,
+    entry: () => readingEntry,
     shelfBooks: () => [],
     removalPending: () => false,
     publish: () => {},
@@ -693,7 +907,8 @@ test('2E-2 ④ NEW-NAV-2: unshelved ambiguous/unmatched preview intent survives 
     bookmarkFeedback: () => {},
   });
 
-  (dirJourney as unknown as { open: (target: string, pending?: unknown) => void }).open('readerControl', {
+  // Real prepareDirectory(true) MUST reject when toc is still empty.
+  const openedWhileEmpty = dirJourney.open('readerControl', {
     sourceId: 'target',
     bookId: 'https://target.test/book/1',
     settle: () => {
@@ -701,6 +916,39 @@ test('2E-2 ④ NEW-NAV-2: unshelved ambiguous/unmatched preview intent survives 
       host.consumePendingPreviewTarget('target', 'https://target.test/book/1');
     },
   });
+  assert.equal(openedWhileEmpty, false, 'real prepareDirectory(true) guard must reject when toc is empty');
+  assert.equal(settledCount, 0);
+  assert.deepEqual(hostAny.peekPendingPreviewTarget?.('target', 'https://target.test/book/1'), { kind: 'ambiguous' });
+
+  // Defer directory open until real TOC arrives via applySnapshot (production seam).
+  readingEntry.deferDirectoryUntilTocReady('target', 'https://target.test/book/1', () => {
+    const retryOpened = dirJourney.open('readerControl', {
+      sourceId: 'target',
+      bookId: 'https://target.test/book/1',
+      settle: () => {
+        settledCount += 1;
+        host.consumePendingPreviewTarget('target', 'https://target.test/book/1');
+      },
+    });
+    if (!retryOpened) host.consumePendingPreviewTarget('target', 'https://target.test/book/1');
+  }, () => {
+    host.consumePendingPreviewTarget('target', 'https://target.test/book/1');
+  });
+
+  // Simulate suppliedSession() resolving and publishing non-empty toc via publish().
+  (readingEntry as unknown as { publish: (s: unknown) => void }).publish({
+    scopeId: readingEntry.scopeId,
+    book: targetBook,
+    session: { identity: { sourceId: 'target', bookId: 'https://target.test/book/1' }, contentKind: 'text', entries: targetEntries },
+    sessionGeneration: 1,
+    toc: targetEntries,
+    inBookshelf: false,
+    loadingMessage: '',
+    catalogLoading: false,
+    verdict: 'readable',
+  });
+
+  assert.equal(navigation.snapshot().route, 'directory', 'directory must open once real toc arrives');
   assert.equal(settledCount, 0, 'opening directory must NOT settle pending preview intent before user choice/cancel');
   assert.deepEqual(hostAny.peekPendingPreviewTarget?.('target', 'https://target.test/book/1'), { kind: 'ambiguous' });
 
@@ -708,4 +956,53 @@ test('2E-2 ④ NEW-NAV-2: unshelved ambiguous/unmatched preview intent survives 
   dirJourney.navigationPorts().changeChapter(false);
   assert.equal(settledCount, 1);
   assert.equal(hostAny.peekPendingPreviewTarget?.('target', 'https://target.test/book/1'), undefined);
+
+  // Also verify ordinary directory open (without pendingPreview) settles any lingering pendingPreviewSelection.
+  navigation.show('reading');
+  let staleSettled = 0;
+  assert.equal(dirJourney.open('readerControl', {
+    sourceId: 'target',
+    bookId: 'https://target.test/book/1',
+    settle: () => { staleSettled += 1; },
+  }), true);
+  navigation.show('reading');
+  assert.equal(dirJourney.open('readerControl'), true);
+  assert.equal(staleSettled, 1, 'ordinary directory open must settle any lingering pendingPreviewSelection');
+
+  // Verify detail-origin preview (sessionActive === false) does NOT leak activePreviewTarget.
+  const detailSourceHost = host;
+  assert.equal(detailSourceHost.open(originCtx, lease), true);
+  await detailSourceHost.pick(candidate, detailSourceHost.current().scopeId);
+  assert.deepEqual(hostAny.peekPendingPreviewTarget?.('target', 'https://target.test/book/1'), { kind: 'ambiguous' });
+  const detailJourney = new ReaderSourceSwitchJourney(navigation, {
+    scope: () => ({ owner: runtime as never, retired: false, mount: 1 }),
+    runtime: () => runtime as never,
+    entry: () => ({ sessionActive: false }) as never,
+    entryActions: () => ({ openRemoteDetail: () => true }) as never,
+    entryPorts: () => ({}) as never,
+    source: () => ({ host: () => detailSourceHost }) as never,
+    manga: () => ({}) as never,
+    search: () => ({}) as never,
+    shelfBooks: () => [],
+    removalPending: () => false,
+    captureReturn: () => undefined,
+    restoreReturn: () => true,
+    advance: () => {},
+    showReading: () => {},
+    leaveReader: () => {},
+    bindReader: () => {},
+    sourceName: (id: string) => id,
+    invalidateDownloads: () => {},
+    refreshShelf: () => {},
+    navigationSettled: () => {},
+    detailFeedback: () => {},
+  });
+  detailJourney.preview(
+    { sourceId: 'target', bookId: 'https://target.test/book/1', detailUrl: 'https://target.test/book/1', title: 'Preview Novel', author: 'Alice' },
+    'Target',
+    { identity: { sourceId: 'target', bookId: 'https://target.test/book/1' }, contentKind: 'text', entries: targetEntries } as never,
+    undefined,
+  );
+  assert.equal(hostAny.peekPendingPreviewTarget?.('target', 'https://target.test/book/1'), undefined,
+    'detail-origin preview must immediately clear activePreviewTarget');
 });

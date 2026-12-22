@@ -129,6 +129,9 @@ export class ReaderSourceSwitchJourney {
 
   preview(seed: RemoteReadingBookSeed, sourceName: string, session: RemoteReadingSession, shelfSnapshot: ShelfBook | undefined): void {
     const resumeImmediately = resolveSourceSwitchReturnDestination(this.ports.entry().sessionActive) === 'reading';
+    if (!resumeImmediately) {
+      this.ports.source().host()?.consumePendingPreviewTarget(seed.sourceId, seed.bookId);
+    }
     this.navigation.returns.reopenPreservingReaderReturn(this.ports.captureReturn, (parent: DetailReturnRoute): void => {
       this.ports.entryActions().openRemoteDetail({ seed, sourceName, shelfSnapshot, resumeImmediately, validatedSession: session }, parent);
     }, this.ports.restoreReturn);
