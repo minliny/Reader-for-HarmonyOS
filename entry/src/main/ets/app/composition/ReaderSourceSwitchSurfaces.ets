@@ -1,4 +1,5 @@
 import { BookDirectoryPage } from '../../features/reading/ui/BookDirectoryPage';
+import type { ReaderSecondaryChrome } from '../../ui/chrome/ReaderSecondaryChrome';
 import { MangaSourceSwitchPresentation } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
 import { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import { SourceSwitchPanel } from '../../features/source/ui/SourceSwitchPanel';
@@ -17,6 +18,7 @@ export struct ReaderSourceSwitchSurfaces {
   @Prop interactive: boolean = true;
   @Prop reduceMotion: boolean = false;
   @Prop consumeTopInset: boolean = true;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   actions: ReaderSourceSwitchActions | undefined = undefined;
 
   build() {
@@ -34,6 +36,7 @@ export struct ReaderSourceSwitchSurfaces {
         currentChapterIndex: -1,
         currentPageOrdinal: -1,
         currentPageTotal: -1,
+        secondaryChrome: this.secondaryChrome,
         entries: this.manga.selection.entries,
         catalogMessage: '请选择目标章节继续换源',
         onSelectChapter: this.manga.directorySelection(this.manga.selection),
