@@ -60,6 +60,11 @@ export class ReadingCommitPresentation {
     const entry = this.ports.entry();
     if (commit.sourceId.trim().length === 0 || commit.bookId.trim().length === 0 ||
       entry.book?.sourceId !== commit.sourceId || entry.book?.bookId !== commit.bookId) return;
+    if (entry.contentKind === 'text' && entry.directoryCurrentChapterIndex === commit.chapterIndex) {
+      entry.directoryCurrentChapterOffsetScalar = Number.isFinite(commit.chapterOffset)
+        ? Math.max(0, Math.floor(commit.chapterOffset))
+        : 0;
+    }
     const transactionId = commit.sourceSwitchTransactionId;
     if (transactionId !== undefined) {
       const showReaderCompletion = this.ports.readerSwitchPresentationOwns(commit.sourceId, commit.bookId, transactionId);

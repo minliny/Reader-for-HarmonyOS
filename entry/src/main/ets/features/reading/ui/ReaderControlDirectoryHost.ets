@@ -248,6 +248,12 @@ export function readerControlFrame(
   );
   const pageBookmarkDecision = controlVisible ? renderState.pageBookmarkDecision(route) : undefined;
   const chapterIndex = published.activeChapterIndex;
+  const rawChapterOffsetScalar = renderState.continuousActive()
+    ? published.continuousVisibleScalar
+    : (published.currentPage?.startScalar ?? 0);
+  const chapterOffsetScalar = Number.isFinite(rawChapterOffsetScalar)
+    ? Math.max(0, Math.floor(rawChapterOffsetScalar))
+    : 0;
   const sourceId = route.sourceId();
   const bookId = route.bookId();
   const remote = sourceId !== resources.localSourceId;
@@ -270,6 +276,7 @@ export function readerControlFrame(
     totalChapters: catalogFacts.totalChapters,
     readableChapterPosition: catalogFacts.readableChapterPosition,
     chapterIndex,
+    chapterOffsetScalar,
     bookmarks: {
       allowChapterStart: route.chapterStartBookmarkCreationEnabled(),
       loadFailed: chrome.controlBookmarkLoadFailed,
@@ -429,6 +436,7 @@ function sameDocument(first: ReaderControlDocumentSnapshot, second: ReaderContro
     first.totalChapters === second.totalChapters &&
     first.readableChapterPosition === second.readableChapterPosition &&
     first.chapterIndex === second.chapterIndex &&
+    first.chapterOffsetScalar === second.chapterOffsetScalar &&
     first.bookmarks.allowChapterStart === second.bookmarks.allowChapterStart &&
     first.bookmarks.loadFailed === second.bookmarks.loadFailed &&
     first.bookmarks.message === second.bookmarks.message &&

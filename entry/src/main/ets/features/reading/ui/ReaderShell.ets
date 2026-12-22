@@ -115,6 +115,7 @@ export struct ReaderShell {
 
   @Prop bookmarkLoadMessage: string = '';
   @Prop directoryCurrentChapterIndex: number = -1;
+  @Prop directoryCurrentChapterOffsetScalar: number = 0;
   @Prop directoryCurrentPageOrdinal: number = -1;
   @Prop directoryCurrentPageTotal: number = -1;
   @Prop directoryChapterTitle: string = '';
@@ -436,6 +437,7 @@ export struct ReaderShell {
           chapterTitle: this.directoryChapterTitle, entries: this.tocEntries,
           catalogMessage: this.catalogMessage, catalogBusy: this.catalogBusy,
           currentChapterIndex: this.directoryCurrentChapterIndex,
+          currentChapterOffsetScalar: this.directoryCurrentChapterOffsetScalar,
           currentPageOrdinal: this.directoryCurrentPageOrdinal, currentPageTotal: this.directoryCurrentPageTotal,
           directoryRecovery: this.directoryRecovery,
           onReconcileBookmarks: this.onReconcileBookmarks, onContinueBookmarks: this.onContinueBookmarks,

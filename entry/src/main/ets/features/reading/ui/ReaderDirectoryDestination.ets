@@ -37,6 +37,7 @@ export struct ReaderDirectoryDestination {
   @Prop bookKind: string = '';
   @Prop chapterTitle: string = '';
   @Prop currentChapterIndex: number = -1;
+  @Prop currentChapterOffsetScalar: number = 0;
   @Prop currentPageOrdinal: number = -1;
   @Prop currentPageTotal: number = -1;
   @Prop entries: LocalReadingTocEntry[] = [];
@@ -151,6 +152,7 @@ export struct ReaderDirectoryDestination {
       chapterTitle: this.chapterTitle, catalogContext: this.catalogContext,
       entries: this.entries, catalogMessage: this.catalogMessage, catalogBusy: this.catalogBusy,
       directoryRecovery: this.directoryRecovery, currentChapterIndex: this.currentChapterIndex,
+      currentChapterOffsetScalar: this.currentChapterOffsetScalar,
       onReconcileBookmarks: this.onReconcileBookmarks, onContinueBookmarks: this.onContinueBookmarks,
       onReconcileOffline: this.onReconcileOffline, onContinueOffline: this.onContinueOffline,
       offlineBookOperationActive: this.offlineBookOperationActive, bookmarkIdentity: this.bookmarkIdentity,

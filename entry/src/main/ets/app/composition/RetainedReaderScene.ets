@@ -105,7 +105,9 @@ export struct RetainedReaderScene {
         inputCurrent: (readerIdentity: string): boolean => this.ports?.inputCurrent(readerIdentity) === true,
         tocEntries: this.reading.toc, catalogMessage: this.reading.loadingMessage, catalogBusy: this.reading.catalogBusy,
         bookmarkLoadMessage: this.ports.directory.bookmarkMessage(this.reading.directoryOperation),
-        directoryCurrentChapterIndex: this.reading.directoryCurrentChapterIndex, directoryChapterTitle: this.reading.directoryChapterTitle,
+        directoryCurrentChapterIndex: this.reading.directoryCurrentChapterIndex,
+        directoryCurrentChapterOffsetScalar: this.reading.directoryCurrentChapterOffsetScalar,
+        directoryChapterTitle: this.reading.directoryChapterTitle,
         directoryCurrentPageOrdinal: this.reading.book.mangaPosition?.chapterIndex === this.reading.directoryCurrentChapterIndex ?
           this.reading.book.mangaPosition?.pageOrdinal ?? -1 : -1,
         directoryCurrentPageTotal: this.reading.book.mangaPosition?.chapterIndex === this.reading.directoryCurrentChapterIndex ?

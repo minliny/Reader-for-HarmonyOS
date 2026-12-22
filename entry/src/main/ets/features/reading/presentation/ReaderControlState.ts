@@ -192,6 +192,7 @@ export interface ReaderControlDocumentSnapshot {
   readonly totalChapters: number;
   readonly readableChapterPosition: number;
   readonly chapterIndex: number;
+  readonly chapterOffsetScalar: number;
   readonly bookmarks: {
     readonly allowChapterStart: boolean;
     readonly loadFailed: boolean;

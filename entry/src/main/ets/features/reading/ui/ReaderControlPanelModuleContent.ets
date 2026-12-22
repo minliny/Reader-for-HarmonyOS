@@ -169,6 +169,7 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
     directoryPublication: $$.scene.facts().document.catalog.publication,
     directoryEntriesRevision: $$.scene.facts().document.catalog.revision,
     currentChapterIndex: $$.scene.facts().document.chapterIndex,
+    currentChapterOffsetScalar: $$.scene.facts().document.chapterOffsetScalar,
     chapterSelectionPending: $$.scene.facts().document.chapterSelectionPending,
     pendingChapterIndex: $$.scene.facts().document.pendingChapterIndex,
     catalogComplete: $$.scene.facts().document.catalog.complete,
