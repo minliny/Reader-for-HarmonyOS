@@ -469,13 +469,13 @@ export class RulesManagementPresentation {
       message: keepRecovery && this.snapshot.refreshFailed !== true ? this.snapshot.message : '',
       failed: keepRecovery ? this.snapshot.failed : false,
       mutation: opening.gateway.mutationSnapshot(),
-      clearPreview: true,
+      clearPreview: options.validationPreview === undefined,
       refreshFailed: keepRecovery && this.snapshot.refreshFailed === true,
       recoveryActor,
     });
     return work(opening, current).then(async (message: string): Promise<string | undefined> => {
       if (!current()) return '页面已切换';
-      const preview = this.snapshot.preview;
+      const preview = options.validationPreview !== undefined ? undefined : this.snapshot.preview;
       let reloadOk = true;
       const shouldReload = options.refresh && preview === undefined && (options.shouldRefresh?.() ?? true);
       if (shouldReload) {
@@ -492,6 +492,7 @@ export class RulesManagementPresentation {
           failed: true,
           mutation,
           preview,
+          clearPreview: options.validationPreview !== undefined,
           refreshFailed: true,
           refreshMessage: failureText,
           recoveryActor: 'none',
@@ -507,6 +508,7 @@ export class RulesManagementPresentation {
         failed: baselinePending || refreshFailed,
         mutation,
         preview,
+        clearPreview: options.validationPreview !== undefined,
         refreshFailed,
         baselinePending,
         recoveryActor: 'none',

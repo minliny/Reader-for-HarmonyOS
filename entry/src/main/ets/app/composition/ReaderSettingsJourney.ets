@@ -85,7 +85,9 @@ export class ReaderSettingsJourney {
     this.ports.advance(false);
     this.navigation.setRulesManagementOrigin(origin);
     this.ports.publish(this.navigation.show('rulesManagement'));
-    this.ports.reading().endReading(this.ports.scope().owner);
+    if (origin !== 'reader') {
+      this.ports.reading().endReading(this.ports.scope().owner);
+    }
     this.openRulesPresentation();
   }
 
@@ -106,6 +108,11 @@ export class ReaderSettingsJourney {
 
   returnFromRulesManagement(): void {
     const origin = this.navigation.takeRulesManagementOrigin();
+    if (origin === 'reader' && this.ports.reading().sessionActive && this.ports.reading().book !== undefined) {
+      this.ports.advance(false);
+      this.ports.publish(this.navigation.show('reading'));
+      return;
+    }
     if (origin === 'reader' && this.ports.reading().book !== undefined &&
       this.ports.readingActions().openReading(undefined, undefined, 'resume')) {
       return;

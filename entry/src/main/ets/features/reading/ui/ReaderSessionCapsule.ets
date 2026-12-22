@@ -331,7 +331,7 @@ export struct ReaderSessionCapsule {
     .padding(0)
     .width(this.finalWidth()).height(this.metrics().targetHeight).backgroundColor(Color.Transparent)
     .hitTestBehavior(this.interactionEnabled ? HitTestMode.Block : HitTestMode.None)
-    .enabled(this.interactionEnabled)
+    .accessibilityLevel(this.interactionEnabled ? 'auto' : 'no-hide-descendants')
     .accessibilityText(readerSessionCapsuleAccessibility(this.type, this.sessionState, this.desiredPlaying))
     .accessibilitySelected(this.sessionState === 'playing')
     // Keep capsule pointers out of the raw page handler, including UP/CANCEL

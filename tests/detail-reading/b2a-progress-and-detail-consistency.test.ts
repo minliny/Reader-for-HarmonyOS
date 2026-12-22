@@ -419,6 +419,7 @@ test('U02: progress formatting aligns bookshelf and reader, and reader footer ne
       tocEntries: [{ index: 0, title: '第一章', navigable: true }],
     },
     session: { playbackCapsuleActive: () => false },
+    activeSessionCapsuleFootprint: () => ({ visible: false, width: 0, height: 0 }),
     continuousActive: () => false,
     progressAt: (_c: number, start: number, total: number) => start / total,
   };

@@ -25,7 +25,7 @@ export const COMPACT_OPTION_CHIP_BORDER: number = 1;
 export const COMPACT_OPTION_CHIP_GAP: number = 8;
 export const COMPACT_OPTION_CHIP_ROW_GAP: number = 6;
 export const OPTION_STACKED_MIN_COLUMN_WIDTH_1X: number = OPTION_ITEM_MAX_WIDTH_1X;
-export const OPTION_STACKED_MIN_COLUMNS: number = 2;
+export const OPTION_STACKED_MIN_COLUMNS: number = 1;
 export const OPTION_STACKED_MAX_COLUMNS: number = 3;
 
 function normalizeScale(fontScale: number): number {

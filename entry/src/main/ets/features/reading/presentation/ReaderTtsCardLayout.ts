@@ -58,11 +58,13 @@ export function resolveReaderTtsConfigCardLayout(input: ReaderTtsConfigCardLayou
   const bodyBudget = READER_TTS_CONFIG_CARD_BODY_BUDGET + recoverySlotHeight + messageSlotHeight +
     noticeSections * READER_TTS_CONFIG_CARD_GAP;
   const availableBodyHeight = Math.max(0, Math.floor(viewportHeight - chromeHeight));
-  const listMaxHeight = Math.min(bodyBudget, availableBodyHeight);
+  const minBodyHeight = Math.min(bodyBudget, Math.ceil(120 * scale));
+  const outerScrollFallback = availableBodyHeight < minBodyHeight;
+  const listMaxHeight = outerScrollFallback ? minBodyHeight : Math.min(bodyBudget, availableBodyHeight);
   return {
     phase,
     width,
-    height: Math.min(viewportHeight, chromeHeight + listMaxHeight),
+    height: outerScrollFallback ? chromeHeight + listMaxHeight : Math.min(viewportHeight, chromeHeight + listMaxHeight),
     padding: READER_TTS_CONFIG_CARD_PADDING,
     gap: READER_TTS_CONFIG_CARD_GAP,
     headerHeight,

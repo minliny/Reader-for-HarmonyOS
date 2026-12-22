@@ -536,7 +536,7 @@ export struct BookshelfManagementSurface {
 
   private contentTopPadding(): number {
     this.metricsRevision;
-    return this.secondaryChrome?.nativeTitle(this.navigation) === true ? 0 : TOK_SPACE_MD;
+    return 0;
   }
 
   @Builder
@@ -784,11 +784,11 @@ export struct BookshelfSettingsPage {
   }
   private contentTopPadding(): number {
     this.metricsRevision;
-    return !this.embeddedWide && this.secondaryChrome?.nativeTitle(this.navigation) === true ? 0 : TOK_SPACE_MD;
+    return 0;
   }
   @Builder
   private settingsHeader() {
-    PageBackBar({ floating: true, centered: true, showBack: !this.embeddedWide, title: '书架设置',
+    PageBackBar({ floating: true, centered: true, showBack: !this.embeddedWide, embeddedWide: this.embeddedWide, title: '书架设置',
       secondaryChrome: this.secondaryChrome,
       onBack: (): void => { if (this.inputAllowed(this.navigationGeneration)) this.onBack(); } });
   }

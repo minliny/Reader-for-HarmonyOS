@@ -3,6 +3,7 @@ import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteR
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
+import type { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import { ReaderFullDirectory } from './ReaderFullDirectory';
 
@@ -25,6 +26,7 @@ export struct BookDirectoryPage {
   @Prop currentPageOrdinal: number = -1;
   @Prop currentPageTotal: number = -1;
   @Prop mangaDownloadEnabled: boolean = false;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   navigationPortFactory?: ReaderDirectoryNavigationPortFactory;
   isOpeningCurrent: () => boolean = (): boolean => true;
   onReconcileBookmarks: (generation: number, identity: string) => void = (): void => {};
@@ -46,7 +48,7 @@ export struct BookDirectoryPage {
       catalogMessage: this.catalogMessage, catalogBusy: this.catalogBusy, interactive: this.interactive,
       selectionBusy: this.selectionBusy, reduceMotion: this.reduceMotion, directoryRecovery: this.directoryRecovery,
       currentChapterIndex: this.currentChapterIndex, currentPageOrdinal: this.currentPageOrdinal, currentPageTotal: this.currentPageTotal,
-      mangaDownloadEnabled: this.mangaDownloadEnabled, isOpeningCurrent: this.isOpeningCurrent,
+      mangaDownloadEnabled: this.mangaDownloadEnabled, secondaryChrome: this.secondaryChrome, isOpeningCurrent: this.isOpeningCurrent,
       navigationPortFactory: this.navigationPortFactory,
       onReconcileBookmarks: this.onReconcileBookmarks, onContinueBookmarks: this.onContinueBookmarks,
       onReconcileOffline: this.onReconcileOffline, onContinueOffline: this.onContinueOffline,

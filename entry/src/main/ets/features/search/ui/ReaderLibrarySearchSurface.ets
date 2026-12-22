@@ -535,18 +535,7 @@ export struct ReaderLibrarySearchSurface {
     if (!this.nativeChrome()) {
       return new ReaderHeaderFrameStyle(true, '', 0, '', '', 1, 1, 0);
     }
-    if (this.mode === 'input') {
-      return new ReaderHeaderFrameStyle(false, readerAppColor('TOK_PAPER', this.scheme), 0, '', '', 1, 1, this.topInset());
-    }
-    return resolveReaderPageChromeFrameStyle({
-      appThemeScheme: this.scheme,
-      navigationPreferences: this.appearance,
-      backgroundColor: readerAppColor('TOK_PAPER', this.scheme),
-      floatingHeader: true,
-      scrolled: this.mode !== 'idle',
-      topSafeInset: this.topInset(),
-      edgeToEdgeNativeTop: true,
-    }).header;
+    return new ReaderHeaderFrameStyle(true, '', 0, '', '', 1, 1, this.topInset());
   }
 
   private topInset(): number {

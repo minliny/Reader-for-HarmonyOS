@@ -123,7 +123,7 @@ test('W7-H2 #11: editing chrome uses icon actions and a direct pause/resume/down
   assert.match(scene, /onBack:\s*\(\): void => \{ if \(this\.current\(\) && !this\.consumeBack\(\)\) this\.onBack\(\); \}/);
   assert.match(scene, /if \(this\.selecting\) \{ this\.resetSelectionState\(\); return true; \}/);
   assert.match(scene, /id:\s*'reader-download:select-all',[\s\S]*?symbol:\s*readerUiSymbol\(this\.allVisibleSelected\(\) \? 'minus' : 'check'\),\s*enabled:\s*this\.selectAllActionEnabled\(\),\n\s*onAction:\s*\(\): void => \{ if \(this\.current\(\) && this\.selecting\) this\.toggleSelectAllBooks\(\); \}/);
-  assert.match(scene, /private toggleSelectAllBooks\(\): void \{[\s\S]*?this\.selectedBooks = toggleVisibleSelectAllBookKeys\(keys, this\.selectedBooks\);/);
+  assert.match(scene, /private toggleSelectAllBooks\(\): void \{[\s\S]*?const next = toggleVisibleSelectAllBookKeys\(keys, this\.selectedBooks\);[\s\S]*?this\.selectedBooks = next;/);
   assert.match(scene, /ReaderSecondaryActionGroup\(\{ actions: this\.headerActions\(\), widthLimit: 44/);
   const secondary = readEts('entry/src/main/ets/ui/chrome/ReaderSecondaryChrome.ets');
   const iconOptions = secondary.match(/ReaderFloatingGlassButton\(\{([^{}]*\bidentity: this\.action\.id,[^{}]*)\}\)/)?.[1];

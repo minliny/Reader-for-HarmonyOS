@@ -546,7 +546,7 @@ export struct ReaderFullDirectory {
               this.rulesRecovery = recovery;
             }
           } });
-      }.width('100%');
+      }.width('100%').padding({ top: this.geometry.content.startInset, bottom: readerInteractiveSafeBottom(readerWindowMetrics()) });
     }.width('100%').layoutWeight(1).align(Alignment.TopStart).scrollBar(BarState.Off)
       .onWillStartDragging((): void => {
         this.rulesAnchorGeneration += 1;
@@ -608,7 +608,7 @@ export struct ReaderFullDirectory {
         scrollAnchorRequest: this.catalogAnchorRequest,
         onScrollOffset: (offset: number): void => this.updateHeaderScrolled(offset, false),
       }).width('100%').layoutWeight(1);
-    }.width('100%').layoutWeight(1);
+    }.width('100%').layoutWeight(1).padding({ top: this.geometry.content.startInset, bottom: readerInteractiveSafeBottom(readerWindowMetrics()) });
   }
 
   @Builder
@@ -651,8 +651,7 @@ export struct ReaderFullDirectory {
           .accessibilityLevel(this.rules ? 'auto' : 'no-hide-descendants');
       }
     }.width('100%').height('100%').constraintSize({ maxWidth: Math.max(1, this.geometry.content.frame.width) })
-      .margin({ left: this.geometry.content.frame.left })
-      .padding({ top: this.geometry.content.startInset, bottom: readerInteractiveSafeBottom(readerWindowMetrics()) });
+      .margin({ left: this.geometry.content.frame.left });
   }
 
   @Builder

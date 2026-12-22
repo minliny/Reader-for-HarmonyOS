@@ -965,6 +965,7 @@ export struct ReadingExperience {
     (): void => {
       this.viewportAndPrefs.applyWindowPolicyForChromeOwner();
       this.viewportAndPrefs.updateSmartGestureMonitor();
+      this.pageTurn.advanceRenderRevision();
       const diagnostic = this.auxiliarySession.lastLaunchDiagnosticRecord();
       if (diagnostic?.outcome === 'fallback_timeout') {
         hilog.warn(0x5244, 'Reader', 'Session launch fallback timeout: type=%{public}s gen=%{public}d', diagnostic.type, diagnostic.generation);

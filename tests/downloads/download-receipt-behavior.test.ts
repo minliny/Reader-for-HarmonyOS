@@ -515,6 +515,10 @@ test('real Core download deltas advance an active range and a failed chapter doe
   assert.equal(data.catalogInstalled, true);
   assert.deepEqual((data.toc as Array<{ url: string }>).map(chapter => chapter.url), urls);
   session.entries.forEach((entry, index) => { entry.url = urls[index]; });
+  await cli.request('bookshelf.add', { sourceId: book.sourceId, bookId: book.bookId, title: book.title, author: book.author });
+  const storedBook = (await cli.request('bookshelf.get', { sourceId: book.sourceId, bookId: book.bookId })).data.book as typeof book | null;
+  assert.ok(storedBook !== null);
+  const shelvedBook = { ...book, addedAt: storedBook.addedAt };
   requests.length = 0;
 
   const bookChanges: Payload[] = [];
@@ -555,14 +559,14 @@ test('real Core download deltas advance an active range and a failed chapter doe
     const status = await cli.request('cache.book.status', { sourceId: book.sourceId, bookId: book.bookId });
     assert.deepEqual((status.data.chapters as Array<{ state: string }>).map(row => row.state), ['completed', 'failed', 'completed', 'failed']);
 
-    await coordinator.operate('cancel', { book, chapterIndexes: [1] });
+    await coordinator.operate('cancel', { book: shelvedBook, chapterIndexes: [1] });
     assert.equal(coordinator.job(book.sourceId, book.bookId)?.status, 'failed');
     const retryFinished = Promise.withResolvers<void>();
     const unbind = coordinator.subscribe(snapshot => {
       if (ranges.length === 2 && snapshot.jobs[0]?.status === 'failed') retryFinished.resolve();
     });
     try {
-      assert.equal((await coordinator.operate('resume', { book }))?.requestedChapters, 1);
+      assert.equal((await coordinator.operate('resume', { book: shelvedBook }))?.requestedChapters, 1);
       await retryFinished.promise;
       assert.deepEqual(ranges, [[0, 4], [3, 4]]);
     } finally { unbind(); }
@@ -963,11 +967,15 @@ test('cold-start resume rejects undownloaded books and action policy gates contr
 
   const cli = await openDownloadCore(t);
   await installDownloadCatalog(cli, book, 1);
+  await cli.request('bookshelf.add', { sourceId: book.sourceId, bookId: book.bookId, title: book.title, author: book.author });
+  const stored = (await cli.request('bookshelf.get', { sourceId: book.sourceId, bookId: book.bookId })).data.book as typeof book | null;
+  assert.ok(stored !== null);
+  const shelvedBook = { ...book, addedAt: stored.addedAt };
   const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture({
     ...cli, bookAcquisitions: () => registryFor(() => cli),
   }), () => true);
   try {
-    await assert.rejects(coordinator.operate('resume', { book }), (err: unknown) =>
+    await assert.rejects(coordinator.operate('resume', { book: shelvedBook }), (err: unknown) =>
       err instanceof SharedDownloadAdmissionError && err.message === '没有可继续的下载任务');
   } finally {
     await coordinator.close();
@@ -1804,7 +1812,7 @@ for (const scenario of withdrawalScenarios) {
     const toc = await cli.request('book.toc', { sourceId: book.sourceId, bookId: book.bookId, tocUrl: session.detailUrl, tocResponse });
     assert.equal(toc.data.catalogInstalled, true);
     let targetBook = book;
-    if (scenario.sourceAfterDelete) {
+    if (scenario.sourceAfterDelete || waitingTail) {
       await cli.request('bookshelf.add', { sourceId: book.sourceId, bookId: book.bookId,
         title: book.title, author: book.author });
       const stored = (await cli.request('bookshelf.get', { sourceId: book.sourceId, bookId: book.bookId })).data.book as typeof book | null;

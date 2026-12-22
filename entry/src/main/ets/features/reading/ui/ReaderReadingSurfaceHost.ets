@@ -382,13 +382,13 @@ export struct ReaderMountedReadingScene {
       .height(READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT)
       .backgroundColor(Color.Transparent)
       .hitTestBehavior(!this.pageTurn.pageTurnInputOwned ? HitTestMode.Block : HitTestMode.None)
-      .enabled(!this.pageTurn.pageTurnInputOwned)
+      .accessibilityLevel(!this.pageTurn.pageTurnInputOwned ? 'auto' : 'no-hide-descendants')
       .accessibilityText('回到朗读位置')
       .onTouch((event: TouchEvent): void => {
         event.stopPropagation();
       })
       .onClick((): void => {
-        this.actors!.playback.returnToTtsPosition();
+        if (!this.pageTurn.pageTurnInputOwned) this.actors!.playback.returnToTtsPosition();
       })
     }
     .width('100%')
@@ -612,6 +612,12 @@ export struct ReaderMountedReadingScene {
   }
 
   private pinnedChromeSnapshot(): ReaderPageChromeSnapshot {
+    void this.pageTurn.pageTurnRenderRevision;
+    void this.overlayState.sessionLaunch;
+    void this.overlayState.sessionLaunchFooterExiting;
+    void this.chrome.sessionCapsuleMeasurement;
+    void this.session.autoPageStatus;
+    void this.session.ttsState;
     return this.isContinuousActive()
       ? this.actors!.pageChrome.continuousSnapshot(this.pageTurn.continuousRenderRevision,
         this.actors!.pageChrome.continuousVisibleScalar(), 0, this.chrome.continuousChromeProgressText)
@@ -627,13 +633,9 @@ export struct ReaderMountedReadingScene {
       batteryPercent: this.chrome.pageChromeBatteryPercent,
       bottomStartText: this.pinnedChromeSnapshot().bottomStartText,
       bottomEndText: this.pinnedChromeSnapshot().bottomEndText,
-      sessionVisible: this.overlayState.launchChromeOverlayActive() || this.pinnedChromeSnapshot().sessionVisible,
-      sessionWidth: this.overlayState.launchChromeOverlayActive() && this.overlayState.sessionLaunchFooterCapsuleWidth > 0
-        ? this.overlayState.sessionLaunchFooterCapsuleWidth
-        : this.pinnedChromeSnapshot().sessionWidth,
-      sessionHeight: this.overlayState.launchChromeOverlayActive() && this.overlayState.sessionLaunchFooterCapsuleHeight > 0
-        ? this.overlayState.sessionLaunchFooterCapsuleHeight
-        : this.pinnedChromeSnapshot().sessionHeight,
+      sessionVisible: this.pinnedChromeSnapshot().sessionVisible,
+      sessionWidth: this.pinnedChromeSnapshot().sessionWidth,
+      sessionHeight: this.pinnedChromeSnapshot().sessionHeight,
       layout: this.actors!.viewport.layoutSnapshot(),
       appearance: this.actors!.viewport.appearanceSnapshot(),
       incomingOpacity: 1,

@@ -827,7 +827,13 @@ test('the playback host assigns different native curves to card flight and dock 
   const host = source('features/reading/ui/ReaderAuxiliarySessionHost');
   const declarations = findNodes(host, node => ts.isVariableDeclaration(node) && ts.isIdentifier(node.name));
   const recipe = declarations.find(node => node.name.text === 'READER_SESSION_LAUNCH_CURVES').initializer;
-  const expected = new Map([['flight', [0.3, 0, 0.45, 1]], ['controlsExit', [0.2, 0, 0, 1]]]);
+  const expected = new Map([
+    ['flight', [0.4, 0, 0.2, 1]],
+    ['controlsExit', [0.42, 0, 1, 1]],
+    ['expand', [0.2, 0, 0, 1]],
+    ['easeOut', [0, 0, 0.58, 1]],
+    ['easeInOut', [0.42, 0, 0.58, 1]],
+  ]);
   for (const [role, controlPoints] of expected) {
     const binding = recipe.properties.find(node => ts.isPropertyAssignment(node) && node.name.getText() === role);
     assert.ok(binding && ts.isArrowFunction(binding.initializer));
@@ -967,8 +973,9 @@ test('Batch 6: grabber stays 36x4 with sub-module tap-to-More, auto-brightness p
 
   const nav = source('features/reading/ui/ReaderControlModuleNavigation');
   const [navRow] = componentAttributes(method(nav, 'build'), 'Row');
-  assert.equal(navRow.attributes.get('attributeModifier'), undefined,
-    'ReaderControlModuleNavigation must not wrap the four entries in a separate ReaderPanelFrame');
+  const navFrame = callArgs(navRow.attributes.get('attributeModifier'), 'ReaderPanelFrame');
+  assert.equal(navFrame[0].text, 'reader-card');
+  assert.equal(navFrame[5]?.getText(), 'this.frosted');
 
   const refined = source('features/reading/ui/ReaderIslandRefinedControls');
   const playbackBtns = componentAttributes(refined, 'Button')
@@ -2321,6 +2328,31 @@ test('R5-01 (ETS SDK AST): launch stage consumes capsule material, removes dead 
   const launchStageTree = source('features/reading/ui/ReaderSessionLaunchStage');
   assert.equal(launchStageTree.getText().includes('voiceOptions'), false);
 
+  const launchStageButtons = componentAttributes(method(launchStageTree, 'launchToggle'), 'Button');
+  assert.equal(launchStageButtons.length, 1);
+  assert.equal(launchStageButtons[0].attributes.has('enabled'), false,
+    'ReaderSessionLaunchStage outer Button must not dim the flying capsule with enabled(false)');
+  assert.equal(launchStageButtons[0].attributes.has('hitTestBehavior'), true);
+  assert.equal(launchStageButtons[0].attributes.has('accessibilityLevel'), true);
+
+  const sessionCapsuleTree = source('features/reading/ui/ReaderSessionCapsule');
+  const sessionCapsuleButtons = componentAttributes(method(
+    findNodes(sessionCapsuleTree, node =>
+      node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderSessionCapsule')[0],
+    'build'), 'Button');
+  assert.equal(sessionCapsuleButtons.length, 1);
+  assert.equal(sessionCapsuleButtons[0].attributes.has('enabled'), false,
+    'ReaderSessionCapsule outer Button must not dim during page turns with enabled(false)');
+  assert.equal(sessionCapsuleButtons[0].attributes.has('hitTestBehavior'), true);
+  assert.equal(sessionCapsuleButtons[0].attributes.has('accessibilityLevel'), true);
+
+  const returnTtsButtons = componentAttributes(method(surfaceHostTree, 'ttsReturnToPositionButton'), 'Button');
+  assert.equal(returnTtsButtons.length, 1);
+  assert.equal(returnTtsButtons[0].attributes.has('enabled'), false,
+    'ttsReturnToPositionButton must not dim during page turns with enabled(false)');
+  assert.equal(returnTtsButtons[0].attributes.has('hitTestBehavior'), true);
+  assert.equal(returnTtsButtons[0].attributes.has('accessibilityLevel'), true);
+
   const panelSurfaceTree = source('features/reading/ui/ReaderControlPanelSurface');
   const panelClass = findNodes(panelSurfaceTree, node =>
     ts.isClassDeclaration(node) && node.name?.text === 'ReaderControlPanelRuntimeHost')[0];
@@ -2391,9 +2423,9 @@ test('R5-04/05 (ETS SDK AST): native direct sheet watches scheme/prefs and reset
     assert.ok(prop.getText().includes("@Watch('syncNativeDirectSheetMount')"),
       `${key} must watch syncNativeDirectSheetMount`);
   }
-  const syncMountText = method(panelHostStruct, 'syncNativeDirectSheetMount').getText();
-  assert.ok(syncMountText.includes('this.nativeDirectSheetBodyWidth = 0'), 'must reset cached native sheet width');
-  assert.ok(syncMountText.includes('this.nativeDirectSheetBodyHeight = 0'), 'must reset cached native sheet height');
+  const nativeSheetText = method(panelHostStruct, 'NativeDirectSheet').getText();
+  assert.ok(nativeSheetText.includes('this.nativeDirectSheetBodyWidth = 0'), 'must reset cached native sheet width on close complete');
+  assert.ok(nativeSheetText.includes('this.nativeDirectSheetBodyHeight = 0'), 'must reset cached native sheet height on close complete');
   assert.ok(method(panelHostStruct, 'usesNativeDirectSheet').getText().includes('return true;'),
     'direct sheets must route exclusively through shared ReaderBottomSheet');
   assert.ok(method(panelHostStruct, 'NativeDirectSheet').getText().includes('this.moreSheetBudget().surfaceWidth'),
@@ -2531,12 +2563,12 @@ test('R5-12/13: SharedDownloadScene unifies icon header action, pins select-all 
     'select-all onAction must invoke toggleSelectAllBooks() directly rather than a query or no-op');
 
   const toggleStmts = method(scene, 'toggleSelectAllBooks').body.statements;
-  assert.equal(toggleStmts.length, 4, 'toggleSelectAllBooks must have no extra early return before mutating selectedBooks');
+  assert.equal(toggleStmts.length, 9, 'toggleSelectAllBooks must keep exact guarded flow with no extra early return');
   assert.equal(toggleStmts[0].getText(), 'if (!this.current()) return;');
   assert.equal(toggleStmts[1].getText(), 'const keys = this.visibleSelectableBookKeys();');
   assert.equal(toggleStmts[2].getText(), 'if (keys.length === 0) return;');
-  assert.ok(ts.isExpressionStatement(toggleStmts[3]) &&
-    toggleStmts[3].expression.getText() === 'this.selectedBooks = toggleVisibleSelectAllBookKeys(keys, this.selectedBooks)');
+  assert.equal(toggleStmts[3].getText(), 'const next = toggleVisibleSelectAllBookKeys(keys, this.selectedBooks);');
+  assert.equal(toggleStmts[8].getText(), 'this.selectedBooks = next;');
 
   assert.equal(method(scene, 'dockPauseEnabled').body.statements[0].getText(),
     'return !this.primaryActionBusy && this.actionCapabilities().canPause;');
@@ -2799,11 +2831,11 @@ test('R5-09: bookshelf group sheet and local recovery dialog bind scoped editing
   const groupBody = method(groupCard, 'dialogBody');
   const [groupList] = componentAttributes(groupBody, 'List');
   assert.equal(nodeProperties(groupList.component.arguments[0])['scroller'], 'this.listScroller');
-  assert.equal(groupList.attributes.get('id')?.getText(), 'this.editingScroll.idFor(scope)');
+  assert.equal(groupList.attributes.get('id')?.getText(), "this.editingScroll.idFor('group-list')");
   assert.equal(groupList.attributes.get('onAppear')?.getText(),
-    '(): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.listScroller, (): number => 0, scope)');
+    "(): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.listScroller, (): number => 0, 'group-list')");
   assert.equal(groupList.attributes.get('onDisAppear')?.getText(),
-    '(): void => this.editingScroll.unmount(scope)');
+    "(): void => this.editingScroll.unmount('group-list')");
   const onArea = groupList.attributes.get('onAreaChange');
   assert.ok(onArea && findNodes(onArea, node =>
     ts.isCallExpression(node) && node.expression.getText() === 'readerEditableLocalAreaChanged').length === 1,

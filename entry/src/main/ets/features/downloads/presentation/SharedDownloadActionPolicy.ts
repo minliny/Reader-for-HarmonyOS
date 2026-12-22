@@ -1,3 +1,4 @@
+import { readableBookshelfSourceName } from '../../../common/BookshelfSourceNameProjection';
 import type { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import type { SharedDownloadFilterState, SharedDownloadFilterType } from './SharedDownloadUiContract';
@@ -74,7 +75,11 @@ export function filterDownloadBookViews(
   }
   return rows.filter((book: DownloadBookView): boolean => {
     if (view.type !== 'all' && view.type !== book.kind) return false;
-    if (query.length > 0 && !`${book.book.title} ${book.book.author ?? ''}`.toLowerCase().includes(query)) return false;
+    if (query.length > 0) {
+      const rawSource = (book.book.sourceName ?? '').trim();
+      const sourceText = readableBookshelfSourceName(book.book.sourceId, rawSource) ? rawSource : '';
+      if (!`${book.book.title} ${book.book.author ?? ''} ${sourceText}`.toLowerCase().includes(query)) return false;
+    }
     if (view.state === 'active') {
       const jobStatus = downloadJobForBook(book, jobMap.get(book.key))?.status;
       return jobStatus === 'queued' || jobStatus === 'downloading' || book.running();
@@ -130,6 +135,29 @@ export function resolveVisibleSelectedBookKeys(
     }
   }
   return keys;
+}
+
+/**
+ * Drops selected book keys whose live shelf instance (`addedAt`) changed,
+ * disappeared, or became non-selectable after the user selected them.
+ */
+export function pruneSelectedBookKeysByInstance(
+  rows: readonly DownloadBookView[],
+  selectedBooks: readonly string[],
+  selectedAddedAt: ReadonlyMap<string, number>,
+): string[] {
+  if (selectedBooks.length === 0) return [];
+  const liveByKey = new Map<string, DownloadBookView>();
+  for (const row of rows) {
+    liveByKey.set(row.key, row);
+  }
+  return selectedBooks.filter((key: string): boolean => {
+    const live = liveByKey.get(key);
+    if (live === undefined || !canSelectDownloadBook(live)) return false;
+    const expectedAddedAt = selectedAddedAt.get(key);
+    if (expectedAddedAt === undefined) return true;
+    return (live.book.addedAt ?? 0) === expectedAddedAt;
+  });
 }
 
 export function toggleVisibleSelectAllBookKeys(

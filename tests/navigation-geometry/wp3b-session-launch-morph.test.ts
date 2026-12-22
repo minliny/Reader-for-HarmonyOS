@@ -486,7 +486,7 @@ test('launch diagnostics capture all reject preconditions and reduced_motion bef
   }
 });
 
-test('2-phase sequential timeline anti-examples: no early overlap before 220ms, exact 24x24 dot at 220ms, right-anchored expand over 220..380ms', () => {
+test('Plan B 5-stage sequential timeline anti-examples: no early overlap before 540ms, exact 24x24 dot hold over 460..540ms, right-anchored expand over 540..760ms', () => {
   for (const kind of ['quickAutoPage', 'quickTts'] as const) {
     const geometry = buildReaderSessionLaunchGeometry({
       source: {
@@ -501,30 +501,38 @@ test('2-phase sequential timeline anti-examples: no early overlap before 220ms, 
     });
     assert.ok(geometry);
 
-    // Phase 1 anti-example: 160ms and 219ms MUST NOT expand prematurely
-    for (const t of [0, 96, 160, 219]) {
+    // Phase 1 anti-example: before 280ms MUST stay in flight with zero premature expand or pause icon
+    for (const t of [0, 80, 160, 200, 279]) {
       const s = sampleReaderSessionLaunch(t, geometry, curves, false);
       assert.equal(s.phase, 'flight', `${kind} at ${t}ms must stay in flight phase`);
-      assert.equal(s.expansion, 0, `${kind} at ${t}ms must have expansion === 0 (no 60ms overlap)`);
-      assert.equal(s.controlsPresented, true);
+      assert.equal(s.expansion, 0, `${kind} at ${t}ms must have expansion === 0`);
+      assert.equal(s.controlsPresented, t < 200);
       assert.equal(s.sourceNeeded, true);
+      assert.equal(s.pauseOpacity, 0, `${kind} at ${t}ms must not show pause before dot lands`);
+      assert.equal(s.leadingOpacity, 0, `${kind} at ${t}ms must not show leading before expand`);
     }
 
-    // Exact 220ms boundary: arrived at bottom-right 24x24 dot
-    const dot = sampleReaderSessionLaunch(220, geometry, curves, false);
-    assert.equal(dot.phase, 'expand');
-    assert.equal(dot.flight, 1);
-    assert.equal(dot.expansion, 0);
-    assert.equal(dot.controlsPresented, false);
-    assert.equal(dot.sourceNeeded, false);
-    assert.deepEqual([dot.proxyLeft, dot.proxyTop, dot.proxyWidth, dot.proxyHeight],
-      [geometry.dotLeft, geometry.targetTop, 24, 24]);
+    // Dot hold window (280..340ms): arrived at bottom-right 24x24 dot; pause fades in while leading stays hidden
+    for (const t of [280, 310, 339]) {
+      const dot = sampleReaderSessionLaunch(t, geometry, curves, false);
+      assert.equal(dot.phase, 'dot', `${kind} at ${t}ms must hold dot phase`);
+      assert.equal(dot.flight, 1);
+      assert.equal(dot.expansion, 0);
+      assert.equal(dot.controlsPresented, false);
+      assert.equal(dot.sourceNeeded, false);
+      assert.equal(dot.leadingOpacity, 0);
+      assert.deepEqual([dot.proxyLeft, dot.proxyTop, dot.proxyWidth, dot.proxyHeight],
+        [geometry.dotLeft, geometry.targetTop, 24, 24]);
+    }
+    assert.equal(sampleReaderSessionLaunch(280, geometry, curves, false).pauseOpacity, 0);
+    assert.ok(sampleReaderSessionLaunch(310, geometry, curves, false).pauseOpacity > 0);
+    assert.equal(sampleReaderSessionLaunch(340, geometry, curves, false).pauseOpacity, 1);
 
-    // Phase 2 (220..380ms): right-anchored leftward expansion
+    // Expand phase (340..500ms): right-anchored leftward expansion
     const expectedRightEdge = geometry.targetLeft + geometry.capsuleWidth;
-    let prevLeft = dot.proxyLeft;
-    let prevWidth = dot.proxyWidth;
-    for (const t of [240, 280, 320, 360, 380]) {
+    let prevLeft = geometry.dotLeft;
+    let prevWidth = 24;
+    for (const t of [360, 400, 440, 470, 500]) {
       const s = sampleReaderSessionLaunch(t, geometry, curves, false);
       assert.ok(Math.abs((s.proxyLeft + s.proxyWidth) - expectedRightEdge) < 1e-6,
         `${kind} at ${t}ms right edge must remain anchored at ${expectedRightEdge}`);
@@ -535,7 +543,7 @@ test('2-phase sequential timeline anti-examples: no early overlap before 220ms, 
       prevWidth = s.proxyWidth;
     }
 
-    const end = sampleReaderSessionLaunch(380, geometry, curves, false);
+    const end = sampleReaderSessionLaunch(500, geometry, curves, false);
     assert.equal(end.phase, 'settled');
     assert.deepEqual([end.proxyLeft, end.proxyTop, end.proxyWidth, end.proxyHeight],
       [geometry.targetLeft, geometry.targetTop, geometry.capsuleWidth, 24]);

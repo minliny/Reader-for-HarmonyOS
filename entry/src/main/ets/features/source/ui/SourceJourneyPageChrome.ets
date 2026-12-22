@@ -7,12 +7,11 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { readerPressAnimation, readerPressOpacity, readerPressScale, ReaderPressTarget, readerPressTarget }
   from '../../../ui/foundation/ReaderPressMotion';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderLayoutTokens';
+import { APP_FLOATING_HEADER_TOP_GAP, TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderLayoutTokens';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { ReaderImmersiveTopContent } from '../../../ui/layout/ReaderImmersiveTopVeil';
 import { ReaderAppearanceFadeController } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { readerNativeSecondaryContentStartInset } from '../../../ui/layout/ReaderScrollLayout';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 
 @Component
@@ -136,7 +135,11 @@ export struct SourceJourneyPageChrome {
 
   @Builder
   private page() {
-    Column({ space: this.nativeTitle ? 0 : 10 }) {
+    Stack({ alignContent: Alignment.Top }) {
+      Column() {
+        this.content();
+      }.width('100%').height('100%').constraintSize({ maxWidth: this.expandedLayout ? TOK_CONTENT_MAX_W_TABLET : 640 })
+        .padding({ left: Math.max(TOK_SCREEN_INSET, this.leftSafeInset), right: Math.max(TOK_SCREEN_INSET, this.rightSafeInset) });
       PageBackBar({
         title: this.title,
         showBack: this.batchMode || this.showBack,
@@ -153,12 +156,14 @@ export struct SourceJourneyPageChrome {
           else this.onBack();
         },
         trailing: (): void => { this.legacyMore(); },
-      }).opacity(this.headerAppearanceOpacity);
-      this.content();
-    }.width('100%').height('100%').constraintSize({ maxWidth: this.expandedLayout ? TOK_CONTENT_MAX_W_TABLET : 640 })
-      .padding({ left: Math.max(TOK_SCREEN_INSET, this.leftSafeInset), right: Math.max(TOK_SCREEN_INSET, this.rightSafeInset),
-        top: this.nativeTitle ? readerNativeSecondaryContentStartInset(this.topSafeInset) : this.topSafeInset,
-        bottom: this.bottomSafeInset })
+      })
+        .opacity(this.headerAppearanceOpacity)
+        .margin({ top: this.nativeTitle ? 0 : this.topSafeInset + APP_FLOATING_HEADER_TOP_GAP })
+        .padding(this.legacyNativeSymbol()
+          ? { left: 0, right: 0 }
+          : { left: Math.max(TOK_SCREEN_INSET, this.leftSafeInset), right: Math.max(TOK_SCREEN_INSET, this.rightSafeInset) })
+        .hitTestBehavior(this.nativeTitle ? HitTestMode.None : HitTestMode.Transparent);
+    }.width('100%').height('100%')
       .accessibilityLevel(this.contentCovered || this.menuVisible ? 'no-hide-descendants' : 'auto')
       .hitTestBehavior(this.inputEnabled && !this.contentCovered && !this.menuVisible ? HitTestMode.Default : HitTestMode.None);
   }

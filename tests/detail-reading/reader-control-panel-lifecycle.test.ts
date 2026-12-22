@@ -541,7 +541,7 @@ test('ReaderControlDirectorySession.admitVisual triggers applyWindowPolicy on vi
   harness.host.unmount();
 });
 
-test('ReaderSessionLaunchController + ReaderControlDirectorySession coordinate capsule ownership, 380ms settle, reduceMotion settle, and handoff', () => {
+test('ReaderSessionLaunchController + ReaderControlDirectorySession coordinate capsule ownership, 500ms settle, reduceMotion settle, and handoff', () => {
   const linear = (t: number): number => t;
   const launchController = new ReaderSessionLaunchController({ flight: linear, controlsExit: linear, expand: linear, easeOut: linear });
 
@@ -641,9 +641,12 @@ test('ReaderSessionLaunchController + ReaderControlDirectorySession coordinate c
   harness.host.onControlSessionChanged();
   assert.equal(windowControlsPresented, false);
 
-  // Start the drawable timeline before advancing to 380ms and reducing motion.
+  // Start the drawable timeline, verify 280ms dot hold, then settle at 500ms before reducing motion.
   assert.equal(launchController.advance(started.generation, 1032)?.sample.timeMs, 0);
-  const settled = launchController.advance(started.generation, 1032 + 380);
+  const dotHold = launchController.advance(started.generation, 1032 + 280);
+  assert.equal(dotHold?.sample.phase, 'dot');
+  assert.equal(dotHold?.sample.finished, false);
+  const settled = launchController.advance(started.generation, 1032 + 500);
   assert.equal(settled?.sample.finished, true);
   assert.equal(settled?.ownership, 'stage');
   const reduced = launchController.setReduceMotion(true);

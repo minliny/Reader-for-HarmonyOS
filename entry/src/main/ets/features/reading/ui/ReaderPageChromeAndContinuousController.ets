@@ -257,38 +257,51 @@ export class ReaderPageChromeAndContinuousController {
     const ordinal = this.pageChromeOrdinal(key, pageStartScalar);
     const clock = this.ctx.renderState.chrome.pageChromeClockText;
     const battery = this.ctx.renderState.chrome.pageChromeBatteryPercent;
-    const capsule = this.ctx.renderState.chrome.sessionCapsuleMeasurement;
-    const sessionVisible = state.session.playbackCapsuleActive();
+    const capsule = state.activeSessionCapsuleFootprint();
     const progressText = formatReaderPageProgress(progress * 100);
     return new ReaderPageChromeSnapshot(
       chapterTitle,
       clock,
       formatReaderPageOrdinal(ordinal),
       progressText,
-      sessionVisible,
-      capsule?.width ?? 0,
-      capsule?.height ?? 0,
+      capsule.visible,
+      capsule.width,
+      capsule.height,
       battery,
     );
   }
 
   currentBodyChrome(): ReaderPageChromeSnapshot {
     if (this.continuousActive() && this.continuousChrome !== undefined) {
-      return this.continuousChrome;
+      const capsule = this.ctx.renderState.activeSessionCapsuleFootprint();
+      if (this.continuousChrome.sessionVisible === capsule.visible &&
+        this.continuousChrome.sessionWidth === capsule.width &&
+        this.continuousChrome.sessionHeight === capsule.height) {
+        return this.continuousChrome;
+      }
+      return new ReaderPageChromeSnapshot(
+        this.continuousChrome.topStartText,
+        this.continuousChrome.topEndText,
+        this.continuousChrome.bottomStartText,
+        this.continuousChrome.bottomEndText,
+        capsule.visible,
+        capsule.width,
+        capsule.height,
+        this.continuousChrome.batteryPercent,
+      );
     }
     const page = this.ctx.renderState.published.currentPage;
     const chapter = this.ctx.renderState.published.currentChapter;
     if (page === undefined || chapter === undefined) {
-      const capsule = this.ctx.renderState.chrome.sessionCapsuleMeasurement;
-      const sessionVisible = this.ctx.renderState.session.playbackCapsuleActive();
+      const capsule = this.ctx.renderState.activeSessionCapsuleFootprint();
       return new ReaderPageChromeSnapshot(
         this.ctx.renderState.chrome.chapterTitle,
         this.ctx.renderState.chrome.pageChromeClockText,
         '',
         this.ctx.renderState.chrome.continuousChromeProgressText,
-        sessionVisible,
-        capsule?.width ?? 0,
-        capsule?.height ?? 0,
+        capsule.visible,
+        capsule.width,
+        capsule.height,
         this.ctx.renderState.chrome.pageChromeBatteryPercent,
       );
     }

@@ -559,7 +559,8 @@ test('footer surface is owned by ReaderFooterHost without solid+frosted contradi
   assert.match(source, /SourceJourneyPageChrome\(\{[^;]*?bottomSafeInset: this\.bottomSafeInset\(\)/);
   assert.match(source, /@StorageProp\('readerWindowMetricsRevision'\) private metricsRevision\b/);
   assert.match(source, /bottomSafeInset\(\): number \{\s*this\.metricsRevision;\s*const metrics = ReaderWindowCoordinator\.metrics\(\);\s*return Math\.max\(readerInteractiveSafeBottom\(metrics\), readerStableInteractiveSafeBottom\(metrics\)\)/);
-  assert.match(readRel('features/source/ui/SourceJourneyPageChrome.ets'), /bottom: this\.bottomSafeInset\b/);
+  assert.match(source, /contentEndOffset\(\(this\.catalogDockVisible\(\) \? 92 : 16\) \+ this\.bottomSafeInset\(\)\)/);
+  assert.doesNotMatch(readRel('features/source/ui/SourceJourneyPageChrome.ets'), /bottom: this\.bottomSafeInset\b/);
   assert.match(source, /\.id\('reader-source-footer'\)/);
   assert.doesNotMatch(source, /\.id\('reader-source-footer'\)[^;]*(?:TOK_PAPER|\.backgroundEffect\()/);
 
@@ -736,7 +737,7 @@ test('keyed list diff ArkUI adapter snapshots listeners and forwards CHANGE rend
 
   const searchSurface = fs.readFileSync(path.join(ETS_ROOT, 'features/search/ui/ReaderLibrarySearchSurface.ets'), 'utf8');
   assert.match(searchSurface, /\bReaderFixedHeaderHost\s*\(/);
-  assert.match(searchSurface, /return resolveReaderPageChromeFrameStyle\(\{[^}]*navigationPreferences:\s*this\.appearance,[^}]*scrolled:\s*this\.mode !== 'idle',[^}]*\}\)\.header/);
+  assert.match(searchSurface, /return new ReaderHeaderFrameStyle\(true, '', 0, '', '', 1, 1, this\.topInset\(\)\);/);
 });
 
 test('unbounded search, download and discover lists use LazyForEach and hot-path modifiers are memoized on fine-grained fontScale', () => {

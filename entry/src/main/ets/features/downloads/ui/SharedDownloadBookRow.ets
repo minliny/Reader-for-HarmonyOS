@@ -144,6 +144,8 @@ export struct SharedDownloadBookRow {
 
   private canOpen(): boolean { return !this.selecting || this.model.selectable; }
 
+  private isSelectionRow(): boolean { return this.selecting && this.model.selectable; }
+
   private bookCount(): string {
     if (this.model.error.length > 0) return this.model.error;
     if (this.model.contentKind === undefined) return '内容类型待确认';
@@ -258,7 +260,7 @@ export struct SharedDownloadBookRow {
 
   build() {
     Row({ space: 12 }) {
-      if (this.selecting) {
+      if (this.isSelectionRow()) {
         Stack({ alignContent: Alignment.Center }) {
           if (this.selected) {
             ReaderSymbolIcon({
@@ -272,6 +274,8 @@ export struct SharedDownloadBookRow {
           .border({ width: this.selected ? 0 : 1.5, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
           .accessibilityLevel('no')
           .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.navigation.tab', this.reduceMotion)));
+      } else if (this.selecting) {
+        Blank().width(20).height(20).flexShrink(0).accessibilityLevel('no');
       }
       Stack() {
         SharedDownloadBookCover({
@@ -345,18 +349,18 @@ export struct SharedDownloadBookRow {
     }
     .id('reader-download:book-title:' + this.model.key)
     .focusable(this.canOpen()).enabled(this.canOpen())
-    .accessibilityGroup(this.selecting)
-    .accessibilityRole(this.selecting ? AccessibilityRoleType.CHECKBOX : AccessibilityRoleType.BUTTON)
+    .accessibilityGroup(this.isSelectionRow())
+    .accessibilityRole(this.isSelectionRow() ? AccessibilityRoleType.CHECKBOX : AccessibilityRoleType.BUTTON)
     .accessibilityText(this.model.title)
     .accessibilityDescription(this.bookCount())
-    .accessibilityChecked(this.selecting ? this.selected : undefined)
+    .accessibilityChecked(this.isSelectionRow() ? this.selected : undefined)
     .width('100%')
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-    .attributeModifier(new ReaderPressFeedback(readerAppColor(this.selecting && this.selected ? 'TOK_PRIMARY_SOFT' :
+    .attributeModifier(new ReaderPressFeedback(readerAppColor(this.isSelectionRow() && this.selected ? 'TOK_PRIMARY_SOFT' :
       'TOK_CARD_BG', this.scheme), this.scheme, 14, 14, this.canOpen(), this.pressed, false))
     .scale(readerPressScale(this.pressed, this.reduceMotion))
     .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
-    .border({ width: TOK_BORDER_W, color: readerAppColor(this.selecting && this.selected ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
+    .border({ width: TOK_BORDER_W, color: readerAppColor(this.isSelectionRow() && this.selected ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
     .borderRadius(14)
     .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, this.model.key, this.canOpen() && this.isCurrent()); })
     .onClick((): void => { if (this.canOpen() && this.isCurrent()) this.onOpen(); });

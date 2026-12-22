@@ -140,12 +140,10 @@ test('WP-4D-2: entering rules from reader publishes rulesManagement before endin
   const publishIndex = harness.events.findIndex((event): boolean => event.kind === 'publish');
   const endIndex = harness.events.findIndex((event): boolean => event.kind === 'endReading');
   assert.equal(publishIndex >= 0, true);
-  assert.equal(endIndex >= 0, true);
-  assert.equal(publishIndex < endIndex, true, 'rulesManagement must publish before endReading');
-  assert.equal(harness.events[publishIndex].sessionActive, true, 'reading remains active until rules route publishes');
-  assert.equal(harness.events[endIndex].sessionActive, true, 'endReading runs after the route switch');
+  assert.equal(endIndex, -1, 'rules overlay from reader must keep the active reading session alive');
+  assert.equal(harness.events[publishIndex].sessionActive, true, 'reading remains active when rules route publishes');
   assert.equal(harness.navigation.snapshot().route, 'rulesManagement');
-  assert.equal(harness.entry.sessionActive, false);
+  assert.equal(harness.entry.sessionActive, true);
 });
 
 for (const origin of ['detail', 'bookshelf'] as const) {
@@ -180,9 +178,10 @@ test('WP-4D-2: returning from rules to settings keeps the settings return path u
   assert.equal(harness.events.some((event): boolean => event.kind === 'openRules'), false);
 });
 
-test('R5-FB10: returning from rules when openReading is guarded out falls back to settings instead of stranding', () => {
+test('R5-FB10: returning from rules when session ended and openReading is guarded out falls back to settings instead of stranding', () => {
   const harness = createRulesReadingHarness('detail');
   harness.journey.presentRulesFromReader();
+  harness.entry.sessionActive = false;
   harness.events.length = 0;
   harness.entry.verdict = 'unreadable';
   (harness.entry.book as { sourceId: string }).sourceId = 'local';

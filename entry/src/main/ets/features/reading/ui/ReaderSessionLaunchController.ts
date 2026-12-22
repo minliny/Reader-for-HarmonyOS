@@ -114,7 +114,7 @@ export class ReaderSessionLaunchController {
     // before the first drawable frame when startup or layout occupies the UI thread.
     this.presentationStartMs ??= this.lastTimeMs;
     const elapsed = (this.lastTimeMs - this.presentationStartMs) / this.timeScale;
-    // Frame callbacks rarely land exactly at 220 ms. Publish the round pose
+    // Frame callbacks rarely land exactly at 280 ms. Publish the round pose
     // once on crossing, then resume the original clock, including its deadline.
     const landing = value.sample.timeMs < READER_SESSION_LAUNCH_FLIGHT_MS &&
       elapsed >= READER_SESSION_LAUNCH_FLIGHT_MS && elapsed < READER_SESSION_LAUNCH_DURATION_MS;

@@ -953,13 +953,13 @@ test('only native secondary bodies use the shared title-action clearance', () =>
     assert.ok(legacyBranch.statements.some(node => node.getText() === 'input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;'));
   }
 
-  const source = component(method('features/source/ui/SourceJourneyPageChrome.ets', 'page'), 'Column');
-  const space = property(source.arguments[0], 'space');
-  assert.equal(space.getText(), 'this.nativeTitle ? 0 : 10');
-  const top = property(modifier(source, 'padding')[0], 'top');
-  assert.equal(top.condition.getText(), 'this.nativeTitle');
-  assert.equal(expectCall(top.whenTrue, 'readerNativeSecondaryContentStartInset')[0].getText(), 'this.topSafeInset');
-  assert.equal(top.whenFalse.getText(), 'this.topSafeInset');
+  const sourceStack = component(method('features/source/ui/SourceJourneyPageChrome.ets', 'page'), 'Stack');
+  const sourceCol = component(sourceStack, 'Column');
+  const sourcePad = modifier(sourceCol, 'padding')[0];
+  assert.equal(descendants(sourcePad, node => ts.isPropertyAssignment(node) && node.name.getText() === 'top').length, 0,
+    'SourceJourneyPageChrome outer Column must not hard-clip top padding');
+  assert.equal(descendants(sourcePad, node => ts.isPropertyAssignment(node) && node.name.getText() === 'bottom').length, 0,
+    'SourceJourneyPageChrome outer Column must not hard-clip bottom padding');
 });
 
 test('the adaptive detail cover uses native decoding and original pixel dimensions', () => {
@@ -1390,17 +1390,15 @@ test('native detail keeps the title empty and drives contrast from the paper edg
   expectBuilder(hero, 'content', 'heroDocuments');
 });
 
-test('bookshelf management and settings keep legacy padding without stacking it below native chrome', () => {
+test('bookshelf management and settings avoid double top padding in both modes', () => {
   const file = 'features/bookshelf/ui/BookshelfSecondary.ets';
-  for (const [owner, builder, nativeCondition] of [
-    ['BookshelfManagementSurface', 'main', 'this.secondaryChrome?.nativeTitle(this.navigation) === true'],
-    ['BookshelfSettingsPage', 'preferences', '!this.embeddedWide && this.secondaryChrome?.nativeTitle(this.navigation) === true'],
+  for (const [owner, builder] of [
+    ['BookshelfManagementSurface', 'main'],
+    ['BookshelfSettingsPage', 'preferences'],
   ]) {
     const [revision, inset] = method(file, 'contentTopPadding', owner).statements;
     assert.equal(revision.expression.getText(), 'this.metricsRevision');
-    assert.equal(inset.expression.condition.getText(), nativeCondition);
-    assert.equal(inset.expression.whenTrue.text, '0');
-    assert.equal(inset.expression.whenFalse.getText(), 'TOK_SPACE_MD');
+    assert.equal(inset.expression.getText(), '0');
     const root = components(method(file, builder, owner), 'Column')[0];
     const padding = modifier(root, 'padding')[0];
     expectCall(property(padding, 'top'), 'contentTopPadding', 'this');
@@ -1620,7 +1618,9 @@ test('each secondary scroll body reaches one veil carrier and native paint does 
   assert.equal(expectCall(bottomInsets[1], 'readerStableInteractiveSafeBottom')[0].getText(), metrics.name.getText());
   const sourcePath = 'features/source/ui/SourceJourneyPageChrome.ets';
   const sourceViewport = component(method(sourcePath, 'page'), 'Column');
-  assert.equal(property(modifier(sourceViewport, 'padding')[0], 'bottom').getText(), 'this.bottomSafeInset');
+  assert.equal(descendants(modifier(sourceViewport, 'padding')[0], node =>
+    ts.isPropertyAssignment(node) && node.name.getText() === 'bottom').length, 0,
+  'SourceJourneyPageChrome outer Column must leave bottom inset to scrolling panes');
 
   const directory = parse('entry/src/main/ets/features/reading/ui/ReaderFullDirectory.ets');
   assert.equal(components(directory, 'ReaderStandardPage').length, 0);
@@ -3216,7 +3216,7 @@ test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height a
     selectHandler.expression.expression.kind === ts.SyntaxKind.ThisKeyword);
   assert.match(selectClick.body.getText(), /this\.current\(\) && this\.selecting/);
   const selectHandlerBody = method(downloadFile, selectHandler.expression.name.text, 'SharedDownloadScene');
-  assert.match(selectHandlerBody.getText(), /this\.selectedBooks\s*=\s*toggleVisibleSelectAllBookKeys\(/);
+  assert.match(selectHandlerBody.getText(), /const next = toggleVisibleSelectAllBookKeys\([\s\S]*?this\.selectedBooks = next;/);
   assert.equal(
     actionObjects.some(o => o.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' && p.initializer.getText() === "'reader-download:manage-cancel'")),
     false,
@@ -3290,8 +3290,8 @@ test('P1-B #4 SourceJourneySurface keeps catalog footer, veil, blur, and dock-ga
 
   const catalogBody = method(journeyFile, 'catalog');
   const catalogList = component(catalogBody, 'List');
-  assert.equal(modifier(catalogList, 'contentEndOffset')[0].getText(), 'this.catalogDockVisible() ? 92 : 16',
-    'catalog List must preserve 92vp contentEndOffset while dock is visible and collapse to 16vp when hidden');
+  assert.equal(modifier(catalogList, 'contentEndOffset')[0].getText(), '(this.catalogDockVisible() ? 92 : 16) + this.bottomSafeInset()',
+    'catalog List must preserve 92vp contentEndOffset while dock is visible and collapse to 16vp when hidden plus bottom safe inset');
   const blurArg = modifier(catalogList, 'attributeModifier')[0];
   assert.ok(ts.isNewExpression(blurArg) && blurArg.expression.getText() === 'ReaderTopBlurModifier',
     'catalog List must own ReaderTopBlurModifier for bottom blur');
@@ -3438,10 +3438,10 @@ test('P1-B2 #4 & #5 SourceJourneySurface unifies groups/import/create return pat
     descendants(node.thenStatement, c => ts.isCallExpression(c) && c.expression.getText() === 'this.open' && c.arguments[0]?.text === 'import').length === 1).length === 1);
 
   const importBuild = method(journeyFile, 'build', 'SourceImportPane');
-  assert.equal(modifier(component(importBuild, 'List'), 'contentEndOffset')[0].getText(), '92');
+  assert.equal(modifier(component(importBuild, 'List'), 'contentEndOffset')[0].getText(), '92 + this.bottomInset');
   for (const paneStruct of ['SourceGroupsPane', 'SourceSubscriptionsPane', 'SourceSubscriptionReviewPane']) {
     const paneList = component(method(journeyFile, 'build', paneStruct), 'List');
-    assert.equal(modifier(paneList, 'contentEndOffset')[0].getText(), '16', `${paneStruct} List must keep 16vp end offset`);
+    assert.equal(modifier(paneList, 'contentEndOffset')[0].getText(), '16 + this.bottomInset', `${paneStruct} List must keep 16vp end offset plus bottom inset`);
   }
 
   // Top more menu (chrome menuId/menuEnabled/menuVisible + more sheet) must be owned strictly by non-transitioning catalog layer

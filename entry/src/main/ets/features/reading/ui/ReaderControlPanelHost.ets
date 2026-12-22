@@ -429,10 +429,6 @@ export struct ReaderControlPanel {
   }
 
   private syncNativeDirectSheetMount(): void {
-    if (!this.nativeDirectSheetRequested()) {
-      this.nativeDirectSheetBodyWidth = 0;
-      this.nativeDirectSheetBodyHeight = 0;
-    }
     if (this.nativeDirectSheetRequested() && !this.nativeDirectSheetMounted) {
       this.nativeDirectSheetMounted = true;
     }
@@ -449,10 +445,11 @@ export struct ReaderControlPanel {
     const spec = resolveSheetSpec('reader-control-details');
     const viewport = readerBottomSheetViewport(readerWindowMetrics());
     const cap = Math.min(this.geometry.directSheetHeight(), viewport.viewport.height);
-    if (this.nativeDirectSheetBodyHeight > 0) return Math.min(this.nativeDirectSheetBodyHeight, cap);
     const header = spec.handleTop + spec.handleHeight + spec.handleBottom + spec.titleBottom +
       Math.max(spec.closeSize, spec.titleHeight, Math.ceil(spec.titleLineHeight * this.currentFacts().geometry.fontScale));
-    return Math.max(0, cap - header - readerBottomSheetBottomPadding(viewport.bottomSafeInset, spec.contentBottom));
+    const maxBodyHeight = Math.max(0, cap - header - readerBottomSheetBottomPadding(viewport.bottomSafeInset, spec.contentBottom));
+    if (this.nativeDirectSheetBodyHeight > 0) return Math.min(this.nativeDirectSheetBodyHeight, maxBodyHeight);
+    return maxBodyHeight;
   }
 
   @Builder

@@ -2,16 +2,28 @@ import { motionSegment } from '../../../ui/foundation/MotionTimeline.ts';
 import type { ReaderSessionMorphSourceKind, ReaderSessionMorphSourceMeasurement } from './ReaderSessionMorphState';
 import { readerSessionCapsuleMinimumWidth, READER_SESSION_CAPSULE_HEIGHT, type ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
 
-/** Physical milliseconds from the native source transfer to the stage. */
-export const READER_SESSION_LAUNCH_DURATION_MS = 380;
-export const READER_SESSION_LAUNCH_FLIGHT_MS = 220;
-const READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS = 160;
-const READER_SESSION_LAUNCH_EXPAND_START_MS = READER_SESSION_LAUNCH_FLIGHT_MS;
+/** Physical milliseconds from the native source transfer to the stage (crisp 500ms, no blur). */
+export const READER_SESSION_LAUNCH_DURATION_MS = 500;
+export const READER_SESSION_LAUNCH_FLIGHT_START_MS = 0;
+export const READER_SESSION_LAUNCH_FLIGHT_MS = 280;
+export const READER_SESSION_LAUNCH_DOT_HOLD_MS = 60;
+export const READER_SESSION_LAUNCH_EXPAND_START_MS =
+  READER_SESSION_LAUNCH_FLIGHT_MS + READER_SESSION_LAUNCH_DOT_HOLD_MS;
 const READER_SESSION_LAUNCH_EXPAND_MS =
   READER_SESSION_LAUNCH_DURATION_MS - READER_SESSION_LAUNCH_EXPAND_START_MS;
+const READER_SESSION_LAUNCH_CHROME_EXIT_START_MS = 0;
+export const READER_SESSION_LAUNCH_CONTROL_RELEASE_MS = 200;
+const READER_SESSION_LAUNCH_IMMERSIVE_START_MS = 0;
+const READER_SESSION_LAUNCH_IMMERSIVE_MS = 140;
+const READER_SESSION_LAUNCH_SHARP_FADE_START_MS = 140;
+const READER_SESSION_LAUNCH_SHARP_FADE_MS = 120;
+const READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS = 150;
+const READER_SESSION_LAUNCH_SURFACE_HANDOFF_END_MS = 250;
+// Reveal pause only after the proxy has landed at the 24x24 dot (T3 invariant).
+const READER_SESSION_LAUNCH_PAUSE_HANDOFF_START_MS = READER_SESSION_LAUNCH_FLIGHT_MS;
 const READER_SESSION_LAUNCH_SOURCE_RELEASE_MS = READER_SESSION_LAUNCH_FLIGHT_MS;
-export const READER_SESSION_LAUNCH_CONTROL_RELEASE_MS = READER_SESSION_LAUNCH_FLIGHT_MS;
-const READER_SESSION_LAUNCH_CAPSULE_CONTENT_REVEAL_MS = 56;
+// Keep the footer at its resting right edge until the approaching circle nears landing.
+const READER_SESSION_LAUNCH_FOOTER_YIELD_START_MS = 180;
 const READER_SESSION_LAUNCH_PAUSE_GAP_VP = 4;
 
 export interface ReaderSessionLaunchCurves {
@@ -19,6 +31,7 @@ export interface ReaderSessionLaunchCurves {
   controlsExit: (p: number) => number;
   expand: (p: number) => number;
   easeOut: (p: number) => number;
+  easeInOut?: (p: number) => number;
 }
 
 export interface ReaderSessionLaunchDesign {
@@ -38,13 +51,13 @@ export interface ReaderSessionLaunchDesign {
 }
 
 const QUICK_AUTO: ReaderSessionLaunchDesign = {
-  type: 'autoPage', width: 286, height: 196, capsuleWidth: 96, contentScale: .084,
-  contentTranslateX: -131, contentTranslateY: -86, contentBaseOffset: -1, sourceRadius: 8,
+  type: 'autoPage', width: 264, height: 104, capsuleWidth: 96, contentScale: 24 / 264,
+  contentTranslateX: -120, contentTranslateY: -40, contentBaseOffset: 0, sourceRadius: 8,
   footerStart: 101.45, footerDot: 72, footerEnd: 0, dockExitDistance: 348.557,
 };
 const QUICK_TTS: ReaderSessionLaunchDesign = {
-  type: 'tts', width: 286, height: 190, capsuleWidth: 94, contentScale: .084,
-  contentTranslateX: -131, contentTranslateY: -83, contentBaseOffset: -1, sourceRadius: 8,
+  type: 'tts', width: 264, height: 66, capsuleWidth: 94, contentScale: 24 / 264,
+  contentTranslateX: -120, contentTranslateY: -21, contentBaseOffset: 0, sourceRadius: 9,
   footerStart: 101.452, footerDot: 72, footerEnd: 2, dockExitDistance: 348.557,
 };
 const FULL_AUTO: ReaderSessionLaunchDesign = {
@@ -161,7 +174,7 @@ export function buildReaderSessionLaunchGeometry(
   };
 }
 
-export type ReaderSessionLaunchPhase = 'flight' | 'expand' | 'settled';
+export type ReaderSessionLaunchPhase = 'flight' | 'dot' | 'expand' | 'settled';
 
 /** One immutable render sample shared by the visual actors and the Window owner. */
 export interface ReaderSessionLaunchSample {
@@ -190,6 +203,8 @@ export interface ReaderSessionLaunchSample {
   readonly canonicalSurfaceHeight: number;
   readonly canonicalSurfaceOpacity: number;
   readonly sharpOpacity: number;
+  readonly blurOpacity: number;
+  readonly sourceBlurRadius: number;
   readonly sourceContentScale: number;
   readonly sourceContentTranslateX: number;
   readonly sourceContentTranslateY: number;
@@ -213,13 +228,24 @@ export function sampleReaderSessionLaunch(
 ): ReaderSessionLaunchSample {
   const time = reducedMotion ? READER_SESSION_LAUNCH_DURATION_MS :
     Math.max(0, Math.min(READER_SESSION_LAUNCH_DURATION_MS, Number.isFinite(elapsedMs) ? elapsedMs : 0));
-  const flight = motionSegment(time, 0, READER_SESSION_LAUNCH_FLIGHT_MS, curves.flight);
-  const expansion = motionSegment(time, READER_SESSION_LAUNCH_EXPAND_START_MS, READER_SESSION_LAUNCH_EXPAND_MS, curves.expand);
-  const handoff = motionSegment(time, READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS,
-    READER_SESSION_LAUNCH_FLIGHT_MS - READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS, curves.easeOut);
-  const capsuleContentReveal = motionSegment(time, READER_SESSION_LAUNCH_SOURCE_RELEASE_MS,
-    READER_SESSION_LAUNCH_CAPSULE_CONTENT_REVEAL_MS, curves.easeOut);
-  const outgoing = motionSegment(time, 0, READER_SESSION_LAUNCH_CONTROL_RELEASE_MS, curves.controlsExit);
+  const easeInOut = curves.easeInOut ?? curves.flight;
+  const flight = motionSegment(time, READER_SESSION_LAUNCH_FLIGHT_START_MS,
+    READER_SESSION_LAUNCH_FLIGHT_MS - READER_SESSION_LAUNCH_FLIGHT_START_MS, curves.flight);
+  const expansion = motionSegment(time, READER_SESSION_LAUNCH_EXPAND_START_MS,
+    READER_SESSION_LAUNCH_EXPAND_MS, curves.expand);
+  const surfaceHandoff = motionSegment(time, READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS,
+    READER_SESSION_LAUNCH_SURFACE_HANDOFF_END_MS - READER_SESSION_LAUNCH_SURFACE_HANDOFF_START_MS, curves.easeOut);
+  const pauseHandoff = motionSegment(time, READER_SESSION_LAUNCH_PAUSE_HANDOFF_START_MS,
+    READER_SESSION_LAUNCH_EXPAND_START_MS - READER_SESSION_LAUNCH_PAUSE_HANDOFF_START_MS, curves.easeOut);
+  const outgoing = motionSegment(time, READER_SESSION_LAUNCH_CHROME_EXIT_START_MS,
+    READER_SESSION_LAUNCH_CONTROL_RELEASE_MS - READER_SESSION_LAUNCH_CHROME_EXIT_START_MS, curves.controlsExit);
+  const immersive = motionSegment(time, READER_SESSION_LAUNCH_IMMERSIVE_START_MS,
+    READER_SESSION_LAUNCH_IMMERSIVE_MS, curves.easeOut);
+  const sharpFade = motionSegment(time, READER_SESSION_LAUNCH_SHARP_FADE_START_MS,
+    READER_SESSION_LAUNCH_SHARP_FADE_MS, curves.controlsExit);
+  const blurOpacity = 0;
+  const sourceBlurRadius = 0;
+  const leadingOpacity = time >= READER_SESSION_LAUNCH_EXPAND_START_MS ? 1 : 0;
   const expandedWidth = geometry.capsuleWidth - READER_SESSION_CAPSULE_HEIGHT;
   const expandedHeight = geometry.capsuleHeight - READER_SESSION_CAPSULE_HEIGHT;
   const proxyLeft = geometry.sourceLeft + (geometry.dotLeft - geometry.sourceLeft) * flight - expandedWidth * expansion;
@@ -228,18 +254,23 @@ export function sampleReaderSessionLaunch(
   const proxyHeight = geometry.sourceHeight +
     (READER_SESSION_CAPSULE_HEIGHT - geometry.sourceHeight) * flight + expandedHeight * expansion;
   const flying = time < READER_SESSION_LAUNCH_FLIGHT_MS;
+  const dotHolding = time >= READER_SESSION_LAUNCH_FLIGHT_MS && time < READER_SESSION_LAUNCH_EXPAND_START_MS;
   // The dock paints the live controls. Introduce only the capsule's round
   // surface during the crossfade, then expand it with the landed proxy.
   const canonicalSurfaceWidth = flying ? Math.min(READER_SESSION_CAPSULE_HEIGHT, proxyWidth) : proxyWidth;
   const canonicalSurfaceHeight = flying ? Math.min(READER_SESSION_CAPSULE_HEIGHT, proxyHeight) : proxyHeight;
-  const authoredFooter = geometry.footerStart + (geometry.footerDot - geometry.footerStart) * flight +
-    (geometry.footerEnd - geometry.footerDot) * expansion;
+  const footerFlight = motionSegment(time, READER_SESSION_LAUNCH_FOOTER_YIELD_START_MS,
+    READER_SESSION_LAUNCH_FLIGHT_MS - READER_SESSION_LAUNCH_FOOTER_YIELD_START_MS, easeInOut);
+  const footerExpand = motionSegment(time, READER_SESSION_LAUNCH_EXPAND_START_MS,
+    READER_SESSION_LAUNCH_EXPAND_MS, easeInOut);
+  const authoredFooter = geometry.footerStart + (geometry.footerDot - geometry.footerStart) * footerFlight +
+    (geometry.footerEnd - geometry.footerDot) * footerExpand;
   // Keep the footer to the left of the shell once they share the same lane.
   const footerOffset = time >= READER_SESSION_LAUNCH_SOURCE_RELEASE_MS ?
     Math.min(authoredFooter, proxyLeft - geometry.targetLeft) : authoredFooter;
   const finished = time >= READER_SESSION_LAUNCH_DURATION_MS;
   return {
-    timeMs: time, phase: finished ? 'settled' : flying ? 'flight' : 'expand',
+    timeMs: time, phase: finished ? 'settled' : flying ? 'flight' : dotHolding ? 'dot' : 'expand',
     type: geometry.type, finished, settled: finished,
     sourceNeeded: time < READER_SESSION_LAUNCH_SOURCE_RELEASE_MS,
     controlsPresented: time < READER_SESSION_LAUNCH_CONTROL_RELEASE_MS,
@@ -256,18 +287,20 @@ export function sampleReaderSessionLaunch(
     sourceClipRightInset: geometry.sourceClipRightInset * (1 - flight),
     sourceClipBottomInset: geometry.sourceClipBottomInset * (1 - flight),
     sourceContentBaseOffset: geometry.contentBaseOffset,
-    canonicalSurfaceWidth, canonicalSurfaceHeight, canonicalSurfaceOpacity: handoff,
-    sharpOpacity: 1 - handoff,
+    canonicalSurfaceWidth, canonicalSurfaceHeight, canonicalSurfaceOpacity: surfaceHandoff,
+    sharpOpacity: 1 - sharpFade,
+    blurOpacity,
+    sourceBlurRadius,
     sourceContentScale: 1 + (geometry.contentFinalScale - 1) * flight,
     sourceContentTranslateX: geometry.contentFinalTranslateX * flight,
     sourceContentTranslateY: geometry.contentFinalTranslateY * flight,
     leadingOffsetX: -expandedWidth * (1 - expansion),
-    leadingOpacity: capsuleContentReveal,
-    pauseX: READER_SESSION_LAUNCH_PAUSE_GAP_VP + expandedWidth * expansion, pauseOpacity: capsuleContentReveal,
+    leadingOpacity,
+    pauseX: READER_SESSION_LAUNCH_PAUSE_GAP_VP + expandedWidth * expansion, pauseOpacity: pauseHandoff,
     capsuleWidth: geometry.capsuleWidth, capsuleHeight: geometry.capsuleHeight,
     footerTranslateX: footerOffset,
-    footerOpacity: expansion, immersiveOpacity: outgoing,
-    topBarOffsetY: -geometry.topBarExitDistance * outgoing,
+    footerOpacity: immersive, immersiveOpacity: immersive,
+    topBarOffsetY: outgoing === 0 ? 0 : -geometry.topBarExitDistance * outgoing,
     dockOffsetY: geometry.dockExitDistance * outgoing,
   };
 }

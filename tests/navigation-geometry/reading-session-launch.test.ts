@@ -164,10 +164,11 @@ test('after leaving the frozen origin the moving card separates from the departi
   assert.ok(geometry);
   const launchCurves = {
     ...curves,
-    flight: (progress: number): number => nativeBezier(progress, 0.3, 0.45),
-    controlsExit: standard,
+    flight: (progress: number): number => nativeBezier(progress, 0.4, 0.2),
+    controlsExit: (progress: number): number => nativeBezier(progress, 0.42, 1),
+    easeInOut: (progress: number): number => nativeBezier(progress, 0.42, 0.58),
   };
-  for (const elapsed of [45, 79]) {
+  for (const elapsed of [200, 210]) {
     const sample = sampleReaderSessionLaunch(elapsed, geometry, launchCurves);
     const gap = dockTop + sample.dockOffsetY - sample.proxyTop - sample.proxyHeight;
     assert.ok(gap >= 8, `expected a visible gap at ${elapsed}ms, had ${gap.toFixed(1)}vp`);
@@ -192,16 +193,17 @@ test('a delayed first presentation frame still starts the nonlinear flight at th
   assert.equal(first.sharpOpacity, 1);
   assert.equal(first.expansion, 0);
 
-  const moving = controller.advance(start.generation, 330)?.sample;
+  const moving = controller.advance(start.generation, 402)?.sample;
   assert.ok(moving && moving.flight > 0 && moving.flight < 1);
   assert.ok(moving.proxyTop > first.proxyTop && moving.proxyHeight < first.proxyHeight);
   assert.ok(moving.sharpOpacity > 0);
   assert.equal(moving.expansion, 0);
-  const point = controller.advance(start.generation, 502)?.sample;
+  const point = controller.advance(start.generation, 742)?.sample;
   assert.ok(point);
+  assert.equal(point.phase, 'dot');
   assert.equal(point.proxyHeight, 24);
   assert.equal(point.expansion, 0);
-  const expanded = controller.advance(start.generation, 542)?.sample;
+  const expanded = controller.advance(start.generation, 882)?.sample;
   assert.ok(expanded && expanded.expansion > 0 && expanded.proxyWidth > point.proxyWidth);
   assert.ok(Math.abs(expanded.proxyLeft + expanded.proxyWidth - point.proxyLeft - point.proxyWidth) < 0.001);
 });
@@ -213,21 +215,23 @@ test('a frame straddling the flight boundary presents the dot before expansion w
   assert.equal(controller.confirmSourceTransfer(generation, 132, true, true), 'present');
   const sample = (elapsed: number) => controller.advance(generation, 148 + elapsed)!.sample;
   assert.equal(sample(0).expansion, 0);
-  assert.ok(sample(204).proxyWidth > 24);
-  // A 31 ms interval crosses 220 ms without ever ticking at exactly 220.
-  const dot = sample(235);
+  assert.ok(sample(264).proxyWidth > 24);
+  // A 31 ms interval crosses 280 ms without ever ticking at exactly 280.
+  const dot = sample(295);
+  assert.equal(dot.phase, 'dot');
   assert.equal(dot.proxyWidth, 24);
   assert.equal(dot.proxyHeight, 24);
   assert.equal(dot.proxyLeft, geometry.dotLeft);
   assert.equal(dot.canonicalSurfaceOpacity, 1);
   assert.equal(dot.leadingOpacity, 0);
-  assert.equal(sample(235).expansion, 0);
-  assert.equal(sample(231).expansion, 0);
-  const expanded = sample(251);
+  assert.equal(sample(295).expansion, 0);
+  assert.equal(sample(320).expansion, 0);
+  const expanded = sample(360);
+  assert.equal(expanded.phase, 'expand');
   assert.ok(expanded.proxyWidth > 24);
   assert.ok(Math.abs(expanded.proxyLeft + expanded.proxyWidth - (dot.proxyLeft + 24)) < 0.001);
-  assert.equal(sample(379).finished, false);
-  assert.equal(sample(380).finished, true);
+  assert.equal(sample(499).finished, false);
+  assert.equal(sample(500).finished, true);
 });
 
 test('a missing or stale native transfer cannot block playback or resume a cancelled launch', () => {
@@ -263,8 +267,8 @@ for (const kind of ['quickTts', 'quickAutoPage'] as const) {
       assert.equal(first.sourceRadius, 12);
       assert.equal(first.sourceContentBaseOffset, 0);
       assert.equal(first.sourceContentScale, 1);
-      const docked = sampleReaderSessionLaunch(220, geometry, curves);
-      assert.equal(docked.phase, 'expand');
+      const docked = sampleReaderSessionLaunch(280, geometry, curves);
+      assert.equal(docked.phase, 'dot');
       assert.equal(docked.flight, 1);
       assert.equal(docked.expansion, 0);
       assert.deepEqual([docked.proxyLeft, docked.proxyTop, docked.proxyWidth, docked.proxyHeight],
@@ -272,7 +276,7 @@ for (const kind of ['quickTts', 'quickAutoPage'] as const) {
       assert.ok(Math.abs(Math.max(width, height) * docked.sourceContentScale - 24) < 1e-6);
       assert.equal(width / 2 + docked.sourceContentTranslateX, 12);
       assert.equal(height / 2 + docked.sourceContentTranslateY, 12);
-      const settled = sampleReaderSessionLaunch(380, geometry, curves);
+      const settled = sampleReaderSessionLaunch(500, geometry, curves);
       assert.deepEqual([settled.proxyLeft, settled.proxyTop, settled.proxyWidth, settled.proxyHeight],
         [230, 770, kind === 'quickTts' ? 94 : 96, 24]);
     }
@@ -289,25 +293,35 @@ for (const kind of ['quickTts', 'quickAutoPage'] as const) {
     let previous = sampleReaderSessionLaunch(0, geometry, curves);
     assert.equal(previous.sharpOpacity, 1);
     assert.equal(previous.canonicalSurfaceOpacity, 0);
-    const moving = sampleReaderSessionLaunch(190, geometry, curves);
-    assert.ok(moving.sharpOpacity > 0 && moving.sharpOpacity < 1);
-    assert.ok(moving.canonicalSurfaceOpacity > 0 && moving.canonicalSurfaceOpacity < 1);
+    const moving = sampleReaderSessionLaunch(260, geometry, curves);
+    assert.equal(moving.sharpOpacity, 0);
+    assert.equal(moving.blurOpacity, 0);
+    assert.equal(moving.sourceBlurRadius, 0);
+    assert.equal(moving.canonicalSurfaceOpacity, 1);
+    assert.equal(moving.pauseOpacity, 0);
     assert.deepEqual([moving.canonicalSurfaceWidth, moving.canonicalSurfaceHeight], [24, 24]);
     assert.ok(moving.proxyWidth > moving.canonicalSurfaceWidth);
-    const landed = sampleReaderSessionLaunch(220, geometry, curves);
+    const landed = sampleReaderSessionLaunch(280, geometry, curves);
     assert.deepEqual([landed.canonicalSurfaceWidth, landed.canonicalSurfaceHeight, landed.canonicalSurfaceOpacity], [24, 24, 1]);
-    for (let ms = 1; ms <= 380; ms++) {
+    for (let ms = 1; ms <= 500; ms++) {
       const sample = sampleReaderSessionLaunch(ms, geometry, curves);
       assert.ok(sample.sharpOpacity <= previous.sharpOpacity);
       assert.ok(sample.canonicalSurfaceOpacity >= previous.canonicalSurfaceOpacity);
+      assert.equal(sample.sourceBlurRadius, 0);
+      assert.equal(sample.blurOpacity, 0);
       assert.ok(sample.leadingOpacity >= previous.leadingOpacity);
       assert.ok(sample.pauseOpacity >= previous.pauseOpacity);
-      assert.ok(Math.max(sample.sharpOpacity, sample.canonicalSurfaceOpacity) >= 0.5);
+      if (ms < 280) {
+        assert.equal(sample.pauseOpacity, 0);
+        assert.equal(sample.leadingOpacity, 0);
+      }
       if (sample.sharpOpacity > 0) {
         assert.equal(sample.leadingOpacity, 0);
         assert.equal(sample.pauseOpacity, 0);
       }
-      if (ms >= 220) {
+      assert.ok(Math.max(sample.sharpOpacity, sample.canonicalSurfaceOpacity) >= 0.5,
+        `visibility dip at ${ms}ms: sharp=${sample.sharpOpacity} surface=${sample.canonicalSurfaceOpacity}`);
+      if (ms >= 280) {
         assert.ok(Math.abs(sample.proxyLeft + sample.canonicalSurfaceWidth - (geometry.dotLeft + 24)) < 1e-6);
       }
       previous = sample;
@@ -556,7 +570,7 @@ function createLaunchHostFixture(options: { reduceMotion?: boolean } = {}) {
   };
 }
 
-test('380ms flight settlement preserves stage and flightOriginLocation while releasing chrome overlay, volume keys, and smart gestures', async () => {
+test('760ms flight settlement preserves stage and flightOriginLocation while releasing chrome overlay, volume keys, and smart gestures', async () => {
   const realDateNow = Date.now;
   let now = 1000;
   Date.now = () => now;
@@ -585,11 +599,11 @@ test('380ms flight settlement preserves stage and flightOriginLocation while rel
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
 
     fixture.flushFrames(); // First drawable frame anchors the timeline.
-    // Advance past 380ms flight duration (1032 + 400 = 1432ms)
-    now = 1432;
+    // Advance past 760ms Plan B flight duration (1032 + 780 = 1812ms)
+    now = 1812;
     fixture.flushFrames();
 
-    // At 380ms+: finish() must NOT be called; stage & origin remain intact for tap-to-return / J9-J10
+    // At 760ms+: finish() must NOT be called; stage & origin remain intact for tap-to-return / J9-J10
     const settled = fixture.renderState.overlay.sessionLaunch;
     assert.ok(settled);
     assert.equal(settled.ownership, 'stage');
@@ -600,7 +614,7 @@ test('380ms flight settlement preserves stage and flightOriginLocation while rel
     assert.equal(fixture.renderState.overlay.launchChromeOverlayActive(), false);
     assert.equal(fixture.storageMap.get('readerSessionChromeOverlayActive'), false);
 
-    // Volume keys and smart gestures are unblocked once the 380ms flight finishes
+    // Volume keys and smart gestures are unblocked once the 760ms flight finishes
     assert.equal(typeof globalThis['__launchTestState'].volumeKeyHandler, 'function');
     assert.equal(globalThis['__launchTestState'].smartGestureDecide?.('slideForward'), 'pageNext');
 
@@ -630,11 +644,11 @@ test('reconcileLayout preserves flightOriginLocation before finish() clears it',
     now = 2032;
     fixture.host.onOriginalSourceRetired(gen2, 'quick-auto');
     fixture.flushFrames(); // First drawable frame anchors the timeline.
-    now = 2432;
+    now = 2812;
     fixture.flushFrames();
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);
 
-    // Layout changes (e.g. viewport resize or theme change) after 380ms settlement
+    // Layout changes (e.g. viewport resize or theme change) after 760ms settlement
     fixture.setLayoutSignature('720x1000:paged:tablet');
     fixture.host.reconcileLayout();
 
@@ -1026,38 +1040,51 @@ test('production beginSessionCapsuleMorph drives frames via postFrameCallback an
     assert.equal(fixture.renderState.overlay.sessionLaunchFooterOpacity,
       fixture.renderState.overlay.sessionLaunch!.sample.footerOpacity);
 
-    // At 208ms (flight phase, < 220ms): footer expansion has not begun yet.
-    now = 8240;
+    // At 120ms (early flight, before footer yield starts at 180ms): footer stays put at resting right edge.
+    now = 8152;
     const flightCb = fixture.frameCallbacks.shift();
     assert.ok(flightCb, 'expected next frame scheduled via postFrameCallback');
     flightCb();
     const flightSample = fixture.renderState.overlay.sessionLaunch!.sample;
     assert.equal(flightSample.phase, 'flight');
-    assert.equal(flightSample.footerOpacity, 0);
+    assert.equal(flightSample.pauseOpacity, 0);
+    assert.equal(flightSample.footerTranslateX, fixture.renderState.overlay.sessionLaunch!.geometry.footerStart);
 
-    // At 235ms the first frame across the boundary must show only the round surface.
-    now = 8267;
+    // Crossing 280ms snaps the first dot-hold frame to 280ms (pauseOpacity === 0).
+    now = 8322;
     const landingCb = fixture.frameCallbacks.shift();
-    assert.ok(landingCb, 'expected landing via postFrameCallback');
+    assert.ok(landingCb, 'expected dot-hold frame via postFrameCallback');
     landingCb();
     const landing = fixture.renderState.overlay.sessionLaunch!.sample;
+    assert.equal(landing.phase, 'dot');
     assert.equal(landing.proxyWidth, 24);
     assert.equal(landing.proxyHeight, 24);
     assert.equal(landing.canonicalSurfaceOpacity, 1);
     assert.equal(landing.leadingOpacity, 0);
     assert.equal(landing.pauseOpacity, 0);
-    assert.equal(fixture.renderState.overlay.sessionLaunchFooterOpacity, 0);
+    assert.equal(fixture.renderState.overlay.sessionLaunchFooterOpacity, 1);
 
-    // At 260ms (expand phase, 220..380ms): footer expands monotonically with the capsule.
-    now = 8292;
+    // At 310ms (inside dot hold 280..340ms): pause fades in cleanly after landing.
+    now = 8342;
+    const pauseCb = fixture.frameCallbacks.shift();
+    assert.ok(pauseCb, 'expected pause fade frame via postFrameCallback');
+    pauseCb();
+    const pausing = fixture.renderState.overlay.sessionLaunch!.sample;
+    assert.equal(pausing.phase, 'dot');
+    assert.ok(pausing.pauseOpacity > 0 && pausing.pauseOpacity < 1);
+    assert.equal(pausing.leadingOpacity, 0);
+
+    // At 420ms (expand phase, 340..500ms): leading snaps visible and footer expands synchronously.
+    now = 8452;
     const midCb = fixture.frameCallbacks.shift();
     assert.ok(midCb, 'expected expand-phase frame scheduled via postFrameCallback');
     midCb();
     const midSample = fixture.renderState.overlay.sessionLaunch!.sample;
     assert.equal(midSample.phase, 'expand');
+    assert.equal(midSample.leadingOpacity, 1);
+    assert.equal(midSample.pauseOpacity, 1);
     assert.equal(fixture.renderState.overlay.sessionLaunchFooterOffset, midSample.footerTranslateX);
-    assert.equal(fixture.renderState.overlay.sessionLaunchFooterOpacity, midSample.footerOpacity);
-    assert.ok(midSample.footerOpacity > 0 && midSample.footerOpacity < 1);
+    assert.equal(fixture.renderState.overlay.sessionLaunchFooterOpacity, 1);
   } finally {
     Date.now = realDateNow;
     fixture.cleanup();
@@ -1094,7 +1121,7 @@ test('onSessionStopped drives 200ms reader.session.capsule.exit with footer exit
     now = 9032;
     fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
     fixture.flushFrames(); // First drawable frame anchors the timeline.
-    now = 9450;
+    now = 9832;
     fixture.flushFrames();
     assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);
 
@@ -1132,7 +1159,7 @@ test('onSessionStopped drives 200ms reader.session.capsule.exit with footer exit
     now = 9532;
     fixture.host.onOriginalSourceRetired(nextGen, 'quick-auto');
     fixture.flushFrames(); // First drawable frame anchors the timeline.
-    now = 9950;
+    now = 10332;
     fixture.flushFrames();
     fixture.host.onSessionStopped('autoPage');
     const priorAnimator = fixture.exitAnimators[1]!;
@@ -1204,7 +1231,7 @@ test('reverse handoff invokes restoreControlAfterHandoff at most once per genera
       fixture.host.onOriginalSourceRetired(gen, actorId);
       assert.equal(fixture.renderState.overlay.sessionLaunch?.sourceTransfer, 'presenting');
       fixture.flushFrames(); // First drawable frame anchors the timeline.
-      now += 400;
+      now += 780;
       fixture.flushFrames();
       assert.equal(fixture.renderState.overlay.sessionLaunch?.sample.finished, true);
       return gen;
@@ -1282,5 +1309,169 @@ test('reverse handoff invokes restoreControlAfterHandoff at most once per genera
     globalThis.clearTimeout = realClearTimeout;
     Date.now = realDateNow;
     fixture.cleanup();
+  }
+});
+
+test('settled launch preserves footer capsule footprint and keeps autoPage/tts priority identical to sessionCapsuleType', () => {
+  const realDateNow = Date.now;
+  let now = 20_000;
+  Date.now = () => now;
+  const fixture = createLaunchHostFixture();
+  try {
+    // (a) Initial idle state reserves nothing.
+    assert.deepEqual(fixture.renderState.activeSessionCapsuleFootprint(), { visible: false, width: 0, height: 0 });
+
+    // Takeover state: autoPage running while tts is paused -> both owners must agree on 'autoPage'.
+    fixture.renderState.session.autoPageStatus = 'running';
+    fixture.renderState.session.ttsState = { ...createReaderTtsState(false), status: 'paused' };
+    assert.equal(fixture.renderState.activePlaybackCapsuleKind(), 'autoPage');
+    assert.equal(fixture.host.sessionCapsuleType(), 'autoPage');
+
+    // (e) Mismatched standing measurement ('tts') must be rejected while 'autoPage' is active.
+    fixture.renderState.chrome.sessionCapsuleMeasurement = { kind: 'tts', identity: 'stale-tts', width: 94, height: 24 };
+    assert.deepEqual(fixture.renderState.activeSessionCapsuleFootprint(), { visible: false, width: 0, height: 0 });
+    fixture.renderState.chrome.sessionCapsuleMeasurement = undefined;
+
+    // Launch autoPage and settle past 760ms with no standing sessionCapsuleMeasurement yet.
+    assert.equal(fixture.host.beginSessionCapsuleMorph('autoPage'), true);
+    now += 16;
+    const gen = fixture.renderState.overlay.sessionLaunch!.generation;
+    fixture.host.onLaunchProxyReady(gen, 268, 138);
+    fixture.flushFrames();
+    now += 16;
+    fixture.host.onOriginalSourceRetired(gen, 'quick-auto');
+    fixture.flushFrames(); // Anchor t=0 on first drawable frame.
+
+    // (c) Mid-flight exitPending keeps reservation while sample.finished === false.
+    const inflight = fixture.renderState.overlay.sessionLaunch!;
+    fixture.renderState.overlay.sessionLaunch = { ...inflight, ownership: 'exitPending' };
+    assert.deepEqual(fixture.renderState.activeSessionCapsuleFootprint(), { visible: true, width: 96, height: 24 });
+    fixture.renderState.overlay.sessionLaunch = inflight;
+
+    now += 800;
+    fixture.flushFrames();
+
+    // (b) Settled stage without standing measurement reserves paintHeight (24), not targetHeight (44).
+    const settled = fixture.renderState.overlay.sessionLaunch!;
+    assert.equal(settled.sample.finished, true);
+    assert.equal(fixture.renderState.overlay.launchChromeOverlayActive(), false);
+    assert.equal(fixture.renderState.chrome.sessionCapsuleMeasurement, undefined);
+    assert.deepEqual(fixture.renderState.activeSessionCapsuleFootprint(), { visible: true, width: 96, height: 24 });
+
+    // Settled exitPending with footerExiting === false releases stage reservation.
+    fixture.renderState.overlay.sessionLaunch = { ...settled, ownership: 'exitPending' };
+    assert.deepEqual(fixture.renderState.activeSessionCapsuleFootprint(), { visible: false, width: 0, height: 0 });
+
+    // (d) sessionLaunchFooterExiting keeps reservation from footer capsule dimensions.
+    fixture.renderState.overlay.sessionLaunch = undefined;
+    fixture.renderState.overlay.sessionLaunchFooterExiting = true;
+    fixture.renderState.overlay.sessionLaunchFooterCapsuleWidth = 98;
+    fixture.renderState.overlay.sessionLaunchFooterCapsuleHeight = 24;
+    assert.deepEqual(fixture.renderState.activeSessionCapsuleFootprint(), { visible: true, width: 98, height: 24 });
+    fixture.renderState.overlay.sessionLaunchFooterExiting = false;
+
+    // (f) Matching standing measurement is accepted once active kind matches.
+    fixture.renderState.chrome.sessionCapsuleMeasurement = { kind: 'autoPage', identity: 'live-auto', width: 102, height: 26 };
+    assert.deepEqual(fixture.renderState.activeSessionCapsuleFootprint(), { visible: true, width: 102, height: 26 });
+
+    // (g) Stopping playback releases reservation even if a stale measurement remains.
+    fixture.renderState.session.autoPageStatus = 'stopped';
+    fixture.renderState.session.ttsState = createReaderTtsState(false);
+    assert.deepEqual(fixture.renderState.activeSessionCapsuleFootprint(), { visible: false, width: 0, height: 0 });
+  } finally {
+    Date.now = realDateNow;
+    fixture.cleanup();
+  }
+});
+
+test('crisp 500ms timeline removes blur, keeps pause strictly after 280ms dot landing, and yields footer near landing', () => {
+  for (const kind of ['quickAutoPage', 'quickTts'] as const) {
+    const geometry = buildReaderSessionLaunchGeometry({
+      source: {
+        kind, actorId: kind, left: 36, top: 537, width: 264, height: kind === 'quickTts' ? 66 : 104,
+        revision: 1, visibleLeft: 0, visibleTop: 0, visibleRight: 264, visibleBottom: kind === 'quickTts' ? 66 : 104,
+        cornerRadius: kind === 'quickTts' ? 9 : 8,
+      },
+      fixedIsland: true,
+      targetLeft: kind === 'quickTts' ? 271 : 269,
+      targetTop: 797,
+      topBarExitDistance: 73,
+      dockExitDistance: 348.557,
+    });
+    assert.ok(geometry);
+    const planBCurves = {
+      flight: (p: number): number => nativeBezier(p, 0.4, 0.2),
+      controlsExit: (p: number): number => nativeBezier(p, 0.42, 1),
+      expand: standard,
+      easeOut: (p: number): number => nativeBezier(p, 0, 0.58),
+      easeInOut: (p: number): number => nativeBezier(p, 0.42, 0.58),
+    };
+
+    const s0 = sampleReaderSessionLaunch(0, geometry, planBCurves, false);
+    assert.equal(s0.phase, 'flight');
+    assert.equal(s0.sharpOpacity, 1);
+    assert.equal(s0.blurOpacity, 0);
+    assert.equal(s0.sourceBlurRadius, 0);
+    assert.equal(s0.controlsPresented, true);
+    assert.equal(s0.dockOffsetY, 0);
+    assert.equal(s0.topBarOffsetY, 0);
+    assert.equal(s0.immersiveOpacity, 0);
+    assert.equal(s0.footerTranslateX, geometry.footerStart);
+
+    // Footer stays put until the shrinking circle approaches landing (180ms).
+    const s170 = sampleReaderSessionLaunch(170, geometry, planBCurves, false);
+    assert.equal(s170.footerTranslateX, geometry.footerStart);
+    assert.equal(s170.pauseOpacity, 0);
+
+    const s200 = sampleReaderSessionLaunch(200, geometry, planBCurves, false);
+    assert.equal(s200.controlsPresented, false);
+    assert.equal(s200.sourceNeeded, true);
+    assert.equal(s200.dockOffsetY, geometry.dockExitDistance);
+    assert.equal(s200.topBarOffsetY, -geometry.topBarExitDistance);
+    assert.ok(s200.footerTranslateX < geometry.footerStart && s200.footerTranslateX > geometry.footerDot);
+    assert.equal(s200.pauseOpacity, 0);
+
+    const s280 = sampleReaderSessionLaunch(280, geometry, planBCurves, false);
+    assert.equal(s280.phase, 'dot');
+    assert.equal(s280.proxyWidth, 24);
+    assert.equal(s280.proxyHeight, 24);
+    assert.equal(s280.sourceNeeded, false);
+    assert.equal(s280.canonicalSurfaceOpacity, 1);
+    assert.equal(s280.pauseOpacity, 0);
+    assert.equal(s280.leadingOpacity, 0);
+    assert.equal(s280.sourceBlurRadius, 0);
+
+    const s340 = sampleReaderSessionLaunch(340, geometry, planBCurves, false);
+    assert.equal(s340.phase, 'expand');
+    assert.equal(s340.proxyWidth, 24);
+    assert.equal(s340.expansion, 0);
+    assert.equal(s340.pauseOpacity, 1);
+    assert.equal(s340.leadingOpacity, 1);
+    assert.equal(s340.footerTranslateX, s280.footerTranslateX);
+
+    const s420 = sampleReaderSessionLaunch(420, geometry, planBCurves, false);
+    assert.equal(s420.phase, 'expand');
+    assert.equal(s420.leadingOpacity, 1);
+    assert.ok(s420.proxyWidth > 24 && s420.proxyWidth < geometry.capsuleWidth);
+    assert.ok(Math.abs((s420.proxyLeft + s420.proxyWidth) - (geometry.dotLeft + 24)) < 1e-6);
+    assert.ok(s420.footerTranslateX <= s420.proxyLeft - geometry.targetLeft + 1e-6);
+
+    const s500 = sampleReaderSessionLaunch(500, geometry, planBCurves, false);
+    assert.equal(s500.phase, 'settled');
+    assert.equal(s500.finished, true);
+    assert.equal(s500.proxyWidth, geometry.capsuleWidth);
+    assert.equal(s500.proxyLeft, geometry.targetLeft);
+    assert.equal(s500.footerTranslateX, 0);
+    assert.equal(s500.blurOpacity, 0);
+
+    // Continuity invariant across the entire 500ms curve: never dips below 0.5 opacity and never blurs.
+    for (let ms = 0; ms <= 500; ms++) {
+      const sample = sampleReaderSessionLaunch(ms, geometry, planBCurves, false);
+      assert.equal(sample.sourceBlurRadius, 0);
+      assert.equal(sample.blurOpacity, 0);
+      if (ms < 280) assert.equal(sample.pauseOpacity, 0);
+      assert.ok(Math.max(sample.sharpOpacity, sample.canonicalSurfaceOpacity) >= 0.5,
+        `${kind} opacity dip at ${ms}ms: sharp=${sample.sharpOpacity} surface=${sample.canonicalSurfaceOpacity}`);
+    }
   }
 });

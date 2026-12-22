@@ -293,7 +293,7 @@ export struct ReaderSessionLaunchStage {
     .position({ x: this.sample.proxyLeft - Math.max(0, 44 - this.sample.proxyWidth) / 2,
       y: this.sample.proxyTop - Math.max(0, READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT - this.sample.proxyHeight) / 2 })
     .hitTestBehavior(this.interactionEnabled && this.sample.pauseOpacity > 0 ? HitTestMode.Block : HitTestMode.None)
-    .enabled(this.interactionEnabled && this.sample.pauseOpacity > 0)
+    .accessibilityLevel(this.interactionEnabled && this.sample.pauseOpacity > 0 ? 'auto' : 'no-hide-descendants')
     .accessibilityText(readerSessionCapsuleAccessibility(this.sample.type, this.sessionState, this.desiredPlaying))
     .accessibilitySelected(this.sessionState === 'playing')
     // Transparent overlay ancestors also admit the page's raw touch owner.
@@ -311,7 +311,8 @@ export struct ReaderSessionLaunchStage {
   @Builder
   private sourceRegion() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.sample.sharpOpacity > 0 && this.sharpSource.source?.generation === this.generation) {
+      if ((this.sample.sharpOpacity > 0 || this.sample.blurOpacity > 0) &&
+        this.sharpSource.source?.generation === this.generation) {
         Stack({ alignContent: Alignment.TopStart }) {
           ReaderSessionLaunchSharpSource({
             generation: this.sharpSource.generation,
@@ -330,7 +331,8 @@ export struct ReaderSessionLaunchStage {
           .position({ x: this.sample.sourceContentBaseOffset, y: this.sample.sourceContentBaseOffset })
           .scale({ x: this.sample.sourceContentScale, y: this.sample.sourceContentScale, centerX: '50%', centerY: '50%' })
           .translate({ x: this.sample.sourceContentTranslateX, y: this.sample.sourceContentTranslateY })
-          .opacity(this.sample.sharpOpacity).hitTestBehavior(HitTestMode.None);
+          .blur(this.sample.sourceBlurRadius)
+          .opacity(Math.max(this.sample.sharpOpacity, this.sample.blurOpacity)).hitTestBehavior(HitTestMode.None);
       }
     }.width('100%').height('100%').clipShape(this.sourceClip()).hitTestBehavior(HitTestMode.None);
   }
