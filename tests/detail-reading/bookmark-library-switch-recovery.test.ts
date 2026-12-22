@@ -960,7 +960,7 @@ test('M26 & M27: ReaderDirectoryHost and ReadingOfflineHost settle queued load()
   releaseDirPending();
   releaseOffPending();
   await Promise.all([pActiveDir, pActiveOff]);
-  assert.equal(dirProjectionReads, 1, 'only the original active load ran; queued load was settled without replaying');
+  assert.equal(dirProjectionReads, 0, 'library activation reset retires the pre-reset active load and settles the queued load without replaying');
   assert.equal(offProjectionReads, 1);
 
   // M27: clearing activationScope unregisters both hosts (and forRuntime-registered hosts cleanly release too).
