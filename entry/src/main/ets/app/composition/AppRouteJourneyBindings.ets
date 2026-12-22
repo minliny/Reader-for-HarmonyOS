@@ -1415,6 +1415,15 @@ export class AppRouteJourneyBindings {
         !this.readingEntryActions.shelfPreparing && !this.readingEntry.sessionActive &&
         !this.bookshelfModalVisible() && !this.bookRemovalConfirmation.isOpen() &&
         this.jsonImportPresentation.opening === undefined && !this.sourceSwitchPresentation.isSurfacePresented(),
+      readingActive: (): boolean => !this.shelfReceiptRetired && this.searchAppForeground &&
+        this.readingEntry.sessionActive && !this.readingEntryActions.shelfPreparing &&
+        !this.bookshelfModalVisible() && !this.bookRemovalConfirmation.isOpen() &&
+        this.jsonImportPresentation.opening === undefined && !this.sourceSwitchPresentation.isSurfacePresented(),
+      requestReadingExit: (): boolean => {
+        if (!this.readingEntry.sessionActive) return false;
+        this.readingExitActions.requestExit();
+        return true;
+      },
       shelfReady: (): boolean => this.shelfRead.snapshot.value !== undefined,
       shelfBooks: (): ShelfBook[] => this.shelfRead.snapshot.books,
       loadShelfBook: (sourceId: string, bookId: string, current: () => boolean): Promise<ShelfBook | undefined> => {

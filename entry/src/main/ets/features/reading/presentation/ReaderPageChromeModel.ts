@@ -69,7 +69,11 @@ function writeChromeValue<T>(key: string, value: T): void {
   }
 }
 
-export function setReaderTopInfoSuppressed(suppressed: boolean, owner?: object): void {
+export function setReaderTopInfoSuppressed(suppressed: boolean, owner?: object, reclaim: boolean = false): void {
+  if (!suppressed && !reclaim && owner !== undefined) {
+    releaseReaderTopInfoSuppressed(owner);
+    return;
+  }
   if (owner !== undefined) writeChromeValue<object | undefined>('readerTopInfoSuppressedOwner', owner);
   writeChromeValue<boolean>('readerTopInfoSuppressed', suppressed);
 }
@@ -81,6 +85,10 @@ export function releaseReaderTopInfoSuppressed(owner: object): void {
 }
 
 export function setReaderSessionChromeOverlayActive(active: boolean, owner?: object): void {
+  if (!active && owner !== undefined) {
+    releaseReaderSessionChromeOverlayActive(owner);
+    return;
+  }
   if (owner !== undefined) writeChromeValue<object | undefined>('readerSessionChromeOverlayOwner', owner);
   writeChromeValue<boolean>('readerSessionChromeOverlayActive', active);
 }

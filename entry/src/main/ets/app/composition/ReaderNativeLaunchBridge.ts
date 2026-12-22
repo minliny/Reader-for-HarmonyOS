@@ -14,6 +14,8 @@ export interface NativeLaunchBookSummary {
 
 export interface NativeLaunchDispatchPort {
   readonly canDispatch: () => boolean;
+  readonly readingActive?: () => boolean;
+  readonly requestReadingExit?: () => boolean;
   readonly shelfReady: () => boolean;
   readonly shelfBooks: () => ShelfBook[];
   readonly loadShelfBook: (sourceId: string, bookId: string, current: () => boolean) => Promise<ShelfBook | undefined>;
@@ -36,6 +38,7 @@ export class ReaderNativeLaunchBridge {
   private unsubContinuation: (() => void) | undefined = undefined;
   private lastShareKey: string = '';
   private continuationLookup: NativeContinuationLookup | undefined;
+  private exitRequestedIntent: string = '';
 
   private readonly ownerToken: object = new Object();
 
@@ -52,6 +55,7 @@ export class ReaderNativeLaunchBridge {
     this.unsubContinuation?.();
     this.unsubContinuation = undefined;
     this.continuationLookup = undefined;
+    this.exitRequestedIntent = '';
     this.lastShareKey = '';
     ReaderKnockShareHost.setPayload(undefined, this.ownerToken);
     ReaderContinuationState.setActive(undefined, this.ownerToken);
@@ -105,6 +109,23 @@ export class ReaderNativeLaunchBridge {
   }
 
   dispatchPending(port: NativeLaunchDispatchPort): void {
+    const pendingShortcut = ReaderAppShortcutHost.peek();
+    const pendingContinuation = ReaderContinuationState.peekIncoming();
+    if (port.readingActive?.() === true && (pendingShortcut !== undefined || pendingContinuation !== undefined)) {
+      const intentKey = pendingShortcut !== undefined
+        ? `shortcut:${pendingShortcut}`
+        : `continuation:${pendingContinuation!.sourceId}:${pendingContinuation!.bookId}:${pendingContinuation!.chapterIndex ?? -1}`;
+      if (this.exitRequestedIntent !== intentKey && port.requestReadingExit !== undefined) {
+        this.exitRequestedIntent = intentKey;
+        const accepted = port.requestReadingExit();
+        if (!accepted) {
+          // Exit was refused/cancelled; keep intent pending and allow retry without wedging.
+          this.exitRequestedIntent = '';
+        }
+      }
+      return;
+    }
+    this.exitRequestedIntent = '';
     if (!port.canDispatch()) return;
     const shortcut = ReaderAppShortcutHost.peek();
     if (shortcut !== undefined) {

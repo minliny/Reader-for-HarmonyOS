@@ -16,6 +16,15 @@ class SystemFileOpenSequence {
   next: number = 0;
 }
 
+export class SystemFileOpenRecoveryPendingError extends Error {
+  readonly code: 'recoveryPending' = 'recoveryPending';
+
+  constructor(detail: string = '') {
+    super(detail.length > 0 ? detail : '正在恢复应用数据，请稍后重试打开文件');
+    this.name = 'SystemFileOpenRecoveryPendingError';
+  }
+}
+
 /** A transient delivery queue, not a second bookshelf or durable import store. */
 export class ReaderSystemFileOpenQueue {
   private static readonly sequence: SystemFileOpenSequence = new SystemFileOpenSequence();
@@ -54,7 +63,11 @@ export class ReaderSystemFileOpenQueue {
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
-    listener();
+    try {
+      listener();
+    } catch (_) {
+      /* Initial notification failure must not prevent returning the unsubscribe handle. */
+    }
     return (): void => { this.listeners.delete(listener); };
   }
 
@@ -80,10 +93,7 @@ export class ReaderSystemFileOpenQueue {
   }
 
   private classifyOpenError(error: unknown): LocalImportFailure {
-    const message = error instanceof Error ? error.message : String(error ?? '');
-    if (message.includes('RECOVERY') || message.includes('recovery') ||
-      message.includes('RESTORE') || message.includes('restore') ||
-      message.includes('恢复') || message.includes('PREPARING')) {
+    if (error instanceof SystemFileOpenRecoveryPendingError) {
       return { code: 'recoveryPending', message: '正在恢复应用数据，请稍后重试打开文件' };
     }
     return { code: 'readFailed', message: '文件读取失败，请从文件管理器重新打开' };

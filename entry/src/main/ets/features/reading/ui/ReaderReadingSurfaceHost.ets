@@ -123,8 +123,8 @@ export interface ReaderMountedReadingSceneView {
   readonly sourceSwitchVisible: () => boolean;
   readonly chapterSelectionToken: () => number;
   readonly inputRevision: () => number;
-  readonly onRenderStageAttached: (token?: number) => void;
-  readonly onRenderStageDetached: (token?: number) => void;
+  readonly onRenderStageAttached: (token?: object) => void;
+  readonly onRenderStageDetached: (token?: object) => void;
   readonly textSelectionAllowed: () => boolean;
   readonly quoteCard: ReaderQuoteCardAction;
   readonly selectionActivity: (owner: string, active: boolean) => void;
@@ -183,8 +183,13 @@ export struct ReaderMountedReadingScene {
     return readerRenderStageKind(this.chrome.readerSettingsSnapshot.navigationMode, this.hasContinuousContent()) === 'continuous';
   }
 
-  private renderStageMountToken: number = 0;
-  private activeRenderStageToken: number = 0;
+  @Builder private renderStageContent() {
+    if (this.isContinuousActive()) {
+      this.continuousReadingPaint();
+    } else {
+      this.pagedReadingPaint();
+    }
+  }
 
   private effectiveStatusBarVisible(): boolean {
     return !readerEffectiveHideStatusBar(
@@ -663,24 +668,10 @@ export struct ReaderMountedReadingScene {
       }
 
       if (this.pageTurn.renderStageVisible) {
-        Stack({ alignContent: Alignment.TopStart }) {
-          if (this.isContinuousActive()) {
-            this.continuousReadingPaint();
-          } else {
-            this.pagedReadingPaint();
-          }
-        }
-        .width('100%')
-        .height('100%')
-        .onAttach((): void => {
-          const token = ++this.renderStageMountToken;
-          this.activeRenderStageToken = token;
-          this.view!.onRenderStageAttached(token);
-        })
-        .onDisAppear((): void => {
-          const token = this.activeRenderStageToken;
-          this.activeRenderStageToken = 0;
-          this.view!.onRenderStageDetached(token);
+        ReaderRenderStageLifecycleBoundary({
+          onStageAttached: (token: object): void => this.view!.onRenderStageAttached(token),
+          onStageDetached: (token: object): void => this.view!.onRenderStageDetached(token),
+          content: (): void => { this.renderStageContent(); },
         });
       }
 
@@ -1128,6 +1119,37 @@ export function ReaderBookmarkCornerFeedback($$: ReaderBookmarkCornerFeedbackInp
       x: $$.host.bookmarkHintGeometry().bookmarkHintX,
       y: $$.host.bookmarkHintGeometry().bookmarkHintY,
       alpha: $$.host.bookmarkHintAlpha($$.revision),
+    });
+  }
+}
+
+/** Per-mount lifecycle boundary ensuring overlapping or rebuilt stages never share a mutable token. */
+@Component
+struct ReaderRenderStageLifecycleBoundary {
+  onStageAttached: (token: object) => void = (_token: object): void => {};
+  onStageDetached: (token: object) => void = (_token: object): void => {};
+  @BuilderParam content: () => void = this.emptySlot;
+  private stageToken: object | undefined = undefined;
+  @Builder private emptySlot() {}
+
+  aboutToAppear(): void {
+    this.stageToken = new Object();
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      this.content();
+    }
+    .width('100%')
+    .height('100%')
+    .onAttach((): void => {
+      if (this.stageToken === undefined) this.stageToken = new Object();
+      this.onStageAttached(this.stageToken);
+    })
+    .onDisAppear((): void => {
+      const token = this.stageToken;
+      this.stageToken = undefined;
+      if (token !== undefined) this.onStageDetached(token);
     });
   }
 }

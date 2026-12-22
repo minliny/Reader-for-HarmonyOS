@@ -478,7 +478,12 @@ export class SourceCheckSession {
     const snap = this.snapshot(this.viewProjection);
     const targets = Array.from(this.listeners);
     for (const listener of targets) {
-      listener(snap);
+      if (!this.listeners.has(listener)) continue;
+      try {
+        listener(snap);
+      } catch (_) {
+        /* Isolate subscriber failures so remaining listeners and session transitions complete. */
+      }
     }
   }
 
@@ -1052,8 +1057,13 @@ export class SourceCheckSession {
     this.keyword = '';
     this.lastRunDisposition = 'stopped';
     this.lastStopReason = reason;
-    this.emit();
-    this.listeners.clear();
+    try {
+      this.emit();
+    } finally {
+      this.listeners.clear();
+      this.viewProjectionOwner = undefined;
+      this.listenerProjections.clear();
+    }
     return this.snapshot();
   }
 

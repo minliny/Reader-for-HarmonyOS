@@ -224,7 +224,7 @@ struct Index {
     const incomingOverlay = plan.incomingOverlay, returningFromOverlay = plan.returningFromOverlay;
     this.activeTransitionPlan = plan;
     this.currentVisitId = plan.to.visitId;
-    ReaderWindowCoordinator.setReaderChromeAllowed(toReader);
+    ReaderWindowCoordinator.setReaderChromeAllowed(toReader, this.mountedWindowId);
     if (routeChanged) {
       const to = snapshot.route;
       if (to === 'source') this.sourceOpeningGeneration = snapshot.generation;
@@ -276,7 +276,7 @@ struct Index {
     this.directoryReturnTarget = snapshot.directoryReturnTarget;
     this.settingsSection = snapshot.settingsSection;
     this.route = snapshot.route;
-    ReaderWindowCoordinator.setDetailChromeAllowed(snapshot.route === 'detail');
+    ReaderWindowCoordinator.setDetailChromeAllowed(snapshot.route === 'detail', this.mountedWindowId);
     if (routeChanged) {
       ReaderWindowCoordinator.pruneStaleAppOverlayChrome();
     }
@@ -358,6 +358,8 @@ struct Index {
     return false;
   }
 
+  private mountedWindowId: number | undefined = undefined;
+
   private currentWindowId(): number | undefined {
     try {
       return this.getUIContext().getWindowId();
@@ -369,7 +371,7 @@ struct Index {
   private activeRouteModalPresented(): boolean {
     void this.layoutInvariantRevision;
     if (this.rootTitleBarOverlayPresented()) return true;
-    const layoutModals = readerOwnedLayoutModals(this.currentWindowId());
+    const layoutModals = readerOwnedLayoutModals(this.mountedWindowId ?? this.currentWindowId());
     for (let index = 0; index < layoutModals.length; index += 1) {
       if (layoutModals[index].active || layoutModals[index].intercepts) return true;
     }
@@ -436,8 +438,12 @@ struct Index {
   @State private rootDestinationCovered: boolean = false;
 
   aboutToAppear(): void {
-    ReaderWindowCoordinator.setReaderChromeAllowed(retainedReaderRoute(this.route, this.directoryReturnTarget) !== undefined);
-    ReaderWindowCoordinator.setDetailChromeAllowed(this.route === 'detail');
+    this.mountedWindowId = this.currentWindowId();
+    ReaderWindowCoordinator.setReaderChromeAllowed(
+      retainedReaderRoute(this.route, this.directoryReturnTarget) !== undefined,
+      this.mountedWindowId,
+    );
+    ReaderWindowCoordinator.setDetailChromeAllowed(this.route === 'detail', this.mountedWindowId);
     this.unsubscribeNativeAlert = ReaderNativeAlertWindow.subscribe((): void => {
       this.nativeAlertPresented = ReaderNativeAlertWindow.isPresented();
     });
@@ -457,7 +463,10 @@ struct Index {
     this.arkWebCapturesInput = false;
     this.sourceBackPreview.clearAll();
     this.sourceBackPreviewRevision += 1;
-    ReaderWindowCoordinator.setReaderChromeAllowed(false, this.currentWindowId());
+    if (this.mountedWindowId !== undefined) {
+      ReaderWindowCoordinator.setReaderChromeAllowed(false, this.mountedWindowId);
+      ReaderWindowCoordinator.setDetailChromeAllowed(false, this.mountedWindowId);
+    }
     this.journeys.retireOpening();
     this.readerParentAnimated = false;
     this.readingMotion.clear();

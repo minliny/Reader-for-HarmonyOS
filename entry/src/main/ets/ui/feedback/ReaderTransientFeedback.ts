@@ -22,7 +22,7 @@ interface ReaderTransientActionRegistration {
   readonly expiresAt: number;
 }
 
-interface ReaderTransientHostRegistration { id: number; priority: number; }
+interface ReaderTransientHostRegistration { id: number; priority: number; windowId: number | undefined; }
 let nextHostId: number = 0;
 const transientHosts: ReaderTransientHostRegistration[] = [];
 let announcedGeneration: number = -1;
@@ -91,7 +91,7 @@ export function claimReaderTransientAnnouncement(hostId: number, generation: num
 
 /** Native covers/sheets have their own compositor layer. Exactly one shared
  * host presents a fact; changing layers retires the prior presentation. */
-function publishTransientHost(): void {
+function publishTransientHost(changedWindowId?: number, removedHost?: ReaderTransientHostRegistration): void {
   let active: ReaderTransientHostRegistration | undefined = undefined;
   transientHosts.forEach((host: ReaderTransientHostRegistration): void => {
     if (active === undefined || host.priority >= active.priority) active = host;
@@ -100,22 +100,30 @@ function publishTransientHost(): void {
   const previous = AppStorage.get<number>(READER_TRANSIENT_HOST_STORAGE_KEY) ?? 0;
   if (previous === id) return;
   const toast = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
-  if (previous > 0 && toast?.visible) retireReaderTransientToast(toast.generation);
+  const previousHost = transientHosts.find((host: ReaderTransientHostRegistration): boolean => host.id === previous) ??
+    (removedHost !== undefined && removedHost.id === previous ? removedHost : undefined);
+  const hasOtherWindowHost = changedWindowId !== undefined &&
+    transientHosts.some((host: ReaderTransientHostRegistration): boolean =>
+      host.windowId !== undefined && host.windowId !== changedWindowId);
+  const sameWindowTransition = changedWindowId === undefined || previousHost === undefined ||
+    previousHost.windowId === undefined || (previousHost.windowId === changedWindowId && !hasOtherWindowHost);
+  if (previous > 0 && toast?.visible && sameWindowTransition) retireReaderTransientToast(toast.generation);
   AppStorage.setOrCreate<number>(READER_TRANSIENT_HOST_STORAGE_KEY, id);
 }
 
-export function registerReaderTransientHost(priority: number): number {
+export function registerReaderTransientHost(priority: number, windowId?: number): number {
   const id = ++nextHostId;
-  transientHosts.push({ id, priority });
-  publishTransientHost();
+  transientHosts.push({ id, priority, windowId });
+  publishTransientHost(windowId);
   return id;
 }
 
 export function unregisterReaderTransientHost(id: number): void {
   const index = transientHosts.findIndex((host: ReaderTransientHostRegistration): boolean => host.id === id);
   if (index < 0) return;
+  const removed = transientHosts[index];
   transientHosts.splice(index, 1);
-  publishTransientHost();
+  publishTransientHost(removed.windowId, removed);
 }
 
 export function retireReaderTransientToast(generation: number): void {
@@ -228,7 +236,7 @@ export function publishReaderTransientFeedbackFromHost(message: string, duration
       const published = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
       if (published?.visible === true && published.generation === generation) {
         notifyTransientTextRetired(previousText);
-      } else if (transientTextRegistration === undefined) {
+      } else if (transientTextRegistration === undefined && published?.generation === generation) {
         transientTextRegistration = previousText;
       }
     }
@@ -313,7 +321,7 @@ export class ReaderTransientFeedback {
             if (registration !== undefined && transientTextRegistration === registration) {
               registration.observer.onPublished(generation, duration);
             }
-          } else if (transientTextRegistration === registration) {
+          } else if (transientTextRegistration === registration && published?.generation === generation) {
             transientTextRegistration = previousText;
           }
         } catch (_) { /* Publication observers are diagnostic; the toast is already published. */ }

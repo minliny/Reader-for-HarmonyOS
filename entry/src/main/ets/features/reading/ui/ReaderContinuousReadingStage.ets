@@ -200,10 +200,12 @@ export struct ReaderContinuousReadingStage {
     this.mountToken = undefined;
     this.viewport.retireInitialReceipt();
     this.viewport.retireImageAnchor();
-    this.onAnchorSamplerReady(undefined, token);
+    if (token !== undefined) {
+      this.onAnchorSamplerReady(undefined, token);
+      this.onScrollerReady(undefined, token);
+      this.onProgrammaticScrollReady(undefined, token);
+    }
     this.resetTouch();
-    this.onScrollerReady(undefined, token);
-    this.onProgrammaticScrollReady(undefined, token);
     this.programmaticScrollPending = false;
     this.viewport.clearParagraphPositions();
     this.releaseInitialParagraph();

@@ -456,6 +456,8 @@ export struct SettingsPage {
     if (route === 'settings-webdav-config') {
       ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(),
         opening: this.webdavBusyOpening,
+        isOpeningCurrent: (opening: number): boolean =>
+          this.mounted && opening === this.webdavBusyOpening && this.subpage === 'webdav' && this.isOpeningCurrent(),
         embeddedWide: this.embeddedWide,
         headerTopSafeInset: this.headerTopSafeInset, secondaryChrome, editingHost: this.editing, onBack: (): void => this.back(),
         onBusy: (busy: boolean, abortable?: boolean, opening?: number): void => {

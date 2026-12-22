@@ -20,6 +20,8 @@ import {
   ReaderTransientFeedback,
   READER_TRANSIENT_TOAST_STORAGE_KEY,
   publishReaderTransientFeedbackFromHost,
+  registerReaderTransientHost,
+  unregisterReaderTransientHost,
   type ReaderTransientTextObserver,
 } from '../../entry/src/main/ets/ui/feedback/ReaderTransientFeedback.ts';
 import { ReaderAppShortcutHost } from '../../entry/src/main/ets/app/composition/ReaderAppShortcutHost.ts';
@@ -28,7 +30,10 @@ import {
   parseReaderContinuationPayload,
   type ReaderContinuationPayload,
 } from '../../entry/src/main/ets/app/ReaderContinuationState.ts';
-import { ReaderSystemFileOpenQueue } from '../../entry/src/main/ets/app/composition/system-open/ReaderSystemFileOpenQueue.ts';
+import {
+  ReaderSystemFileOpenQueue,
+  SystemFileOpenRecoveryPendingError,
+} from '../../entry/src/main/ets/app/composition/system-open/ReaderSystemFileOpenQueue.ts';
 
 function registerShareStub(): ReturnType<typeof registerHooks> {
   return registerHooks({
@@ -141,16 +146,25 @@ test('Batch 3B / D1-A3: AppStorage topInfo and sessionOverlay owners prevent sta
     setReaderTopInfoSuppressed(true, sessionB);
     setReaderSessionChromeOverlayActive(true, sessionB);
 
+    // Old session calling set*(false, sessionA) while session B holds true MUST NOT clear or steal owner!
+    setReaderTopInfoSuppressed(false, sessionA);
+    setReaderSessionChromeOverlayActive(false, sessionA);
+    assert.equal(store.get('readerTopInfoSuppressed'), true, 'stale session A set(false) must not clear topInfoSuppressed');
+    assert.equal(store.get('readerSessionChromeOverlayActive'), true, 'stale session A set(false) must not clear sessionChromeOverlayActive');
+
     // Old session disposes: MUST NOT clear surviving session B's chrome flags.
     releaseReaderTopInfoSuppressed(sessionA);
     releaseReaderSessionChromeOverlayActive(sessionA);
     assert.equal(store.get('readerTopInfoSuppressed'), true, 'stale session A must not clear topInfoSuppressed');
     assert.equal(store.get('readerSessionChromeOverlayActive'), true, 'stale session A must not clear sessionChromeOverlayActive');
 
-    // Live session B disposes: clears cleanly.
-    releaseReaderTopInfoSuppressed(sessionB);
+    // New foreground session C reclaiming false clears stale leftover true so topInfo never sticks permanently.
+    const sessionC = { id: 'reader-C' };
+    setReaderTopInfoSuppressed(false, sessionC, true);
+    assert.equal(store.get('readerTopInfoSuppressed'), false, 'active foreground reclaim(false) clears stale topInfoSuppressed');
+
+    // Live session B disposes sessionChromeOverlayActive: clears cleanly.
     releaseReaderSessionChromeOverlayActive(sessionB);
-    assert.equal(store.get('readerTopInfoSuppressed'), false);
     assert.equal(store.get('readerSessionChromeOverlayActive'), false);
   });
 });
@@ -224,8 +238,16 @@ test('Batch 3B / D1-A4: retiring stale WebDavConfigurationForm does not emit ung
     aboutToDisappear: () => void;
     retire: () => void;
   };
+  let ReaderWebDavConfigPage: new () => {
+    current: boolean;
+    opening: number;
+    isOpeningCurrent: (opening: number) => boolean;
+    onBusy: (busy: boolean, abortable?: boolean, opening?: number) => void;
+    aboutToDisappear: () => void;
+    busyOwned: boolean;
+  };
   try {
-    ({ WebDavConfigurationForm } = await import(
+    ({ WebDavConfigurationForm, ReaderWebDavConfigPage } = await import(
       '../../entry/src/main/ets/features/sync/ui/ReaderWebDavConfigPage.ets'
     ));
   } finally {
@@ -255,30 +277,23 @@ test('Batch 3B / D1-A4: retiring stale WebDavConfigurationForm does not emit ung
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(busyEvents, [], 'late load completion after disappear must stay silent');
 
-  // Verify captured opening guard blocks stale onBusy(false, false) after rapid re-entry increments webdavBusyOpening.
-  const parent = {
-    webdavBusyOpening: 1,
-    webdavBusy: false,
-    subpage: 'webdav',
-    current: () => true,
-    bindBusy(opening: number) {
-      return (busy: boolean, abortable?: boolean): void => {
-        if (!this.current() || this.subpage !== 'webdav' || opening !== this.webdavBusyOpening) return;
-        this.webdavBusy = busy && abortable !== true;
-      };
-    },
+  // Verify real ReaderWebDavConfigPage keeps immutable opening and rejects stale aboutToDisappear after rapid re-entry.
+  let liveOpening = 1;
+  let webdavBusy = true;
+  const page1 = new ReaderWebDavConfigPage();
+  page1.opening = 1;
+  page1.current = true;
+  page1.busyOwned = true;
+  page1.isOpeningCurrent = (opening: number): boolean => opening === liveOpening;
+  page1.onBusy = (busy: boolean, abortable?: boolean, opening?: number): void => {
+    if (opening !== liveOpening) return;
+    webdavBusy = busy && abortable !== true;
   };
-  const oldOnBusy = parent.bindBusy(parent.webdavBusyOpening);
-  // Rapid re-entry starts opening #2 and sets busy=true for its non-abortable save.
-  parent.webdavBusyOpening += 1;
-  const newOnBusy = parent.bindBusy(parent.webdavBusyOpening);
-  newOnBusy(true, false);
-  assert.equal(parent.webdavBusy, true, 'new opening save must lock webdavBusy');
-  // Late old opening callback MUST be ignored and keep new opening locked.
-  oldOnBusy(false, false);
-  assert.equal(parent.webdavBusy, true, 'stale opening onBusy(false, false) must NOT unlock new opening save');
-  newOnBusy(false, false);
-  assert.equal(parent.webdavBusy, false, 'matching new opening releases webdavBusy');
+  // Rapid re-entry bumps liveOpening to 2 while page1 is still tearing down with current=true.
+  liveOpening = 2;
+  page1.aboutToDisappear();
+  assert.equal(webdavBusy, true, 'old ReaderWebDavConfigPage disappearing after rapid re-entry must NOT unlock opening #2');
+  assert.equal(page1.opening, 1, 'old page instance opening identity stays immutable');
 });
 
 // ④ D1-A5: Two SourceCheckSheet subscribers; detaching one must preserve presentationAttached and surviving projection.
@@ -328,6 +343,28 @@ test('Batch 3B / D1-A5: SourceCheckSession.detachView keeps surviving subscriber
     undefined,
     'viewProjection clears only when last subscriber detaches',
   );
+
+  // Throwing subscriber (during retire emit) and self-unsubscribing subscriber must not starve sibling listeners or leak on retire().
+  let siblingCalls = 0;
+  let removedDuringEmitCalls = 0;
+  const removedDuringEmit = (): void => { removedDuringEmitCalls += 1; };
+  const throwingListener = (snap: { retired: boolean }): void => {
+    if (!snap.retired) return;
+    session.detachView(removedDuringEmit);
+    throw new Error('SUBSCRIBER_BOOM');
+  };
+  const siblingListener = (): void => { siblingCalls += 1; };
+  session.attachView(throwingListener);
+  session.attachView(removedDuringEmit);
+  session.attachView(siblingListener);
+  const callsBeforeRetire = siblingCalls;
+  const retiredSnap = session.retire('retired');
+  assert.equal(retiredSnap.retired, true);
+  assert.equal(siblingCalls, callsBeforeRetire + 1, 'sibling listener must still run after throwing subscriber');
+  assert.equal(removedDuringEmitCalls, 1, 'listener detached mid-emit must not fire stale snapshot');
+  assert.equal((session as unknown as { listeners: Set<unknown> }).listeners.size, 0, 'retire() must clear listeners');
+  assert.equal((session as unknown as { viewProjectionOwner?: unknown }).viewProjectionOwner, undefined, 'retire() must clear viewProjectionOwner');
+  assert.equal((session as unknown as { listenerProjections: Map<unknown, unknown> }).listenerProjections.size, 0, 'retire() must clear listenerProjections');
 });
 
 // ⑤ D1-B4 / D1-B6: Wide/narrow switch new attach -> old detach must preserve live scroller/sampler/renderStageAttached.
@@ -564,6 +601,15 @@ test('Batch 3B / D1-B10: ReaderTransientFeedback dedupe does not retire and host
     feedback.reset();
     assert.deepEqual(retired, [1], 'reset after overwrite must not double-retire');
     assert.equal((store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible?: boolean } | undefined)?.visible, true);
+
+    // Multi-window host isolation: unregistering window B host must NOT retire window A's visible toast.
+    const hostA = registerReaderTransientHost(1, 101);
+    const hostB = registerReaderTransientHost(2, 202);
+    assert.equal(publishReaderTransientFeedbackFromHost('窗口 A 提示', 2000, 'win-a'), true);
+    unregisterReaderTransientHost(hostB);
+    assert.equal((store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible?: boolean } | undefined)?.visible, true,
+      'unregistering window B host must not retire window A toast');
+    unregisterReaderTransientHost(hostA);
   });
 });
 
@@ -604,6 +650,29 @@ test('Batch 3B / D4-3: shortcut retries after rejection, continuation keeps mang
   assert.equal(searchCalls, 2);
   assert.equal(ReaderAppShortcutHost.peek(), undefined, 'admitted shortcut must be consumed');
 
+  // 1b) Reading-active hot-launch shortcut requests reading exit handshake BEFORE consuming.
+  let readingActive = true;
+  let exitRequests = 0;
+  let allowExit = false;
+  ReaderAppShortcutHost.receive({ parameters: { readerShortcutAction: 'search' } } as never);
+  const readingPort = {
+    ...port,
+    canDispatch: () => !readingActive,
+    readingActive: () => readingActive,
+    requestReadingExit: () => { exitRequests += 1; return allowExit; },
+    openSearch: () => { searchCalls += 1; return true; },
+  };
+  bridge.dispatchPending(readingPort);
+  assert.equal(exitRequests, 1);
+  assert.equal(ReaderAppShortcutHost.peek(), 'search', 'shortcut stays pending while exit is refused');
+  allowExit = true;
+  bridge.dispatchPending(readingPort);
+  assert.equal(exitRequests, 2, 'refused exit must clear handshake flag so retry works');
+  assert.equal(ReaderAppShortcutHost.peek(), 'search', 'shortcut stays pending until reading exits');
+  readingActive = false;
+  bridge.dispatchPending(readingPort);
+  assert.equal(ReaderAppShortcutHost.peek(), undefined, 'shortcut is consumed once reading exits and dispatch succeeds');
+
   // 2) Unknown contentKind stays undefined (never hardcoded 'text'); manga stays 'manga'.
   const parsedUnknown = parseReaderContinuationPayload(JSON.stringify({
     version: 1, sourceId: 'remote', bookId: 'b1', bookTitle: 'Unknown Book',
@@ -628,24 +697,33 @@ test('Batch 3B / D4-3: shortcut retries after rejection, continuation keeps mang
   assert.equal(receivedPayload?.contentKind, 'manga');
   bridge.dispose();
 
-  // 3) System-open queue: recovery error != readFailed, multi-observer, same-URI retry after failure.
+  // 3) System-open queue: structured recovery error != string regex, multi-observer, throwing initial listener, same-URI retry.
   let attempt = 0;
   const queue = new ReaderSystemFileOpenQueue(async () => {
     attempt += 1;
-    if (attempt === 1) throw new Error('RECOVERY_PENDING');
+    if (attempt === 1) throw new SystemFileOpenRecoveryPendingError('THEME_OWNER_CHANGED');
+    if (attempt === 2) throw new Error('RECOVERY word in a plain file read error');
     return { book: { sourceId: 'local', bookId: 'b1', title: 'Book' } as never };
   });
   let observer1Count = 0;
   let observer2Count = 0;
+  const unsubThrowing = queue.subscribe(() => { throw new Error('INIT_OBSERVER_FAIL'); });
+  assert.equal(typeof unsubThrowing, 'function', 'subscribe must return unsubscribe handle even if initial notify throws');
+  unsubThrowing();
   const unsub1 = queue.subscribe(() => { observer1Count += 1; });
   const unsub2 = queue.subscribe(() => { observer2Count += 1; });
   assert.equal(queue.enqueue('file:///tmp/test.epub'), 'accepted');
   await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(queue.peek()?.failure?.code, 'recoveryPending', 'recovery error must not be misreported as readFailed');
+  assert.equal(queue.peek()?.failure?.code, 'recoveryPending', 'structured recovery error must classify as recoveryPending');
   assert.ok(observer1Count >= 2 && observer2Count >= 2, 'both subscribers must be notified');
 
-  // Retrying the same failed URI must be accepted instead of returning duplicate.
+  // Retrying same URI with plain Error mentioning RECOVERY must classify as readFailed (no regex guessing).
   assert.equal(queue.enqueue('file:///tmp/test.epub'), 'accepted', 'same URI must be retryable after failure');
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(queue.peek()?.failure?.code, 'readFailed', 'plain file error must not be regex-classified as recoveryPending');
+
+  // Third retry succeeds.
+  assert.equal(queue.enqueue('file:///tmp/test.epub'), 'accepted', 'same URI must be retryable after readFailed');
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(queue.peek()?.book?.bookId, 'b1');
   unsub1();

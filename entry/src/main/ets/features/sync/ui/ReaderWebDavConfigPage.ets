@@ -26,7 +26,9 @@ interface TestConnectionRaceResult {
 @Component
 export struct ReaderWebDavConfigPage {
   @Prop current: boolean = false;
-  @Prop opening: number = 0;
+  // Immutable per destination instance so rapid re-entry never overwrites a retiring page's identity.
+  opening: number = 0;
+  isOpeningCurrent: (opening: number) => boolean = (_opening: number): boolean => this.current;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
@@ -42,7 +44,7 @@ export struct ReaderWebDavConfigPage {
   @State private paneWidthVp: number = -1;
 
   aboutToDisappear(): void {
-    const shouldRelease = this.current && this.busyOwned;
+    const shouldRelease = this.isOpeningCurrent(this.opening) && this.busyOwned;
     this.busy = false;
     this.busyAbortable = false;
     this.busyOwned = false;
@@ -63,14 +65,14 @@ export struct ReaderWebDavConfigPage {
   @Builder
   private content() {
     CategorySection({ title: 'WebDAV 配置' }) {
-      WebDavConfigurationForm({ formActive: this.current, editingHost: this.editingHost,
+      WebDavConfigurationForm({ formActive: this.isOpeningCurrent(this.opening), editingHost: this.editingHost,
         onBusy: (busy: boolean, abortable?: boolean): void => {
           this.busy = busy;
           this.busyAbortable = abortable === true;
           this.busyOwned = busy;
           this.onBusy(busy, abortable, this.opening);
         },
-        onSaved: (): void => { if (this.current) this.onSaved(); } });
+        onSaved: (): void => { if (this.isOpeningCurrent(this.opening)) this.onSaved(); } });
     }
   }
 

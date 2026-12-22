@@ -26,7 +26,10 @@ import {
 } from '../../../common/reading/ReaderSettingsState';
 import { prepareReaderFontFamily, readerFontFamilyReady } from '../../../ui/foundation/ReaderFonts';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import { releaseReaderTopInfoSuppressed, setReaderTopInfoSuppressed } from '../presentation/ReaderPageChromeModel';
+import {
+  releaseReaderTopInfoSuppressed,
+  setReaderTopInfoSuppressed,
+} from '../presentation/ReaderPageChromeModel';
 import { ReaderAppearanceGateway } from '../application/ReaderAppearanceGateway';
 import {
   copyReaderAppearanceSnapshot,
@@ -750,8 +753,8 @@ export class ReaderViewportAndPrefsController {
       launchRenderWorkBlocked: this.ctx.renderState.overlay.launchRenderWorkBlocked(),
       windowControlsPresented: controlsPresented,
     });
-    if (this.ctx.route.windowChromeActive() && statusBarTemporarilyVisible) {
-      setReaderTopInfoSuppressed(true, this);
+    if (this.ctx.route.windowChromeActive()) {
+      setReaderTopInfoSuppressed(statusBarTemporarilyVisible, this, true);
     } else {
       releaseReaderTopInfoSuppressed(this);
     }

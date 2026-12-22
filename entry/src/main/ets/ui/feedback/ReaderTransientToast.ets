@@ -66,7 +66,9 @@ export struct ReaderTransientToast {
   private dismissTimer: number = -1;
 
   aboutToAppear(): void {
-    this.hostId = registerReaderTransientHost(this.priority);
+    let windowId: number | undefined = undefined;
+    try { windowId = this.getUIContext().getWindowId(); } catch (_) { windowId = undefined; }
+    this.hostId = registerReaderTransientHost(this.priority, windowId);
     this.syncToast();
   }
 
