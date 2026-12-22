@@ -126,12 +126,16 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
     return true;
   }
 
-  async selectEngine(engine?: string): Promise<boolean> {
+  async selectEngine(engine?: string, owner?: string): Promise<boolean> {
+    if (!this.ownsHostEffect(owner)) return false;
+    if (owner === undefined && this.transportOwner !== undefined && this.foregroundSessionActive) return false;
     return this.selectEngineInternal(engine, false);
   }
 
   /** Preserves retained paused media controls across temporary audition switches. */
-  async selectEngineForAudition(engine?: string): Promise<boolean> {
+  async selectEngineForAudition(engine?: string, owner?: string): Promise<boolean> {
+    if (!this.ownsHostEffect(owner)) return false;
+    if (owner === undefined && this.transportOwner !== undefined && this.foregroundSessionActive) return false;
     return this.selectEngineInternal(engine, this.mediaPauseRetained);
   }
 
@@ -171,6 +175,9 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
 
   async activateAudioSession(allowMixing: boolean, owner?: string): Promise<void> {
     this.assertOpen();
+    if (owner !== undefined && this.listenerOwner !== undefined && this.listenerOwner !== owner) {
+      return;
+    }
     if (owner !== undefined) {
       this.transportOwner = owner;
     }

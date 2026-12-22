@@ -53,7 +53,8 @@ export interface ReaderTtsHost {
   setEventListener(listener: ((event: ReaderTtsHostEvent) => void) | undefined, owner: string): void;
   clearEventListener(owner: string): void;
   isEventListenerOwner?(owner: string): boolean;
-  selectEngine(engine?: string): Promise<boolean>;
+  selectEngine(engine?: string, owner?: string): Promise<boolean>;
+  selectEngineForAudition?(engine?: string, owner?: string): Promise<boolean>;
   probe(language?: string, person?: number, exactVoice?: boolean): Promise<ReaderTtsHostProbe>;
   isAvailable(): Promise<boolean>;
   activateAudioSession(allowMixing: boolean, owner?: string): Promise<void>;

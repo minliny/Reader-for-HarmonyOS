@@ -723,10 +723,12 @@ export class RulesMutationOwner {
     const original = this.original(method, params, query.sequence + 1, journey);
     if (this.needsCleanup(original.delta)) {
       await this.writeDeletedSources(original, false, 'dispatching');
+      this.setPending(original);
       if (!current()) {
         await this.writeDeletedSources(original, true);
         throw new Error('规则操作已关闭');
       }
+      return original;
     }
     this.setPending(original);
     return original;

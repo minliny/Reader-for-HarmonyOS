@@ -379,8 +379,45 @@ export class SourceSwitchPresentation {
     if (binding === undefined || !binding.current() || generation !== this.mangaRecovery.generation ||
       this.mangaRecoveryBusy || this.mangaRecoverySecondaryBusy) return;
     const item = this.nextMangaRecoveryItem();
-    if (item !== undefined && item.fact === 'unknown' && item.canReplay === true) {
+    if (item === undefined || item.fact !== 'unknown') return;
+    if (item.canReplay === true) {
       void this.readMangaRecovery(binding, item, true);
+    } else {
+      void this.discardMangaRecoveryItem(binding, item);
+    }
+  }
+
+  discardMangaRecovery(generation: number): void {
+    const binding = this.mangaRecoveryBinding;
+    if (binding === undefined || !binding.current() || generation !== this.mangaRecovery.generation ||
+      this.mangaRecoveryBusy || this.mangaRecoverySecondaryBusy) return;
+    const item = this.nextMangaRecoveryItem();
+    if (item !== undefined && item.fact === 'unknown' && item.canReplay !== true) {
+      void this.discardMangaRecoveryItem(binding, item);
+    }
+  }
+
+  private async discardMangaRecoveryItem(binding: MangaRecoveryBinding, item: MangaSwitchRecoveryItem): Promise<void> {
+    const current = (): boolean => this.mangaRecoveryBinding === binding && binding.current();
+    if (!current() || this.mangaRecoveryBusy || this.mangaRecoverySecondaryBusy) return;
+    this.mangaRecoverySecondaryBusy = true;
+    try {
+      const discarded = await binding.host.discardMangaRecovery(item.operationId);
+      if (!current()) return;
+      if (discarded) {
+        this.mangaRecoveryItems = this.mangaRecoveryItems.filter(row => row.operationId !== item.operationId);
+        this.mangaRecoveryReadFailed = false;
+      }
+      this.publishMangaRecovery();
+    } catch (error) {
+      if (!current()) return;
+      this.mangaRecoveryReadFailed = true;
+      this.publishMangaRecovery();
+      binding.failed(error as Error);
+    } finally {
+      if (current()) {
+        this.mangaRecoverySecondaryBusy = false;
+      }
     }
   }
 
@@ -442,10 +479,16 @@ export class SourceSwitchPresentation {
     let action = '';
     let secondaryAction = '';
     if (item !== undefined) {
-      message = item.fact === 'cleanupPending' ? '漫画换源已确认，原操作记录尚未清理。' : '漫画换源结果尚未确认，原操作已保留。';
+      message = item.fact === 'cleanupPending'
+        ? '漫画换源已确认，原操作记录尚未清理。'
+        : item.canReplay === true
+          ? '漫画换源结果尚未确认，原操作已保留。'
+          : '漫画换源结果尚未确认。放弃仅清除本地未核实记录，不会向书库提交换源。';
       action = '核对原操作';
       if (item.fact === 'unknown' && item.canReplay === true) {
         secondaryAction = '重新执行换源';
+      } else if (item.fact === 'unknown') {
+        secondaryAction = '放弃本次换源记录';
       }
     } else if (this.mangaRecoveryReadFailed) {
       message = '漫画换源记录暂无法读取。';

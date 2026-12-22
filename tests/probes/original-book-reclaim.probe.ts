@@ -135,8 +135,8 @@ async function withCoreAssets(fn: (ctx: {
     supportsCoreCapability: () => true,
     localBooks: assets,
     request: overrides.request ?? cli.request,
-    async releaseLocalBookAsset(bookId: string, originalLibrary: () => boolean, beforeUnlink?: () => Promise<boolean>) {
-      if (!originalLibrary()) throw new Error('BOOKSHELF_REMOVAL_CLEANUP_RETIRED');
+    async releaseLocalBookAsset(bookId: string, originalLibrary?: () => boolean, beforeUnlink?: () => Promise<boolean>) {
+      if (originalLibrary !== undefined && !originalLibrary()) throw new Error('BOOKSHELF_REMOVAL_CLEANUP_RETIRED');
       await assets.releaseLocalBookAsset(bookId, beforeUnlink);
     },
   });

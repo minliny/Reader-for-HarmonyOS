@@ -845,3 +845,79 @@ test('Patch B-1 / #07: cross-window toast action is blocked without destroying o
     unregisterReaderTransientHost(hostB);
   });
 });
+
+// ⑪ Post-3 P1-1 & P1-2: Cross-window sheet transitions must not kill window A toast,
+// and same-window layer transitions under a higher-priority window B must retire old toast and update activeHost key.
+test('Post-3 P1-1 & P1-2: window-scoped toast host transitions isolate window B and retire window A stale host', () => {
+  withMockAppStorage((store) => {
+    store.set('readerAppForeground', true);
+    const feedback = new ReaderTransientFeedback();
+    let undoCalls = 0;
+
+    // 1) Window A emits undo toast; window B (already globally higher priority) mounts higher sheet hostB2.
+    const hostA1 = registerReaderTransientHost(1, 101);
+    const hostB1 = registerReaderTransientHost(10, 202);
+    assert.equal(feedback.show(
+      () => ({ getWindowId: () => 101 }),
+      {
+        message: '窗口 A 撤销提示',
+        key: 'win-a-undo-p1-1',
+        duration: 5000,
+        action: { label: '撤销', onAction: () => { undoCalls += 1; } },
+      },
+      () => true,
+    ), true);
+    const toast1 = store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible: boolean; generation: number; windowId?: number };
+    assert.equal(toast1.visible, true);
+
+    const hostB2 = registerReaderTransientHost(20, 202);
+    assert.equal((store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible: boolean }).visible, true,
+      'window B sheet transition MUST NOT kill window A visible undo toast');
+    assert.equal(invokeReaderTransientAction(toast1.generation, hostB2), false, 'window B must not invoke window A action');
+    assert.equal(invokeReaderTransientAction(toast1.generation, hostA1), true, 'window A hostA1 must still invoke action once');
+    assert.equal(undoCalls, 1);
+
+    // 2) Window B holds global highest priority (20). Window A switches layer hostA1(1) -> hostA2(5).
+    // Window A's old toast MUST be retired, and READER_TRANSIENT_HOST_STORAGE_KEY must move to hostA2 (not stay stuck on hostB2).
+    assert.equal(feedback.show(
+      () => ({ getWindowId: () => 101 }),
+      {
+        message: '窗口 A 层切换前',
+        key: 'win-a-layer-p1-2',
+        duration: 5000,
+        action: { label: '撤销', onAction: () => { undoCalls += 1; } },
+      },
+      () => true,
+    ), true);
+    const toast2 = store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible: boolean; generation: number };
+    const hostA2 = registerReaderTransientHost(5, 101);
+    assert.equal((store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible: boolean }).visible, false,
+      'same-window layer change hostA1 -> hostA2 must retire old toast even while window B holds higher priority');
+    assert.equal(store.get('readerTransientHost'), hostA2,
+      'readerTransientHost storage key must reflect owning window A active host transition so @Watch fires');
+    assert.equal(invokeReaderTransientAction(toast2.generation, hostA1), false, 'stale hostA1 must not invoke retired action');
+    assert.equal(undoCalls, 1);
+
+    // 3) Window B holds global highest priority (20). Window A shows toast on hostA2 and unregisters hostA2 -> retires immediately.
+    assert.equal(feedback.show(
+      () => ({ getWindowId: () => 101 }),
+      {
+        message: '窗口 A 关闭前',
+        key: 'win-a-close-p1-2',
+        duration: 5000,
+        action: { label: '撤销', onAction: () => { undoCalls += 1; } },
+      },
+      () => true,
+    ), true);
+    const toast3 = store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible: boolean; generation: number };
+    unregisterReaderTransientHost(hostA2);
+    assert.equal((store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as { visible: boolean }).visible, false,
+      'unregistering active hostA2 of window A while window B is globally higher must retire window A toast');
+    assert.equal(invokeReaderTransientAction(toast3.generation, hostA2), false);
+    assert.equal(undoCalls, 1);
+
+    unregisterReaderTransientHost(hostA1);
+    unregisterReaderTransientHost(hostB2);
+    unregisterReaderTransientHost(hostB1);
+  });
+});

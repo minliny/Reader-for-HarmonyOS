@@ -363,7 +363,14 @@ export struct ReaderTransientToast {
 
   private dismiss(generation: number): void {
     const current = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
-    if (!isReaderTransientHostAuthorized(this.hostId, current) || current === undefined || current.generation !== generation) return;
+    if (!isReaderTransientHostAuthorized(this.hostId, current)) {
+      this.clearDismissTimer();
+      this.exitingGeneration = -1;
+      this.displayed = false;
+      this.toastOpacity = 0;
+      return;
+    }
+    if (current === undefined || current.generation !== generation) return;
     this.clearDismissTimer();
     this.exitingGeneration = generation;
     this.pressPointer = -1;

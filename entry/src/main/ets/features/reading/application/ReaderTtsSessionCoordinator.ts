@@ -439,9 +439,9 @@ export class ReaderTtsSessionCoordinator {
       try {
         const config = await this.waitForControl(this.gateway.getConfig(), control);
         if (!current()) return false;
-        if (this.session === undefined && this.audition === undefined) {
+        if (this.session === undefined && this.audition === undefined && this.canMutateHost()) {
           this.probedConfig = config;
-          if (!await this.host.selectEngine(config?.engine)) throw new Error('当前朗读引擎不可用');
+          if (!await this.host.selectEngine(config?.engine, this.ownerToken)) throw new Error('当前朗读引擎不可用');
           if (!current()) return false;
           this.engine = config?.engine?.startsWith('http-tts:') ? 'http' : 'system';
         }
@@ -494,7 +494,7 @@ export class ReaderTtsSessionCoordinator {
         const config = await this.gateway.getConfig();
         if (!this.current(session)) return;
         session.engine = config?.engine;
-        const selected = await this.host.selectEngine(session.engine);
+        const selected = await this.host.selectEngine(session.engine, this.ownerToken);
         if (!this.current(session)) return;
         const probe = await this.host.probe(input.language ?? 'zh-CN', input.person ?? 0);
         if (!this.current(session)) return;
@@ -860,6 +860,8 @@ export class ReaderTtsSessionCoordinator {
     const session = this.session;
     const ownsHost = this.hostTransportOwned || this.audioActive || session !== undefined || hadAudition;
     const canTouchHost = ownsHost && this.canMutateHost();
+    this.hostTransportOwned = false;
+    this.audioActive = false;
     this.session = undefined;
     const control = this.retireRequest();
     const stopped = canTouchHost ? this.stopHostTransportImmediately() : Promise.resolve(undefined);
@@ -949,6 +951,7 @@ export class ReaderTtsSessionCoordinator {
     this.projectQueue(session, 'preparing');
     try {
       const trace = ReaderStartupTrace.currentTts();
+      if (!this.canMutateHost()) return false;
       this.host.setBackgroundPlaybackEnabled?.(session.input.backgroundPlayback ?? true, this.ownerToken);
       trace?.markTtsCapsule('tts.host-audio.enter', session.traceId);
       this.hostTransportOwned = true;
@@ -1137,9 +1140,10 @@ export class ReaderTtsSessionCoordinator {
   }
 
   private selectEngineForAudition(host: ReaderTtsHost, engine?: string): Promise<boolean> {
-    const router = host as { selectEngineForAudition?: (target?: string) => Promise<boolean> };
+    if (!this.canMutateHost()) return Promise.resolve(false);
+    const router = host as { selectEngineForAudition?: (target?: string, owner?: string) => Promise<boolean> };
     return router.selectEngineForAudition !== undefined ?
-      router.selectEngineForAudition(engine) : host.selectEngine(engine);
+      router.selectEngineForAudition(engine, this.ownerToken) : host.selectEngine(engine, this.ownerToken);
   }
 
   auditionVoice(input: ReaderTtsAuditionInput): Promise<void> {
@@ -1230,10 +1234,10 @@ export class ReaderTtsSessionCoordinator {
           this.host.setBackgroundPlaybackEnabled?.(restoreBackground, this.ownerToken);
         }
         const shouldRestoreEngine = !preservePausedSession || audition.selectedEngine !== audition.restoreEngine;
-        if (shouldRestoreEngine) {
+        if (shouldRestoreEngine && this.canMutateHost()) {
           const restored = preservePausedSession ?
             await this.selectEngineForAudition(this.host, audition.restoreEngine) :
-            await this.host.selectEngine(audition.restoreEngine);
+            await this.host.selectEngine(audition.restoreEngine, this.ownerToken);
           if (!restored) throw new Error('试听后恢复朗读引擎失败');
         }
       } catch (error) {

@@ -625,6 +625,10 @@ export class SourceSwitchHost {
     return this.replayMangaRecovery(operationId);
   }
 
+  discardMangaRecovery(operationId: string): Promise<boolean> {
+    return this.mangaSwitchIntents().discardMangaRecovery(operationId);
+  }
+
   async resolveTransaction(identity: RemoteReadingIdentity, isCurrent: () => boolean): Promise<string | undefined> {
     if (identity.sourceId === 'local' || !isCurrent()) return undefined;
     const library = this.captureLibrary();

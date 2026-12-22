@@ -743,7 +743,8 @@ export class ReadingEntryPresentation {
     if (this.directoryCurrentChapterIndex < 0) {
       const validIndex = savedChapterIndex !== undefined && Number.isSafeInteger(savedChapterIndex) && savedChapterIndex >= 0
         ? savedChapterIndex : -1;
-      publishChapter(validIndex, validIndex >= 0 ? savedReadProgress : -1, -1);
+      publishChapter(validIndex, validIndex >= 0 ? savedReadProgress : -1, -1,
+        validIndex >= 0 ? (saved?.readingPosition?.chapterOffset ?? 0) : 0);
     } else if (this.directoryReadProgress < 0) {
       const retained = retainedSavedReadProgress(this.directoryCurrentChapterIndex, this.directoryChapterProgress);
       if (retained >= 0) this.directoryReadProgress = retained;

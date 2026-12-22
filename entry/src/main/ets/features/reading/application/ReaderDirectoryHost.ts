@@ -186,7 +186,7 @@ export class ReaderDirectoryHost {
         catch (_readback) { return 'confirmedReadbackFailed'; }
         return 'confirmed';
       } catch (error) {
-        if (writeLock !== this.writeLockGeneration) return 'pending';
+        if (writeLock !== this.writeLockGeneration || !this.admitted(binding)) return 'pending';
         const message = error instanceof ReadingOperationPendingError && error.message.trim().length > 0
           ? error.message
           : '这条原书签操作尚未取得合格回执，可再次核对。当前页面未派发新的书签操作。';
@@ -215,7 +215,7 @@ export class ReaderDirectoryHost {
     return this.withBookmarkLock(binding, async (writeLock): Promise<boolean> => {
       try {
         const pending = await this.dependencies.gateway.pendingBookmarkOperation(this.context(binding));
-        if (writeLock !== this.writeLockGeneration) return false;
+        if (writeLock !== this.writeLockGeneration || !this.admitted(binding)) return false;
         return await this.discardIntent(pending, binding, writeLock, (): void => {
           if (writeLock === this.writeLockGeneration) this.operation = undefined;
         });

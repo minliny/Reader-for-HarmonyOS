@@ -131,30 +131,57 @@ export function claimReaderTransientAnnouncement(hostId: number, generation: num
   return title.length > 0 ? `${title}。${current.message.trim()}` : current.message.trim();
 }
 
-/** Native covers/sheets have their own compositor layer. Exactly one shared
- * host presents a fact; changing layers retires the prior presentation. */
-function publishTransientHost(removedHost?: ReaderTransientHostRegistration): void {
-  let active: ReaderTransientHostRegistration | undefined = undefined;
-  transientHosts.forEach((host: ReaderTransientHostRegistration): void => {
-    if (active === undefined || host.priority >= active.priority) active = host;
-  });
-  const id = active?.id ?? 0;
-  const previous = AppStorage.get<number>(READER_TRANSIENT_HOST_STORAGE_KEY) ?? 0;
-  if (previous === id) return;
+function syncPublishedActiveHost(preferredWindowId?: number): void {
   const toast = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
-  const previousHost = transientHosts.find((host: ReaderTransientHostRegistration): boolean => host.id === previous) ??
-    (removedHost !== undefined && removedHost.id === previous ? removedHost : undefined);
-  const nextWindowId = active?.windowId;
-  const sameWindowTransition = previousHost === undefined || previousHost.windowId === undefined ||
-    nextWindowId === undefined || previousHost.windowId === nextWindowId;
-  if (previous > 0 && toast?.visible && sameWindowTransition) retireReaderTransientToast(toast.generation);
-  AppStorage.setOrCreate<number>(READER_TRANSIENT_HOST_STORAGE_KEY, id);
+  const targetWindowId = toast?.visible === true && toast.windowId !== undefined
+    ? toast.windowId
+    : preferredWindowId;
+  const id = targetWindowId !== undefined && resolveActiveHostIdForWindow(targetWindowId) > 0
+    ? resolveActiveHostIdForWindow(targetWindowId)
+    : resolveActiveHostIdForWindow(undefined);
+  if ((AppStorage.get<number>(READER_TRANSIENT_HOST_STORAGE_KEY) ?? 0) !== id) {
+    AppStorage.setOrCreate<number>(READER_TRANSIENT_HOST_STORAGE_KEY, id);
+  }
+}
+
+function clearWindowScopedRegistrations(windowId: number): void {
+  if (transientActionRegistration?.windowId === windowId) {
+    transientActionRegistration = undefined;
+  }
+  if (transientTextRegistration?.windowId === windowId) {
+    const retired = transientTextRegistration;
+    transientTextRegistration = undefined;
+    notifyTransientTextRetired(retired);
+  }
+}
+
+function handleWindowHostTransition(affectedWindowId: number | undefined, prevWindowActive: number, nextWindowActive: number): void {
+  const toast = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
+  let retiredToastWindowId: number | undefined;
+  if (affectedWindowId !== undefined && nextWindowActive === 0) {
+    if (toast?.visible === true && toast.windowId === affectedWindowId) {
+      retireReaderTransientToast(toast.generation);
+      retiredToastWindowId = affectedWindowId;
+    }
+    clearWindowScopedRegistrations(affectedWindowId);
+  } else if (toast?.visible === true && prevWindowActive > 0 && prevWindowActive !== nextWindowActive) {
+    const matchesToastWindow = toast.windowId !== undefined
+      ? affectedWindowId === toast.windowId
+      : affectedWindowId === undefined || resolveActiveHostIdForWindow(undefined) !== prevWindowActive;
+    if (matchesToastWindow) {
+      retireReaderTransientToast(toast.generation);
+      retiredToastWindowId = toast.windowId ?? affectedWindowId;
+    }
+  }
+  syncPublishedActiveHost(retiredToastWindowId);
 }
 
 export function registerReaderTransientHost(priority: number, windowId?: number): number {
+  const prevWindowActive = resolveActiveHostIdForWindow(windowId);
   const id = ++nextHostId;
   transientHosts.push({ id, priority, windowId });
-  publishTransientHost();
+  const nextWindowActive = resolveActiveHostIdForWindow(windowId);
+  handleWindowHostTransition(windowId, prevWindowActive, nextWindowActive);
   return id;
 }
 
@@ -162,24 +189,10 @@ export function unregisterReaderTransientHost(id: number): void {
   const index = transientHosts.findIndex((host: ReaderTransientHostRegistration): boolean => host.id === id);
   if (index < 0) return;
   const removed = transientHosts[index];
+  const prevWindowActive = resolveActiveHostIdForWindow(removed.windowId);
   transientHosts.splice(index, 1);
-  if (removed.windowId !== undefined &&
-    !transientHosts.some((host: ReaderTransientHostRegistration): boolean => host.windowId === removed.windowId)) {
-    // Last host for this window closed: retire its visible toast and clear its action/text registrations immediately.
-    const current = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
-    if (current?.visible === true && current.windowId === removed.windowId) {
-      retireReaderTransientToast(current.generation);
-    }
-    if (transientActionRegistration?.windowId === removed.windowId) {
-      transientActionRegistration = undefined;
-    }
-    if (transientTextRegistration?.windowId === removed.windowId) {
-      const retired = transientTextRegistration;
-      transientTextRegistration = undefined;
-      notifyTransientTextRetired(retired);
-    }
-  }
-  publishTransientHost(removed);
+  const nextWindowActive = resolveActiveHostIdForWindow(removed.windowId);
+  handleWindowHostTransition(removed.windowId, prevWindowActive, nextWindowActive);
 }
 
 export function retireReaderTransientToast(generation: number): void {
@@ -292,6 +305,7 @@ export function publishReaderTransientFeedbackFromHost(message: string, duration
     }
     hostPublishedKey = key;
     hostPublishedAt = now;
+    syncPublishedActiveHost();
     if (previousText !== undefined) {
       const published = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
       if (published?.visible === true && published.generation === generation) {
@@ -374,6 +388,7 @@ export class ReaderTransientFeedback {
       this.lastKey = key;
       this.lastShownAt = now;
       this.lastPublishedGeneration = generation;
+      syncPublishedActiveHost();
       if (registration !== undefined || previousText !== undefined) {
         try {
           const published = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);

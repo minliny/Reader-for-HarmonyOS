@@ -664,10 +664,10 @@ export class ReaderChapterSessionController {
       if (this.gateway === gateway && lifecycle === this.lifecycleToken &&
         this.ctx.route.matchesReaderIdentity(identity.sourceId, identity.bookId)) this.ctx.route.onRemoteSessionReady(session);
     });
+    gateway.attachLiveSession();
     if (previousGateway !== undefined && previousGateway !== gateway) {
       previousGateway.releaseProgressOwnerIfIdle();
     }
-    gateway.attachLiveSession();
     this.gateway = gateway;
     this.gatewayIdentity = identity;
   }

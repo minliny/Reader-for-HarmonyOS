@@ -1232,3 +1232,105 @@ test('A-2 ③: head.sequence > binding.sequence with null receipt stays unknown 
   const stillOnDisk = JSON.parse(await readFile(intentPath, 'utf8')) as Array<{ operationId: string }>;
   assert.deepEqual(stillOnDisk.map(r => r.operationId), [opId], 'original intent must NOT be deleted when evicted from receipt window');
 });
+
+test('Post-3 P1-5: user-confirmed discardMangaRecovery clears unreplayable unknown intent without Core commit and unblocks next switch', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-p1-5-manga-discard-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const intentPath = join(dir, INTENT_FILE);
+  let commitCalls = 0;
+
+  const runtime = makeMangaRuntime(dir, async (method, params) => {
+    if (method === 'manga.sourceSwitch.operation.query.v1') {
+      return {
+        data: {
+          head: { operationId: 'later/10', sequence: 10, payloadFingerprint: VALID_FINGERPRINT },
+          receipt: null,
+        },
+      };
+    }
+    if (method === 'manga.sourceSwitch.commit.v2') {
+      commitCalls += 1;
+      return { data: makeMangaReceipt(params) };
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+
+  // Seed a crashed 'prepared' record left on disk before transport dispatch.
+  const proposal = makeMangaProposal();
+  const opId = 'crashed-prepared/1';
+  await writeFile(intentPath, JSON.stringify([{
+    version: 1,
+    operationId: opId,
+    sequence: 1,
+    libraryId: 'lib-1',
+    writerInstanceId: 'writer-1',
+    phase: 'prepared',
+    params: { ...proposal, acceptApproximate: true },
+  }]), 'utf8');
+
+  const ops = new MangaSwitchOperations(runtime as never) as unknown as {
+    reconcileMangaRecovery: (id: string) => Promise<{ operationId: string; fact: string; canReplay?: boolean } | undefined>;
+    discardMangaRecovery: (id: string) => Promise<boolean>;
+    commit: (proposal: MangaSwitchProposal, admitted: () => boolean) => Promise<void>;
+  };
+
+  const reconciled = await ops.reconcileMangaRecovery(opId);
+  assert.equal(reconciled?.fact, 'unknown');
+  assert.equal(reconciled?.canReplay, false);
+
+  // Subsequent switch is blocked until user confirms discard.
+  await assert.rejects(() => ops.commit(proposal, () => true), MangaSwitchRecoveryError);
+  assert.equal(commitCalls, 0);
+
+  // Explicit user discard removes local record with ZERO Core commit calls.
+  assert.equal(await ops.discardMangaRecovery(opId), true);
+  assert.equal(commitCalls, 0, 'discardMangaRecovery must NEVER dispatch commit.v2');
+  assert.deepEqual(JSON.parse(await readFile(intentPath, 'utf8')), []);
+
+  // Subsequent new switch now succeeds cleanly.
+  await ops.commit(proposal, () => true);
+  assert.equal(commitCalls, 1);
+});
+
+test('Post-3 P2: explicit replay deterministic non-execution rejection with save failure marks rejected so canReplay stays false', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-p2-manga-replay-reject-'));
+  t.after(async () => {
+    await chmod(dir, 0o755).catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  });
+  const intentPath = join(dir, INTENT_FILE);
+  const proposal = makeMangaProposal();
+  const opId = 'replay-reject/1';
+  await writeFile(intentPath, JSON.stringify([{
+    version: 1,
+    operationId: opId,
+    sequence: 1,
+    libraryId: 'lib-1',
+    writerInstanceId: 'writer-1',
+    phase: 'dispatching',
+    params: { ...proposal, acceptApproximate: true },
+  }]), 'utf8');
+
+  let mode: 'reject' | 'query' = 'reject';
+  const runtime = makeMangaRuntime(dir, async (method) => {
+    if (method === 'manga.sourceSwitch.operation.query.v1') {
+      return { data: { head: null, receipt: null } };
+    }
+    if (method === 'manga.sourceSwitch.commit.v2' && mode === 'reject') {
+      // Lock directory so post-rejection save(remaining) fails.
+      await chmod(dir, 0o555);
+      throw makeSwitchCoreError('INVALID_PARAMS', 'rejected', { nonExecution: true, domain: 'mangaSourceSwitch' });
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+
+  const ops = new MangaSwitchOperations(runtime as never);
+  const replayed = await ops.replayMangaRecovery(opId);
+  assert.equal(replayed?.fact, 'unknown');
+  assert.equal(replayed?.canReplay, false);
+
+  await chmod(dir, 0o755);
+  mode = 'query';
+  const reconciled = await ops.reconcileMangaRecovery(opId);
+  assert.equal(reconciled?.fact, 'rejected', 'rejected guard must prevent canReplay from turning back to true');
+});

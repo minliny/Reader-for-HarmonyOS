@@ -1061,3 +1061,87 @@ test('#06b: listener takeover clears stale transportOwner so successor setBackgr
     await router.close();
   }
 });
+
+test('Post-3 P1-3 & P1-4: selectEngine respects owner, activateAudioSession rejects stale owner, and sync stop()+dispose() deactivates once', async () => {
+  const sysOps: string[] = [];
+  const mediaOps: string[] = [];
+  const bgOps: string[] = [];
+  let activateGate: PromiseWithResolvers<void> | undefined;
+  let audioDeactivates = 0;
+
+  const sys = fakeTransport({
+    selectEngine: async () => { sysOps.push('selectEngine'); return true; },
+    stop: async () => { sysOps.push('stop'); },
+    deactivateAudioSession: async () => {
+      audioDeactivates += 1;
+      sysOps.push('deactivateAudioSession');
+    },
+    activateAudioSession: async () => {
+      sysOps.push('activateAudioSession');
+      if (activateGate !== undefined) {
+        const g = activateGate;
+        activateGate = undefined;
+        await g.promise;
+      }
+    },
+  });
+  const media = createFakeMediaSession();
+  const origDeactivateMedia = media.bridge.deactivate;
+  media.bridge.deactivate = async () => {
+    mediaOps.push('deactivate');
+    await origDeactivateMedia();
+  };
+  const bg: ReaderTtsBackgroundSessionBridge = {
+    isActive: () => false,
+    activate: async () => { bgOps.push('activate'); return true; },
+    deactivate: async () => { bgOps.push('deactivate'); },
+    close: async () => {},
+  };
+  const router = new HarmonyTtsHostRouter(sys.host, fakeTransport().host, media.bridge, bg);
+
+  const coordA = new ReaderTtsSessionCoordinator(fakeGateway('system'), router);
+  const coordB = new ReaderTtsSessionCoordinator(fakeGateway('system'), router);
+  const coordIdle = new ReaderTtsSessionCoordinator(fakeGateway('system'), router);
+  try {
+    // 1) A starts audition, B takes over and plays, A disposes -> B gets ZERO stop/deactivate/selectEngine teardown.
+    const auditionPromise = coordA.auditionVoice({ language: 'zh-CN', person: 1 });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await coordB.start({ chapter: fakeChapter(0), content: '第一段', contentVersion: 1, scalarPosition: 0 });
+    sys.emit({ type: 'start', requestId: coordB.getTransportState().currentRequestId! });
+    await coordB.whenSettled();
+    assert.equal(coordB.getState().status, 'playing');
+
+    sysOps.length = 0;
+    mediaOps.length = 0;
+    bgOps.length = 0;
+    await coordA.dispose();
+    await auditionPromise.catch(() => {});
+    assert.equal(sysOps.filter((op) => op === 'selectEngine').length, 0, `A dispose must not selectEngine over B: ${JSON.stringify(sysOps)}`);
+    assert.equal(sysOps.filter((op) => op === 'deactivateAudioSession').length, 0, `A dispose must not deactivate B audio: ${JSON.stringify(sysOps)}`);
+    assert.equal(mediaOps.filter((op) => op === 'deactivate').length, 0, `A dispose must not deactivate B media: ${JSON.stringify(mediaOps)}`);
+    assert.equal(bgOps.filter((op) => op === 'deactivate').length, 0, `A dispose must not deactivate B background: ${JSON.stringify(bgOps)}`);
+
+    // 2) While B is playing, idle coordinator calls probeConfigurationAvailability -> ZERO teardown on B.
+    sysOps.length = 0;
+    mediaOps.length = 0;
+    bgOps.length = 0;
+    await coordIdle.probeConfigurationAvailability(() => true);
+    assert.equal(sysOps.filter((op) => op === 'selectEngine').length, 0, `idle probe must not selectEngine over B: ${JSON.stringify(sysOps)}`);
+    assert.equal(sysOps.filter((op) => op === 'deactivateAudioSession').length, 0, `idle probe must not deactivate B audio: ${JSON.stringify(sysOps)}`);
+    assert.equal(mediaOps.filter((op) => op === 'deactivate').length, 0, `idle probe must not deactivate B media: ${JSON.stringify(mediaOps)}`);
+
+    // 3) Direct stale activateAudioSession(allowMixing, 'stale-owner') while B owns listenerOwner must NOT overwrite transportOwner.
+    await router.activateAudioSession(false, 'stale-owner');
+    audioDeactivates = 0;
+    // 4) Sync B.stop('user'); void B.dispose(); must deactivate audio session EXACTLY ONCE (no split deadlock, no double deactivate).
+    const p1 = coordB.stop('user');
+    const p2 = coordB.dispose();
+    await Promise.all([p1, p2]);
+    assert.equal(audioDeactivates, 1, `sync stop()+dispose() must deactivateAudioSession exactly once, got ${audioDeactivates}`);
+  } finally {
+    await coordA.dispose();
+    await coordB.dispose();
+    await coordIdle.dispose();
+    await router.close();
+  }
+});

@@ -435,6 +435,36 @@ export class MangaSwitchOperations {
     return this.replayMangaRecovery(id);
   }
 
+  /** Explicitly discards a local unreplayable unknown recovery record after user confirmation.
+   * Never dispatches any Core write. */
+  discardMangaRecovery(operationId: string): Promise<boolean> {
+    return this.legacyWrites.enqueue(async (): Promise<boolean> => {
+      const records = await this.load();
+      const target = records.find(record => record.operationId === operationId);
+      if (target === undefined) return false;
+      const canReplay = target.phase === 'dispatching' && !this.rejectedOperationIds.has(target.operationId);
+      if (canReplay && this.current()) {
+        try {
+          if (await this.matchesReplayActivation(target) && target.sequence !== undefined) {
+            const query = await this.gateway.queryOperationReceipt(
+              target.params,
+              { operationId: target.operationId, sequence: target.sequence },
+              (): boolean => this.current(),
+            );
+            if (query.receipt !== undefined) {
+              throw new MangaSwitchRecoveryError('漫画换源已确认，原请求不可放弃', true);
+            }
+          }
+        } catch (error) {
+          if (error instanceof MangaSwitchRecoveryError && error.confirmed) throw error;
+          // Query failure must not prevent user from discarding a locally blocked record.
+        }
+      }
+      await this.removeIntentById(operationId);
+      return true;
+    });
+  }
+
   private async recovery(original: MangaOriginalRequest, remaining: MangaOriginalRequest[], replay: boolean = false): Promise<MangaSwitchRecoveryItem> {
     const operationId = original.operationId;
     if (original.sequence === undefined) return { operationId, fact: 'unsupported' };
@@ -501,7 +531,12 @@ export class MangaSwitchOperations {
         await this.gateway.commitSaved(original.params, binding, current);
       } catch (error) {
         if (this.isDeterministicNonExecutionRejection(error)) {
-          await this.save(remaining);
+          try {
+            await this.save(remaining);
+          } catch (saveError) {
+            await this.markIntentRejected(original.operationId);
+            throw saveError;
+          }
           return { fact: 'rejected', canReplay: false };
         }
         throw error;
