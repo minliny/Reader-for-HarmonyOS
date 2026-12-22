@@ -1145,3 +1145,71 @@ test('Post-3 P1-3 & P1-4: selectEngine respects owner, activateAudioSession reje
     await router.close();
   }
 });
+
+test('R1 P1-2: cold-start probe selects configured HTTP engine when system is unavailable; idle A never disturbs playing B', async () => {
+  const sys = fakeTransport({
+    probe: async () => ({ available: false, reason: 'system unavailable' }),
+  });
+  let httpSelected = 0;
+  const http = fakeTransport({
+    selectEngine: async () => { httpSelected += 1; return true; },
+    probe: async () => ({ available: true }),
+  });
+  const router = new HarmonyTtsHostRouter(sys.host, http.host, createFakeMediaSession().bridge);
+  const coordCold = new ReaderTtsSessionCoordinator(fakeGateway('http-tts:1'), router);
+  try {
+    // 1) Cold start (listenerOwner === undefined): system unavailable, configured HTTP available.
+    const cfgOk = await coordCold.probeConfigurationAvailability(() => true);
+    assert.equal(cfgOk, true, 'cold-start probeConfigurationAvailability must select HTTP engine and return true');
+    assert.equal(httpSelected, 1, 'cold-start probe must call http.selectEngine');
+    const availOk = await coordCold.probeAvailability();
+    assert.equal(availOk, true, 'cold-start probeAvailability must return true for available HTTP engine');
+  } finally {
+    await coordCold.dispose();
+    await router.close();
+  }
+
+  // 2) Cold start with system available + HTTP unavailable returns false when HTTP is configured.
+  const sysAvail = fakeTransport({ probe: async () => ({ available: true }) });
+  const httpUnavail = fakeTransport({ probe: async () => ({ available: false, reason: 'http down' }) });
+  const router2 = new HarmonyTtsHostRouter(sysAvail.host, httpUnavail.host, createFakeMediaSession().bridge);
+  const coordHttpDown = new ReaderTtsSessionCoordinator(fakeGateway('http-tts:2'), router2);
+  try {
+    assert.equal(await coordHttpDown.probeAvailability(), false,
+      'cold-start probe must follow configured HTTP engine even when system engine is available');
+  } finally {
+    await coordHttpDown.dispose();
+    await router2.close();
+  }
+
+  // 3) While B is actively playing on system engine, idle A probing HTTP config must NOT switch B or tear B down.
+  const sysOps: string[] = [];
+  const sysB = fakeTransport({
+    selectEngine: async () => { sysOps.push('selectEngine'); return true; },
+    stop: async () => { sysOps.push('stop'); },
+    deactivateAudioSession: async () => { sysOps.push('deactivateAudioSession'); },
+  });
+  let httpSelectWhileB = 0;
+  const httpB = fakeTransport({
+    selectEngine: async () => { httpSelectWhileB += 1; return true; },
+    probe: async () => ({ available: true }),
+  });
+  const router3 = new HarmonyTtsHostRouter(sysB.host, httpB.host, createFakeMediaSession().bridge);
+  const coordA = new ReaderTtsSessionCoordinator(fakeGateway('http-tts:3'), router3);
+  const coordB = new ReaderTtsSessionCoordinator(fakeGateway('system'), router3);
+  try {
+    await coordB.start({ chapter: fakeChapter(0), content: '第一段', contentVersion: 1, scalarPosition: 0 });
+    sysB.emit({ type: 'start', requestId: coordB.getTransportState().currentRequestId! });
+    await coordB.whenSettled();
+    assert.equal(coordB.getState().status, 'playing');
+
+    sysOps.length = 0;
+    await coordA.probeConfigurationAvailability(() => true);
+    assert.equal(httpSelectWhileB, 0, 'idle A probe must NOT switch engine while B owns the host');
+    assert.deepEqual(sysOps, [], `idle A probe must cause 0 teardowns on B, got ${JSON.stringify(sysOps)}`);
+  } finally {
+    await coordA.dispose();
+    await coordB.dispose();
+    await router3.close();
+  }
+});

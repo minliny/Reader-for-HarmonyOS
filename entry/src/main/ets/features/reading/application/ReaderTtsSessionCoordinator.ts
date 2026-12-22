@@ -286,6 +286,10 @@ export class ReaderTtsSessionCoordinator {
     return this.host.isEventListenerOwner === undefined || this.host.isEventListenerOwner(this.ownerToken);
   }
 
+  private canProbeHostEngine(): boolean {
+    return this.host.canMutateHost !== undefined ? this.host.canMutateHost(this.ownerToken) : this.canMutateHost();
+  }
+
   getState(): ReaderTtsState { return { ...this.state }; }
   getTransportState(): HostTtsTransportState {
     return { engine: this.engine, audioSession: this.audioActive ? 'active' : 'inactive',
@@ -439,9 +443,12 @@ export class ReaderTtsSessionCoordinator {
       try {
         const config = await this.waitForControl(this.gateway.getConfig(), control);
         if (!current()) return false;
-        if (this.session === undefined && this.audition === undefined && this.canMutateHost()) {
+        if (this.session === undefined && this.audition === undefined && this.canProbeHostEngine()) {
           this.probedConfig = config;
-          if (!await this.host.selectEngine(config?.engine, this.ownerToken)) throw new Error('当前朗读引擎不可用');
+          if (!await this.host.selectEngine(config?.engine, this.ownerToken)) {
+            if (!this.canProbeHostEngine()) return false;
+            throw new Error('当前朗读引擎不可用');
+          }
           if (!current()) return false;
           this.engine = config?.engine?.startsWith('http-tts:') ? 'http' : 'system';
         }

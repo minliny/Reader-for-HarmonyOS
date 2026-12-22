@@ -968,6 +968,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   private initialChapterSettled: boolean = false;
   private onInitialChapterSettled: (() => void) | undefined = undefined;
   private progressOwner: ReadingSessionProgressOwner;
+  private readonly progressSessionId: string;
   private sessionAttached: boolean = false;
   private retainedEntrySnapshot: ReadingEntrySnapshot | undefined;
   private resumeOnlyEntryScope: RemoteReadingPositionScope | undefined;
@@ -1002,6 +1003,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     this.identity = { sourceId, bookId };
     this.sourceSwitchTransactionId = sourceSwitchTransactionId;
     this.progressOwner = readingSessionProgressOwner(runtimeOwner, sourceId, bookId);
+    this.progressSessionId = this.progressOwner.allocateSessionId();
   }
 
   /** A cached document is usable before an optional remote fetch session exists. */
@@ -1709,7 +1711,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   attachLiveSession(): void {
     if (this.sessionAttached) return;
     const owner = this.activeProgressOwner();
-    owner.acquireSession();
+    owner.acquireSession(this.progressSessionId);
     this.sessionAttached = true;
   }
 
@@ -1734,7 +1736,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       throw new Error('READING_PRESENTED_PROGRESS_TRANSACTION_PENDING');
     }
     return this.activeProgressOwner().persistPresented(chapterTitle, anchor, layout, undefined, isAdmitted,
-      undefined, transferOnHandoff);
+      undefined, transferOnHandoff, this.progressSessionId);
   }
 
   handoffPresentedProgress(bookId: string, chapterTitle: string | undefined,
@@ -1746,7 +1748,8 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       this.handoffPendingProgress();
       return;
     }
-    void this.activeProgressOwner().persistPresented(chapterTitle, anchor, layout, undefined, undefined, baseline)
+    void this.activeProgressOwner().persistPresented(chapterTitle, anchor, layout, undefined, undefined, baseline,
+      true, this.progressSessionId)
       .catch((error: unknown): void => {
         const err = error instanceof Error ? error : new Error(String(error));
         if (onFailure !== undefined) {
@@ -1759,7 +1762,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   }
 
   handoffPendingProgress(): void {
-    this.activeProgressOwner().handoff();
+    this.activeProgressOwner().handoff(this.progressSessionId);
   }
 
   async persistCanonicalProgress(bookId: string, title: string | undefined, anchor: LocalReadingAnchor,
@@ -1797,7 +1800,8 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       throw new Error('READING_SOURCE_CANONICAL_RECEIPT_REQUIRED');
     }
     return this.activeProgressOwner().persistPresented(title, anchor, layout,
-      this.sourceCanonicalProgressAccess(transactionId), isAdmitted, undefined, transferOnHandoff);
+      this.sourceCanonicalProgressAccess(transactionId), isAdmitted, undefined, transferOnHandoff,
+      this.progressSessionId);
   }
 
   private sourceCanonicalProgressAccess(transactionId: string): ReadingSessionProgressAccess {
@@ -1817,7 +1821,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   releaseProgressOwnerIfIdle(): void {
     if (this.sessionAttached) {
       this.sessionAttached = false;
-      this.progressOwner.releaseSession();
+      this.progressOwner.releaseSession(this.progressSessionId);
       return;
     }
     this.progressOwner.releaseIfIdle();

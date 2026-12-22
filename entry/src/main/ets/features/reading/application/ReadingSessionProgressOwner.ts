@@ -42,6 +42,7 @@ class PresentedProgressIntent {
   readonly valid: () => boolean;
   readonly sourceSwitch: ReadingSessionProgressAccess | undefined;
   readonly transferOnHandoff: boolean;
+  readonly sessionId: string | undefined;
   baseline: LocalReadingProgressState | undefined;
   firstUncertainty: Error | undefined;
   awaitingAdmission: boolean = false;
@@ -57,7 +58,8 @@ class PresentedProgressIntent {
 
   constructor(title: string | undefined, anchor: LocalReadingAnchor, layout: LocalReadingLayout,
     valid: () => boolean, sourceSwitch: ReadingSessionProgressAccess | undefined, admitted: () => boolean,
-    baseline: LocalReadingProgressState | undefined, transferOnHandoff: boolean) {
+    baseline: LocalReadingProgressState | undefined, transferOnHandoff: boolean,
+    sessionId: string | undefined = undefined) {
     this.title = title;
     this.anchor = { ...anchor };
     if (anchor.retainedProgressReceipt !== undefined) this.anchor.retainedProgressReceipt = { ...anchor.retainedProgressReceipt };
@@ -68,6 +70,7 @@ class PresentedProgressIntent {
     this.admitted = admitted;
     this.baseline = baseline;
     this.transferOnHandoff = transferOnHandoff;
+    this.sessionId = sessionId;
     this.completion = new Promise<LocalReadingProgress>((resolve, reject): void => {
       this.resolve = resolve;
       this.reject = (reason: Error): void => { this.rejected = true; reject(reason); };
@@ -122,7 +125,7 @@ export class ReadingSessionProgressOwner {
   private serialBoundaries: number = 0;
   private backgroundTimer: number = -1;
   private backgroundAttempts: number = 0;
-  private lastConfirmedTransition: ConfirmedRevisionTransition | undefined = undefined;
+  private readonly lastConfirmedTransitions: Map<string, ConfirmedRevisionTransition> = new Map();
 
   constructor(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,
     serialize?: (operation: () => Promise<void>) => Promise<void>) {
@@ -145,6 +148,7 @@ export class ReadingSessionProgressOwner {
     this.active = undefined;
     this.tail = undefined;
     this.clearBackgroundTimer();
+    this.lastConfirmedTransitions.clear();
     this.releaseRegistry();
   }
 
@@ -157,6 +161,7 @@ export class ReadingSessionProgressOwner {
     const key = JSON.stringify([this.identity.sourceId, this.identity.bookId]);
     const books = owners.get(this.runtime)?.books;
     if (books?.get(key) === this) books.delete(key);
+    this.lastConfirmedTransitions.clear();
     this.registered = false;
   }
 
@@ -166,14 +171,21 @@ export class ReadingSessionProgressOwner {
     return progress.acceptingNew && this.activationGeneration === progress.activationGeneration;
   }
 
-  acquireSession(): void {
+  allocateSessionId(): string {
+    return `session-${util.generateRandomUUID()}`;
+  }
+
+  acquireSession(_sessionId?: string): void {
     if (this.retired) return;
     this.ensureRegistered();
     if (this.retired) return;
     this.liveSessions += 1;
   }
 
-  releaseSession(): void {
+  releaseSession(sessionId?: string): void {
+    if (sessionId !== undefined && this.active?.sessionId !== sessionId && this.tail?.sessionId !== sessionId) {
+      this.lastConfirmedTransitions.delete(sessionId);
+    }
     if (this.liveSessions > 0) this.liveSessions -= 1;
     this.releaseIfIdle();
   }
@@ -231,7 +243,8 @@ export class ReadingSessionProgressOwner {
 
   persistPresented(title: string | undefined, anchor: LocalReadingAnchor, layout: LocalReadingLayout,
     sourceSwitch?: ReadingSessionProgressAccess, admitted: () => boolean = (): boolean => true,
-    baseline?: LocalReadingProgressState, transferOnHandoff: boolean = true): Promise<LocalReadingProgress> {
+    baseline?: LocalReadingProgressState, transferOnHandoff: boolean = true,
+    sessionId?: string): Promise<LocalReadingProgress> {
     if (this.retired || !this.acceptingNew) return Promise.reject(new Error('READING_PRESENTED_PROGRESS_INVALIDATED'));
     if (this.serialBoundaries > 0) return Promise.reject(anchor.retainedProgressReceipt !== undefined ?
       new BookRequestNotDispatchedError('READING_RETAINED_RECENCY_NOT_DISPATCHED') :
@@ -241,7 +254,8 @@ export class ReadingSessionProgressOwner {
     if (this.retired || !this.acceptingNew) return Promise.reject(new Error('READING_PRESENTED_PROGRESS_INVALIDATED'));
     const valid = this.runtime.readingEntryPreparations?.().captureContentValidity(
       this.identity.sourceId, this.identity.bookId, true) ?? ((): boolean => true);
-    const intent = new PresentedProgressIntent(title, anchor, layout, valid, sourceSwitch, admitted, baseline, transferOnHandoff);
+    const intent = new PresentedProgressIntent(title, anchor, layout, valid, sourceSwitch, admitted, baseline,
+      transferOnHandoff, sessionId);
     this.tail?.reject(new Error('READING_PRESENTED_PROGRESS_SUPERSEDED'));
     this.tail = intent;
     this.startDrain();
@@ -249,9 +263,10 @@ export class ReadingSessionProgressOwner {
   }
 
   /** Transfer admitted work before the visible session is retired. */
-  handoff(): void {
+  handoff(sessionId?: string): void {
     for (const intent of [this.active, this.tail]) {
       if (intent === undefined) continue;
+      if (sessionId !== undefined && intent.sessionId !== sessionId) continue;
       // An unseen playback destination still needs its live owner to dispatch.
       // An existing dispatch keeps its receipt and retry identity.
       if (intent.transferOnHandoff && intent.admitted()) intent.admitted = (): boolean => true;
@@ -331,16 +346,17 @@ export class ReadingSessionProgressOwner {
         }
         confirmed = progress;
         if (intent.request?.expectedProgressRevision && progress.progressRevision) {
-          this.lastConfirmedTransition = {
+          this.lastConfirmedTransitions.set(intent.sessionId ?? '', {
             fromRevision: intent.request.expectedProgressRevision,
             toRevision: progress.progressRevision,
-          };
+          });
         }
         const tail = this.tail;
-        if (tail !== undefined && tail.baseline?.progressRevision !== undefined &&
+        if (tail !== undefined && tail.sessionId === intent.sessionId &&
+          tail.baseline?.progressRevision !== undefined &&
           tail.baseline.progressRevision === intent.request?.expectedProgressRevision && progress.progressRevision &&
           intent.sourceSwitch === undefined && tail.sourceSwitch === undefined && tail.anchor.retainedProgressReceipt === undefined) {
-          // The tail may inherit only the exact commit that advanced its captured baseline.
+          // The tail may inherit only the exact commit from the same session that advanced its captured baseline.
           // Preparation still checks that this receipt is the live Core revision.
           tail.baseline = { kind: 'restored', progress, progressRevision: progress.progressRevision };
         }
@@ -462,9 +478,10 @@ export class ReadingSessionProgressOwner {
       throw new Error('READING_RETAINED_PROGRESS_CHANGED');
     }
     if (intent.baseline !== undefined && (current.kind !== intent.baseline.kind || revision !== intent.baseline.progressRevision)) {
-      const matchesOwnTransition = this.lastConfirmedTransition !== undefined &&
-        intent.baseline.progressRevision === this.lastConfirmedTransition.fromRevision &&
-        revision === this.lastConfirmedTransition.toRevision;
+      const ownTransition = this.lastConfirmedTransitions.get(intent.sessionId ?? '');
+      const matchesOwnTransition = ownTransition !== undefined &&
+        intent.baseline.progressRevision === ownTransition.fromRevision &&
+        revision === ownTransition.toRevision;
       if (!matchesOwnTransition) {
         throw new Error('READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT');
       }
