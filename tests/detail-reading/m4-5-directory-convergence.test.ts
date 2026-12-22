@@ -94,17 +94,19 @@ test('M4-5 (A2-D4): successful locateCurrent reopen publishes expanded ancestor 
     page: async () => { throw new Error('unused'); },
     resolveTarget: async () => { throw new Error('unused'); },
   };
-  readerDirectoryToggleCollapsed(scopeKey, 'rev-1', 'vol-1');
-  readerDirectoryToggleCollapsed(scopeKey, 'rev-1', 'vol-2');
+  readerDirectoryToggleCollapsed(scopeKey, 'rev-1', 'vol-1', undefined, runtime);
+  readerDirectoryToggleCollapsed(scopeKey, 'rev-1', 'vol-2', undefined, runtime);
 
   const opened = await openReaderDirectoryNavigation(
     gateway,
     { sourceId, bookId, locateCurrent: true, limit: 256 },
     () => true,
+    undefined,
+    runtime,
   );
   assert.ok(opened !== undefined && opened.locateCurrent === true);
   assert.deepEqual(
-    readerDirectoryCollapsedIds(scopeKey),
+    readerDirectoryCollapsedIds(scopeKey, runtime),
     ['vol-2'],
     'only the ancestor of the admitted current target should be expanded',
   );

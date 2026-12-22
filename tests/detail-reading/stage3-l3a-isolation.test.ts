@@ -511,28 +511,49 @@ test('L3A A1-12 (deep): active same-book session B is not disrupted by old sessi
 
   const tokenA = host.createSessionToken();
   const tokenB = host.createSessionToken();
+  const origRetireDeep = host.retireDeepReading.bind(host);
+  let retireDeepCalls = 0;
+  host.retireDeepReading = (() => {
+    retireDeepCalls += 1;
+    return origRetireDeep();
+  }) as typeof host.retireDeepReading;
+  const origInterruptDeep = (host as any).interruptDeep.bind(host);
+  let interruptDeepCalls = 0;
+  (host as any).interruptDeep = () => {
+    interruptDeepCalls += 1;
+    return origInterruptDeep();
+  };
 
-  // Session A starts active deep observation on the book.
-  host.observeReading(sameBook, { chapterIndex: 0, chapterOffset: 0, active: true, playing: false },
-    makeLease(sameBook, () => true), () => true, tokenA);
-  // Session B takes over the same book with its own sessionToken.
-  host.observeReading(sameBook, { chapterIndex: 3, chapterOffset: 0, active: true, playing: false },
-    makeLease(sameBook, () => true), () => true, tokenB);
-  // Old session A sends active: false with tokenA -> must NOT cancel B's deep owner!
-  host.observeReading(sameBook, { chapterIndex: 0, chapterOffset: 0, active: false, playing: false },
-    makeLease(sameBook, () => true), () => true, tokenA);
+  try {
+    // Session A starts active deep observation on the book.
+    host.observeReading(sameBook, { chapterIndex: 0, chapterOffset: 0, active: true, playing: false },
+      makeLease(sameBook, () => true), () => true, tokenA);
+    // Session B takes over the same book with its own sessionToken.
+    host.observeReading(sameBook, { chapterIndex: 3, chapterOffset: 0, active: true, playing: false },
+      makeLease(sameBook, () => true), () => true, tokenB);
+    const interruptsAfterB = interruptDeepCalls;
 
-  // Verify B's deep window survived A's active:false by asserting retiring A does not kill B's token.
-  host.retireSession(tokenA);
-  assert.equal(tokenA.isActive(), false);
-  assert.equal(tokenB.isActive(), true);
+    // Old session A sends active: false with tokenA -> must early-return without interrupting B's deep window!
+    host.observeReading(sameBook, { chapterIndex: 0, chapterOffset: 0, active: false, playing: false },
+      makeLease(sameBook, () => true), () => true, tokenA);
+    assert.equal(interruptDeepCalls, interruptsAfterB, 'old session A active:false must not interrupt live session B deep window');
 
-  // Now retiring B cancels B cleanly.
-  host.retireSession(tokenB);
-  assert.equal(tokenB.isActive(), false);
+    // Retiring A must NOT call retireDeepReading() because B owns the active deep window.
+    host.retireSession(tokenA);
+    assert.equal(tokenA.isActive(), false);
+    assert.equal(tokenB.isActive(), true);
+    assert.equal(retireDeepCalls, 0, 'retireSession(tokenA) must not retire session B deep window');
 
-  for (const gate of gates.values()) gate.resolve();
-  activeOwner = undefined;
+    // Retiring B MUST retire B's active deep window exactly once.
+    host.retireSession(tokenB);
+    assert.equal(tokenB.isActive(), false);
+    assert.equal(retireDeepCalls, 1, 'retireSession(tokenB) must retire session B deep window');
+  } finally {
+    host.retireDeepReading = origRetireDeep;
+    (host as any).interruptDeep = origInterruptDeep;
+    for (const gate of gates.values()) gate.resolve();
+    activeOwner = undefined;
+  }
 });
 
 test('L3A A1-12: ReadingCommitPresentation.retire() still cancels in-flight prefetch after ownsRuntime turns false', () => {

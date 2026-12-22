@@ -71,6 +71,7 @@ const realHooks = registerStrictHarmonyHooks({
   },
 });
 const {
+  ReaderDirectoryNavigationGateway,
   clearReaderDirectoryBookStatesForRuntime,
   readerDirectoryScopeKey,
   readerDirectoryQuerySignature,
@@ -206,9 +207,24 @@ test('[RED-PROBE][NEW-A2-D7] adoptView with real sameDirectoryView must apply lo
   assert.deepEqual(plannedCurrents, [275]);
 });
 
-const probeRuntime = {} as never;
+const probeRuntime = {
+  request: async () => ({
+    data: {
+      status: 'ready',
+      viewId: 'rev-1:1',
+      navigationRevision: 'rev-1',
+      visibleTotal: 300,
+      nodes: [],
+    },
+  }),
+} as never;
 
-test('[GREEN-CONTROL] page cache isolates 5 projections and ignores late pages from superseded views', () => {
+async function ensureProbeRuntimeRegistered(): Promise<void> {
+  await new ReaderDirectoryNavigationGateway(probeRuntime).open({ bookId: 'book-1' });
+}
+
+test('[GREEN-CONTROL] page cache isolates 5 projections and ignores late pages from superseded views', async () => {
+  await ensureProbeRuntimeRegistered();
   clearReaderDirectoryBookStatesForRuntime(probeRuntime);
   const views = [
     makeView({ viewId: 'rev-1:1', querySignature: readerDirectoryQuerySignature('') }),

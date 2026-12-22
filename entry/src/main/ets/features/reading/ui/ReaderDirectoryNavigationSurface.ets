@@ -472,7 +472,7 @@ export struct ReaderDirectoryNavigationSurface {
             ReaderRuntimeOwner.isCurrent(runtime), 'txt')) :
         await readerDirectoryNoteMissingNavigation(bookId, reason, retry, sourceId, runtime);
       if (!current()) return undefined;
-      if (result?.status === 'ready') opened = await openReaderDirectoryNavigation(gateway, inputs, current, unavailable);
+      if (result?.status === 'ready') opened = await openReaderDirectoryNavigation(gateway, inputs, current, unavailable, runtime);
       else if (result?.reason === 'NoStructure') reason = 'NoStructure';
     }
     if (!current()) return undefined;
