@@ -613,8 +613,16 @@ export class SourceSwitchHost {
     return this.mangaSwitchIntents().inspectMangaRecovery();
   }
 
+  reconcileMangaRecovery(operationId: string): Promise<MangaSwitchRecoveryItem | undefined> {
+    return this.mangaSwitchIntents().reconcileMangaRecovery(operationId);
+  }
+
+  replayMangaRecovery(operationId: string): Promise<MangaSwitchRecoveryItem | undefined> {
+    return this.mangaSwitchIntents().replayMangaRecovery(operationId);
+  }
+
   retryMangaRecovery(operationId: string): Promise<MangaSwitchRecoveryItem | undefined> {
-    return this.mangaSwitchIntents().retryMangaRecovery(operationId);
+    return this.replayMangaRecovery(operationId);
   }
 
   async resolveTransaction(identity: RemoteReadingIdentity, isCurrent: () => boolean): Promise<string | undefined> {

@@ -632,7 +632,9 @@ struct Index {
     void this.jsonImportPresentation.opening;
     void this.sourceSwitchPresentation.mangaRecovery;
     void this.sourceSwitchPresentation.mangaRecoveryActionLabel;
+    void this.sourceSwitchPresentation.mangaRecoverySecondaryActionLabel;
     void this.sourceSwitchPresentation.mangaRecoveryBusy;
+    void this.sourceSwitchPresentation.mangaRecoverySecondaryBusy;
     void this.librarySearch.mode;
     if (this.route === 'search') void this.librarySearch.publicationRevision;
     void this.readingEntry.detailDirectoryPresentationGeneration;

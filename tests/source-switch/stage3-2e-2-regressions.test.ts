@@ -681,7 +681,7 @@ test('2E-2 ② D2-1.3 (2/6): intent is persisted BEFORE handing commit.v2 to tra
   });
   const ops2 = new MangaSwitchOperations(runtime2 as never);
   const items = await ops2.inspectMangaRecovery();
-  assert.deepEqual(items, [{ operationId: capturedOperationId, fact: 'unknown' }]);
+  assert.deepEqual(items, [{ operationId: capturedOperationId, fact: 'unknown', canReplay: false }]);
   // settle() re-queries once when head.sequence >= binding.sequence && receipt === null
   // to guard against a racing commit between Core's receipt read and head read.
   assert.equal(queried.length, 2);
@@ -1080,4 +1080,155 @@ test('2E-2 ④ NEW-NAV-2: unshelved ambiguous/unmatched preview intent survives 
   );
   assert.equal(hostAny.peekPendingPreviewTarget?.('target', 'https://target.test/book/1'), undefined,
     'resumeImmediately with failed openRemoteDetail must clear activePreviewTarget');
+});
+
+test('A-2 ①: pre-dispatch cancel with delete AND reject-mark failure NEVER replays after fresh restart', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-a2-cancel-restart-'));
+  t.after(async () => {
+    await chmod(dir, 0o755).catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  });
+  const intentPath = join(dir, INTENT_FILE);
+  let commitCalls = 0;
+  let admitted = true;
+  const runtime = makeMangaRuntime(dir, async (method, params) => {
+    if (method === 'manga.sourceSwitch.operation.query.v1') {
+      return { data: { head: null, receipt: null } };
+    }
+    if (method === 'manga.sourceSwitch.commit.v2') {
+      commitCalls += 1;
+      return { data: makeMangaReceipt(params) };
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+  const origAdmitted = () => {
+    if (admitted && existsSync(intentPath)) {
+      admitted = false;
+      chmodSync(dir, 0o555);
+      return false;
+    }
+    return admitted;
+  };
+  const ops1 = new MangaSwitchOperations(runtime as never);
+  await assert.rejects(() => ops1.commit(makeMangaProposal(), origAdmitted), MangaSwitchRecoveryError);
+  assert.equal(commitCalls, 0);
+
+  // Restore dir permissions and create a FRESH MangaSwitchOperations instance (empty in-memory rejected set).
+  await chmod(dir, 0o755);
+  const saved = JSON.parse(await readFile(intentPath, 'utf8')) as Array<{ operationId: string; phase?: string }>;
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].phase, 'prepared', 'pre-dispatch persisted intent must use phase: prepared, not dispatching');
+  const opId = saved[0].operationId;
+
+  const ops2 = new MangaSwitchOperations(runtime as never);
+  const anyOps2 = ops2 as unknown as {
+    reconcileMangaRecovery: (id: string) => Promise<{ operationId: string; fact: string; canReplay?: boolean } | undefined>;
+    replayMangaRecovery: (id: string) => Promise<{ operationId: string; fact: string; canReplay?: boolean } | undefined>;
+  };
+  assert.equal(typeof anyOps2.reconcileMangaRecovery, 'function', 'must expose read-only reconcileMangaRecovery');
+  assert.equal(typeof anyOps2.replayMangaRecovery, 'function', 'must expose explicit replayMangaRecovery');
+
+  const inspected = await anyOps2.reconcileMangaRecovery(opId);
+  assert.equal(inspected?.fact, 'unknown');
+  assert.equal(inspected?.canReplay, false, 'prepared (not dispatched) intent must NOT be replayable');
+  assert.equal(commitCalls, 0, 'read-only reconcile must send 0 commitSaved');
+
+  const replayed = await anyOps2.replayMangaRecovery(opId);
+  assert.equal(replayed?.fact, 'unknown');
+  assert.equal(commitCalls, 0, 'fresh restart must send 0 commitSaved for cancelled prepared intent');
+});
+
+test('A-2 ②: dispatched dropped response separates read-only reconcile from explicit replay', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-a2-split-replay-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const intentPath = join(dir, INTENT_FILE);
+  let commitCalls = 0;
+  let coreReceipt: ReturnType<typeof makeMangaReceipt> | null = null;
+  let mode: 'drop' | 'confirm' = 'drop';
+
+  const runtime = makeMangaRuntime(dir, async (method, params, options) => {
+    if (method === 'manga.sourceSwitch.operation.query.v1') {
+      return { data: { head: coreReceipt?.binding ?? null, receipt: coreReceipt } };
+    }
+    if (method === 'manga.sourceSwitch.commit.v2') {
+      commitCalls += 1;
+      if (mode === 'drop') {
+        options?.onDispatch?.();
+        throw new Error('response dropped after dispatch');
+      }
+      coreReceipt = makeMangaReceipt(params);
+      return { data: coreReceipt };
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+
+  const ops = new MangaSwitchOperations(runtime as never);
+  await assert.rejects(() => ops.commit(makeMangaProposal(), () => true), MangaSwitchRecoveryError);
+  assert.equal(commitCalls, 1);
+  const saved = JSON.parse(await readFile(intentPath, 'utf8')) as Array<{ operationId: string; phase?: string }>;
+  assert.equal(saved[0].phase, 'dispatching', 'dispatched unknown intent must be persisted as phase: dispatching');
+  const opId = saved[0].operationId;
+
+  const anyOps = ops as unknown as {
+    reconcileMangaRecovery: (id: string) => Promise<{ operationId: string; fact: string; canReplay?: boolean } | undefined>;
+    replayMangaRecovery: (id: string) => Promise<{ operationId: string; fact: string; canReplay?: boolean } | undefined>;
+  };
+
+  mode = 'confirm';
+  const reconciled = await anyOps.reconcileMangaRecovery(opId);
+  assert.equal(reconciled?.fact, 'unknown');
+  assert.equal(reconciled?.canReplay, true, 'dispatched unknown intent with head === seq-1 must offer explicit replay');
+  assert.equal(commitCalls, 1, 'read-only reconcile must NOT call commitSaved');
+
+  const replayed = await anyOps.replayMangaRecovery(opId);
+  assert.equal(replayed?.fact, 'confirmed');
+  assert.equal(commitCalls, 2, 'explicit replay must call commitSaved exactly once');
+  assert.deepEqual(JSON.parse(await readFile(intentPath, 'utf8')), []);
+});
+
+test('A-2 ③: head.sequence > binding.sequence with null receipt stays unknown (finite receipt window)', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-a2-window-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const intentPath = join(dir, INTENT_FILE);
+  let seq = 0;
+  let opId = '';
+  let mode: 'drop' | 'window-evicted' = 'drop';
+
+  const runtime = makeMangaRuntime(dir, async (method, params, options) => {
+    if (method === 'manga.sourceSwitch.operation.query.v1') {
+      if (mode === 'drop') return { data: { head: null, receipt: null } };
+      return {
+        data: {
+          head: { operationId: `later/${seq + 10}`, sequence: seq + 10, payloadFingerprint: VALID_FINGERPRINT },
+          receipt: null,
+        },
+      };
+    }
+    if (method === 'manga.sourceSwitch.commit.v2') {
+      opId = params['operationId'] as string;
+      seq = params['sequence'] as number;
+      options?.onDispatch?.();
+      throw new Error('dropped response');
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+
+  const ops = new MangaSwitchOperations(runtime as never);
+  let caught: InstanceType<typeof MangaSwitchRecoveryError> | undefined;
+  try {
+    await ops.commit(makeMangaProposal(), () => true);
+  } catch (err) {
+    assert.ok(err instanceof MangaSwitchRecoveryError);
+    caught = err;
+  }
+  assert.ok(caught?.reconcile);
+
+  mode = 'window-evicted';
+  await assert.rejects(() => caught!.reconcile!(), MangaSwitchRecoveryError);
+  const items = await ops.inspectMangaRecovery();
+  assert.equal(items[0].operationId, opId);
+  assert.equal(items[0].fact, 'unknown', 'head.sequence > binding.sequence with null receipt must stay unknown');
+  assert.equal(items[0].canReplay, false);
+  const stillOnDisk = JSON.parse(await readFile(intentPath, 'utf8')) as Array<{ operationId: string }>;
+  assert.deepEqual(stillOnDisk.map(r => r.operationId), [opId], 'original intent must NOT be deleted when evicted from receipt window');
 });
