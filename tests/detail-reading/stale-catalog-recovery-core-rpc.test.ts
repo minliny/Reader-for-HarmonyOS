@@ -1096,7 +1096,7 @@ test('direct local resume reaches retained source recovery through the mounted c
   const { renderState } = await createCatalogController({
     sourceId: 'local', bookId: 'local-cold', current: { chapterIndex: 0 } as ReadingSessionChapter,
     runtime: runtime as never, coldLocalGateway: {
-      observeRemoteSession: () => () => {},
+      observeRemoteSession: () => () => {}, attachLiveSession: () => {},
       loadProgress: async () => ({ kind: 'missing' }),
       loadToc: async () => { throw new Error('local_book_not_materialized'); },
     } as never,
@@ -1117,7 +1117,7 @@ test('direct local resume cannot restore an identically named book in a replacem
   const { renderState } = await createCatalogController({
     sourceId: 'local', bookId: 'local-cold', current: { chapterIndex: 0 } as ReadingSessionChapter,
     runtime: runtime as never, coldLocalGateway: {
-      observeRemoteSession: () => () => {},
+      observeRemoteSession: () => () => {}, attachLiveSession: () => {},
       loadProgress: async () => ({ kind: 'missing' }),
       loadToc: async () => { generation++; throw new Error('local_book_not_materialized'); },
     } as never,
@@ -1140,7 +1140,7 @@ for (const stage of ['waiting for layout', 'reading body', 'missing body'] as co
       sourceId: 'local', bookId: 'local-cold', current: { chapterIndex: 1 } as ReadingSessionChapter,
       loadSettings: async () => { await drainTasks(); if (stage === 'waiting for layout') generation++; },
       runtime: runtime as never, coldLocalGateway: {
-        observeRemoteSession: () => () => {},
+        observeRemoteSession: () => () => {}, attachLiveSession: () => {},
         captureEntryContentValidity: () => () => true,
         loadProgress: async () => ({ kind: 'missing' }),
         loadToc: async () => ({ entries: [{ index: 1, title: 'one', navigable: true }] }),

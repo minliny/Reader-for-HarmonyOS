@@ -122,14 +122,14 @@ test('D2-3.1: superseded persisted source.delete with missing exact receipt must
   assert.ok(readFileSync(join(env.filesDir, quarantined[0]), 'utf8').includes(opId), 'quarantined proof must retain opId');
 });
 
-test('D2-3.1: RulesMutationOwner.run() never writes cookie intent before apply and does not deadlock if post-cleanup clear fails', async (t) => {
+test('D2-3.1: RulesMutationOwner.run() writes dispatching (not cleanup) proof before apply and does not deadlock if post-cleanup clear fails', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'd231-run-'));
   const filesDir = join(root, 'host-files');
   mkdirSync(filesDir, { recursive: true });
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
   const cookiePath = join(filesDir, COOKIE_FILE);
-  let sawCookieBeforeApply = false;
+  let preApplyProof: Record<string, unknown> | undefined;
   let seq = 0;
   const runtime = {
     _alive: true,
@@ -147,7 +147,9 @@ test('D2-3.1: RulesMutationOwner.run() never writes cookie intent before apply a
         };
       }
       if (method === 'rules.mutation.apply') {
-        sawCookieBeforeApply = existsSync(cookiePath);
+        if (existsSync(cookiePath)) {
+          preApplyProof = JSON.parse(readFileSync(cookiePath, 'utf8')) as Record<string, unknown>;
+        }
         seq = params['sequence'] as number;
         return {
           type: 'result', protocolVersion: 1, requestId: 'a', deliveryId: 'd',
@@ -182,11 +184,14 @@ test('D2-3.1: RulesMutationOwner.run() never writes cookie intent before apply a
     async () => {
       cleanupRan = true;
       // Inject post-cleanup proof clear failure by replacing the cookie path with a directory.
+      rmSync(cookiePath, { force: true });
       mkdirSync(cookiePath, { recursive: true });
       return true;
     },
   );
-  assert.equal(sawCookieBeforeApply, false, 'must NOT write cookie cleanup intent before rules.mutation.apply');
+  assert.ok(preApplyProof !== undefined, 'must persist dispatching proof before rules.mutation.apply');
+  assert.equal(preApplyProof['stage'], 'dispatching', 'pre-apply proof must be dispatching, never cleanup');
+  assert.deepEqual(preApplyProof['sourceIds'], [SOURCE_ID]);
   assert.equal(cleanupRan, true);
   assert.equal(result['deleted'], 1);
   const snap = owner.snapshot();
