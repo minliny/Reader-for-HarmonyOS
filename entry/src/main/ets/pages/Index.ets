@@ -52,6 +52,7 @@ import { JsonImportPresentation, type JsonImportOpening } from '../app/compositi
 import {
   ReaderNavigation,
   SourceBackPreviewState,
+  buildBackGesturePreviewContext,
   classifyBackGesturePreview,
   retainedReaderRoute,
   type BackGesturePreviewDecision,
@@ -366,37 +367,26 @@ struct Index {
     }
     if (!this.navigationOwner.canSwitchSettingsPane(this.journeys.currentReadingRuntime())) return true;
     if (this.activeSourceBackBlocked()) return true;
+    if (this.route === 'detail' && this.journeys.hasDetailBack()) return true;
     if (this.rulesPresentation.snapshot.preview !== undefined) return true;
     return false;
   }
 
   private appRouteBackGestureDecision(): BackGesturePreviewDecision {
     void this.detailBackRevision;
-    const target = this.navigationOwner.parentVisit();
-    const blockedByExitOrModal = this.presentedReaderDetail() !== undefined ||
-      !this.journeys.journeyRecoveryInputAllowed() ||
-      this.activeRouteModalPresented() ||
-      this.navigationOwner.returns.awaitingBookshelfPreparationExit() ||
-      this.readerDetailScene?.phase === 'pop';
-    const targetVisitExists = target !== undefined;
-    const libraryCurrent = this.journeys.currentReadingRuntime() !== undefined;
-    const targetRequiresReload = target !== undefined &&
-      retainedReaderRoute(target.route, target.directoryReturnTarget) !== undefined;
-    const targetReady = !targetRequiresReload || this.readingEntry.sessionActive;
-    const sharedPresentationOverwritten = this.navigationOwner.underlyingVisitSharesPresentation();
-    const liveInstanceMatches = target !== undefined &&
-      (!targetRequiresReload || this.readingEntry.sessionActive) &&
-      !sharedPresentationOverwritten;
-    return classifyBackGesturePreview({
-      targetVisitExists,
-      libraryCurrent,
-      blockedByExitOrModal,
-      targetRequiresReload,
-      targetReady,
-      sharedPresentationOverwritten,
-      liveInstanceMatches,
-      hasReliableReadonlySnapshot: false,
-    });
+    return classifyBackGesturePreview(buildBackGesturePreviewContext({
+      route: this.route,
+      parentVisit: this.navigationOwner.parentVisit(),
+      detailPresented: this.presentedReaderDetail() !== undefined,
+      hasDetailBack: this.journeys.hasDetailBack(),
+      detailPopping: this.readerDetailScene?.phase === 'pop',
+      recoveryInputAllowed: this.journeys.journeyRecoveryInputAllowed(),
+      routeModalPresented: this.activeRouteModalPresented(),
+      awaitingBookshelfPreparationExit: this.navigationOwner.returns.awaitingBookshelfPreparationExit(),
+      libraryCurrent: this.journeys.currentReadingRuntime() !== undefined,
+      readingSessionActive: this.readingEntry.sessionActive,
+      sharedPresentationOverwritten: this.navigationOwner.underlyingVisitSharesPresentation(),
+    }));
   }
 
   private appRouteBackGestureEnabled(): boolean {
@@ -583,7 +573,7 @@ struct Index {
         ReaderRouteStackSurface({
           route: this.appRouteLane(), routeMotion: this.searchAppForeground ? this.visibleRouteMotion : 'none',
           transitionPlan: this.activeTransitionPlan,
-          rootVisitId: this.navigationOwner.rootVisitId(),
+          rootVisitId: this.navigationOwner.rootLaneVisitId(),
           surfaceId: 'reader-app-route-stack',
           tabOrder: this.mainTabOrder(),
           wideSettingsLayout: this.expandedLayout(), settingsPresentationRoot: this.settingsViewportPlan().settingsRoot,

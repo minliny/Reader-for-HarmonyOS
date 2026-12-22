@@ -323,9 +323,12 @@ export struct SettingsPage {
     return true;
   }
   private syncSubrouteMotion(next: ReaderRouteSurfaceKey): void {
+    const root = this.embeddedWide ? this.rootRoute() : 'settings-home';
+    if (!this.subrouteVisitIds.has(root)) {
+      this.subrouteVisitIds.set(root, 1);
+    }
     if (next !== this.lastSettingsRoute) {
       const from = this.lastSettingsRoute;
-      const root = this.embeddedWide ? this.rootRoute() : 'settings-home';
       const motion = resolveSettingsSubrouteMotion(from, next);
       this.subrouteMotion = motion;
       const fromVisitId = this.subrouteVisitIds.get(from) ?? 1;
@@ -402,7 +405,9 @@ export struct SettingsPage {
     return true;
   }
   build() {
-    ReaderRouteStackSurface({ route: this.route(), initialRoot: this.embeddedWide ? this.rootRoute() : 'settings-home', routeMotion: this.subrouteMotion,
+    ReaderRouteStackSurface({ route: this.route(), initialRoot: this.embeddedWide ? this.rootRoute() : 'settings-home',
+      rootVisitId: this.subrouteVisitIds.get(this.embeddedWide ? this.rootRoute() : 'settings-home') ?? 1,
+      routeMotion: this.subrouteMotion,
       transitionPlan: this.subrouteTransitionPlan,
       surfaceId: this.embeddedWide ? `reader-wide-settings-${this.activeSection}-subroute-stack` : 'reader-settings-subroute-stack',
       extendsToWindowEdges: !this.embeddedWide, viewportWidth: this.paneWidth, reduceMotion: this.reduceMotion,

@@ -457,7 +457,10 @@ export struct ReaderRouteStackSurface {
       return;
     }
     this.activeOverlayRoute = undefined;
-    if (cmd.kind === 'noop') return;
+    if (cmd.kind === 'noop') {
+      if (names.length === 0 && plan.to.visitId > 0) this.trackedRootVisitId = plan.to.visitId;
+      return;
+    }
     if (top === this.route && cmd.kind !== 'switchTab' && cmd.kind !== 'clearToRoot') return;
     if (cmd.kind !== 'switchTab') this.finishTabTransition();
     if (cmd.kind === 'switchTab') {

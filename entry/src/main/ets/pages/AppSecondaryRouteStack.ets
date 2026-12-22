@@ -233,7 +233,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string,
         blocksSettingsSwitch?: () => boolean): void => {
         const current = $$.actions.current();
-        $$.actions.registerTemporaryBack('downloads', current.generation, current.owner, handler, identity, blocksSettingsSwitch);
+        $$.actions.registerTemporaryBack('downloads', $$.scope.generation, current.owner, handler, identity, blocksSettingsSwitch);
       },
       onBack: (): void => { $$.actions.navigateBack(); },
       onRead: $$.actions.readDownload,
@@ -274,7 +274,7 @@ function SecondarySettingsScene($$: AppSecondaryRouteInput) {
     onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string,
       blocksSettingsSwitch?: () => boolean): void => {
       const current = $$.actions.current();
-      $$.actions.registerTemporaryBack('settings', current.generation, current.owner, handler, identity, blocksSettingsSwitch);
+      $$.actions.registerTemporaryBack('settings', $$.scope.generation, current.owner, handler, identity, blocksSettingsSwitch);
     },
     onSectionChange: $$.actions.selectSettingsSection,
     onBack: (): void => {
@@ -298,7 +298,7 @@ function SecondaryRulesScene($$: AppSecondaryRouteInput) {
     onTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string,
       blocksSettingsSwitch?: () => boolean): void => {
       const current = $$.actions.current();
-      $$.actions.registerTemporaryBack('rulesManagement', current.generation, current.owner, handler,
+      $$.actions.registerTemporaryBack('rulesManagement', $$.scope.generation, current.owner, handler,
         bridgeIdentity, blocksSettingsSwitch);
     },
     onBack: $$.actions.returnFromRules,

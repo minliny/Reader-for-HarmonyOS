@@ -204,6 +204,46 @@ export function classifyBackGesturePreview(context: BackGesturePreviewContext): 
   return { kind: 'backGestureCommitOnly', allowInteractivePreview: false, allowCommit: true };
 }
 
+export interface BackGesturePreviewInput {
+  readonly route: ReaderRoute;
+  readonly parentVisit: ReaderRouteVisit | undefined;
+  readonly detailPresented: boolean;
+  readonly hasDetailBack: boolean;
+  readonly detailPopping: boolean;
+  readonly recoveryInputAllowed: boolean;
+  readonly routeModalPresented: boolean;
+  readonly awaitingBookshelfPreparationExit: boolean;
+  readonly libraryCurrent: boolean;
+  readonly readingSessionActive: boolean;
+  readonly sharedPresentationOverwritten: boolean;
+}
+
+/** Builds the 6-class edge-back preview context from live navigation and surface state. */
+export function buildBackGesturePreviewContext(input: BackGesturePreviewInput): BackGesturePreviewContext {
+  const blockedByExitOrModal = input.detailPresented ||
+    (input.route === 'detail' && input.hasDetailBack) ||
+    !input.recoveryInputAllowed ||
+    input.routeModalPresented ||
+    input.awaitingBookshelfPreparationExit ||
+    input.detailPopping;
+  const targetRequiresReload = input.parentVisit !== undefined &&
+    retainedReaderRoute(input.parentVisit.route, input.parentVisit.directoryReturnTarget) !== undefined;
+  const targetReady = !targetRequiresReload || input.readingSessionActive;
+  const liveInstanceMatches = input.parentVisit !== undefined &&
+    (!targetRequiresReload || input.readingSessionActive) &&
+    !input.sharedPresentationOverwritten;
+  return {
+    targetVisitExists: input.parentVisit !== undefined,
+    libraryCurrent: input.libraryCurrent,
+    blockedByExitOrModal,
+    targetRequiresReload,
+    targetReady,
+    sharedPresentationOverwritten: input.sharedPresentationOverwritten,
+    liveInstanceMatches,
+    hasReliableReadonlySnapshot: false,
+  };
+}
+
 export function resolvePreviewTargetVisitId(
   stackLength: number,
   destinationVisitIds: readonly number[],
@@ -1249,6 +1289,16 @@ export class ReaderNavigation {
 
   rootVisitId(): number {
     return this.routeTrail[0]?.visitId ?? 0;
+  }
+
+  /** Returns the visitId occupying the shared native root lane when returning from a single destination above it. */
+  rootLaneVisitId(): number {
+    const trail = this.routeTrail;
+    if (trail.length >= 2) {
+      const parent = trail[trail.length - 2];
+      if (parent.route === 'bookshelf' || parent.route === 'search') return parent.visitId;
+    }
+    return trail[0]?.visitId ?? 0;
   }
 
   parentVisit(): ReaderRouteVisit | undefined {

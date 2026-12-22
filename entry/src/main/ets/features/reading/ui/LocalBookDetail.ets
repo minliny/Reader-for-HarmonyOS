@@ -1238,9 +1238,8 @@ export struct LocalBookDetail {
       }
       if (this.coverSheetVisible) {
         this.closeCoverChangeSheet();
-        return true;
       }
-      return false;
+      return true;
     }, lease);
   }
 

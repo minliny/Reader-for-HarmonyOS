@@ -4,6 +4,7 @@ import {
   ReaderNavigation,
   SourceBackPreviewState,
   TokenBackStack,
+  buildBackGesturePreviewContext,
   classifyBackGesturePreview,
   resolvePreviewTargetVisitId,
   retainedReaderRoute,
@@ -517,4 +518,49 @@ test('Batch 3A / L1: dispatchBack short-circuits at first consuming stage and ke
   assert.equal(nativeConsumed, true);
   assert.equal(overlayCalled, false);
   assert.equal(destCalled, false);
+});
+
+// [Final P0] Shared root lane: bookshelf(1) -> search(2) -> detail(3) / source(3) hits search's visitId.
+test('Batch 3A / Final P0: rootLaneVisitId resolves search visitId for bookshelf -> search -> detail/source', () => {
+  const nav = new ReaderNavigation();
+  const bookshelfVisitId = nav.rootVisitId();
+  nav.show('search', 'push');
+  const searchVisitId = nav.snapshot().visitId ?? 0;
+  assert.notEqual(searchVisitId, bookshelfVisitId);
+
+  nav.show('detail', 'push');
+  const detailVisitId = nav.snapshot().visitId ?? 0;
+  assert.equal(nav.rootLaneVisitId(), searchVisitId);
+  assert.equal(resolvePreviewTargetVisitId(1, [detailVisitId], nav.rootLaneVisitId()), searchVisitId);
+
+  nav.show('search', 'pop');
+  nav.show('source', 'push');
+  const sourceVisitId = nav.snapshot().visitId ?? 0;
+  assert.equal(nav.rootLaneVisitId(), searchVisitId);
+  assert.equal(resolvePreviewTargetVisitId(1, [sourceVisitId], nav.rootLaneVisitId()), searchVisitId);
+});
+
+// [Final P1] Release build detail sheet (moreSheet/coverSheet) blocks edge-back even when debug layout modals are empty.
+test('Batch 3A / Final P1: buildBackGesturePreviewContext blocks edge-back when detail has active sheet', () => {
+  const nav = new ReaderNavigation();
+  nav.show('detail', 'push');
+  const context = buildBackGesturePreviewContext({
+    route: 'detail',
+    parentVisit: nav.parentVisit(),
+    detailPresented: false,
+    hasDetailBack: true,
+    detailPopping: false,
+    recoveryInputAllowed: true,
+    routeModalPresented: false,
+    awaitingBookshelfPreparationExit: false,
+    libraryCurrent: true,
+    readingSessionActive: false,
+    sharedPresentationOverwritten: false,
+  });
+  assert.equal(context.blockedByExitOrModal, true);
+  assert.deepEqual(classifyBackGesturePreview(context), {
+    kind: 'blockedByActiveLayer',
+    allowInteractivePreview: false,
+    allowCommit: false,
+  });
 });
