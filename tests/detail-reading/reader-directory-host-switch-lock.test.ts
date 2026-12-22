@@ -697,3 +697,117 @@ test('A2-D6 (3): bookmark write evidence settlement, empty receipt, rejection, a
   assert.equal(hostGrowth.snapshot()?.projection.receipt.readback, 'succeeded');
   assert.equal(hostGrowth.bookmarkWriteEnabled(), true);
 });
+
+test('A-3 (1): retired view B delayed pendingBookmarkOperation returning undefined or B record cannot clear or overwrite A pending', async () => {
+  const pendingA = {
+    version: 1,
+    method: 'bookmark.create',
+    params: { operationId: 'op-a-own', sequence: 1 },
+    context: { sourceId: 'src-a', bookId: 'book-a', title: 'Book A', author: 'Author A' },
+    phase: 'pending',
+  };
+  const pendingB = {
+    version: 1,
+    method: 'bookmark.create',
+    params: { operationId: 'op-b-own', sequence: 2 },
+    context: { sourceId: 'src-b', bookId: 'book-b', title: 'Book B', author: 'Author B' },
+    phase: 'pending',
+  };
+
+  for (const delayedReply of [undefined, pendingB] as Array<Record<string, unknown> | undefined>) {
+    let phase: 'A' | 'B' = 'A';
+    let allowB = true;
+    const gateB = deferred<Record<string, unknown> | undefined>();
+    const host = new ReaderDirectoryHost({
+      ownsRuntime: () => true,
+      gateway: {
+        bookmarkAuthorityAvailable: () => true,
+        async pendingBookmarkOperation() {
+          if (phase === 'A') return pendingA;
+          return gateB.promise;
+        },
+        async reconcileBookmarkOperation() {
+          throw new ReadingOperationPendingError('pending unconfirmed', false, false);
+        },
+        async loadBookmarkProjection(_t: string, _a: string, entries: Array<Record<string, unknown>>) {
+          return entries.map((e) => ({ ...e, bookmarks: [] }));
+        },
+      } as never,
+    });
+
+    await host.load(makeBinding(BOOK_A) as never);
+    const opA = host.snapshot();
+    assert.ok(opA !== undefined);
+    assert.equal(host.blockingBookmarkBook()?.bookId, 'book-a');
+    assert.equal(host.bookmarkWriteEnabled(), false);
+
+    phase = 'B';
+    const loadB = host.load(makeBinding(BOOK_B, { current: () => allowB }) as never);
+    allowB = false;
+    gateB.resolve(delayedReply);
+    await loadB;
+
+    assert.equal(host.busy(), false, 'retired view B must still release its own lock generation');
+    assert.equal(host.blockingBookmarkBook()?.bookId, 'book-a', 'retired view B delayed reply must not clear or overwrite A pendingBookmarkBook');
+    assert.equal(host.snapshot()?.book.bookId, 'book-a');
+    assert.equal(host.snapshot()?.generation, opA.generation);
+    assert.equal(host.bookmarkWriteEnabled(), false);
+  }
+});
+
+test('A-3 (2): refreshWriteAdmission error fails closed for both retired view B and active current view', async () => {
+  const legacyPending = {
+    version: 1,
+    method: 'bookmark.delete',
+    params: { operationId: 'op-legacy-a', sequence: 3 },
+    context: { sourceId: 'src-a', bookId: 'book-a' },
+    phase: 'pending',
+  };
+
+  for (const retireDuringRefresh of [false, true]) {
+    let calls = 0;
+    let allowView = true;
+    const failures: string[] = [];
+    const host = new ReaderDirectoryHost({
+      ownsRuntime: () => true,
+      gateway: {
+        bookmarkAuthorityAvailable: () => true,
+        async pendingBookmarkOperation() {
+          calls += 1;
+          if (calls === 1) return legacyPending;
+          if (retireDuringRefresh) allowView = false;
+          throw new Error('admission read io failure');
+        },
+        async reconcileOriginalBookmarkOperation() {
+          throw new ReadingOperationPendingError('still waiting receipt', false, false);
+        },
+        async loadBookmarkProjection(_t: string, _a: string, entries: Array<Record<string, unknown>>) {
+          return entries.map((e) => ({ ...e, bookmarks: [] }));
+        },
+      } as never,
+    });
+
+    const binding = makeBinding(BOOK_A, {
+      current: () => allowView,
+      failed: (err) => { failures.push(err.message); },
+    });
+    await host.load(binding as never);
+    const originalBefore = host.originalBookmarkRecovery();
+    assert.ok(originalBefore !== undefined);
+    assert.equal(host.blockingBookmarkBook()?.bookId, 'book-a');
+    assert.equal(host.bookmarkWriteEnabled(), false);
+
+    // reconcileOriginalBookmark runs inside withBookmarkLock, whose finally calls refreshWriteAdmission().
+    const verdict = await host.reconcileOriginalBookmark(originalBefore.generation, originalBefore.identity, binding as never);
+    assert.equal(verdict, 'pending');
+    assert.equal(host.busy(), false);
+    assert.equal(host.blockingBookmarkBook()?.bookId, 'book-a', 'refreshWriteAdmission error must not clear pendingBookmarkBook');
+    assert.ok(host.originalBookmarkRecovery() !== undefined, 'refreshWriteAdmission error must not clear originalBookmarkRecovery');
+    assert.equal(host.bookmarkWriteEnabled(), false, 'refreshWriteAdmission error must fail closed');
+    if (retireDuringRefresh) {
+      assert.equal(failures.includes('admission read io failure'), false, 'retired view must not receive late refresh error');
+    } else {
+      assert.equal(failures.includes('admission read io failure'), true, 'active view should receive refresh error');
+    }
+  }
+});
