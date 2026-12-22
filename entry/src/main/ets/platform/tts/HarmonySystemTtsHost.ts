@@ -154,7 +154,7 @@ export class HarmonySystemTtsHost implements ReaderTtsHost {
     const generation = ++this.speakGeneration;
     const previous = this.engine;
     const engine = await this.ensureEngine(request.language, request.person, request.traceNativeSpeak, request.exactVoice);
-    if (this.closed || generation !== this.speakGeneration) return;
+    if (this.closed || generation !== this.speakGeneration || this.engine !== engine) return;
     this.currentRequestId = request.requestId;
     const params: textToSpeech.SpeakParams = {
       requestId: request.requestId,

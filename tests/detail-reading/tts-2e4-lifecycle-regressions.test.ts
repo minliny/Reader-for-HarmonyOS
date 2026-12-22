@@ -567,16 +567,27 @@ test('D2-7.4: real HarmonySystemTtsHost and HarmonyHttpTtsHost serialize createE
     await systemHost.close();
   }
 
-  // HTTP TTS: concurrent speak/stop sharing one HarmonyHttpTtsHost.
+  // HTTP TTS: hold the first media.createAVPlayer() inside playerLane, then issue a second speak() and stop().
   let playerInFlight = 0;
   let maxPlayerInFlight = 0;
   let playerCreates = 0;
+  const firstCreateEntered = Promise.withResolvers<void>();
+  const releaseFirstCreate = Promise.withResolvers<void>();
   mediaHooksState.createAVPlayer = async () => {
     playerCreates += 1;
+    const myIndex = playerCreates;
     playerInFlight += 1;
     maxPlayerInFlight = Math.max(maxPlayerInFlight, playerInFlight);
-    await new Promise<void>((resolve) => setTimeout(resolve, 15));
-    playerInFlight -= 1;
+    try {
+      if (myIndex === 1) {
+        firstCreateEntered.resolve();
+        await releaseFirstCreate.promise;
+      } else {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      }
+    } finally {
+      playerInFlight -= 1;
+    }
     const listeners = new Map<string, (arg: unknown) => void>();
     const player = {
       state: 'idle',
@@ -626,13 +637,20 @@ test('D2-7.4: real HarmonySystemTtsHost and HarmonyHttpTtsHost serialize createE
   const httpHost = new HarmonyHttpTtsHost(fakeHttpRuntime as never);
   try {
     await httpHost.selectEngine('http-tts:1');
-    await Promise.all([
-      httpHost.speak({ requestId: 'h1', text: 'a', rate: 1, pitch: 1, language: 'zh-CN', person: 0 }),
-      httpHost.speak({ requestId: 'h2', text: 'b', rate: 1, pitch: 1, language: 'zh-CN', person: 0 }),
-      httpHost.stop(),
-    ]);
-    assert.ok(maxPlayerInFlight <= 1, 'createAVPlayer must be strictly serialized');
+    const firstSpeak = httpHost.speak({ requestId: 'h1', text: 'a', rate: 1, pitch: 1, language: 'zh-CN', person: 0 });
+    await firstCreateEntered.promise;
+    const secondSpeak = httpHost.speak({ requestId: 'h2', text: 'b', rate: 1, pitch: 1, language: 'zh-CN', person: 0 });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    // While first createAVPlayer is held inside playerLane, second speak MUST NOT enter createAVPlayer concurrently.
+    assert.equal(playerCreates, 1);
+    assert.equal(maxPlayerInFlight, 1);
+    releaseFirstCreate.resolve();
+    await Promise.all([firstSpeak, secondSpeak]);
+    await httpHost.stop();
+    assert.ok(playerCreates >= 1, `expected at least 1 createAVPlayer call, got ${playerCreates}`);
+    assert.equal(maxPlayerInFlight, 1, 'createAVPlayer must be strictly serialized');
   } finally {
+    releaseFirstCreate.resolve();
     await httpHost.close();
   }
 });

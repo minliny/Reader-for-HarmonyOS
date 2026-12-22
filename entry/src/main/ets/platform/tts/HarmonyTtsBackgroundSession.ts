@@ -64,7 +64,7 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
       if (this.closed || generation !== this.generation) return;
       if (this.active) { admitted = true; return; }
       if (this.unverifiedTask) {
-        await this.reconcileFailedStartCensus(this.lastBeforeTaskIds);
+        await this.reconcileFailedStartCensus(this.lastBeforeTaskIds, false);
         if (this.closed || generation !== this.generation) return;
         if (this.unverifiedTask) return;
       }

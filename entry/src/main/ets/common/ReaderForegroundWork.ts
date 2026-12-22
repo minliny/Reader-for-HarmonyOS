@@ -197,8 +197,11 @@ export class ReaderSuspendDelay {
     const release = this.release;
     this.release = undefined;
     this.currentGeneration += 1;
-    this.retryPendingCancels();
-    release?.();
+    try {
+      this.retryPendingCancels();
+    } finally {
+      release?.();
+    }
   }
 
   foreground(): void {
