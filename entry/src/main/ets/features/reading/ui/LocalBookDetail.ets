@@ -656,7 +656,9 @@ export struct LocalBookDetail {
             hostTransientToast: true,
             content: (): void => this.detailMoreMenu(id),
             onRequestClose: (): void => { if (id === this.moreSheetId) this.closeMore(true); },
-            onClosed: (): void => this.finishMoreSheet(id) });
+            onClosed: (): void => this.finishMoreSheet(id) })
+            .accessibilityLevel(this.moreOpen ? 'auto' : 'no-hide-descendants')
+            .hitTestBehavior(this.moreOpen ? HitTestMode.Default : HitTestMode.None);
         }, (id: string): string => id);
       }
       if (this.coverSheetMounted) {
@@ -1122,7 +1124,7 @@ export struct LocalBookDetail {
 
   private acceptsCoverLongPress(): boolean {
     return this.acceptsDetailInput() && this.detailKindConfirmed() && !this.removing &&
-      !this.moreOpen && !this.coverSheetVisible && !this.coverUrlDialogOpen;
+      this.moreSheetId.length === 0 && !this.coverSheetVisible && !this.coverUrlDialogOpen;
   }
 
   private coverLongPressAllowableMovementPx(): number {

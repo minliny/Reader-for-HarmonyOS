@@ -111,6 +111,7 @@ struct Index {
     scheme: (): string => this.appThemeScheme,
     ui: (): UIContext => this.getUIContext(),
     publish: (snapshot: ReaderNavigationSnapshot): void => this.publishNavigation(snapshot),
+    onDetailBackChanged: (): void => { this.detailBackRevision += 1; },
   });
 
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
@@ -170,6 +171,7 @@ struct Index {
   @State private sourceOpeningGeneration: number = 0;
   private readonly sourceBackPreview: SourceBackPreviewState = new SourceBackPreviewState();
   @State private sourceBackPreviewRevision: number = 0;
+  @State private detailBackRevision: number = 0;
   @State private sourceToolsOpeningGeneration: number = 0;
   @State private discoverOpeningGeneration: number = 0;
   @State private rulesOpeningGeneration: number = 0;
@@ -369,18 +371,22 @@ struct Index {
   }
 
   private appRouteBackGestureDecision(): BackGesturePreviewDecision {
+    void this.detailBackRevision;
+    const target = this.navigationOwner.parentVisit();
     const blockedByExitOrModal = this.presentedReaderDetail() !== undefined ||
       !this.journeys.journeyRecoveryInputAllowed() ||
       this.activeRouteModalPresented() ||
       this.navigationOwner.returns.awaitingBookshelfPreparationExit() ||
       this.readerDetailScene?.phase === 'pop';
-    const targetVisitExists = this.navigationOwner.hasParentVisit();
+    const targetVisitExists = target !== undefined;
     const libraryCurrent = this.journeys.currentReadingRuntime() !== undefined;
-    const targetRequiresReload = retainedReaderRoute(this.route, this.directoryReturnTarget) !== undefined;
-    const targetReady = this.readingEntry.sessionActive;
+    const targetRequiresReload = target !== undefined &&
+      retainedReaderRoute(target.route, target.directoryReturnTarget) !== undefined;
+    const targetReady = !targetRequiresReload || this.readingEntry.sessionActive;
     const sharedPresentationOverwritten = this.navigationOwner.underlyingVisitSharesPresentation();
-    const liveInstanceMatches = this.presentedReaderDetail() === undefined &&
-      retainedReaderRoute(this.route, this.directoryReturnTarget) === undefined;
+    const liveInstanceMatches = target !== undefined &&
+      (!targetRequiresReload || this.readingEntry.sessionActive) &&
+      !sharedPresentationOverwritten;
     return classifyBackGesturePreview({
       targetVisitExists,
       libraryCurrent,
@@ -397,12 +403,8 @@ struct Index {
     return this.appRouteBackGestureDecision().allowInteractivePreview;
   }
 
-  private appRouteBackGestureCommitOnly(): boolean {
-    const decision = this.appRouteBackGestureDecision();
-    return !decision.allowInteractivePreview && decision.allowCommit;
-  }
-
   private readerDetailBackGestureEnabled(): boolean {
+    void this.detailBackRevision;
     const detail = this.presentedReaderDetail();
     return this.route === 'detail' && this.overlaySceneRoute !== 'downloads' && detail !== undefined && detail.phase !== 'pop' &&
       this.readingMotion.matchesBook() && !this.appReduceMotion && this.journeys.journeyRecoveryInputAllowed() && !this.journeys.hasDetailBack() &&
@@ -453,6 +455,10 @@ struct Index {
   aboutToDisappear(): void {
     this.unsubscribeNativeAlert?.();
     this.unsubscribeNativeAlert = undefined;
+    this.arkWebInputCaptureTokens.clear();
+    this.arkWebCapturesInput = false;
+    this.sourceBackPreview.clearAll();
+    this.sourceBackPreviewRevision += 1;
     ReaderWindowCoordinator.setReaderChromeAllowed(false);
     this.journeys.retireOpening();
     this.readerParentAnimated = false;
@@ -546,11 +552,12 @@ struct Index {
         webBounds: this.wideSettingsPane() === 'source' && this.route === 'source' ? this.sourcePaneBounds : undefined,
         topInset: this.overlaySafeTop(),
         route: this.route,
+        allocateWebToken: (): string => this.journeys.nextArkWebMountToken(),
         onWebBack: (handler: (() => boolean) | undefined, token: string): void => {
           this.journeys.bindWebBack(handler, token);
         },
         onWebInputCaptured: (captured: boolean, token: string): void => {
-          if (this.journeys.retired()) return;
+          if (this.journeys.retired() || token.length === 0) return;
           if (captured) this.arkWebInputCaptureTokens.add(token);
           else this.arkWebInputCaptureTokens.delete(token);
           const nextCaptured = this.arkWebInputCaptureTokens.size > 0;
@@ -576,6 +583,7 @@ struct Index {
         ReaderRouteStackSurface({
           route: this.appRouteLane(), routeMotion: this.searchAppForeground ? this.visibleRouteMotion : 'none',
           transitionPlan: this.activeTransitionPlan,
+          rootVisitId: this.navigationOwner.rootVisitId(),
           surfaceId: 'reader-app-route-stack',
           tabOrder: this.mainTabOrder(),
           wideSettingsLayout: this.expandedLayout(), settingsPresentationRoot: this.settingsViewportPlan().settingsRoot,
@@ -583,8 +591,7 @@ struct Index {
           viewportWidth: this.routeViewportWidth(), reduceMotion: this.appReduceMotion,
           readerDetailActive: this.presentedReaderDetail() !== undefined && this.overlaySceneRoute !== 'downloads',
           readerDetailScene: this.readerDetailScene,
-          backGestureEnabled: this.appRouteBackGestureEnabled(),
-          backGestureCommitOnly: this.appRouteBackGestureCommitOnly(),
+          backGestureDecision: this.appRouteBackGestureDecision(),
           rootTitleBarActions: this.rootTitleBarActionKind() !== 'none',
           rootTitleBarSafeTop: this.appContentTopInset(),
           secondaryHeaderAuditActive: retainedReaderRoute(this.route, this.directoryReturnTarget) === undefined,
@@ -806,7 +813,7 @@ struct Index {
       transitionPlan: this.wideSettingsTransitionPlan,
       foreground: this.searchAppForeground, scheme: this.appThemeScheme, reduceMotion: this.appReduceMotion,
       collapsed: this.wideSettingsCollapsed, interactive: this.wideSettingsInputAllowed(),
-      backGestureEnabled: this.journeys.journeyRecoveryInputAllowed() && !this.activeRouteModalPresented(),
+      backGestureEnabled: this.appRouteBackGestureEnabled(),
       footerHeight: this.settingsViewportPlan().reserveSharedFooter ? this.primaryTabFooterHeight : -1,
       toggleCollapsed: (): void => {
         if (this.wideSettingsInputAllowed()) this.wideSettingsCollapsed = !this.wideSettingsCollapsed;

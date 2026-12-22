@@ -204,6 +204,17 @@ export function classifyBackGesturePreview(context: BackGesturePreviewContext): 
   return { kind: 'backGestureCommitOnly', allowInteractivePreview: false, allowCommit: true };
 }
 
+export function resolvePreviewTargetVisitId(
+  stackLength: number,
+  destinationVisitIds: readonly number[],
+  rootVisitId: number,
+): number {
+  if (stackLength >= 2 && destinationVisitIds.length >= stackLength - 1) {
+    return destinationVisitIds[stackLength - 2] ?? 0;
+  }
+  return rootVisitId;
+}
+
 interface TokenBackEntry {
   readonly token: string;
   readonly handler: () => boolean;
@@ -239,13 +250,15 @@ export class TokenBackStack {
     return this.stack.length > 0;
   }
 
-  size(): number {
-    return this.stack.length;
-  }
-
   consume(): boolean {
+    const candidates: TokenBackEntry[] = [];
     for (let i = this.stack.length - 1; i >= 0; i -= 1) {
-      if (this.stack[i].handler()) return true;
+      candidates.push(this.stack[i]);
+    }
+    for (let i = 0; i < candidates.length; i += 1) {
+      const entry = candidates[i];
+      if (this.stack.indexOf(entry) < 0) continue;
+      if (entry.handler()) return true;
     }
     return false;
   }
@@ -1234,18 +1247,39 @@ export class ReaderNavigation {
     return this.preparedReaderDestination;
   }
 
+  rootVisitId(): number {
+    return this.routeTrail[0]?.visitId ?? 0;
+  }
+
+  parentVisit(): ReaderRouteVisit | undefined {
+    return this.routeTrail.length >= 2 ? this.routeTrail[this.routeTrail.length - 2] : undefined;
+  }
+
   hasParentVisit(): boolean {
     return this.routeTrail.length >= 2;
+  }
+
+  private isSharedPresentationRoute(route: ReaderRoute): boolean {
+    return route === 'downloads' || route === 'detail' || route === 'source' || route === 'sourceTools';
   }
 
   underlyingVisitSharesPresentation(): boolean {
     if (this.routeTrail.length < 2) return false;
     const current = this.routeTrail[this.routeTrail.length - 1];
     const underlying = this.routeTrail[this.routeTrail.length - 2];
-    if (current.route === underlying.route &&
-      (current.route === 'downloads' || current.route === 'detail' ||
-        current.route === 'source' || current.route === 'sourceTools')) {
+    if (underlying.pendingDownloadParentRestore !== undefined ||
+      current.pendingDownloadParentRestore !== undefined) {
       return true;
+    }
+    if (this.isSharedPresentationRoute(current.route)) {
+      for (let i = this.routeTrail.length - 2; i >= 0; i -= 1) {
+        if (this.routeTrail[i].route === current.route) return true;
+      }
+    }
+    if (this.isSharedPresentationRoute(underlying.route)) {
+      for (let i = this.routeTrail.length - 3; i >= 0; i -= 1) {
+        if (this.routeTrail[i].route === underlying.route) return true;
+      }
     }
     return false;
   }
@@ -1263,19 +1297,23 @@ export class ReaderNavigation {
 
   setTemporaryBack(scope: TemporaryBackScope, generation: number, owner: ReaderRuntimeOwner,
     handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean): void {
-    if (identity.length === 0 || scope !== this.current.route || generation !== this.current.generation) return;
-    const visitId = this.activeVisit().visitId;
-    const token = `${scope}\u0000${visitId}\u0000${generation}\u0000${identity}`;
+    if (identity.length === 0) return;
     if (handler === undefined) {
+      // Unregister unconditionally by (scope, generation, owner, identity) so child pushes
+      // or generation advances never strand zombie leases.
       for (let i = this.temporaryBackLeases.length - 1; i >= 0; i -= 1) {
         const lease = this.temporaryBackLeases[i];
-        if (lease.token === token && lease.owner === owner) {
+        if (lease.scope === scope && lease.generation === generation &&
+          lease.owner === owner && lease.identity === identity) {
           this.temporaryBackLeases.splice(i, 1);
           return;
         }
       }
       return;
     }
+    if (scope !== this.current.route || generation !== this.current.generation) return;
+    const visitId = this.activeVisit().visitId;
+    const token = `${scope}\u0000${visitId}\u0000${generation}\u0000${identity}`;
     for (let i = this.temporaryBackLeases.length - 1; i >= 0; i -= 1) {
       if (this.temporaryBackLeases[i].token === token) {
         this.temporaryBackLeases.splice(i, 1);

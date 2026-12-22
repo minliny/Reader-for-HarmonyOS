@@ -88,6 +88,7 @@ struct ArkWebBrowserActionButton {
 export struct ArkWebExecutionHost {
   // Supplied only by the DEBUG/cold-start pilot; undefined on the app shell.
   diagnosticResourceProvider: ((url: string) => WebResourceResponse) | undefined = undefined;
+  allocateMountToken: () => string = (): string => '';
   onBackBridge: (handler: (() => boolean) | undefined, token: string) => void = (): void => {};
   onInputCaptureChange: (captured: boolean, token: string) => void = (): void => {};
   private mountToken: string = '';
@@ -191,6 +192,7 @@ export struct ArkWebExecutionHost {
     }
     const surface = this.currentSurface;
     if (presentation.visible && surface !== undefined) {
+      if (!this.mounted || this.mountToken.length === 0) return;
       this.interactiveBackSurface = surface;
       this.onInputCaptureChange(true, this.mountToken);
       this.updateAddress(presentation.currentUrl ?? '');
@@ -205,11 +207,13 @@ export struct ArkWebExecutionHost {
   };
 
   aboutToAppear(): void {
-    this.mountToken = `arkweb-host:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    this.mountToken = this.allocateMountToken();
     this.mounted = true;
     requireArkWebExecutionHost().attachSurfaceHost(this.surfaceListener);
     requireArkWebExecutionHost().attachPresentation(this.presentationListener);
-    this.onBackBridge((): boolean => this.consumeBack(), this.mountToken);
+    if (this.mountToken.length > 0) {
+      this.onBackBridge((): boolean => this.consumeBack(), this.mountToken);
+    }
   }
 
   aboutToDisappear(): void {
@@ -219,11 +223,13 @@ export struct ArkWebExecutionHost {
     this.resetToolbarPress();
     this.alertOwner.retire();
     this.hostArea = undefined;
-    this.onBackBridge(undefined, token);
+    if (token.length > 0) {
+      this.onBackBridge(undefined, token);
+      this.onInputCaptureChange(false, token);
+    }
     this.interactiveBackSurface = undefined;
     this.feedbackHostSurface = undefined;
     this.transientFeedback.reset();
-    this.onInputCaptureChange(false, token);
     this.diagnosticResourceProvider = undefined;
     requireArkWebExecutionHost().detachPresentation(this.presentationListener);
     requireArkWebExecutionHost().detachSurfaceHost(this.surfaceListener);
@@ -511,7 +517,7 @@ export struct ArkWebExecutionHost {
           .onDisAppear((): void => {
             if (this.interactiveBackSurface === surface) {
               this.interactiveBackSurface = undefined;
-              this.onInputCaptureChange(false, this.mountToken);
+              if (this.mountToken.length > 0) this.onInputCaptureChange(false, this.mountToken);
             }
             requireArkWebExecutionHost().detachController(surface);
           })

@@ -187,8 +187,8 @@ test('W6-H3 Index blocks edge back gestures while route or wide-settings modals 
   assert.match(index, /readerOwnedLayoutModals\(\)/);
   assert.match(index, /private appRouteBackGestureDecision\(\): BackGesturePreviewDecision/);
   assert.match(index, /private appRouteBackGestureEnabled\(\): boolean \{\s*return this\.appRouteBackGestureDecision\(\)\.allowInteractivePreview;/);
-  assert.match(index, /backGestureEnabled: this\.journeys\.journeyRecoveryInputAllowed\(\) && !this\.activeRouteModalPresented\(\),/);
-  assert.match(index, /route: this\.route,\s*onWebBack:/);
+  assert.match(index, /backGestureEnabled: this\.appRouteBackGestureEnabled\(\),/);
+  assert.match(index, /route: this\.route,\s*allocateWebToken:[\s\S]*?onWebBack:/);
   assert.match(index, /if \(this\.activeSourceBackBlocked\(\)\) return true;/);
   assert.match(index, /this\.sourceBackPreview\.isBlocked\('sourceTools', id\)/);
   assert.match(index, /this\.sourceBackPreview\.isBlocked\('source', id\)/);

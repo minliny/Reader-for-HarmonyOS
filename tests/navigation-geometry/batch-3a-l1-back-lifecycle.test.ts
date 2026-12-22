@@ -5,6 +5,8 @@ import {
   SourceBackPreviewState,
   TokenBackStack,
   classifyBackGesturePreview,
+  resolvePreviewTargetVisitId,
+  retainedReaderRoute,
   type BackGesturePreviewContext,
   type ReaderBackTarget,
 } from '../../entry/src/main/ets/app/navigation/ReaderNavigation.ts';
@@ -348,4 +350,171 @@ test('Batch 3A / L1: shared-presentation commitOnly never previews, and active r
   assert.equal(overlayBlocked.kind, 'blockedByActiveLayer');
   assert.equal(overlayBlocked.allowInteractivePreview, false);
   assert.equal(overlayBlocked.allowCommit, false);
+});
+
+// [P0-1] Real ReaderNavigation root visitId survives push->push->pop->back and advance().
+test('Batch 3A / P0-1: resolvePreviewTargetVisitId uses tracked rootVisitId across push->push->pop and advance', () => {
+  const nav = new ReaderNavigation();
+  const rootId = nav.rootVisitId();
+  assert.ok(rootId > 0);
+
+  nav.show('settings', 'push');
+  const settingsVisitId = nav.snapshot().visitId ?? 0;
+  nav.show('source', 'push');
+  const sourceVisitId = nav.snapshot().visitId ?? 0;
+  nav.show('settings', 'pop');
+  nav.advance();
+
+  // Single destination above root: MUST resolve to rootId, never a stale fromVisitId (sourceVisitId).
+  assert.equal(resolvePreviewTargetVisitId(1, [settingsVisitId], nav.rootVisitId()), rootId);
+  assert.notEqual(resolvePreviewTargetVisitId(1, [settingsVisitId], nav.rootVisitId()), sourceVisitId);
+
+  // Two destinations above root: MUST resolve to the underlying destination visitId.
+  assert.equal(resolvePreviewTargetVisitId(2, [settingsVisitId, sourceVisitId], nav.rootVisitId()), settingsVisitId);
+});
+
+// [P0-2] 6-class preview decision inspects the UNDERLYING/PARENT visit, not the current route.
+test('Batch 3A / P0-2: bookshelf -> reading(inactive) -> downloads classifies parent reading as awaitTargetReady', () => {
+  const nav = new ReaderNavigation();
+  nav.show('reading', 'push');
+  nav.show('downloads', 'push');
+
+  const parent = nav.parentVisit();
+  assert.equal(parent?.route, 'reading');
+  const targetRequiresReload = parent !== undefined &&
+    retainedReaderRoute(parent.route, parent.directoryReturnTarget) !== undefined;
+  assert.equal(targetRequiresReload, true);
+
+  const sessionActive = false;
+  const decision = classifyBackGesturePreview({
+    targetVisitExists: parent !== undefined,
+    libraryCurrent: true,
+    blockedByExitOrModal: false,
+    targetRequiresReload,
+    targetReady: !targetRequiresReload || sessionActive,
+    sharedPresentationOverwritten: nav.underlyingVisitSharesPresentation(),
+    liveInstanceMatches: parent !== undefined && (!targetRequiresReload || sessionActive) && !nav.underlyingVisitSharesPresentation(),
+    hasReliableReadonlySnapshot: false,
+  });
+  assert.equal(decision.kind, 'awaitTargetReady');
+  assert.equal(decision.allowInteractivePreview, false);
+  assert.equal(decision.allowCommit, false);
+});
+
+// [P0-3] Real non-adjacent shared presentation D1 -> reading(B) -> D2 triggers underlyingVisitSharesPresentation() === true.
+test('Batch 3A / P0-3: D1 -> reading(B) -> D2 detects shared presentation overwrite', () => {
+  const nav = new ReaderNavigation();
+  nav.show('reading', 'push');
+  nav.show('downloads', 'push'); // D1
+  assert.equal(nav.underlyingVisitSharesPresentation(), false);
+
+  nav.show('reading', 'push');   // reading(B)
+  nav.show('downloads', 'push'); // D2 (non-adjacent duplicate 'downloads')
+  assert.equal(nav.underlyingVisitSharesPresentation(), true);
+});
+
+// [P1-1] Unregistering temporaryBack after child push / generation advance removes zombie lease.
+test('Batch 3A / P1-1: setTemporaryBack(..., undefined) removes lease even after child push and generation advance', () => {
+  const nav = new ReaderNavigation();
+  const owner = fakeOwner('runtime-zombie');
+  nav.show('source', 'push');
+  const sourceGen = nav.snapshot().generation;
+
+  nav.setTemporaryBack('source', sourceGen, owner, (): boolean => true, 'zombie-lease', (): boolean => true);
+  assert.equal(nav.canSwitchSettingsPane(owner), false);
+
+  // Push child route so current.route !== 'source' and advance generation.
+  nav.show('sourceTools', 'push');
+  nav.advance();
+
+  // Unregister original 'source' lease MUST succeed despite route & generation change.
+  nav.setTemporaryBack('source', sourceGen, owner, undefined, 'zombie-lease');
+
+  // Pop back to 'source': lease MUST be gone (no zombie!).
+  nav.show('source', 'pop');
+  assert.equal(nav.canSwitchSettingsPane(owner), true);
+  assert.equal(nav.consumeTemporaryBack((o): boolean => o === owner, (): void => {}), false);
+});
+
+// [P1-2] TokenBackStack.consume() handles re-entrant remove/clear safely without throwing or skipping.
+test('Batch 3A / P1-2: TokenBackStack.consume snapshots candidates against re-entrant remove and clear', () => {
+  const stack = new TokenBackStack();
+  const events: string[] = [];
+
+  stack.set('a', (): boolean => { events.push('a'); return true; });
+  stack.set('b', (): boolean => { events.push('b'); return true; });
+  stack.set('c', (): boolean => {
+    events.push('c');
+    stack.remove('b');
+    return false;
+  });
+
+  assert.equal(stack.consume(), true);
+  assert.deepEqual(events, ['c', 'a']);
+
+  // Re-entrant clear inside handler stops safely without invoking stale entries.
+  const events2: string[] = [];
+  stack.clear();
+  stack.set('x', (): boolean => { events2.push('x'); return true; });
+  stack.set('y', (): boolean => {
+    events2.push('y');
+    stack.clear();
+    return false;
+  });
+  assert.equal(stack.consume(), false);
+  assert.deepEqual(events2, ['y']);
+});
+
+// [P1-4] Empty token rejection + multi-instance isolation in TokenBackStack.
+test('Batch 3A / P1-4: empty mount token is rejected and multi-instance tokens stay isolated', () => {
+  const stack = new TokenBackStack();
+  const calls: string[] = [];
+
+  stack.set('', (): boolean => { calls.push('empty'); return true; });
+  assert.equal(stack.hasAny(), false);
+
+  stack.set('arkweb-host:1:1', (): boolean => { calls.push('h1'); return true; });
+  stack.set('arkweb-host:1:2', (): boolean => { calls.push('h2'); return true; });
+  stack.set('', undefined);
+  assert.equal(stack.consume(), true);
+  assert.deepEqual(calls, ['h2']);
+});
+
+// [P1-5] dispatchBack short-circuit per stage + consumeTemporaryBack exception keeps Back inside page.
+test('Batch 3A / L1: dispatchBack short-circuits at first consuming stage and keeps exceptions inside foreground page', () => {
+  const nav = new ReaderNavigation();
+  const owner = fakeOwner('runtime-exc');
+  nav.show('settings', 'push');
+  const gen = nav.snapshot().generation;
+  const failures: string[] = [];
+  let destCalled = false;
+
+  nav.setTemporaryBack('settings', gen, owner, (): boolean => {
+    throw new Error('boom');
+  }, 'throwing-temp');
+
+  const consumed = nav.dispatchBack({
+    nativeSurface: (): boolean => false,
+    bookshelfGroup: (): boolean => false,
+    temporaryOwner: (): ReaderRuntimeOwner | undefined => owner,
+    onTemporaryFailure: (error: Error): void => { failures.push(error.message); },
+    destination: (): void => { destCalled = true; },
+  });
+
+  assert.equal(consumed, true);
+  assert.deepEqual(failures, ['boom']);
+  assert.equal(destCalled, false);
+
+  // Native surface short-circuits all lower stages.
+  let overlayCalled = false;
+  const nativeConsumed = nav.dispatchBack({
+    nativeSurface: (): boolean => true,
+    bookshelfGroup: (): boolean => { overlayCalled = true; return true; },
+    temporaryOwner: (): ReaderRuntimeOwner | undefined => owner,
+    onTemporaryFailure: (): void => {},
+    destination: (): void => { destCalled = true; },
+  });
+  assert.equal(nativeConsumed, true);
+  assert.equal(overlayCalled, false);
+  assert.equal(destCalled, false);
 });

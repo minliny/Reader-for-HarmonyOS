@@ -154,6 +154,7 @@ export interface AppRouteJourneyPorts {
   readonly scheme: () => string;
   readonly ui: () => UIContext;
   readonly publish: (snapshot: ReaderNavigationSnapshot) => void;
+  readonly onDetailBackChanged?: () => void;
 }
 
 /** Owns the current mount and its original route presentations. The page
@@ -180,6 +181,7 @@ export class AppRouteJourneyBindings {
   readonly bookRemovalConfirmation: BookRemovalDialogPresentation;
   readonly shelfManagement: BookshelfManagementPresentation;
   private readonly arkWebBackStack: TokenBackStack;
+  private arkWebMountSequence: number = 0;
   private readonly detailMoreBackStack: TokenBackStack;
   readonly jsonImportPresentation: JsonImportPresentation;
   readonly readingEntryActions: ReaderReadingEntryActions;
@@ -549,7 +551,9 @@ export class AppRouteJourneyBindings {
       openCurrentDetailGroup: (identity: string, focusId?: string): Promise<void> =>
         openAppCurrentDetailGroup(this.overlayHost, identity, focusId),
       registerDetailMoreBack: (handler: (() => boolean) | undefined, identity: string): void => {
+        const hadAny = this.detailMoreBackStack.hasAny();
         this.detailMoreBackStack.set(identity, handler);
+        if (this.detailMoreBackStack.hasAny() !== hadAny) this.ports.onDetailBackChanged?.();
       },
       openSourceManagement: (): void => this.sourceNavigation.openManagement(),
       refreshBookshelf: (): void => this.shelfRead.refresh(),
@@ -727,12 +731,18 @@ export class AppRouteJourneyBindings {
 
   retireOpening(): void { this.shelfReceiptRetired = true; }
 
+  nextArkWebMountToken(): string {
+    return `arkweb-host:${this.instanceIdentity}:${++this.arkWebMountSequence}`;
+  }
+
   bindWebBack(handler: (() => boolean) | undefined, token: string): void {
     this.arkWebBackStack.set(token, handler);
   }
 
   retireDetailBack(): void {
+    const hadAny = this.detailMoreBackStack.hasAny();
     this.detailMoreBackStack.clear();
+    if (hadAny) this.ports.onDetailBackChanged?.();
   }
 
   hasDetailBack(): boolean { return this.detailMoreBackStack.hasAny(); }

@@ -12,7 +12,12 @@ import {
   resolveRootDestinationPreviewPresence,
 } from './ReaderRootTitleBarActionPolicy';
 import { readerRebaseSettingsViewport } from './ReaderSettingsPresentationPolicy';
-import type { ReaderRoute, ReaderRouteMotionKind } from './ReaderNavigation';
+import {
+  resolvePreviewTargetVisitId,
+  type BackGesturePreviewDecision,
+  type ReaderRoute,
+  type ReaderRouteMotionKind,
+} from './ReaderNavigation';
 import {
   admitTransitionCallback,
   isRetainedReaderOverlayRoute,
@@ -111,6 +116,8 @@ export struct ReaderRouteStackSurface {
   @Prop @Watch('onEdgeAvailabilityChanged') viewportWidth: number = 0;
   @Prop @Watch('onEdgeAvailabilityChanged') backGestureEnabled: boolean = false;
   @Prop @Watch('onEdgeAvailabilityChanged') backGestureCommitOnly: boolean = false;
+  @Prop @Watch('onEdgeAvailabilityChanged') backGestureDecision: BackGesturePreviewDecision | undefined = undefined;
+  @Prop rootVisitId: number = 0;
   @Prop rootTitleBarActions: boolean = false;
   @Prop rootTitleBarSafeTop: number = 0;
   @Prop secondaryChromeSafeTop: number = -1;
@@ -149,6 +156,7 @@ export struct ReaderRouteStackSurface {
   private lastReconciledTransitionId: number = -1;
   private reconcileScheduled: boolean = false;
   private destinationVisitIds: number[] = [];
+  private trackedRootVisitId: number = 0;
   private activeOverlayRoute: ReaderRouteSurfaceKey | undefined = undefined;
   private pendingRootClear: ReaderRootClear | undefined = undefined;
   private activeRouteAnimation: ReaderRouteAnimation | undefined = undefined;
@@ -163,6 +171,14 @@ export struct ReaderRouteStackSurface {
     this.titleAppearanceFade.syncInitial(isReaderNativeChromeStyle(this.navigationPreferences));
     this.appliedWideSettingsLayout = this.wideSettingsLayout;
     this.rootRoute = this.initialRoot ?? this.settingsPresentationRoot ?? this.route;
+    if (this.rootVisitId > 0) {
+      this.trackedRootVisitId = this.rootVisitId;
+    } else if (this.rootRoute === this.route && this.transitionPlan !== undefined && this.transitionPlan.to.visitId > 0) {
+      this.trackedRootVisitId = this.transitionPlan.to.visitId;
+    } else if (this.transitionPlan !== undefined && this.transitionPlan.from.route === this.rootRoute &&
+      this.transitionPlan.from.visitId > 0) {
+      this.trackedRootVisitId = this.transitionPlan.from.visitId;
+    }
     if (this.rootRoute !== this.route) {
       this.pushDestination(this.route, this.transitionPlan?.to.visitId ?? 0, false);
     }
@@ -217,6 +233,10 @@ export struct ReaderRouteStackSurface {
     };
   }
 
+  private effectiveRootVisitId(): number {
+    return this.rootVisitId > 0 ? this.rootVisitId : this.trackedRootVisitId;
+  }
+
   private matchesPreviewTarget(preview: ReaderRouteBackPreview): boolean {
     if (preview.toVisitId > 0 && this.transitionPlan !== undefined && this.transitionPlan.to.visitId > 0) {
       return this.transitionPlan.to.visitId === preview.toVisitId;
@@ -224,14 +244,32 @@ export struct ReaderRouteStackSurface {
     return this.route === preview.to;
   }
 
+  private effectiveBackGestureEnabled(): boolean {
+    if (this.backGestureDecision !== undefined) return this.backGestureDecision.allowInteractivePreview;
+    return this.backGestureEnabled;
+  }
+
+  private effectiveBackGestureCommitOnly(): boolean {
+    if (this.backGestureDecision !== undefined) {
+      return !this.backGestureDecision.allowInteractivePreview && this.backGestureDecision.allowCommit;
+    }
+    return this.backGestureCommitOnly;
+  }
+
   private onEdgeAvailabilityChanged(): void {
-    if (this.preview?.requested === true && this.matchesPreviewTarget(this.preview)) {
+    const preview = this.preview;
+    if (preview?.requested === true && this.matchesPreviewTarget(preview)) {
       this.resolvePreview('commit');
       return;
     }
-    if (this.preview !== undefined && ((!this.backGestureEnabled && !this.backGestureCommitOnly) ||
-      this.reduceMotion || this.viewportWidth !== this.preview.width)) {
-      this.resolvePreview('cancel');
+    if (preview !== undefined) {
+      const allowInteractive = this.effectiveBackGestureEnabled();
+      const allowCommitOnly = this.effectiveBackGestureCommitOnly();
+      const interactiveDowngraded = !preview.commitOnly && !allowInteractive;
+      const unavailable = !allowInteractive && !allowCommitOnly;
+      if (interactiveDowngraded || unavailable || this.reduceMotion || this.viewportWidth !== preview.width) {
+        this.resolvePreview('cancel');
+      }
     }
   }
 
@@ -387,6 +425,9 @@ export struct ReaderRouteStackSurface {
       this.finishTabTransition();
       this.setPendingPushLane(undefined);
       this.rootRoute = settingsRoot;
+      if (this.route === settingsRoot && plan !== undefined && plan.to.visitId > 0) {
+        this.trackedRootVisitId = plan.to.visitId;
+      }
       this.pathStack.clear(false);
       this.destinationVisitIds = [];
       if (this.route !== settingsRoot) this.pushDestination(this.route, plan?.to.visitId ?? 0, false);
@@ -420,6 +461,7 @@ export struct ReaderRouteStackSurface {
     if (top === this.route && cmd.kind !== 'switchTab' && cmd.kind !== 'clearToRoot') return;
     if (cmd.kind !== 'switchTab') this.finishTabTransition();
     if (cmd.kind === 'switchTab') {
+      this.trackedRootVisitId = cmd.rootVisitId;
       if (names.length === 0) {
         this.switchRootTab(cmd.rootRoute);
       } else {
@@ -429,6 +471,7 @@ export struct ReaderRouteStackSurface {
         return;
       }
     } else if (cmd.kind === 'clearToRoot') {
+      this.trackedRootVisitId = cmd.rootVisitId;
       this.clearRootDestinations(top, cmd.animated, cmd.switchesTab);
       return;
     } else if (cmd.kind === 'pop') {
@@ -810,24 +853,34 @@ export struct ReaderRouteStackSurface {
     // Consume the platform pop only on the active destination. No automatic
     // native pop may retire a route while Index handles a modal or an exit ACK.
     if (route === this.route) {
-      if (this.preview !== undefined) this.requestPreviewBack(this.preview);
-      else this.onBack();
+      if (this.preview !== undefined) {
+        if (this.preview.commitOnly) {
+          const shouldCommit = !this.preview.requested;
+          this.preview.requested = true;
+          this.preview = undefined;
+          if (shouldCommit) this.onBack();
+        } else {
+          this.requestPreviewBack(this.preview);
+        }
+      } else {
+        this.onBack();
+      }
     }
     return true;
   }
 
   private beginPreview(offset: number): void {
-    const commitOnly = this.backGestureCommitOnly || !this.backGestureEnabled;
-    if (this.readerDetailActive || (!this.backGestureEnabled && !this.backGestureCommitOnly) ||
+    const allowInteractive = this.effectiveBackGestureEnabled();
+    const allowCommitOnly = this.effectiveBackGestureCommitOnly();
+    const commitOnly = allowCommitOnly || !allowInteractive;
+    if (this.readerDetailActive || (!allowInteractive && !allowCommitOnly) ||
       this.reduceMotion || !this.hasDestination || this.viewportWidth <= 0 ||
       this.preview !== undefined || this.activeRouteAnimation !== undefined) return;
     const names = this.pathStack.getAllPathName();
     if (names[names.length - 1] !== this.route) return;
     this.setPendingPushLane(undefined);
     const target = names.length < 2 ? this.rootRoute : names[names.length - 2] as ReaderRouteSurfaceKey;
-    const toVisitId = names.length >= 2 && this.destinationVisitIds.length >= names.length - 1
-      ? this.destinationVisitIds[names.length - 2]
-      : (this.transitionPlan?.recovery.restoreVisitId ?? 0);
+    const toVisitId = resolvePreviewTargetVisitId(names.length, this.destinationVisitIds, this.effectiveRootVisitId());
     const originX = readerTransitionsEnabled() ? readerTransitionActorX(this.getUIContext(),
       readerRouteTransitionLaneId(this.surfaceId, this.route)) : undefined;
     this.preview = { from: this.route, fromChrome: this.destinationChromeAt(names.length - 1),
@@ -851,10 +904,10 @@ export struct ReaderRouteStackSurface {
     if (preview === undefined) return;
     this.updatePreview(offset);
     if (preview.commitOnly) {
+      const shouldCommit = !preview.requested && preview.progress >= READER_ROUTE_EDGE_BACK_COMMIT_FRACTION;
+      preview.requested = true;
       this.preview = undefined;
-      if (preview.progress >= READER_ROUTE_EDGE_BACK_COMMIT_FRACTION) {
-        this.onBack();
-      }
+      if (shouldCommit) this.onBack();
       return;
     }
     if (preview.progress >= READER_ROUTE_EDGE_BACK_COMMIT_FRACTION) this.requestPreviewBack(preview);
@@ -1165,7 +1218,7 @@ export struct ReaderRouteStackSurface {
       } else {
         this.standardNavigation();
       }
-      if ((this.backGestureEnabled || this.backGestureCommitOnly) && !this.reduceMotion && this.hasDestination) {
+      if ((this.effectiveBackGestureEnabled() || this.effectiveBackGestureCommitOnly()) && !this.reduceMotion && this.hasDestination) {
         Row()
           .width(EDGE_WIDTH_VP).height('100%')
           .hitTestBehavior(HitTestMode.Transparent)
