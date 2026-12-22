@@ -8,6 +8,7 @@ import {
 } from './HarmonyTtsHostShared';
 import lazy { textToSpeech } from '@kit.CoreSpeechKit';
 import { audio } from '@kit.AudioKit';
+import { AsyncSerialLane } from '../../common/AsyncSerialLane.ts';
 import { errorMessageOf } from '../../common/ErrorMessage.ts';
 import {
   type ReaderTtsHost,
@@ -81,6 +82,7 @@ export class HarmonySystemTtsHost implements ReaderTtsHost {
   private enginePerson: number | undefined = undefined;
   private acceptedVoice: SystemTtsVoiceIdentity | undefined = undefined;
   private readonly events: HarmonyTtsEventChannel = new HarmonyTtsEventChannel();
+  private readonly engineLane: AsyncSerialLane = new AsyncSerialLane();
   private currentRequestId: string | undefined = undefined;
   private readonly audioSessionLease = harmonyTtsAudioSessionLease;
   private readonly audioSessionOwner: string = this.audioSessionLease.createOwner('system');
@@ -152,7 +154,7 @@ export class HarmonySystemTtsHost implements ReaderTtsHost {
     const generation = ++this.speakGeneration;
     const previous = this.engine;
     const engine = await this.ensureEngine(request.language, request.person, request.traceNativeSpeak, request.exactVoice);
-    if (this.closed || generation !== this.speakGeneration) return;
+    if (this.closed || generation !== this.speakGeneration || this.engine !== engine) return;
     this.currentRequestId = request.requestId;
     const params: textToSpeech.SpeakParams = {
       requestId: request.requestId,
@@ -261,78 +263,80 @@ export class HarmonySystemTtsHost implements ReaderTtsHost {
     }
   }
 
-  private async ensureEngine(language: string, person: number,
+  private ensureEngine(language: string, person: number,
     trace?: (point: ReaderTtsNativeSpeakPoint) => void, exactVoice: boolean = false): Promise<textToSpeech.TextToSpeechEngine> {
-    this.assertOpen();
-    if (!canIUse('SystemCapability.AI.TextToSpeech')) throw new Error('System TTS is unsupported');
-    for (const retired of HarmonySystemTtsHost.retiringEngines) {
-      if (!this.retireEngine(retired)) throw new Error('Reader system TTS could not release its previous engine');
-    }
-    if (this.engine !== undefined && this.engineRequestedLanguage === language) {
-      const cached = this.engineRequestedPerson;
-      if (cached === person && (!exactVoice || (this.engineLanguage === language && this.enginePerson === person))) {
-        trace?.('engine-cache-hit');
-        return this.engine;
+    return this.engineLane.enqueue(async (): Promise<textToSpeech.TextToSpeechEngine> => {
+      this.assertOpen();
+      if (!canIUse('SystemCapability.AI.TextToSpeech')) throw new Error('System TTS is unsupported');
+      for (const retired of HarmonySystemTtsHost.retiringEngines) {
+        if (!this.retireEngine(retired)) throw new Error('Reader system TTS could not release its previous engine');
       }
-      if (!exactVoice && language === DEFAULT_LANGUAGE &&
-        ((cached === DEFAULT_PERSON && person === LING_XIAOSHAN_PERSON) ||
-          (cached === LING_XIAOSHAN_PERSON && person === DEFAULT_PERSON))) {
-        trace?.('engine-cache-alias-hit');
-        return this.engine;
+      if (this.engine !== undefined && this.engineRequestedLanguage === language) {
+        const cached = this.engineRequestedPerson;
+        if (cached === person && (!exactVoice || (this.engineLanguage === language && this.enginePerson === person))) {
+          trace?.('engine-cache-hit');
+          return this.engine;
+        }
+        if (!exactVoice && language === DEFAULT_LANGUAGE &&
+          ((cached === DEFAULT_PERSON && person === LING_XIAOSHAN_PERSON) ||
+            (cached === LING_XIAOSHAN_PERSON && person === DEFAULT_PERSON))) {
+          trace?.('engine-cache-alias-hit');
+          return this.engine;
+        }
       }
-    }
-    trace?.('engine-cache-miss');
-    const generation = ++this.engineGeneration;
-    const previous = this.engine;
-    this.engine = undefined;
-    this.engineRequestedLanguage = undefined;
-    this.engineRequestedPerson = undefined;
-    this.engineLanguage = undefined;
-    this.enginePerson = undefined;
-    this.currentRequestId = undefined;
-    if (previous !== undefined) {
+      trace?.('engine-cache-miss');
+      const generation = ++this.engineGeneration;
+      const previous = this.engine;
+      this.engine = undefined;
+      this.engineRequestedLanguage = undefined;
+      this.engineRequestedPerson = undefined;
+      this.engineLanguage = undefined;
+      this.enginePerson = undefined;
+      this.currentRequestId = undefined;
+      if (previous !== undefined) {
+        try {
+          previous.stop();
+        } catch (_) {
+          // Replacing the engine is still safe when stop has already completed.
+        }
+        if (!this.retireEngine(previous)) throw new Error('Reader system TTS could not release its previous engine');
+      }
+      let effectiveLanguage = language;
+      let effectivePerson = person;
+      let engine: textToSpeech.TextToSpeechEngine;
       try {
-        previous.stop();
-      } catch (_) {
-        // Replacing the engine is still safe when stop has already completed.
+        engine = await this.createEngine(language, person);
+      } catch (error) {
+        if (this.closed || generation !== this.engineGeneration) {
+          throw new Error('Reader system TTS engine initialization retired');
+        }
+        if (exactVoice || (language === DEFAULT_LANGUAGE && person === DEFAULT_PERSON)) throw error;
+        this.logError('requested system TTS voice failed; falling back to default', error);
+        effectiveLanguage = DEFAULT_LANGUAGE;
+        effectivePerson = DEFAULT_PERSON;
+        engine = await this.createEngine(effectiveLanguage, effectivePerson);
       }
-      if (!this.retireEngine(previous)) throw new Error('Reader system TTS could not release its previous engine');
-    }
-    let effectiveLanguage = language;
-    let effectivePerson = person;
-    let engine: textToSpeech.TextToSpeechEngine;
-    try {
-      engine = await this.createEngine(language, person);
-    } catch (error) {
+      // A stopped/retired creation must never replace or orphan a successor's
+      // active platform object. Shut down only the object this creation owns.
       if (this.closed || generation !== this.engineGeneration) {
+        this.retireEngine(engine);
         throw new Error('Reader system TTS engine initialization retired');
       }
-      if (exactVoice || (language === DEFAULT_LANGUAGE && person === DEFAULT_PERSON)) throw error;
-      this.logError('requested system TTS voice failed; falling back to default', error);
-      effectiveLanguage = DEFAULT_LANGUAGE;
-      effectivePerson = DEFAULT_PERSON;
-      engine = await this.createEngine(effectiveLanguage, effectivePerson);
-    }
-    // A stopped/retired creation must never replace or orphan a successor's
-    // active platform object. Shut down only the object this creation owns.
-    if (this.closed || generation !== this.engineGeneration) {
-      this.retireEngine(engine);
-      throw new Error('Reader system TTS engine initialization retired');
-    }
-    try {
-      engine.setListener(new EngineSpeakListener((event: ReaderTtsHostEvent): void => {
-        if (this.engine === engine) this.emit(event);
-      }));
-    } catch (error) {
-      this.retireEngine(engine);
-      throw error;
-    }
-    this.engine = engine;
-    this.engineRequestedLanguage = language;
-    this.engineRequestedPerson = person;
-    this.engineLanguage = effectiveLanguage;
-    this.enginePerson = effectivePerson;
-    return engine;
+      try {
+        engine.setListener(new EngineSpeakListener((event: ReaderTtsHostEvent): void => {
+          if (this.engine === engine) this.emit(event);
+        }));
+      } catch (error) {
+        this.retireEngine(engine);
+        throw error;
+      }
+      this.engine = engine;
+      this.engineRequestedLanguage = language;
+      this.engineRequestedPerson = person;
+      this.engineLanguage = effectiveLanguage;
+      this.enginePerson = effectivePerson;
+      return engine;
+    });
   }
 
   private retireEngine(engine: textToSpeech.TextToSpeechEngine): boolean {
