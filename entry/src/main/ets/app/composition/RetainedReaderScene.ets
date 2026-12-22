@@ -42,6 +42,7 @@ export interface RetainedReaderScenePorts {
   resetFeedback: () => void;
   confirmChapterPay: ChapterPayDecision;
   openBookInfo: () => void;
+  openRulesManagement?: () => void;
   openDownloads: () => void;
   isDirectoryOpeningCurrent: (opening: number) => boolean;
   directoryBack: (handler: (() => boolean) | undefined, identity: string, opening: number) => void;
@@ -130,7 +131,7 @@ export struct RetainedReaderScene {
         allowCancelSourceSwitchWhilePreparing: this.manga.canCancelPreparation() ||
           this.source.host()?.canClose(this.source.scopeId) === true,
         onExitRequestHandler: this.ports.attachExit, onExit: this.ports.exit, onExitCancelled: this.ports.cancelExit,
-        onOpenBookInfo: this.ports.openBookInfo, onOpenDownloads: this.ports.openDownloads,
+        onOpenBookInfo: this.ports.openBookInfo, onOpenRulesManagement: this.ports.openRulesManagement, onOpenDownloads: this.ports.openDownloads,
         onRetryCatalog: (): void => {
           this.ports?.directory.loadDirectory();
           this.catalogRetryRequest += 1;

@@ -272,12 +272,15 @@ export class RulesMutationOwner {
       hilog.warn(0x5244, 'Reader', 'Old source cookie cleanup proof has an invalid identity');
       return undefined;
     }
-    if (this.runtime.readLibraryBackupIdentity !== undefined &&
-      (proof.libraryId !== undefined || proof.writerInstanceId !== undefined)) {
+    if (this.runtime.readLibraryBackupIdentity !== undefined) {
       const activation = await readLibraryActivationState(this.runtime);
-      if (matchesLibraryActivation(proof, activation) === 'mismatch') {
+      const match = matchesLibraryActivation(proof, activation);
+      if (match === 'mismatch') {
         await quarantineCorruptSnapshotFile(dir + '/reader-source-cookie-cleanup-v1.json', dir, '');
         return undefined;
+      }
+      if (match === 'unverified') {
+        throw new RulesMutationError('当前书库身份尚未核实，原书源删除清理记录已保留', true);
       }
     }
     const cleanupAuthorized = proof.stage === 'cleanup';
@@ -575,17 +578,13 @@ export class RulesMutationOwner {
         let receipt = query.receipt;
         this.state.canRetryOriginal = owns && (receipt !== undefined || query.sequence === original.sequence - 1);
         if (receipt === undefined && !this.state.canRetryOriginal && owns && !inspectOnly) {
-          if (!original.persistedCookieOnly) {
-            await this.writeDeletedSources(original, true);
-            await this.retainSupersededJourney(original);
-            this.finish('undispatched', '后续规则已写入，原待核对记录已保留');
-          } else {
-            const dir = this.cookieDirectory();
-            if (dir !== undefined) {
-              await quarantineCorruptSnapshotFile(dir + '/reader-source-cookie-cleanup-v1.json', dir);
-            }
-            this.finish('undispatched', '后续规则已写入，原书源删除回执缺失，原清理记录已隔离保留');
-          }
+          this.state.confirmation = 'unknown';
+          this.state.blocked = true;
+          this.state.canRetryOriginal = false;
+          this.state.message = original.persistedCookieOnly
+            ? '后续规则已写入，原书源删除回执缺失，请按业务事实核对，原清理记录已保留'
+            : '后续规则已写入，原规则回执缺失，请按业务事实核对，原记录已保留';
+          this.state.busy = false;
           return this.snapshot();
         }
         if (receipt === undefined && this.state.canRetryOriginal && mayRetry) {

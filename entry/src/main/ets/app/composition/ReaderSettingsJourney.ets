@@ -20,7 +20,7 @@ export interface ReaderSettingsJourneyPorts {
   rules: () => RulesManagementPresentation;
   reading: () => ReadingEntryPresentation;
   readingActions: () => ReaderReadingEntryActions;
-  advance: (publish?: boolean) => void;
+  advance: (publish?: boolean, preserveActiveReading?: boolean) => void;
   publish: (snapshot: ReaderNavigationSnapshot) => void;
   showBookshelf: () => void;
 }
@@ -82,7 +82,8 @@ export class ReaderSettingsJourney {
   }
 
   private presentRules(origin: RulesManagementReturnTarget): void {
-    this.ports.advance(false);
+    const preserveActiveReading = origin === 'reader';
+    this.ports.advance(false, preserveActiveReading);
     this.navigation.setRulesManagementOrigin(origin);
     this.ports.publish(this.navigation.show('rulesManagement'));
     if (origin !== 'reader') {

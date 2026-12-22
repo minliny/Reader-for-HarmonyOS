@@ -459,7 +459,8 @@ export class AppRouteJourneyBindings {
       readingEntryActions: this.readingEntryActions,
       readingEntry: this.readingEntry,
       libraryJourney: this.libraryJourney,
-      advanceNavigation: (publish: boolean = true): number => this.nextNavigationGeneration(publish),
+      advanceNavigation: (publish: boolean = true, preserveActiveReading: boolean = false): number =>
+        this.nextNavigationGeneration(publish, preserveActiveReading),
       publishNavigation: (snapshot: ReaderNavigationSnapshot): void => this.publishNavigation(snapshot),
     }));
 
@@ -632,6 +633,7 @@ export class AppRouteJourneyBindings {
       sourceSwitchActions: this.sourceSwitchActions,
       mangaSourceLogin: this.mangaSourceLogin,
       requestReaderBookInfo: (afterOpen?: () => void): void => this.readingExitActions.requestBookInfo(afterOpen),
+      openRulesManagement: (): void => this.settingsNavigation.presentRulesFromReader(),
       resolveReaderSourceSwitchTransaction: (sourceId: string, bookId: string): Promise<string | undefined> =>
         this.sourceSwitchPresentation.resolveReaderTransaction({ sourceId, bookId }, this.sourceSwitchJourney.workflow()),
       requestShelfMutation: (): void => {

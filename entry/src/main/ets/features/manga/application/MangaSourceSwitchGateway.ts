@@ -443,21 +443,24 @@ export class MangaSwitchOperations {
       const target = records.find(record => record.operationId === operationId);
       if (target === undefined) return false;
       const canReplay = target.phase === 'dispatching' && !this.rejectedOperationIds.has(target.operationId);
-      if (canReplay && this.current()) {
-        try {
-          if (await this.matchesReplayActivation(target) && target.sequence !== undefined) {
-            const query = await this.gateway.queryOperationReceipt(
-              target.params,
-              { operationId: target.operationId, sequence: target.sequence },
-              (): boolean => this.current(),
-            );
-            if (query.receipt !== undefined) {
-              throw new MangaSwitchRecoveryError('漫画换源已确认，原请求不可放弃', true);
-            }
-          }
-        } catch (error) {
-          if (error instanceof MangaSwitchRecoveryError && error.confirmed) throw error;
-          // Query failure must not prevent user from discarding a locally blocked record.
+      if (canReplay) {
+        this.requireRuntime();
+        if (target.sequence === undefined) {
+          throw new MangaSwitchRecoveryError('漫画换源记录缺少 Core 回执标识，不可直接放弃');
+        }
+        if (!await this.matchesReplayActivation(target)) {
+          throw new MangaSwitchRecoveryError('当前书库状态与原请求不符，不可直接放弃');
+        }
+        const query = await this.gateway.queryOperationReceipt(
+          target.params,
+          { operationId: target.operationId, sequence: target.sequence },
+          (): boolean => this.current(),
+        );
+        if (query.receipt !== undefined) {
+          throw new MangaSwitchRecoveryError('漫画换源已确认，原请求不可放弃', true);
+        }
+        if ((query.head?.sequence ?? 0) === target.sequence - 1) {
+          throw new MangaSwitchRecoveryError('漫画换源仍可续发，请先核对或继续原请求');
         }
       }
       await this.removeIntentById(operationId);

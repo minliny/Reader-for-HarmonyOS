@@ -135,6 +135,7 @@ interface ReaderControlDirectoryRoute extends ReaderBookControlRoute, ReaderPage
   readonly bookmarkLoadMessage: () => string;
   readonly offlineBookOperationActive: () => boolean;
   readonly onOpenBookInfo: () => void;
+  readonly onOpenRulesManagement?: () => void;
   readonly onDeleteBookmarks: (times: number[]) => void;
   readonly onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void;
 }

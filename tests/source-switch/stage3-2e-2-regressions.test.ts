@@ -1334,3 +1334,43 @@ test('Post-3 P2: explicit replay deterministic non-execution rejection with save
   const reconciled = await ops.reconcileMangaRecovery(opId);
   assert.equal(reconciled?.fact, 'rejected', 'rejected guard must prevent canReplay from turning back to true');
 });
+
+test('R2 #03: discardMangaRecovery never swallows query failure and reconciles after query recovers', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-r2-discard-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const intentPath = join(dir, INTENT_FILE);
+  const opId = 'manga-r2-discard/1';
+  const proposal = makeMangaProposal();
+  await writeFile(intentPath, JSON.stringify([{
+    version: 1,
+    operationId: opId,
+    sequence: 1,
+    libraryId: 'lib-1',
+    writerInstanceId: 'writer-1',
+    phase: 'dispatching',
+    params: { ...proposal, acceptApproximate: true },
+  }]), 'utf8');
+
+  let queryFails = true;
+  const runtime = makeMangaRuntime(dir, async (method) => {
+    if (method === 'manga.sourceSwitch.operation.query.v1') {
+      if (queryFails) throw new Error('transient query timeout');
+      return {
+        data: {
+          head: { operationId: opId, sequence: 1, payloadFingerprint: VALID_FINGERPRINT },
+          receipt: makeMangaReceipt({ ...proposal, operationId: opId, sequence: 1 }),
+        },
+      };
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+
+  const ops = new MangaSwitchOperations(runtime as never);
+  await assert.rejects(() => ops.discardMangaRecovery(opId), /transient query timeout/);
+  const remaining = JSON.parse(await readFile(intentPath, 'utf8')) as unknown[];
+  assert.equal(remaining.length, 1, 'record must be preserved when query fails');
+
+  queryFails = false;
+  const reconciled = await ops.reconcileMangaRecovery(opId);
+  assert.equal(reconciled?.fact, 'confirmed');
+});

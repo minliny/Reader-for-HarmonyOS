@@ -46,10 +46,13 @@ test('ReaderOptionGroupGeometry preserves golden bounds, stacking and sliding th
   assert.equal(optionGroupMinRowWidth([{ id: 'a', label: '全部状态' }], 1.0, true), 66);
   assert.equal(optionGroupMinRowWidth([{ id: 'a', label: '全部状态' }, { id: 'b', label: '下载中' }], 1.0, true), 126);
   assert.equal(resolveStackedOptionColumnCount(0, 1.0), 2);
+  assert.equal(resolveStackedOptionColumnCount(160, 1.0), 1);
   assert.equal(resolveStackedOptionColumnCount(240, 1.0), 2);
+  assert.equal(resolveStackedOptionColumnCount(260, 1.75), 1);
   assert.equal(resolveStackedOptionColumnCount(261, 1.0), 2);
   assert.equal(resolveStackedOptionColumnCount(262, 1.0), 3);
   assert.equal(resolveStackedOptionColumnCount(320, 1.0), 3);
+  assert.equal(resolveStackedOptionColumnCount(320, 1.75), 2);
   assert.equal(resolveStackedOptionColumnCount(360, 1.0), 3);
   assert.equal(resolveStackedOptionColumnCount(680, 1.75), 3);
 

@@ -26,6 +26,7 @@ export const COMPACT_OPTION_CHIP_GAP: number = 8;
 export const COMPACT_OPTION_CHIP_ROW_GAP: number = 6;
 export const OPTION_STACKED_MIN_COLUMN_WIDTH_1X: number = OPTION_ITEM_MAX_WIDTH_1X;
 export const OPTION_STACKED_MIN_COLUMNS: number = 1;
+export const OPTION_STACKED_UNMEASURED_COLUMNS: number = 2;
 export const OPTION_STACKED_MAX_COLUMNS: number = 3;
 
 function normalizeScale(fontScale: number): number {
@@ -155,7 +156,7 @@ export function resolveCompactOptionGroupWidth(
 export function resolveStackedOptionColumnCount(availableWidth: number, fontScale: number): number {
   const scale = normalizeScale(fontScale);
   const width = Number.isFinite(availableWidth) && availableWidth > 0 ? availableWidth : 0;
-  if (width <= 0) return OPTION_STACKED_MIN_COLUMNS;
+  if (width <= 0) return OPTION_STACKED_UNMEASURED_COLUMNS;
   const minimum = Math.ceil(OPTION_STACKED_MIN_COLUMN_WIDTH_1X * scale);
   const fit = Math.floor((width + OPTION_STACKED_GAP) / (minimum + OPTION_STACKED_GAP));
   return Math.max(OPTION_STACKED_MIN_COLUMNS, Math.min(OPTION_STACKED_MAX_COLUMNS, fit));

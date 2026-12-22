@@ -734,7 +734,7 @@ test('R12: dual-file recovery, cleanup blocked flag, sequence drift release, tar
     assert.equal(journeyDone.confirmation, 'confirmed');
     assert.equal(await boot1.gateway.hasPendingPersistedRecovery(), false);
 
-    // 3. Sequence-drift release: when receipt is null and Core sequence >= original.sequence, recoverOriginal releases stale file instead of deadlocking.
+    // 3. Sequence-drift safety: when receipt is null and Core sequence >= original.sequence, recoverOriginal keeps record unknown instead of blindly marking undispatched.
     const staleOp = '12345678-1234-4234-8123-000000000099/5';
     await writeFile(join(dir, 'reader-rules-journey-v1.json'), JSON.stringify({
       version: 1,
@@ -744,9 +744,11 @@ test('R12: dual-file recovery, cleanup blocked flag, sequence drift release, tar
     }));
     const bootDrift = makePort(6);
     const driftResolved = await bootDrift.gateway.recoverMutation(() => true, false);
-    assert.equal(driftResolved.blocked, false);
-    assert.equal(driftResolved.confirmation, 'undispatched');
-    assert.equal(await bootDrift.gateway.hasPendingPersistedRecovery(), false);
+    assert.equal(driftResolved.blocked, true);
+    assert.equal(driftResolved.canRetryOriginal, false);
+    assert.equal(driftResolved.confirmation, 'unknown');
+    assert.equal(await bootDrift.gateway.hasPendingPersistedRecovery(), true);
+    await rm(join(dir, 'reader-rules-journey-v1.json'), { force: true });
 
     // 4. targetKind mismatch in preview/apply rejects loudly.
     const sub44 = { id: 44, name: 'ReplaceSub', url: 'https://example.test/r.json', type: 2 as const, autoUpdate: false, customOrder: 0, update: 100 };
@@ -864,12 +866,10 @@ test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activat
       },
     );
     assert.equal(cleanedUnconfirmed.length, 0, 'unconfirmed record must never blindly wipe cookies on sequence drift');
-    assert.equal(driftSnap.blocked, false);
+    assert.equal(driftSnap.blocked, true);
     assert.equal(driftSnap.canRetryOriginal, false);
-    assert.equal(driftSnap.confirmation, 'undispatched');
-    const quarantined = readdirSync(dir).filter((name) => name.startsWith('reader-source-cookie-cleanup-v1.json.corrupt-'));
-    assert.ok(quarantined.length >= 1, 'unconfirmed drifted cookie proof must be quarantined');
-    assert.ok(readFileSync(join(dir, quarantined.at(-1)!), 'utf8').includes(opCookieUnconfirmed));
+    assert.equal(driftSnap.confirmation, 'unknown');
+    assert.ok(readFileSync(join(dir, 'reader-source-cookie-cleanup-v1.json'), 'utf8').includes(opCookieUnconfirmed));
 
     // Confirmed record (stage:'cleanup') retains cleanup right across subsequent Core sequence drift.
     const opCookieConfirmed = '12345678-1234-4234-8123-000000000203/2';
@@ -993,8 +993,10 @@ test('real Core proves the legacy cursor before the next rule transaction and af
       method: 'source.delete', sourceIds: ['src-legacy'],
     });
     await writeFile(cookiePath, unscopedAnchor);
-    assert.equal((await makeOwner().pendingCookieCleanupOperationId()) !== undefined, true);
-    assert.equal(readFileSync(cookiePath, 'utf8'), unscopedAnchor);
+    assert.equal(await makeOwner().pendingCookieCleanupOperationId(), undefined);
+    const quarantinedUnscoped = readdirSync(filesDir).filter((name) => name.startsWith('reader-source-cookie-cleanup-v1.json.corrupt-'));
+    assert.ok(quarantinedUnscoped.length >= 1, 'unscoped cookie proof under verified runtime must be quarantined');
+    assert.equal(readFileSync(join(filesDir, quarantinedUnscoped.at(-1)!), 'utf8'), unscopedAnchor);
     await rm(cookiePath, { force: true });
 
     const journal = join(filesDir, 'reader-rules-journey-v1.json');

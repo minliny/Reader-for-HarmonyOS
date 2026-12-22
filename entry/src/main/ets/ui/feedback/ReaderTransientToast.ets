@@ -16,7 +16,7 @@ import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
 import { readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { announceReaderTransientToast } from './ReaderTransientAnnouncement';
 import {
-  READER_TRANSIENT_TOAST_STORAGE_KEY,
+  READER_TRANSIENT_TOAST_REVISION_KEY,
   READER_TRANSIENT_HOST_STORAGE_KEY,
   registerReaderTransientHost,
   unregisterReaderTransientHost,
@@ -24,6 +24,7 @@ import {
   isReaderTransientHostAuthorized,
   invokeReaderTransientAction,
   readerTransientTextObserver,
+  readReaderTransientToastForWindow,
   createReaderTransientToastState,
   type ReaderTransientTextObserver,
   type ReaderTransientToastState,
@@ -43,14 +44,16 @@ const TRANSIENT_TOAST_CLEARANCE_GAP_VP = 12;
  */
 @Component
 export struct ReaderTransientToast {
-  @StorageLink(READER_TRANSIENT_TOAST_STORAGE_KEY)
-  @Watch('toastChanged') private toast: ReaderTransientToastState = createReaderTransientToastState();
+  @StorageProp(READER_TRANSIENT_TOAST_REVISION_KEY)
+  @Watch('toastChanged') private toastRevision: number = 0;
+  @State private toast: ReaderTransientToastState = createReaderTransientToastState();
   @Prop priority: number = 0;
   @Prop bounded: boolean = false;
   @Prop bottomOffset: number = 0;
   @Prop route: string = '';
   @StorageProp(READER_TRANSIENT_HOST_STORAGE_KEY) @Watch('toastChanged') private activeHost: number = 0;
   private hostId: number = -1;
+  private hostWindowId: number | undefined = undefined;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressPointer: number = -1;
@@ -69,6 +72,7 @@ export struct ReaderTransientToast {
   aboutToAppear(): void {
     let windowId: number | undefined = undefined;
     try { windowId = this.getUIContext().getWindowId(); } catch (_) { windowId = undefined; }
+    this.hostWindowId = windowId;
     this.hostId = registerReaderTransientHost(this.priority, windowId);
     this.syncToast();
   }
@@ -229,8 +233,8 @@ export struct ReaderTransientToast {
     if (!this.displayed || generation < 0 || this.toast.generation !== generation) return;
     this.clearDismissTimer();
     invokeReaderTransientAction(generation, this.hostId);
-    const next = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
-    if (!(next?.visible === true && next.generation !== generation)) {
+    const next = readReaderTransientToastForWindow(this.hostWindowId);
+    if (!(next.visible === true && next.generation !== generation)) {
       this.displayed = false;
       this.toastOpacity = 0;
     }
@@ -334,14 +338,17 @@ export struct ReaderTransientToast {
 
   private syncToast(): void {
     void this.activeHost;
-    if (this.hostId < 0 || !isReaderTransientHostAuthorized(this.hostId, this.toast) || !this.foreground || !this.toast.visible || this.toast.message.trim().length === 0) {
+    void this.toastRevision;
+    const windowToast = readReaderTransientToastForWindow(this.hostWindowId);
+    this.toast = windowToast;
+    if (this.hostId < 0 || !isReaderTransientHostAuthorized(this.hostId, windowToast) || !this.foreground || !windowToast.visible || windowToast.message.trim().length === 0) {
       this.displayed = false;
       this.toastOpacity = 0;
       this.clearDismissTimer();
       return;
     }
-    if (!Number.isSafeInteger(this.toast.generation) || this.toast.generation <= this.handledGeneration) return;
-    this.handledGeneration = this.toast.generation;
+    if (!Number.isSafeInteger(windowToast.generation) || windowToast.generation <= this.handledGeneration) return;
+    this.handledGeneration = windowToast.generation;
     this.clearDismissTimer();
     this.displayed = true;
     this.toastOpacity = 0;
@@ -355,14 +362,14 @@ export struct ReaderTransientToast {
       this.toastOpacity = 1;
       this.toastOffsetY = 0;
     }
-    const generation = this.toast.generation;
+    const generation = windowToast.generation;
     announceReaderTransientToast(() => this.getUIContext(), this.hostId, generation);
-    const duration = Math.max(1, Number.isFinite(this.toast.duration) ? this.toast.duration : 2000);
+    const duration = Math.max(1, Number.isFinite(windowToast.duration) ? windowToast.duration : 2000);
     this.dismissTimer = setTimeout((): void => this.dismiss(generation), duration);
   }
 
   private dismiss(generation: number): void {
-    const current = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
+    const current = readReaderTransientToastForWindow(this.hostWindowId);
     if (!isReaderTransientHostAuthorized(this.hostId, current)) {
       this.clearDismissTimer();
       this.exitingGeneration = -1;
@@ -370,7 +377,7 @@ export struct ReaderTransientToast {
       this.toastOpacity = 0;
       return;
     }
-    if (current === undefined || current.generation !== generation) return;
+    if (current.generation !== generation) return;
     this.clearDismissTimer();
     this.exitingGeneration = generation;
     this.pressPointer = -1;

@@ -97,6 +97,7 @@ interface CatalogRefresh {
 interface WindowCompletion {
   intent: ReadingWindowIntent;
   retryAt: number;
+  readonly entries: LocalReadingTocEntry[];
 }
 
 /** Existing optional reader cache/catalog producer. Owns work selection,
@@ -413,7 +414,9 @@ export class ReadingPrefetchHost {
     }
     const completed = this.completed;
     if (completed?.intent.key === key && this.hasActiveConsumer(completed.intent) && Date.now() < completed.retryAt) {
-      this.addConsumer(completed.intent, consumer);
+      if (this.addConsumer(completed.intent, consumer)) {
+        this.publish(completed.entries, session, current, lease);
+      }
       return;
     }
     if (this.task !== undefined && this.latest?.key === key && this.latest.isCurrent()) {
@@ -489,11 +492,12 @@ export class ReadingPrefetchHost {
     };
   }
 
-  private addConsumer(intent: ReadingWindowIntent, next: ReadingWindowConsumer): void {
+  private addConsumer(intent: ReadingWindowIntent, next: ReadingWindowConsumer): boolean {
     for (const existing of intent.consumers) {
-      if (existing.lease === next.lease && existing.sessionToken === next.sessionToken) return;
+      if (existing.lease === next.lease && existing.sessionToken === next.sessionToken) return false;
     }
     intent.consumers.add(next);
+    return true;
   }
 
   private pruneConsumers(intent: ReadingWindowIntent): ReadingWindowConsumer[] {
@@ -535,8 +539,10 @@ export class ReadingPrefetchHost {
         this.pending = undefined;
         if (!work.isCurrent()) continue;
         let retryAt = Number.POSITIVE_INFINITY;
+        let completedEntries: LocalReadingTocEntry[] = [];
         try {
           const result = await this.readWindow(work);
+          completedEntries = result.entries;
           if (result.failedChapters > 0 || result.entries.some((entry): boolean =>
             entry.navigable !== false && entry.downloadState !== 'completed')) {
             retryAt = Date.now() + READING_WINDOW_RETRY_INTERVAL_MS;
@@ -550,7 +556,7 @@ export class ReadingPrefetchHost {
             }
           }
         }
-        if (work.isCurrent()) this.completed = { intent: work, retryAt };
+        if (work.isCurrent()) this.completed = { intent: work, retryAt, entries: completedEntries };
       }
     } finally { this.task = undefined; this.wakeDeep(); }
   }

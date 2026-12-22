@@ -348,6 +348,7 @@ export type ReaderControlIntent =
   | { readonly kind: 'autoPageFullSpeedChange'; readonly seconds: number; readonly onDeclined?: () => void }
   | { readonly kind: 'autoPageFollowHighlightChange'; readonly enabled: boolean }
   | { readonly kind: 'openReplace' }
+  | { readonly kind: 'openRulesManagement' }
   | { readonly kind: 'reloadControlReplace'; readonly operationId?: string }
   | { readonly kind: 'saveControlReplace'; readonly draft: ReaderControlReplaceDraft }
   | { readonly kind: 'toggleControlReplace'; readonly rule: ReaderReplaceRule; readonly value: boolean }

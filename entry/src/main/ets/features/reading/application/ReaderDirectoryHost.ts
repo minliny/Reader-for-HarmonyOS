@@ -138,6 +138,7 @@ export class ReaderDirectoryHost {
   private recoveryAttempt: number = 0;
   private operation: ReaderDirectoryOperation | undefined;
   private bookmarkProjectionStale: boolean = false;
+  private bookmarkAdmissionUnknown: boolean = false;
   private pendingBookmarkBook: ReadingOperationContext | undefined;
   private currentBook: ReadingBookDetail | undefined;
 
@@ -150,6 +151,7 @@ export class ReaderDirectoryHost {
       this.pendingRead = undefined;
       this.operation = undefined;
       this.bookmarkProjectionStale = false;
+      this.bookmarkAdmissionUnknown = false;
       this.pendingBookmarkBook = undefined;
       this.currentBook = undefined;
       this.originalBookmarkIntent = undefined;
@@ -288,6 +290,7 @@ export class ReaderDirectoryHost {
   }
 
   private recordPendingBookmark(pending: ReadingOperationIntent | undefined): void {
+    this.bookmarkAdmissionUnknown = false;
     const context = pending === undefined ? undefined : this.pendingBookmarkContext(pending);
     this.pendingBookmarkBook = context;
     if (pending === undefined || (context?.title !== undefined && context.author !== undefined)) {
@@ -322,7 +325,7 @@ export class ReaderDirectoryHost {
         this.operation.projection.receipt.confirmation === 'unknown' &&
         this.operation.projection.receipt.readback !== 'succeeded';
       return this.dependencies.ownsRuntime() && this.dependencies.gateway.bookmarkAuthorityAvailable?.() === true &&
-        !pendingForBook && !this.active && !this.bookmarkProjectionStale && !awaitingReadback;
+        !pendingForBook && !this.active && !this.bookmarkProjectionStale && !this.bookmarkAdmissionUnknown && !awaitingReadback;
     } catch (_error) { return false; }
   }
 
@@ -511,6 +514,7 @@ export class ReaderDirectoryHost {
       return commitCurrentBook();
     } catch (error) {
       if (!current()) return false;
+      this.bookmarkAdmissionUnknown = true;
       const issue = error as ReadingOperationPendingError;
       // A failed intent-file read supplies no transaction identity. Keep it a
       // retryable loading failure instead of inventing an unknown create for
@@ -546,9 +550,10 @@ export class ReaderDirectoryHost {
     if (this.active || !this.admitted(binding)) { this.publishWriteAdmission(binding); this.settled(binding, false); return; }
     // Exact receipts can recover the original operation. A new mutation can
     // neither replace unknown nor use an old/stale bookmark projection.
-    if (this.bookmarkProjectionStale) {
+    if (this.bookmarkProjectionStale || this.bookmarkAdmissionUnknown) {
       this.publishWriteAdmission(binding);
-      this.deliver(binding, (): void => binding.failed?.(new Error('书签视图尚未刷新，请先重新载入核对')));
+      this.deliver(binding, (): void => binding.failed?.(new Error(
+        this.bookmarkAdmissionUnknown ? '书签状态尚未核实，请先重新载入核对' : '书签视图尚未刷新，请先重新载入核对')));
       this.settled(binding, false); return;
     }
     if (this.operation?.projection.receipt.confirmation === 'unknown' &&
@@ -601,6 +606,7 @@ export class ReaderDirectoryHost {
         commit: (entries): void => this.deliver(binding, (): void => binding.emitEntries(entries)) });
       if (current()) {
         this.bookmarkProjectionStale = false;
+      this.bookmarkAdmissionUnknown = false;
         this.updateReadback(binding, 'succeeded');
         this.publishWriteAdmission(binding);
       }
@@ -667,6 +673,7 @@ export class ReaderDirectoryHost {
     }
     catch (error) {
       if (writeLock !== this.writeLockGeneration || !this.admitted(binding)) return;
+      this.bookmarkAdmissionUnknown = true;
       this.deliver(binding, (): void => binding.failed?.(error as Error));
     }
   }

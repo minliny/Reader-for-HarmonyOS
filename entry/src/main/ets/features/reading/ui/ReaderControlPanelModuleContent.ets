@@ -413,6 +413,7 @@ function ReaderControlModuleReplace($$: ReaderControlPanelModuleProps) {
     onPreview: (): Promise<ReaderReplacePreview> => ($$.scene.dispatch({ kind: 'previewControlReplace' }) as Promise<ReaderReplacePreview>),
     onImport: (): Promise<void> => ($$.scene.dispatch({ kind: 'importControlReplace' }) as Promise<void>),
     onExport: (): Promise<void> => ($$.scene.dispatch({ kind: 'exportControlReplace' }) as Promise<void>),
+    onOpenRulesManagement: (): void => { $$.scene.dispatch({ kind: 'openRulesManagement' }); },
   });
 }
 

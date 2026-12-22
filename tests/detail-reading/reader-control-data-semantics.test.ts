@@ -316,6 +316,7 @@ test('createCurrentPageBookmark writes real current page offset via createPositi
   } | null = null;
   const runtime = {
     filesDir: tempDir,
+    getUIAbilityContext: () => ({ filesDir: tempDir }),
     bookmarkAuthorityAvailable: () => true,
     request: async (method: string, params: Record<string, unknown>) => {
       if (method === 'bookmark.operation.query') {

@@ -113,13 +113,12 @@ test('D2-3.1: superseded persisted source.delete with missing exact receipt must
 
   assert.equal(clearedCookies, 0, 'cookies must never be wiped when deletion receipt is missing');
   assert.equal(applyCalls, 0);
-  assert.equal(snap.blocked, false, 'superseded cookie-only record must not brick future writes');
+  assert.equal(snap.blocked, true, 'superseded cookie-only record with missing receipt must stay unknown/blocked');
   assert.equal(snap.canRetryOriginal, false);
-  assert.equal(snap.confirmation, 'undispatched');
+  assert.equal(snap.confirmation, 'unknown');
   assert.match(snap.message, /删除回执缺失/);
-  const quarantined = readdirSync(env.filesDir).filter((name) => name.startsWith(`${COOKIE_FILE}.corrupt-`));
-  assert.equal(quarantined.length, 1, 'persisted proof must be quarantined for inspection');
-  assert.ok(readFileSync(join(env.filesDir, quarantined[0]), 'utf8').includes(opId), 'quarantined proof must retain opId');
+  assert.ok(existsSync(env.cookiePath), 'persisted proof must be preserved for factual reconciliation');
+  assert.ok(readFileSync(env.cookiePath, 'utf8').includes(opId), 'preserved proof must retain opId');
 });
 
 test('D2-3.1: RulesMutationOwner.run() writes dispatching (not cleanup) proof before apply and does not deadlock if post-cleanup clear fails', async (t) => {
@@ -337,4 +336,109 @@ test('D2-3.1: after applied receipt, cleanup failure retries only cleanup withou
   assert.equal(second.blocked, false);
   assert.equal(second.confirmation, 'confirmed');
   assert.equal(readFileSync(env.cookiePath, 'utf8'), '');
+});
+
+test('R2 #01: library ownership mismatch quarantines proof with 0 cookie cleanups', async (t) => {
+  const opId = 'op-r2-mismatch/4';
+  const env = createEnv('r2-mismatch-', opId, 4);
+  t.after(env.cleanup);
+  writeFileSync(env.cookiePath, JSON.stringify({
+    operationId: opId,
+    sequence: 4,
+    method: 'source.delete',
+    stage: 'cleanup',
+    sourceIds: [SOURCE_ID],
+    libraryId: 'lib-A',
+    writerInstanceId: 'writer-A',
+  }), 'utf8');
+
+  let cleaned = 0;
+  const runtime = {
+    _alive: true,
+    getUIAbilityContext: () => ({ filesDir: env.filesDir }),
+    readLibraryBackupIdentity: async () => ({ libraryId: 'lib-B', writerInstanceId: 'writer-B' }),
+    supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1',
+    request: async (method: string) => {
+      if (method === 'rules.mutation.query') {
+        return { type: 'result', protocolVersion: 1, requestId: 'q', deliveryId: 'd', data: { head: null, receipt: null } };
+      }
+      throw new Error(`must not run ${method} on library mismatch`);
+    },
+  };
+  const owner = RulesMutationOwner.forRuntime(runtime as never);
+  const pending = await owner.hasPendingPersistedRecovery();
+  assert.equal(pending, false);
+  const snap = await owner.recoverOriginal(() => true, () => {}, true, 'source-management', async () => {
+    cleaned += 1;
+    return true;
+  }, opId);
+  assert.equal(cleaned, 0);
+  assert.equal(snap.blocked, false);
+  assert.equal(existsSync(env.cookiePath), false, 'mismatched proof must be quarantined out of active path');
+  const quarantined = readdirSync(env.filesDir).filter((name) => name.startsWith(`${COOKIE_FILE}.corrupt-`));
+  assert.equal(quarantined.length, 1);
+});
+
+test('R2 #01: unreadable library identity fails closed with 0 cookie cleanups', async (t) => {
+  const opId = 'op-r2-unreadable/5';
+  const env = createEnv('r2-unreadable-', opId, 5);
+  t.after(env.cleanup);
+  writeFileSync(env.cookiePath, JSON.stringify({
+    operationId: opId,
+    sequence: 5,
+    method: 'source.delete',
+    stage: 'cleanup',
+    sourceIds: [SOURCE_ID],
+    libraryId: 'lib-A',
+    writerInstanceId: 'writer-A',
+  }), 'utf8');
+
+  let cleaned = 0;
+  const runtime = {
+    _alive: true,
+    getUIAbilityContext: () => ({ filesDir: env.filesDir }),
+    readLibraryBackupIdentity: async () => { throw new Error('identity unavailable'); },
+    supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1',
+    request: async () => { throw new Error('must not query Core when identity is unverified'); },
+  };
+  const owner = RulesMutationOwner.forRuntime(runtime as never);
+  await assert.rejects(() => owner.hasPendingPersistedRecovery(), /尚未核实/);
+  assert.equal(cleaned, 0);
+  assert.ok(existsSync(env.cookiePath), 'proof file must remain intact on unverified identity');
+});
+
+test('R2 #01: proof without library binding never clears cookies after switching to library B', async (t) => {
+  const opId = 'op-r2-unbound/6';
+  const env = createEnv('r2-unbound-', opId, 6);
+  t.after(env.cleanup);
+  writeFileSync(env.cookiePath, JSON.stringify({
+    operationId: opId,
+    sequence: 6,
+    method: 'source.delete',
+    stage: 'cleanup',
+    sourceIds: [SOURCE_ID],
+  }), 'utf8');
+
+  let cleaned = 0;
+  const runtime = {
+    _alive: true,
+    getUIAbilityContext: () => ({ filesDir: env.filesDir }),
+    readLibraryBackupIdentity: async () => ({ libraryId: 'lib-B', writerInstanceId: 'writer-B' }),
+    supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1',
+    request: async (method: string) => {
+      if (method === 'rules.mutation.query') {
+        return { type: 'result', protocolVersion: 1, requestId: 'q', deliveryId: 'd', data: { head: null, receipt: null } };
+      }
+      throw new Error(`must not run ${method} for unbound legacy proof`);
+    },
+  };
+  const owner = RulesMutationOwner.forRuntime(runtime as never);
+  assert.equal(await owner.hasPendingPersistedRecovery(), false, 'unbound proof under verified runtime yields mismatch and is quarantined');
+  const snap = await owner.recoverOriginal(() => true, () => {}, true, 'source-management', async () => {
+    cleaned += 1;
+    return true;
+  }, opId);
+  assert.equal(cleaned, 0);
+  assert.equal(snap.blocked, false);
+  assert.equal(existsSync(env.cookiePath), false, 'unbound proof must be quarantined out of active path');
 });

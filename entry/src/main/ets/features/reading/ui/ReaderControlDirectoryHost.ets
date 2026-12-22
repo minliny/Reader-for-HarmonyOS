@@ -122,6 +122,9 @@ export function readerControlIntent(
         return shared.directoryOps.requestDownload();
       case 'openBookInfo':
         return route.onOpenBookInfo();
+      case 'openRulesManagement':
+        route.onOpenRulesManagement?.();
+        return;
       case 'selectChapter':
         return shared.directoryOps.selectChapter(intent.chapterIndex);
       case 'selectNavigationTarget':

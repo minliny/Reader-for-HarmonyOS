@@ -183,6 +183,7 @@ export interface RetainedReaderPortHost {
   readonly sourceSwitchActions: ReaderSourceSwitchActions;
   readonly mangaSourceLogin: MangaSourceLogin;
   readonly requestReaderBookInfo: (afterOpen?: () => void) => void;
+  readonly openRulesManagement?: () => void;
   readonly resolveReaderSourceSwitchTransaction: (sourceId: string, bookId: string) => Promise<string | undefined>;
   readonly requestShelfMutation: () => void;
   readonly openCurrentReaderGroup: (focusId?: string) => Promise<void>;
@@ -447,6 +448,7 @@ export function buildRetainedReaderPorts(host: RetainedReaderPortHost): Retained
     confirmChapterPay: host.confirmChapterPay,
     resetFeedback: (): void => host.transientFeedback.reset(),
     openBookInfo: (): void => host.requestReaderBookInfo(),
+    openRulesManagement: (): void => { host.openRulesManagement?.(); },
     openDownloads: (): void => host.downloadNavigation.requestFromReader(),
     isDirectoryOpeningCurrent: (opening: number): boolean => host.isDirectoryOpeningCurrent(opening, 'readerControl'),
     directoryBack: (handler: (() => boolean) | undefined, identity: string, opening: number): void =>

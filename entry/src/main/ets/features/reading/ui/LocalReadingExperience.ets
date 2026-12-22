@@ -258,6 +258,7 @@ export struct ReadingExperience {
   onChapterCommitted: (chapterIndex: number, chapterTitle: string) => void =
     (_chapterIndex: number, _chapterTitle: string): void => {};
   onOpenBookInfo: () => void = (): void => {};
+  onOpenRulesManagement: () => void = (): void => {};
   onOpenDownloads: () => void = (): void => {};
   onToggleShelf: () => void = (): void => {};
   onOpenGroup: (focusId?: string) => void = (): void => {};
@@ -386,6 +387,7 @@ export struct ReadingExperience {
     onDirectoryProjectionChanged: (entries) => this.onDirectoryProjectionChanged(entries),
     onChapterCommitted: (chapter, title) => this.onChapterCommitted(chapter, title),
     onOpenBookInfo: () => this.onOpenBookInfo(),
+    onOpenRulesManagement: () => this.onOpenRulesManagement(),
     onDeleteBookmarks: (times) => this.onDeleteBookmarks(times),
     onCreateChapterStartBookmark: (req) => this.onCreateChapterStartBookmark(req),
     onCreateCurrentPageBookmark: (req) => this.onCreateCurrentPageBookmark(req),
@@ -1187,6 +1189,9 @@ export struct ReadingExperience {
         return this.playbackAndControl.openRecovery(intent.identity);
       case 'openBookInfo':
         this.onOpenBookInfo();
+        return;
+      case 'openRulesManagement':
+        this.onOpenRulesManagement();
         return;
       case 'downloadBook':
         this.onDownloadBook();

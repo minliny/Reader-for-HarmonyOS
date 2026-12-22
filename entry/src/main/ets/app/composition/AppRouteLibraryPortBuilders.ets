@@ -125,7 +125,7 @@ export interface SettingsNavigationPortHost {
   readonly readingEntryActions: ReaderReadingEntryActions;
   readonly readingEntry: ReadingEntryPresentation;
   readonly libraryJourney: ReaderLibraryJourney;
-  readonly advanceNavigation: (publish?: boolean) => number;
+  readonly advanceNavigation: (publish?: boolean, preserveActiveReading?: boolean) => number;
   readonly publishNavigation: (snapshot: ReaderNavigationSnapshot) => void;
 }
 
@@ -382,7 +382,9 @@ export function buildSettingsNavigationPorts(host: SettingsNavigationPortHost): 
     rules: (): RulesManagementPresentation => host.rulesPresentation,
     readingActions: (): ReaderReadingEntryActions => host.readingEntryActions,
     reading: (): ReadingEntryPresentation => host.readingEntry,
-    advance: (publish: boolean = true): void => { host.advanceNavigation(publish); },
+    advance: (publish: boolean = true, preserveActiveReading: boolean = false): void => {
+      host.advanceNavigation(publish, preserveActiveReading);
+    },
     publish: (snapshot: ReaderNavigationSnapshot): void => host.publishNavigation(snapshot),
     showBookshelf: (): void => host.libraryJourney.returnToBookshelf(),
   };

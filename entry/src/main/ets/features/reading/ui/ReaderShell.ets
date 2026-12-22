@@ -193,6 +193,7 @@ export struct ReaderShell {
   onDirectoryBackBridge: (handler: (() => boolean) | undefined, identity: string, opening: number) => void = (): void => {};
   onOpenDirectory: () => void = (): void => {};
   onOpenBookInfo: () => void = (): void => {};
+  onOpenRulesManagement: () => void = (): void => {};
   onOpenGroup: (focusId?: string) => void = (): void => {};
   onRetryCatalog: () => void = (): void => {};
   onSwitchSource: (focusId?: string) => void = (): void => {};
@@ -365,6 +366,9 @@ export struct ReaderShell {
           },
           onOpenBookInfo: (): void => {
             if (this.acceptsTextInput(_identity)) this.onOpenBookInfo();
+          },
+          onOpenRulesManagement: (): void => {
+            if (this.acceptsTextInput(_identity)) this.onOpenRulesManagement();
           },
           inBookshelf: this.inBookshelf,
           onOpenDownloads: (): void => {
