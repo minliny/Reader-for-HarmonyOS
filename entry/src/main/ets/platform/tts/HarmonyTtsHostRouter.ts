@@ -50,6 +50,7 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
   private backgroundActivation: Promise<void> | undefined = undefined;
   private listener: ((event: ReaderTtsHostEvent) => void) | undefined = undefined;
   private listenerOwner: string | undefined = undefined;
+  private transportOwner: string | undefined = undefined;
   private closed: boolean = false;
   private audioGeneration: number = 0;
   private selectionGeneration: number = 0;
@@ -113,6 +114,17 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
     this.listenerOwner = undefined;
   }
 
+  isEventListenerOwner(owner: string): boolean {
+    return this.listenerOwner === owner;
+  }
+
+  private ownsHostEffect(owner?: string): boolean {
+    if (owner === undefined) return true;
+    if (this.transportOwner !== undefined && this.transportOwner !== owner) return false;
+    if (this.listenerOwner !== undefined && this.listenerOwner !== owner) return false;
+    return true;
+  }
+
   async selectEngine(engine?: string): Promise<boolean> {
     return this.selectEngineInternal(engine, false);
   }
@@ -156,8 +168,11 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
     return this.active === this.system ? this.system.probe(language, person, exactVoice) : this.http.probe();
   }
 
-  async activateAudioSession(allowMixing: boolean): Promise<void> {
+  async activateAudioSession(allowMixing: boolean, owner?: string): Promise<void> {
     this.assertOpen();
+    if (owner !== undefined) {
+      this.transportOwner = owner;
+    }
     // The selected speech transport is the only mandatory foreground lease.
     // Media controls and background admission are additive platform bridges;
     // a device without either capability must still be able to speak locally.
@@ -178,8 +193,8 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
     }
   }
 
-  setBackgroundPlaybackEnabled(enabled: boolean): void {
-    if (this.closed) return;
+  setBackgroundPlaybackEnabled(enabled: boolean, owner?: string): void {
+    if (this.closed || !this.ownsHostEffect(owner)) return;
     if (enabled !== this.backgroundPlaybackEnabled) this.backgroundPreferenceGeneration += 1;
     this.backgroundPlaybackEnabled = enabled;
     if (enabled) {
@@ -191,7 +206,11 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
     this.publishMediaBackgroundMode();
   }
 
-  async deactivateAudioSession(intent?: 'pause'): Promise<void> {
+  async deactivateAudioSession(intent?: 'pause', owner?: string): Promise<void> {
+    if (!this.ownsHostEffect(owner)) return;
+    if (intent !== 'pause' && (owner === undefined || this.transportOwner === owner)) {
+      this.transportOwner = undefined;
+    }
     const operationId = this.traceOperationId;
     this.traceRequest = undefined;
     this.audioGeneration += 1;
@@ -307,8 +326,8 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
     return this.system.listVoices();
   }
 
-  stop(): Promise<void> {
-    if (this.closed) return Promise.resolve();
+  stop(owner?: string): Promise<void> {
+    if (this.closed || !this.ownsHostEffect(owner)) return Promise.resolve();
     const trace = ReaderStartupTrace.currentTts();
     const operationId = this.traceOperationId;
     this.traceRequest = undefined;
@@ -323,13 +342,13 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
     }
   }
 
-  publishPlaybackState(state: ReaderTtsPublishedPlaybackState, rate?: number): void {
-    if (this.closed) return;
+  publishPlaybackState(state: ReaderTtsPublishedPlaybackState, rate?: number, owner?: string): void {
+    if (this.closed || !this.ownsHostEffect(owner)) return;
     this.mediaSession.publish(state, rate);
   }
 
-  updateMediaMetadata(metadata: ReaderTtsMediaMetadata): void {
-    if (this.closed) return;
+  updateMediaMetadata(metadata: ReaderTtsMediaMetadata, owner?: string): void {
+    if (this.closed || !this.ownsHostEffect(owner)) return;
     this.mediaSession.updateMetadata?.(metadata);
   }
 
@@ -342,6 +361,7 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
     this.selectionGeneration += 1;
     this.listener = undefined;
     this.listenerOwner = undefined;
+    this.transportOwner = undefined;
     this.foregroundSessionActive = false;
     this.foregroundActivation = undefined;
     this.backgroundSession?.setRevocationListener?.(undefined);

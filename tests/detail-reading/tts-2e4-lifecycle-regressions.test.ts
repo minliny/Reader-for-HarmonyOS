@@ -891,3 +891,122 @@ test('D2-7.7c: startup no-arg drainLegacyReadingProgress tracks real drain.compl
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('#06: old/idle coordinator dispose must not stop, deactivate, or clear metadata for active shared-host reader B', async () => {
+  const sysOps: string[] = [];
+  const mediaOps: string[] = [];
+  const sys = fakeTransport({
+    speak: async () => { sysOps.push('speak'); },
+    stop: async () => { sysOps.push('stop'); },
+    deactivateAudioSession: async () => { sysOps.push('deactivateAudioSession'); },
+  });
+  const http = fakeTransport();
+  const media = createFakeMediaSession();
+  const mediaBridge: ReaderTtsMediaSessionBridge = {
+    ...media.bridge,
+    publish: (state) => {
+      mediaOps.push(`publish:${state}`);
+      media.bridge.publish(state);
+    },
+    updateMetadata: (metadata) => {
+      mediaOps.push(`metadata:${metadata.assetId}`);
+    },
+  };
+  const router = new HarmonyTtsHostRouter(sys.host, http.host, mediaBridge);
+
+  const coordB = new ReaderTtsSessionCoordinator(fakeGateway('system'), router);
+  const coordAIdle = new ReaderTtsSessionCoordinator(fakeGateway('system'), router);
+  try {
+    // Case 1: B is actively playing; idle A disposes -> ZERO stop/deactivate/stopped/metadata ops emitted.
+    await coordB.start({
+      chapter: fakeChapter(0),
+      content: '第一段第二段',
+      contentVersion: 1,
+      scalarPosition: 0,
+      bookTitle: 'Book B',
+    });
+    sys.emit({ type: 'start', requestId: coordB.getTransportState().currentRequestId! });
+    await coordB.whenSettled();
+    assert.equal(coordB.getState().status, 'playing');
+
+    sysOps.length = 0;
+    mediaOps.length = 0;
+    await coordAIdle.dispose();
+    assert.equal(sysOps.filter((op) => op === 'stop').length, 0, `idle A must not stop B: ${JSON.stringify(sysOps)}`);
+    assert.equal(
+      sysOps.filter((op) => op === 'deactivateAudioSession').length,
+      0,
+      `idle A must not deactivate B: ${JSON.stringify(sysOps)}`,
+    );
+    assert.equal(
+      mediaOps.filter((op) => op === 'publish:stopped').length,
+      0,
+      `idle A must not publish stopped over B: ${JSON.stringify(mediaOps)}`,
+    );
+    assert.equal(
+      mediaOps.filter((op) => op.startsWith('metadata:')).length,
+      0,
+      `idle A must not overwrite B metadata: ${JSON.stringify(mediaOps)}`,
+    );
+    assert.equal(coordB.getState().status, 'playing');
+
+    // Case 2: B itself stops and then disposes -> deactivateAudioSession runs EXACTLY once.
+    sysOps.length = 0;
+    await coordB.stop('user');
+    await coordB.dispose();
+    assert.equal(
+      sysOps.filter((op) => op === 'deactivateAudioSession').length,
+      1,
+      `B stop+dispose must deactivateAudioSession exactly once: ${JSON.stringify(sysOps)}`,
+    );
+
+    // Case 3: A previously spoke, B takes over and plays, then A disposes -> ZERO stop/deactivate/stopped ops.
+    const coordAPrev = new ReaderTtsSessionCoordinator(fakeGateway('system'), router);
+    const coordBNext = new ReaderTtsSessionCoordinator(fakeGateway('system'), router);
+    try {
+      await coordAPrev.start({
+        chapter: fakeChapter(0),
+        content: '第一段第二段',
+        contentVersion: 1,
+        scalarPosition: 0,
+        bookTitle: 'Book A',
+      });
+      sys.emit({ type: 'start', requestId: coordAPrev.getTransportState().currentRequestId! });
+      await coordAPrev.whenSettled();
+
+      await coordBNext.start({
+        chapter: fakeChapter(1),
+        content: '第一段第二段',
+        contentVersion: 1,
+        scalarPosition: 0,
+        bookTitle: 'Book B2',
+      });
+      sys.emit({ type: 'start', requestId: coordBNext.getTransportState().currentRequestId! });
+      await coordBNext.whenSettled();
+      assert.equal(coordBNext.getState().status, 'playing');
+
+      sysOps.length = 0;
+      mediaOps.length = 0;
+      await coordAPrev.dispose();
+      assert.equal(sysOps.filter((op) => op === 'stop').length, 0, `superseded A must not stop B2: ${JSON.stringify(sysOps)}`);
+      assert.equal(
+        sysOps.filter((op) => op === 'deactivateAudioSession').length,
+        0,
+        `superseded A must not deactivate B2: ${JSON.stringify(sysOps)}`,
+      );
+      assert.equal(
+        mediaOps.filter((op) => op === 'publish:stopped').length,
+        0,
+        `superseded A must not publish stopped over B2: ${JSON.stringify(mediaOps)}`,
+      );
+      assert.equal(coordBNext.getState().status, 'playing');
+    } finally {
+      await coordAPrev.dispose();
+      await coordBNext.dispose();
+    }
+  } finally {
+    await coordAIdle.dispose();
+    await coordB.dispose();
+    await router.close();
+  }
+});

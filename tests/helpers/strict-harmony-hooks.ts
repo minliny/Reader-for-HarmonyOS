@@ -83,7 +83,7 @@ export const STRICT_ARKDATA_STUB =
 export const STRICT_IMAGEKIT_STUB = 'export const image = {};';
 
 export const STRICT_ABILITY_KIT_STUB =
-  'export const common = {}; export const bundleManager = {}; export const wantAgent = { OperationType: { START_ABILITY: 1 }, WantAgentFlags: { UPDATE_PRESENT_FLAG: 1 }, getWantAgent: async () => ({}) }; export default {};';
+  'export const common = {}; export const bundleManager = {}; export const wantAgent = { OperationType: { START_ABILITY: 1 }, WantAgentFlags: { UPDATE_PRESENT_FLAG: 1 }, getWantAgent: async (info) => info ?? {} }; export default {};';
 
 export const STRICT_SHA256_CRYPTO_STUB = `
 import { createHash } from 'node:crypto';

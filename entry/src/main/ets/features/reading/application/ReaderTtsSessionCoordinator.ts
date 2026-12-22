@@ -237,6 +237,7 @@ export class ReaderTtsSessionCoordinator {
   private readonly ownerToken = nextTtsCoordinatorOwnerToken();
   private engine: HostTtsTransportState['engine'] = 'system';
   private audioActive = false;
+  private hostTransportOwned = false;
   private interruption: HostTtsTransportState['interruption'];
   private state: ReaderTtsState = createReaderTtsState();
   private session: SpeechSession | undefined;
@@ -275,7 +276,14 @@ export class ReaderTtsSessionCoordinator {
     this.stateListener = stateListener;
     this.chapterAdvance = chapterAdvance;
     this.options = options;
-    host.setEventListener((event: ReaderTtsHostEvent): void => this.onHostEvent(event), this.ownerToken);
+  }
+
+  private bindHostListener(): void {
+    this.host.setEventListener((event: ReaderTtsHostEvent): void => this.onHostEvent(event), this.ownerToken);
+  }
+
+  private canMutateHost(): boolean {
+    return this.host.isEventListenerOwner === undefined || this.host.isEventListenerOwner(this.ownerToken);
   }
 
   getState(): ReaderTtsState { return { ...this.state }; }
@@ -373,19 +381,20 @@ export class ReaderTtsSessionCoordinator {
     this.publish({ status: status, pauseReason: reason, sliceIndex: queue?.currentSliceIndex,
       totalSlices: queue?.totalSlices ?? 0, charStart: slice?.charStart, charEnd: slice?.charEnd,
       requestId: this.speaking?.id, consecutiveFailures: queue?.consecutiveFailures ?? 0 });
-    if (status === 'playing') this.host.publishPlaybackState('playing', this.state.rate);
-    else if (status === 'paused' || status === 'interrupted') this.host.publishPlaybackState('paused', this.state.rate);
-    else if (status === 'preparing') this.host.publishPlaybackState('preparing', this.state.rate);
+    if (status === 'playing') this.host.publishPlaybackState('playing', this.state.rate, this.ownerToken);
+    else if (status === 'paused' || status === 'interrupted') this.host.publishPlaybackState('paused', this.state.rate, this.ownerToken);
+    else if (status === 'preparing') this.host.publishPlaybackState('preparing', this.state.rate, this.ownerToken);
   }
 
   private stopHostTransportImmediately(): Promise<Error | undefined> {
-    return this.host.stop().then((): undefined => undefined, (error: Error): Error => error);
+    return this.host.stop(this.ownerToken).then((): undefined => undefined, (error: Error): Error => error);
   }
 
   private async release(intent?: 'pause'): Promise<void> {
-    try { await this.host.deactivateAudioSession(intent); }
+    try { await this.host.deactivateAudioSession(intent, this.ownerToken); }
     finally {
       this.audioActive = false;
+      if (intent !== 'pause') this.hostTransportOwned = false;
     }
   }
 
@@ -403,7 +412,7 @@ export class ReaderTtsSessionCoordinator {
     this.pausedTimerRemainingMs = undefined;
     this.clearTimer();
     this.resetMediaMetadata();
-    this.host.publishPlaybackState('error');
+    this.host.publishPlaybackState('error', undefined, this.ownerToken);
     this.publish({ status: 'error', stopReason: reason, errorMessage: message, requestId: undefined,
       sliceIndex: undefined, charStart: undefined, charEnd: undefined, totalSlices: 0,
       pauseReason: undefined, ...this.clearedTimerFields(),
@@ -455,6 +464,7 @@ export class ReaderTtsSessionCoordinator {
   start(input: ReaderTtsStartInput, desiredPlaying: boolean = true, capsuleTiming?: ReaderTtsCapsuleTiming): Promise<void> {
     assertTtsStartInput(input);
     if (this.disposed) return Promise.resolve();
+    this.bindHostListener();
     const prior = this.session;
     const preview = this.stopAudition();
     const stopped = prior === undefined ? undefined : this.stopHostTransportImmediately();
@@ -584,6 +594,7 @@ export class ReaderTtsSessionCoordinator {
     const session = this.session;
     this.desired = true;
     if (session === undefined || !this.paused()) return Promise.resolve();
+    this.bindHostListener();
     const preview = this.stopAudition();
     const control = this.retireRequest();
     this.publish({ status: 'preparing', pauseReason: undefined });
@@ -758,7 +769,10 @@ export class ReaderTtsSessionCoordinator {
     if (session === undefined) return Promise.resolve(true);
     return this.lane.enqueue(async (): Promise<boolean> => {
       if (!this.current(session)) return false;
-      if (this.audioActive) await this.host.activateAudioSession(value);
+      if (this.audioActive) {
+        this.hostTransportOwned = true;
+        await this.host.activateAudioSession(value, this.ownerToken);
+      }
       if (!this.current(session)) return false;
       session.input.allowMixing = value;
       return true;
@@ -770,7 +784,7 @@ export class ReaderTtsSessionCoordinator {
 
   setBackgroundPlayback(value: boolean): void {
     if (this.session !== undefined) this.session.input.backgroundPlayback = value;
-    this.host.setBackgroundPlaybackEnabled?.(value);
+    this.host.setBackgroundPlaybackEnabled?.(value, this.ownerToken);
   }
 
   setVoiceForNextSpeech(language: string, person: number, admit: () => boolean = (): boolean => true): void {
@@ -791,10 +805,10 @@ export class ReaderTtsSessionCoordinator {
 
   refreshMediaMetadata(): void {
     this.host.updateMediaMetadata?.(this.session === undefined ? DEFAULT_TTS_MEDIA_METADATA :
-      resolveTtsMediaMetadata(this.session.input, this.options?.hideMediaTitle?.() === true));
+      resolveTtsMediaMetadata(this.session.input, this.options?.hideMediaTitle?.() === true), this.ownerToken);
   }
 
-  private resetMediaMetadata(): void { this.host.updateMediaMetadata?.(DEFAULT_TTS_MEDIA_METADATA); }
+  private resetMediaMetadata(): void { this.host.updateMediaMetadata?.(DEFAULT_TTS_MEDIA_METADATA, this.ownerToken); }
 
   setTimer(duration: number | undefined): void {
     const activeDuration = this.session === undefined ? undefined : duration;
@@ -841,11 +855,14 @@ export class ReaderTtsSessionCoordinator {
   }
 
   stop(reason: 'user' | 'timer' | 'lifecycle' | 'contentChanged' | 'screenOff' | 'systemInterruption' = 'user'): Promise<void> {
+    const hadAudition = this.audition !== undefined;
     const preview = this.stopAudition();
     const session = this.session;
+    const ownsHost = this.hostTransportOwned || this.audioActive || session !== undefined || hadAudition;
+    const canTouchHost = ownsHost && this.canMutateHost();
     this.session = undefined;
     const control = this.retireRequest();
-    const stopped = this.stopHostTransportImmediately();
+    const stopped = canTouchHost ? this.stopHostTransportImmediately() : Promise.resolve(undefined);
     this.pausedTimerRemainingMs = undefined;
     this.clearTimer();
     if (reason !== 'lifecycle') this.latestProgress = undefined;
@@ -854,14 +871,20 @@ export class ReaderTtsSessionCoordinator {
     this.publish({ status: 'stopping', stopReason: reason, requestId: undefined,
       ...this.clearedTimerFields(),
       sessionGeneration: this.state.sessionGeneration + 1 });
-    this.resetMediaMetadata();
-    this.host.publishPlaybackState('stopped');
+    if (canTouchHost) {
+      this.resetMediaMetadata();
+      this.host.publishPlaybackState('stopped', undefined, this.ownerToken);
+    }
     const progress = this.progressLane.enqueue(async (): Promise<void> => {});
     const transport = this.lane.enqueue(async (): Promise<Error | undefined> => {
       await preview;
       const stopError = await stopped;
       await this.stopQueue(session);
-      await this.release();
+      if (canTouchHost) await this.release();
+      else {
+        this.audioActive = false;
+        this.hostTransportOwned = false;
+      }
       return stopError;
     });
     const task = transport.then(async (stopError: Error | undefined): Promise<void> => {
@@ -881,8 +904,19 @@ export class ReaderTtsSessionCoordinator {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    try { await this.stop('lifecycle'); }
-    finally {
+    const ownsHost = this.hostTransportOwned || this.audioActive || this.session !== undefined ||
+      this.audition !== undefined;
+    try {
+      if (ownsHost) {
+        await this.stop('lifecycle');
+      } else {
+        this.clearWatchdog();
+        this.clearTimer();
+        this.settleStart(false);
+        this.retireRequest();
+        await this.progressLane.enqueue(async (): Promise<void> => {});
+      }
+    } finally {
       this.host.clearEventListener(this.ownerToken);
       this.options?.onDispose?.();
     }
@@ -915,9 +949,10 @@ export class ReaderTtsSessionCoordinator {
     this.projectQueue(session, 'preparing');
     try {
       const trace = ReaderStartupTrace.currentTts();
-      this.host.setBackgroundPlaybackEnabled?.(session.input.backgroundPlayback ?? true);
+      this.host.setBackgroundPlaybackEnabled?.(session.input.backgroundPlayback ?? true, this.ownerToken);
       trace?.markTtsCapsule('tts.host-audio.enter', session.traceId);
-      const activation = this.host.activateAudioSession(session.input.allowMixing ?? false);
+      this.hostTransportOwned = true;
+      const activation = this.host.activateAudioSession(session.input.allowMixing ?? false, this.ownerToken);
       trace?.markTtsCapsule('tts.host-audio.return', session.traceId);
       await activation;
       trace?.markTtsCapsule('tts.host-audio.ready', session.traceId);
@@ -1065,7 +1100,7 @@ export class ReaderTtsSessionCoordinator {
       this.pausedTimerRemainingMs = undefined;
       this.clearTimer();
       this.resetMediaMetadata();
-      this.host.publishPlaybackState('completed');
+      this.host.publishPlaybackState('completed', undefined, this.ownerToken);
       this.publish({ status: 'completed', stopReason: 'completed',
         ...this.clearedTimerFields(), requestId: undefined });
       await this.release();
@@ -1109,6 +1144,7 @@ export class ReaderTtsSessionCoordinator {
 
   auditionVoice(input: ReaderTtsAuditionInput): Promise<void> {
     if (this.disposed || !isValidTtsAuditionInput(input)) return Promise.reject(new Error('试听参数无效'));
+    this.bindHostListener();
     const previous = this.stopAudition();
     const pause = this.pause();
     let resolve: () => void = (): void => {};
@@ -1148,8 +1184,9 @@ export class ReaderTtsSessionCoordinator {
           return;
         }
         stage = 'audio-session';
-        host.setBackgroundPlaybackEnabled?.(false);
-        await host.activateAudioSession(false);
+        host.setBackgroundPlaybackEnabled?.(false, this.ownerToken);
+        this.hostTransportOwned = true;
+        await host.activateAudioSession(false, this.ownerToken);
         if (!current()) return;
         stage = 'native-speak';
         if (this.activeSpeak !== undefined) {
@@ -1185,11 +1222,12 @@ export class ReaderTtsSessionCoordinator {
         const error = await stopping;
         if (error !== undefined) throw error;
         const preservePausedSession = !this.disposed && this.session !== undefined && this.paused();
-        await this.host.deactivateAudioSession(preservePausedSession ? 'pause' : undefined);
+        await this.host.deactivateAudioSession(preservePausedSession ? 'pause' : undefined, this.ownerToken);
+        if (!preservePausedSession) this.hostTransportOwned = false;
         const restoreBackground = this.session !== undefined ?
           (this.session.input.backgroundPlayback ?? true) : audition.restoreBackgroundPlayback;
         if (restoreBackground !== undefined) {
-          this.host.setBackgroundPlaybackEnabled?.(restoreBackground);
+          this.host.setBackgroundPlaybackEnabled?.(restoreBackground, this.ownerToken);
         }
         const shouldRestoreEngine = !preservePausedSession || audition.selectedEngine !== audition.restoreEngine;
         if (shouldRestoreEngine) {
