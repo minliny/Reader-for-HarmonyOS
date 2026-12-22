@@ -135,6 +135,8 @@ export class ReaderSuspendDelay {
   private cancelId(id: number): boolean {
     try {
       this.port.cancel(id);
+      const index = this.pendingCancelIds.indexOf(id);
+      if (index >= 0) this.pendingCancelIds.splice(index, 1);
       return true;
     } catch (error) {
       if (!this.pendingCancelIds.includes(id)) this.pendingCancelIds.push(id);
@@ -145,7 +147,7 @@ export class ReaderSuspendDelay {
 
   private retryPendingCancels(): void {
     if (this.pendingCancelIds.length === 0) return;
-    const ids = this.pendingCancelIds.splice(0, this.pendingCancelIds.length);
+    const ids = this.pendingCancelIds.slice();
     for (const id of ids) {
       this.cancelId(id);
     }
@@ -155,6 +157,7 @@ export class ReaderSuspendDelay {
     if (this.deadlinePassed) return undefined;
     const generation = this.currentGeneration;
     if (this.release !== undefined) return (): boolean => this.isCurrent(generation);
+    this.retryPendingCancels();
     let id: number | undefined;
     let cancelled = false;
     const release = (): void => {

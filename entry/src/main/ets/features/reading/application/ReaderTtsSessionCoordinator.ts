@@ -928,11 +928,7 @@ export class ReaderTtsSessionCoordinator {
         await this.waitForControl(this.activeSpeak, control);
         if (!this.current(session, control)) return false;
       }
-      const rawSpeak = this.host.speak(this.speakInput(session, slice, request.id, voice));
-      const speakDone = rawSpeak.then((): void => {}, (): void => {});
-      this.activeSpeak = speakDone;
-      void speakDone.finally((): void => { if (this.activeSpeak === speakDone) this.activeSpeak = undefined; });
-      await this.waitForControl(rawSpeak, control);
+      await this.waitForControl(this.trackSpeak(this.speakInput(session, slice, request.id, voice)), control);
     } catch (error) {
       if (!this.current(session, control)) return false;
       if (voice !== undefined) throw error;
@@ -1097,6 +1093,20 @@ export class ReaderTtsSessionCoordinator {
     await this.playCurrent(session);
   }
 
+  private trackSpeak(request: ReaderTtsHostSpeakRequest): Promise<void> {
+    const rawSpeak = this.host.speak(request);
+    const speakDone = rawSpeak.then((): void => {}, (): void => {});
+    this.activeSpeak = speakDone;
+    void speakDone.finally((): void => { if (this.activeSpeak === speakDone) this.activeSpeak = undefined; });
+    return rawSpeak;
+  }
+
+  private selectEngineForAudition(host: ReaderTtsHost, engine?: string): Promise<boolean> {
+    const router = host as { selectEngineForAudition?: (target?: string) => Promise<boolean> };
+    return router.selectEngineForAudition !== undefined ?
+      router.selectEngineForAudition(engine) : host.selectEngine(engine);
+  }
+
   auditionVoice(input: ReaderTtsAuditionInput): Promise<void> {
     if (this.disposed || !isValidTtsAuditionInput(input)) return Promise.reject(new Error('试听参数无效'));
     const previous = this.stopAudition();
@@ -1126,7 +1136,7 @@ export class ReaderTtsSessionCoordinator {
         await pause;
         if (!current()) return;
         stage = 'engine-selection';
-        const selected = await host.selectEngine(engine);
+        const selected = await this.selectEngineForAudition(host, engine);
         if (!current()) return;
         if (!selected) throw new Error('当前试听引擎不可用');
         stage = 'voice-probe';
@@ -1142,8 +1152,12 @@ export class ReaderTtsSessionCoordinator {
         await host.activateAudioSession(false);
         if (!current()) return;
         stage = 'native-speak';
+        if (this.activeSpeak !== undefined) {
+          await this.activeSpeak;
+          if (!current()) return;
+        }
         // Native completion settles the preview independently of dispatch ACK.
-        void host.speak({ requestId: audition.requestId, exactVoice: true, engine,
+        void this.trackSpeak({ requestId: audition.requestId, exactVoice: true, engine,
           text: '这是音色试听。愿你在阅读中，发现更广阔的世界。', language: input.language,
           person: input.person, rate: input.rate ?? 1, pitch: input.pitch ?? 1 })
           .catch((error: Error): void => failed('native-speak', error));
@@ -1178,8 +1192,11 @@ export class ReaderTtsSessionCoordinator {
           this.host.setBackgroundPlaybackEnabled?.(restoreBackground);
         }
         const shouldRestoreEngine = !preservePausedSession || audition.selectedEngine !== audition.restoreEngine;
-        if (shouldRestoreEngine && !await this.host.selectEngine(audition.restoreEngine)) {
-          throw new Error('试听后恢复朗读引擎失败');
+        if (shouldRestoreEngine) {
+          const restored = preservePausedSession ?
+            await this.selectEngineForAudition(this.host, audition.restoreEngine) :
+            await this.host.selectEngine(audition.restoreEngine);
+          if (!restored) throw new Error('试听后恢复朗读引擎失败');
         }
       } catch (error) {
         logTtsCoordinatorEvent('audition.cleanup', errorMessageOf(error));

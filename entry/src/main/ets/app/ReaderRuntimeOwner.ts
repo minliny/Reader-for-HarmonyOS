@@ -122,8 +122,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   readonly localBooks: ReaderLocalBookHost;
   readonly sourceHost: ReaderSourceHost;
   private readonly ttsRouter: HarmonyTtsHostRouter;
-  private activeTtsStopper: (() => Promise<void>) | undefined = undefined;
-  private activeTtsStopperOwner: object | undefined = undefined;
+  private readonly activeTtsStoppers: Map<object, () => Promise<void>> = new Map<object, () => Promise<void>>();
   get ttsHost(): HarmonyTtsHostRouter { return this.liveTtsHost(); }
   readonly imageResources: ReaderRuntimeImageResources;
   readonly coverDecodeGateway: CoverDecodeGateway;
@@ -764,25 +763,28 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   registerActiveTtsStopper(owner: object, stop: () => Promise<void>): () => void {
-    this.activeTtsStopperOwner = owner;
-    this.activeTtsStopper = stop;
+    this.activeTtsStoppers.set(owner, stop);
     return (): void => {
-      if (this.activeTtsStopperOwner === owner) {
-        this.activeTtsStopperOwner = undefined;
-        this.activeTtsStopper = undefined;
+      if (this.activeTtsStoppers.get(owner) === stop) {
+        this.activeTtsStoppers.delete(owner);
       }
     };
   }
 
-  private async stopActiveTtsForLibraryReplacement(): Promise<void> {
-    if (this.activeTtsStopper !== undefined) {
+  private async stopRegisteredTtsStoppers(reason: string): Promise<void> {
+    const stoppers = Array.from(this.activeTtsStoppers.values());
+    for (const stop of stoppers) {
       try {
-        await this.activeTtsStopper();
+        await stop();
       } catch (error) {
-        hilog.warn(LOG_DOMAIN, 'Reader', 'TTS coordinator stop warning before library replacement: %{private}s',
-          errorMessageOf(error));
+        hilog.warn(LOG_DOMAIN, 'Reader', 'TTS coordinator stop warning %{private}s: %{private}s',
+          reason, errorMessageOf(error));
       }
     }
+  }
+
+  private async stopActiveTtsForLibraryReplacement(): Promise<void> {
+    await this.stopRegisteredTtsStoppers('before library replacement');
     try {
       await this.ttsRouter.stop?.();
     } catch (error) {
@@ -1037,6 +1039,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       // Host callbacks must be invalidated before Core is released, otherwise
       // a late platform completion could attempt to advance a closed queue.
       try {
+        await this.stopRegisteredTtsStoppers('during runtime close');
+        this.activeTtsStoppers.clear();
         await this.ttsRouter.close();
       } finally {
         const runtime = this.runtime;

@@ -1,24 +1,31 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
+import { STRICT_HARMONY_PREFERENCES_STUB } from '../helpers/strict-harmony-preferences-stub.ts';
 import {
-  registerStrictHarmonyHooks,
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
   STRICT_ABILITY_KIT_STUB,
   STRICT_CORE_NAPI_HOST_STUB,
+  STRICT_EMPTY_RCP_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
+  STRICT_SHA256_CRYPTO_STUB,
   createRealCoreHarmonyIndexResolver,
+  registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
-import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import type {
-  ReaderTtsHost,
   ReaderTtsHostEvent,
-  ReaderTtsHostSpeakRequest,
 } from '../../entry/src/main/ets/platform/contracts/ReaderTtsHostContract.ts';
 import type {
   ReaderTtsBackgroundSessionBridge,
   ReaderTtsSystemHost,
 } from '../../entry/src/main/ets/platform/tts/HarmonyTtsHostRouter.ts';
+import type { ReaderTtsMediaSessionBridge } from '../../entry/src/main/ets/platform/tts/HarmonyTtsMediaSession.ts';
 import { ReaderSuspendDelay } from '../../entry/src/main/ets/common/ReaderForegroundWork.ts';
 import { ReaderBackgroundTaskCoordinator } from '../../entry/src/main/ets/app/ReaderBackgroundTaskCoordinator.ts';
 
@@ -39,16 +46,69 @@ const bgHooksState = {
   off: (_event: string, _cb: (info: { id: number; reason: number }) => void): void => {},
 };
 (globalThis as Record<string, unknown>).__tts2e4BgHooks = bgHooksState;
+
+const speechHooksState = {
+  createEngine: async (_params: unknown) => {
+    return {
+      setListener() {},
+      speak() {},
+      stop() {},
+      shutdown() {},
+    };
+  },
+};
+(globalThis as Record<string, unknown>).__tts2e4SpeechHooks = speechHooksState;
+
+const mediaHooksState = {
+  createAVPlayer: async () => {
+    return {
+      state: 'idle',
+      on() {},
+      set dataSrc(_src: unknown) {},
+      set audioRendererInfo(_info: unknown) {},
+      prepare: async () => {},
+      play: async () => {},
+      stop: async () => {},
+      release: async () => {},
+    };
+  },
+};
+(globalThis as Record<string, unknown>).__tts2e4MediaHooks = mediaHooksState;
+
+const fsHooksState: {
+  beforeReadText?: (filePath: string) => Promise<void>;
+} = {};
+(globalThis as Record<string, unknown>).__tts2e4FsHooks = fsHooksState;
+
 (globalThis as Record<string, unknown>).canIUse = (): boolean => true;
 
+const { '/ReaderRuntimeOwner': _omittedOwnerStub, ...REAL_OWNER_SUFFIXES } = READING_COMMON_SUFFIXES;
+void _omittedOwnerStub;
 const hooks = registerStrictHarmonyHooks({
   resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
+  load: (url) => {
+    if (url.endsWith('/HarmonySystemTtsHost.ts')) {
+      const source = fs.readFileSync(fileURLToPath(url), 'utf8').replace(/\bimport\s+lazy\s+\{/g, 'import {');
+      return {
+        format: 'module',
+        source: stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: url }),
+        shortCircuit: true,
+      };
+    }
+    return undefined;
+  },
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
     '@ohos.app.ability.common': 'export default {};',
     '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__tts2e4FsHooks' }),
+    '@ohos.security.cryptoFramework': STRICT_SHA256_CRYPTO_STUB,
+    '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
     'libreader_core_napi.so': STRICT_CORE_NAPI_HOST_STUB,
     '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
+    '@kit.AVSessionKit': 'export const avSession = {};',
+    '@kit.AssetStoreKit': 'export const asset = {};',
+    '@kit.RemoteCommunicationKit': STRICT_EMPTY_RCP_STUB,
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@kit.BackgroundTasksKit': [
       'export const backgroundTaskManager = {',
       '  on: (e, cb) => globalThis.__tts2e4BgHooks.on(e, cb),',
@@ -58,10 +118,51 @@ const hooks = registerStrictHarmonyHooks({
       '  stopBackgroundRunning: (ctx, id) => globalThis.__tts2e4BgHooks.stopBackgroundRunning(ctx, id),',
       '};',
     ].join('\n'),
-    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@kit.CoreSpeechKit': [
+      'export const textToSpeech = {',
+      '  createEngine: (params) => globalThis.__tts2e4SpeechHooks.createEngine(params),',
+      '  listVoices: async () => [],',
+      '};',
+    ].join('\n'),
+    '@kit.MediaKit': [
+      'export const media = {',
+      '  createAVPlayer: () => globalThis.__tts2e4MediaHooks.createAVPlayer(),',
+      '};',
+    ].join('\n'),
+    '@kit.AudioKit': [
+      'export const audio = {',
+      '  AudioConcurrencyMode: { CONCURRENCY_MIX_WITH_OTHERS: 1, CONCURRENCY_DEFAULT: 0 },',
+      '  InterruptForceType: { INTERRUPT_FORCE: 0, INTERRUPT_SHARE: 1 },',
+      '  InterruptHint: { INTERRUPT_HINT_PAUSE: 2, INTERRUPT_HINT_STOP: 3, INTERRUPT_HINT_RESUME: 1, INTERRUPT_HINT_DUCK: 4, INTERRUPT_HINT_UNDUCK: 5 },',
+      '  DeviceChangeType: { DISCONNECT: 1, CONNECT: 0 },',
+      '  AudioDeviceChangeReason: { REASON_OLD_DEVICE_UNAVAILABLE: 2 },',
+      '  StreamUsage: { STREAM_USAGE_AUDIOBOOK: 11 },',
+      '  getAudioManager: () => ({',
+      '    getSessionManager: () => ({',
+      '      activateAudioSession: async () => {},',
+      '      deactivateAudioSession: async () => {},',
+      '      on: () => {},',
+      '      off: () => {},',
+      '    }),',
+      '    getRoutingManager: () => ({ on: () => {}, off: () => {} }),',
+      '  }),',
+      '};',
+    ].join('\n'),
   },
   suffixes: {
-    ...READING_COMMON_SUFFIXES,
+    ...REAL_OWNER_SUFFIXES,
+    '/ArkWebExecutor': 'export class ArkWebExecutor { clearRuntimeState() {} }',
+    '/HttpExecuteHost': `export class HttpExecuteHost {
+      static instance = {
+        async executeBytes() {
+          return { status: 200, bytes: Uint8Array.from([1, 2, 3, 4]), headers: {} };
+        },
+        clearRuntimeState() {},
+      };
+    }`,
+    '/ReaderCoreGateway': 'export class ReaderCoreGateway {}',
+    '/MangaDownloadActionsGateway': 'export class MangaDownloadActionsGateway {}',
+    '/ReaderTransientFeedback': 'export function registerReaderSourceActionHandler() { return () => {}; } export function publishReaderSourceActionFromHost() {} export function publishReaderTransientFeedbackFromHost() {}',
   },
 });
 
@@ -74,8 +175,17 @@ const { HarmonyTtsHostRouter } = await import(
 const { HarmonyTtsBackgroundSession } = await import(
   '../../entry/src/main/ets/platform/tts/HarmonyTtsBackgroundSession.ts'
 );
+const { HarmonySystemTtsHost } = await import(
+  '../../entry/src/main/ets/platform/tts/HarmonySystemTtsHost.ts'
+);
+const { HarmonyHttpTtsHost } = await import(
+  '../../entry/src/main/ets/platform/tts/HarmonyHttpTtsHost.ts'
+);
 const { ReaderBackgroundTasks } = await import(
   '../../entry/src/main/ets/app/ReaderBackgroundTasks.ts'
+);
+const { ReaderRuntimeOwner } = await import(
+  '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts'
 );
 hooks.deregister();
 
@@ -88,26 +198,34 @@ function fakeSnapshot(state: 'playing' | 'paused' | 'stopped' | 'completed', cur
     state,
     currentSliceIndex,
     totalSlices,
+    completedSlices: 0,
+    chapter: fakeChapter(0),
+    sliceStatuses: ['pending', 'pending'],
+    failurePolicy: 'stop' as const,
     consecutiveFailures: 0,
     failureLimit: 3,
     drainBehavior: 'advance-to-next' as const,
+    restartPolicy: 'reset-on-core-restart' as const,
   };
 }
 
 function fakePlan() {
   return {
+    chapter: fakeChapter(0),
+    strategy: 'paragraph-then-sentence' as const,
+    sourceCharCount: 6,
     slices: [
-      { index: 0, text: '第一段', charStart: 0, charEnd: 3 },
-      { index: 1, text: '第二段', charStart: 3, charEnd: 6 },
+      { index: 0, text: '第一段', charStart: 0, charEnd: 3, paragraphIndex: 0 },
+      { index: 1, text: '第二段', charStart: 3, charEnd: 6, paragraphIndex: 1 },
     ],
   };
 }
 
-function fakeGateway() {
+function fakeGateway(engine: string = 'system') {
   let state: 'playing' | 'paused' | 'stopped' | 'completed' = 'stopped';
   let index = 0;
   return {
-    getConfig: async () => ({ engine: 'system' }),
+    getConfig: async () => ({ engine }),
     slice: async () => fakePlan(),
     play: async (_plan: unknown, startIndex: number) => {
       state = 'playing';
@@ -139,7 +257,7 @@ function fakeGateway() {
       return fakeSnapshot(state, index);
     },
     setRate: async () => fakeSnapshot(state, index),
-    chapterPlan: async () => ({ next: undefined, drainBehavior: 'stop' as const }),
+    chapterPlan: async () => ({ next: undefined, drainBehavior: 'stop-on-boundary' as const }),
     reportCallback: async (_ch: unknown, _idx: number, status: string) => {
       if (status === 'speaking') state = 'playing';
       return {
@@ -151,38 +269,14 @@ function fakeGateway() {
   };
 }
 
-function fakeHost(overrides: Partial<ReaderTtsHost> = {}) {
+function fakeTransport(overrides: Partial<ReaderTtsSystemHost> = {}): {
+  host: ReaderTtsSystemHost;
+  emit: (event: ReaderTtsHostEvent) => void;
+} {
   let listener: ((event: ReaderTtsHostEvent) => void) | undefined;
-  const deactivateIntents: (string | undefined)[] = [];
-  const bgModes: boolean[] = [];
-  const selectedEngines: (string | undefined)[] = [];
-  const host: ReaderTtsHost = {
+  const host: ReaderTtsSystemHost = {
     setEventListener(cb) { listener = cb; },
     clearEventListener() { listener = undefined; },
-    selectEngine: async (engine) => { selectedEngines.push(engine); return true; },
-    isAvailable: async () => true,
-    probe: async () => ({ available: true }),
-    activateAudioSession: async () => {},
-    deactivateAudioSession: async (intent) => { deactivateIntents.push(intent); },
-    setBackgroundPlaybackEnabled: (enabled) => { bgModes.push(enabled); },
-    speak: async () => {},
-    stop: async () => {},
-    publishPlaybackState() {},
-    ...overrides,
-  };
-  return {
-    host,
-    deactivateIntents,
-    bgModes,
-    selectedEngines,
-    emit: (event: ReaderTtsHostEvent) => listener?.(event),
-  };
-}
-
-function fakeTransport(overrides: Partial<ReaderTtsSystemHost> = {}): ReaderTtsSystemHost {
-  return {
-    setEventListener() {},
-    clearEventListener() {},
     selectEngine: async () => true,
     probe: async () => ({ available: true }),
     isAvailable: async () => true,
@@ -195,18 +289,69 @@ function fakeTransport(overrides: Partial<ReaderTtsSystemHost> = {}): ReaderTtsS
     close: async () => {},
     ...overrides,
   };
+  return { host, emit: (event: ReaderTtsHostEvent) => listener?.(event) };
 }
 
-test('D2-7.1: pause preempted by routeBackground keeps pause intent and preserves AVSession', async () => {
+function createFakeMediaSession() {
+  let listener: ((event: ReaderTtsHostEvent) => void) | undefined;
+  const states: string[] = [];
+  let activateCalls = 0;
+  let deactivateCalls = 0;
+  const bridge: ReaderTtsMediaSessionBridge = {
+    setEventListener(cb) { listener = cb; },
+    activate: async () => { activateCalls += 1; },
+    deactivate: async () => { deactivateCalls += 1; },
+    publish: (state) => { states.push(state); },
+    close: async () => {},
+  };
+  return {
+    bridge,
+    states,
+    get activateCalls() { return activateCalls; },
+    get deactivateCalls() { return deactivateCalls; },
+    emit: (event: ReaderTtsHostEvent) => listener?.(event),
+  };
+}
+
+function createCoreRuntimeMock(engine: string = 'system') {
+  return {
+    request: async (method: string, params: Record<string, unknown> = {}) => {
+      if (method === 'tts.config.get') return { type: 'ok' as const, data: { config: undefined } };
+      if (method === 'tts.slice') return { type: 'ok' as const, data: { plan: fakePlan() } };
+      if (method === 'tts.queue.play') {
+        return { type: 'ok' as const, data: { snapshot: fakeSnapshot('playing', Number(params['startSliceIndex'] ?? 0)) } };
+      }
+      if (method === 'tts.queue.pause') return { type: 'ok' as const, data: { snapshot: fakeSnapshot('paused', 0) } };
+      if (method === 'tts.queue.resume') return { type: 'ok' as const, data: { snapshot: fakeSnapshot('playing', 0) } };
+      if (method === 'tts.queue.stop') return { type: 'ok' as const, data: { snapshot: fakeSnapshot('stopped', 0) } };
+      if (method === 'tts.queue.set-rate') {
+        return { type: 'ok' as const, data: { rate: params['rate'], snapshot: fakeSnapshot('playing', 0) } };
+      }
+      if (method === 'tts.queue.report-callback') {
+        return {
+          type: 'ok' as const,
+          data: { callbackDisposition: 'applied', snapshot: fakeSnapshot('playing', 0), failureAction: 'skip' },
+        };
+      }
+      void engine;
+      return { type: 'ok' as const, data: {} };
+    },
+  };
+}
+
+test('D2-7.1: real HarmonyTtsHostRouter preserves AVSession across routeBackground pause, paused next/seek, and resume preemption', async () => {
   const stopGate = Promise.withResolvers<void>();
   let stopCalls = 0;
-  const { host, deactivateIntents, emit } = fakeHost({
+  const sys = fakeTransport({
     stop: async () => {
       stopCalls += 1;
       if (stopCalls === 1) await stopGate.promise;
     },
   });
-  const coordinator = new ReaderTtsSessionCoordinator(fakeGateway(), host);
+  const http = fakeTransport();
+  const media = createFakeMediaSession();
+  const router = new HarmonyTtsHostRouter(sys.host, http.host, media.bridge);
+  const coordinator = new ReaderTtsSessionCoordinator(fakeGateway(), router);
   try {
     await coordinator.start({
       chapter: fakeChapter(0),
@@ -215,76 +360,122 @@ test('D2-7.1: pause preempted by routeBackground keeps pause intent and preserve
       scalarPosition: 0,
     });
     const reqId = coordinator.getTransportState().currentRequestId!;
-    emit({ type: 'start', requestId: reqId });
+    sys.emit({ type: 'start', requestId: reqId });
     await coordinator.whenSettled();
+    assert.equal(media.activateCalls, 1);
+    assert.equal(media.deactivateCalls, 0);
 
+    // Preempt pause() with pauseForBackground() while host.stop() is suspended.
     const p1 = coordinator.pause();
     const p2 = coordinator.pauseForBackground();
     stopGate.resolve();
     await Promise.all([p1, p2]);
-    assert.ok(deactivateIntents.length >= 1);
-    assert.equal(
-      deactivateIntents.includes(undefined),
-      false,
-      `expected pause intent to be retained, got ${JSON.stringify(deactivateIntents)}`,
-    );
+    assert.equal(media.deactivateCalls, 0, 'preempted pause must NOT deactivate AVSession');
+
+    // Lock-screen media Play control must still be admitted and resume playback.
+    media.emit({ type: 'mediaControl', action: 'play' });
+    await coordinator.whenSettled();
+    assert.equal(coordinator.getState().status, 'preparing');
+    sys.emit({ type: 'start', requestId: coordinator.getTransportState().currentRequestId! });
+    await coordinator.whenSettled();
+    assert.equal(coordinator.getState().status, 'playing');
+    assert.equal(media.deactivateCalls, 0);
+
+    // Pause, then preempt with paused next() and verify AVSession stays alive.
+    const p3 = coordinator.pause();
+    const mv = coordinator.next();
+    await Promise.all([p3, mv]);
+    assert.equal(media.deactivateCalls, 0, 'pause preempted by paused next() must NOT deactivate AVSession');
+
+    // Media Play still resumes after paused seek.
+    media.emit({ type: 'mediaControl', action: 'play' });
+    await coordinator.whenSettled();
+    assert.equal(coordinator.getState().status, 'preparing');
   } finally {
     stopGate.resolve();
     await coordinator.dispose();
+    await router.close();
   }
 });
 
-test('D2-7.2: HarmonyTtsBackgroundSession retries census on deactivate/activate and router does not brick stop', async () => {
+test('D2-7.2: HarmonyTtsBackgroundSession retries census on activate/deactivate, stops orphan once, and router never bricks stop', async () => {
   let censusCalls = 0;
+  let stopCalls = 0;
   bgHooksState.startBackgroundRunning = async () => { throw new Error('lost ack'); };
   bgHooksState.getAllContinuousTasks = async () => {
     censusCalls += 1;
-    // Call 1 is the pre-start `before` readback; call 2 is the post-failure census.
+    // Call 1: pre-start `before`; call 2: post-failure census throws; call 3: deactivate retries and finds no orphan.
     if (censusCalls === 2) throw new Error('census temporarily unavailable');
     return [];
   };
-  bgHooksState.stopBackgroundRunning = async () => {};
+  bgHooksState.stopBackgroundRunning = async () => { stopCalls += 1; };
   const ctx = { abilityInfo: { bundleName: 'com.reader.test', name: 'EntryAbility' } };
   const bg = new HarmonyTtsBackgroundSession(ctx as never);
-  const router = new HarmonyTtsHostRouter(fakeTransport(), fakeTransport(), {
-    setEventListener() {},
-    activate: async () => {},
-    deactivate: async () => {},
-    publish() {},
-    close: async () => {},
-  }, bg);
+  const router = new HarmonyTtsHostRouter(fakeTransport().host, fakeTransport().host, createFakeMediaSession().bridge, bg);
   try {
+    // Failed start + failed census leaves unverifiedTask = true.
     assert.equal(await bg.activate(), false);
     assert.equal(bg.capability().phase, 'unverified');
     assert.equal(censusCalls, 2);
 
-    // Next deactivate must retry census (call 3) and recover cleanly instead of throwing forever.
+    // deactivate() retries census and clears unverifiedTask.
     await bg.deactivate();
     assert.equal(censusCalls, 3);
     assert.equal(bg.capability().phase, 'released');
 
-    // Even when census keeps failing, router.deactivateAudioSession must not brick coordinator.stop().
+    // Second scenario: unverifiedTask = true when activate() is called AND census finds 1 orphan whose stop fails once.
     censusCalls = 0;
+    stopCalls = 0;
     bgHooksState.getAllContinuousTasks = async () => {
       censusCalls += 1;
-      throw new Error('persistent census outage');
+      if (censusCalls === 1) return []; // before
+      if (censusCalls === 2) throw new Error('census down'); // catch census
+      return [{ continuousTaskId: 77, abilityName: 'EntryAbility', isFromWebView: false, backgroundModes: ['audioPlayback'] }];
+    };
+    bgHooksState.stopBackgroundRunning = async () => {
+      stopCalls += 1;
+      throw new Error('stop failed once');
     };
     assert.equal(await bg.activate(), false);
     assert.equal(bg.capability().phase, 'unverified');
+    // Calling deactivate() must invoke stopOwnedTask() ONCE (not twice inside the same transition!).
+    await assert.rejects(() => bg.deactivate(), /stop failed once/);
+    assert.equal(stopCalls, 1, 'settleOwnedTask must not call stopOwnedTask twice when stop fails');
+
+    // Persistent outage must not brick router.deactivateAudioSession().
+    bgHooksState.stopBackgroundRunning = async () => { throw new Error('still failing'); };
     await router.activateAudioSession(false);
     await assert.doesNotReject(() => router.deactivateAudioSession());
-    // Force clean recovery before close.
+
+    bgHooksState.stopBackgroundRunning = async () => {};
     bgHooksState.getAllContinuousTasks = async () => [];
     await bg.close();
   } finally {
+    bgHooksState.stopBackgroundRunning = async () => {};
     bgHooksState.getAllContinuousTasks = async () => [];
     await router.close();
   }
 });
 
-test('D2-7.3: audition while book session is paused restores backgroundPlayback and preserves AVSession', async () => {
-  const { host, deactivateIntents, bgModes, selectedEngines, emit } = fakeHost();
-  const coordinator = new ReaderTtsSessionCoordinator(fakeGateway(), host);
+test('D2-7.3: real HarmonyTtsHostRouter keeps paused AVSession alive across cross-engine audition, failed probe, and early stopAudition', async () => {
+  const sys = fakeTransport();
+  let httpProbeResult: { available: boolean; reason?: string } = { available: true };
+  const http = fakeTransport({
+    probe: async () => httpProbeResult,
+  });
+  const media = createFakeMediaSession();
+  const bgModes: boolean[] = [];
+  const bg: ReaderTtsBackgroundSessionBridge = {
+    isActive: () => false,
+    activate: async () => false,
+    deactivate: async () => {},
+    close: async () => {},
+  };
+  const router = new HarmonyTtsHostRouter(sys.host, http.host, {
+    ...media.bridge,
+    setBackgroundPlaybackEnabled: (enabled) => { bgModes.push(enabled); },
+  }, bg);
+  const coordinator = new ReaderTtsSessionCoordinator(fakeGateway('system'), router);
   try {
     await coordinator.start({
       chapter: fakeChapter(0),
@@ -293,79 +484,163 @@ test('D2-7.3: audition while book session is paused restores backgroundPlayback 
       scalarPosition: 0,
       backgroundPlayback: true,
     });
-    const reqId = coordinator.getTransportState().currentRequestId!;
-    emit({ type: 'start', requestId: reqId });
+    sys.emit({ type: 'start', requestId: coordinator.getTransportState().currentRequestId! });
     await coordinator.whenSettled();
     await coordinator.pause();
-    deactivateIntents.length = 0;
-    bgModes.length = 0;
-    selectedEngines.length = 0;
+    assert.equal(media.deactivateCalls, 0);
 
-    const preview = coordinator.auditionVoice({ engine: 'system', language: 'zh-CN', person: 13 });
+    // 1. Cross-engine audition: system -> http-tts:1 -> system.
+    const crossPreview = coordinator.auditionVoice({ engine: 'http-tts:1', language: 'zh-CN', person: 1 });
     await new Promise<void>((resolve) => setImmediate(resolve));
-    const auditionReqId = 'ReaderTtsAudition1';
-    emit({ type: 'start', requestId: auditionReqId });
-    emit({ type: 'complete', requestId: auditionReqId, completion: 'audio' });
-    await preview;
+    http.emit({ type: 'start', requestId: 'ReaderTtsAudition1' });
+    http.emit({ type: 'complete', requestId: 'ReaderTtsAudition1', completion: 'audio' });
+    await crossPreview;
+    assert.equal(media.deactivateCalls, 0, 'cross-engine audition must NOT destroy paused AVSession');
 
-    assert.equal(deactivateIntents.at(-1), 'pause');
-    assert.equal(bgModes.at(-1), true);
-    // Same engine should not be redundantly re-selected on cleanup (which would retire media controls).
-    assert.deepEqual(selectedEngines, ['system']);
+    // Verify lock-screen play control still works after cross-engine audition!
+    media.emit({ type: 'mediaControl', action: 'play' });
+    await coordinator.whenSettled();
+    assert.equal(coordinator.getState().status, 'preparing');
+    sys.emit({ type: 'start', requestId: coordinator.getTransportState().currentRequestId! });
+    await coordinator.whenSettled();
+    await coordinator.pause();
+    assert.equal(media.deactivateCalls, 0);
+
+    // 2. Failed voice probe on cross-engine audition.
+    httpProbeResult = { available: false, reason: 'voice missing' };
+    await assert.rejects(
+      coordinator.auditionVoice({ engine: 'http-tts:1', language: 'zh-CN', person: 99 }),
+      /voice missing/,
+    );
+    assert.equal(media.deactivateCalls, 0, 'failed voice probe must NOT destroy paused AVSession');
+
+    // 3. Early stopAudition() before probe/speak finishes.
+    httpProbeResult = { available: true };
+    const cancelledPreview = coordinator.auditionVoice({ engine: 'http-tts:1', language: 'zh-CN', person: 2 });
+    await coordinator.stopAudition();
+    await cancelledPreview;
+    assert.equal(media.deactivateCalls, 0, 'early stopAudition must NOT destroy paused AVSession');
+
+    // Confirm media Play STILL reaches the coordinator after all 3 audition outcomes.
+    media.emit({ type: 'mediaControl', action: 'play' });
+    await coordinator.whenSettled();
+    assert.equal(coordinator.getState().status, 'preparing');
   } finally {
     await coordinator.dispose();
+    await router.close();
   }
 });
 
-test('D2-7.4: host.speak is serialized across retireRequest so concurrent speak/createEngine never overlaps', async () => {
-  let inFlight = 0;
-  let maxInFlight = 0;
-  const firstSpeak = Promise.withResolvers<void>();
-  let speakCount = 0;
-  const { host, emit } = fakeHost({
-    speak: async (_req: ReaderTtsHostSpeakRequest) => {
-      speakCount += 1;
-      inFlight += 1;
-      maxInFlight = Math.max(maxInFlight, inFlight);
-      try {
-        if (speakCount === 1) await firstSpeak.promise;
-      } finally {
-        inFlight -= 1;
-      }
-    },
-  });
-  const coordinator = new ReaderTtsSessionCoordinator(fakeGateway(), host);
+test('D2-7.4: real HarmonySystemTtsHost and HarmonyHttpTtsHost serialize createEngine and createAVPlayer across dual coordinators', async () => {
+  // System TTS: concurrent probe/speak from two coordinators sharing one HarmonySystemTtsHost.
+  let engineInFlight = 0;
+  let maxEngineInFlight = 0;
+  let engineCreates = 0;
+  speechHooksState.createEngine = async () => {
+    engineCreates += 1;
+    engineInFlight += 1;
+    maxEngineInFlight = Math.max(maxEngineInFlight, engineInFlight);
+    await new Promise<void>((resolve) => setTimeout(resolve, 15));
+    engineInFlight -= 1;
+    return {
+      setListener() {},
+      speak() {},
+      stop() {},
+      shutdown() {},
+    };
+  };
+  const systemHost = new HarmonySystemTtsHost();
+  const sysCoordA = new ReaderTtsSessionCoordinator(fakeGateway('system'), systemHost);
+  const sysCoordB = new ReaderTtsSessionCoordinator(fakeGateway('system'), systemHost);
   try {
-    const startPromise = coordinator.start({
-      chapter: fakeChapter(0),
-      content: '第一段第二段',
-      contentVersion: 1,
-      scalarPosition: 0,
-    });
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.equal(speakCount, 1);
-
-    const nextPromise = coordinator.next();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    // Must NOT have launched a second concurrent speak before the first settles.
-    assert.equal(speakCount, 1);
-    assert.equal(maxInFlight, 1);
-
-    firstSpeak.resolve();
-    await Promise.all([startPromise, nextPromise]);
-    assert.equal(maxInFlight, 1);
-    assert.equal(speakCount, 2);
-    const reqId = coordinator.getTransportState().currentRequestId;
-    if (reqId !== undefined) emit({ type: 'start', requestId: reqId });
+    await Promise.all([
+      systemHost.probe('zh-CN', 0, true),
+      systemHost.probe('zh-CN', 1, true),
+      sysCoordA.start({ chapter: fakeChapter(0), content: '甲', contentVersion: 1, scalarPosition: 0, language: 'zh-CN', person: 2 }),
+      sysCoordB.start({ chapter: fakeChapter(1), content: '乙', contentVersion: 1, scalarPosition: 0, language: 'zh-CN', person: 3 }),
+    ]);
+    assert.ok(engineCreates >= 2);
+    assert.equal(maxEngineInFlight, 1, 'createEngine must be strictly serialized');
   } finally {
-    firstSpeak.resolve();
-    await coordinator.dispose();
+    await sysCoordA.dispose();
+    await sysCoordB.dispose();
+    await systemHost.close();
+  }
+
+  // HTTP TTS: concurrent speak/stop sharing one HarmonyHttpTtsHost.
+  let playerInFlight = 0;
+  let maxPlayerInFlight = 0;
+  let playerCreates = 0;
+  mediaHooksState.createAVPlayer = async () => {
+    playerCreates += 1;
+    playerInFlight += 1;
+    maxPlayerInFlight = Math.max(maxPlayerInFlight, playerInFlight);
+    await new Promise<void>((resolve) => setTimeout(resolve, 15));
+    playerInFlight -= 1;
+    const listeners = new Map<string, (arg: unknown) => void>();
+    const player = {
+      state: 'idle',
+      on(ev: string, cb: (arg: unknown) => void) { listeners.set(ev, cb); },
+      set dataSrc(_src: unknown) {
+        queueMicrotask(() => {
+          player.state = 'initialized';
+          listeners.get('stateChange')?.('initialized');
+        });
+      },
+      set audioRendererInfo(_info: unknown) {},
+      prepare: async () => {
+        player.state = 'prepared';
+        listeners.get('stateChange')?.('prepared');
+      },
+      play: async () => {
+        player.state = 'playing';
+        listeners.get('stateChange')?.('playing');
+      },
+      stop: async () => { player.state = 'stopped'; },
+      release: async () => { player.state = 'released'; },
+    };
+    return player;
+  };
+  const fakeHttpRuntime = {
+    request: async (method: string) => {
+      if (method === 'http-tts.build-request') {
+        return {
+          type: 'ok' as const,
+          data: {
+            url: 'https://example.test/tts',
+            method: 'GET',
+            headers: {},
+            playback: {
+              format: 'mp3',
+              ratePercent: 100,
+              rateApplied: false,
+              sampleFormat: 's16le',
+              credentialPrefix: '',
+            },
+          },
+        };
+      }
+      return { type: 'ok' as const, data: {} };
+    },
+  };
+  const httpHost = new HarmonyHttpTtsHost(fakeHttpRuntime as never);
+  try {
+    await httpHost.selectEngine('http-tts:1');
+    await Promise.all([
+      httpHost.speak({ requestId: 'h1', text: 'a', rate: 1, pitch: 1, language: 'zh-CN', person: 0 }),
+      httpHost.speak({ requestId: 'h2', text: 'b', rate: 1, pitch: 1, language: 'zh-CN', person: 0 }),
+      httpHost.stop(),
+    ]);
+    assert.ok(maxPlayerInFlight <= 1, 'createAVPlayer must be strictly serialized');
+  } finally {
+    await httpHost.close();
   }
 });
 
-test('D2-7.5: foreground revocation resets backgroundActivationAttempted so re-activation acquires again', async () => {
+test('D2-7.5: foreground revocation re-acquires background lease inside the same sentence on waitForBackgroundPlaybackAdmission', async () => {
   let activateCalls = 0;
   let active = false;
+  let foreground = true;
   let revoke: (() => void) | undefined;
   const bg: ReaderTtsBackgroundSessionBridge = {
     setRevocationListener(listener) { revoke = listener; },
@@ -378,26 +653,21 @@ test('D2-7.5: foreground revocation resets backgroundActivationAttempted so re-a
     deactivate: async () => { active = false; },
     close: async () => { active = false; },
   };
-  const router = new HarmonyTtsHostRouter(fakeTransport(), fakeTransport(), {
-    setEventListener() {},
-    activate: async () => {},
-    deactivate: async () => {},
-    publish() {},
-    close: async () => {},
-  }, bg, () => true);
+  const router = new HarmonyTtsHostRouter(fakeTransport().host, fakeTransport().host, createFakeMediaSession().bridge, bg,
+    () => foreground);
   try {
     await router.activateAudioSession(false);
-    await router.waitForBackgroundPlaybackAdmission();
+    assert.equal(await router.waitForBackgroundPlaybackAdmission(), true);
     assert.equal(activateCalls, 1);
 
-    // Revoke while app is in foreground.
+    // Revoked while foreground -> continues reading.
     active = false;
     revoke?.();
     assert.equal(router.isBackgroundPlaybackActive(), false);
 
-    // Next activation attempt on the same foreground lease must re-acquire.
-    await router.activateAudioSession(false);
-    await router.waitForBackgroundPlaybackAdmission();
+    // Same sentence switches to background -> waitForBackgroundPlaybackAdmission MUST re-acquire immediately.
+    foreground = false;
+    assert.equal(await router.waitForBackgroundPlaybackAdmission(), true);
     assert.equal(activateCalls, 2);
     assert.equal(router.isBackgroundPlaybackActive(), true);
   } finally {
@@ -405,92 +675,96 @@ test('D2-7.5: foreground revocation resets backgroundActivationAttempted so re-a
   }
 });
 
-test('D2-7.6: ReaderTtsRuntimeBinding registers active stopper and clears coordinator state on stop', async () => {
-  let registeredStop: (() => Promise<void>) | undefined;
-  const { host, emit } = fakeHost();
-  const runtime = {
-    ttsHost: host,
-    request: async () => ({
-      type: 'ok' as const,
-      result: {
-        engine: 'system',
-        slices: fakePlan().slices,
-        snapshot: fakeSnapshot('playing', 0),
-        config: { engine: 'system' },
-      },
-    }),
-    registerActiveTtsStopper: (_owner: object, stop: () => Promise<void>) => {
-      registeredStop = stop;
-      return () => {
-        if (registeredStop === stop) registeredStop = undefined;
-      };
-    },
-  };
-  const binding = new ReaderTtsRuntimeBinding(
-    runtime as never,
-    async () => {},
-    () => {},
-    async () => undefined,
-    {},
-  );
-  // Swap coordinator gateway to fakeGateway for clean start/stop lifecycle test.
-  const coord = new ReaderTtsSessionCoordinator(fakeGateway(), host, async () => {}, undefined, undefined, {
-    onDispose: () => {
-      unregister();
-    },
-  });
-  const unregister = runtime.registerActiveTtsStopper(coord, () => coord.stop('lifecycle'));
-  try {
-    assert.ok(registeredStop);
-    await coord.start({
-      chapter: fakeChapter(0),
-      content: '第一段第二段',
-      contentVersion: 1,
-      scalarPosition: 0,
-    });
-    emit({ type: 'start', requestId: coord.getTransportState().currentRequestId! });
-    await coord.whenSettled();
-    assert.equal(coord.getState().status, 'playing');
+test('D2-7.6: real ReaderRuntimeOwner manages multiple overlapping ReaderTtsRuntimeBindings independently and stops/clears on replacement and close', async () => {
+  const sys = fakeTransport();
+  const router = new HarmonyTtsHostRouter(sys.host, fakeTransport().host, createFakeMediaSession().bridge);
+  // Construct a real ReaderRuntimeOwner instance using its real methods (no hand-written registeredStop fake).
+  const owner = Object.create(ReaderRuntimeOwner.prototype) as InstanceType<typeof ReaderRuntimeOwner>;
+  (owner as unknown as {
+    ttsRouter: HarmonyTtsHostRouter;
+    activeTtsStoppers: Map<object, () => Promise<void>>;
+  }).ttsRouter = router;
+  (owner as unknown as {
+    activeTtsStoppers: Map<object, () => Promise<void>>;
+  }).activeTtsStoppers = new Map();
 
-    await registeredStop!();
-    assert.equal(coord.getState().status, 'idle');
-    assert.equal(coord.getTransportState().audioSession, 'inactive');
-    assert.equal(coord.getTransportState().currentRequestId, undefined);
+  const runtime = {
+    ttsHost: router,
+    request: createCoreRuntimeMock().request,
+    registerActiveTtsStopper: (o: object, stop: () => Promise<void>) => owner.registerActiveTtsStopper(o, stop),
+  };
+
+  const binding1 = new ReaderTtsRuntimeBinding(runtime as never, async () => {}, () => {}, async () => undefined, {});
+  const binding2 = new ReaderTtsRuntimeBinding(runtime as never, async () => {}, () => {}, async () => undefined, {});
+  const stoppers = (owner as unknown as { activeTtsStoppers: Map<object, () => Promise<void>> }).activeTtsStoppers;
+  try {
+    assert.equal(stoppers.size, 2);
+    // binding2 is the latest listener owner on the shared router.
+    await binding2.coordinator.start({ chapter: fakeChapter(0), content: '第一段第二段', contentVersion: 1, scalarPosition: 0 });
+    sys.emit({ type: 'start', requestId: binding2.coordinator.getTransportState().currentRequestId! });
+    await binding2.coordinator.whenSettled();
+    assert.equal(binding2.coordinator.getState().status, 'playing');
+
+    // Disposing binding #1 must NOT lose binding #2's registration!
+    await binding1.coordinator.dispose();
+    assert.equal(stoppers.size, 1);
+    assert.equal(binding2.coordinator.getState().status, 'playing');
+
+    // Library replacement stopper must truly stop binding #2.
+    await (owner as unknown as { stopActiveTtsForLibraryReplacement(): Promise<void> }).stopActiveTtsForLibraryReplacement();
+    assert.equal(binding2.coordinator.getState().status, 'idle');
+    assert.equal(binding2.coordinator.getTransportState().audioSession, 'inactive');
+    assert.equal(binding2.coordinator.getTransportState().currentRequestId, undefined);
   } finally {
-    await coord.dispose();
-    assert.equal(registeredStop, undefined);
-    await binding.coordinator.dispose();
+    await binding1.coordinator.dispose();
+    await binding2.coordinator.dispose();
+    assert.equal(stoppers.size, 0);
+    await router.close();
   }
 });
 
-test('D2-7.7a: ReaderSuspendDelay retries failed cancel(id) on subsequent finish/foreground', () => {
-  let failCancel = true;
+test('D2-7.7a: ReaderSuspendDelay retries pending cancels before acquire() and keeps remaining IDs when reportFailure throws', () => {
+  let nextId = 1;
+  let failCancels = true;
+  let throwInReport = false;
   const cancelled: number[] = [];
-  const failures: Error[] = [];
+  const reported: number[] = [];
   const delay = new ReaderSuspendDelay({
-    request: () => 42,
+    request: () => nextId++,
     cancel: (id: number) => {
       cancelled.push(id);
-      if (failCancel) throw new Error('transient cancel error');
+      if (failCancels) throw new Error(`cancel failed for ${id}`);
     },
-  }, (error) => failures.push(error));
+  }, (error) => {
+    const num = Number(error.message.match(/\d+/)?.[0] ?? 0);
+    reported.push(num);
+    if (throwInReport && num === 1) throw new Error('observer threw');
+  });
 
-  const lease = delay.acquire();
-  assert.equal(lease?.(), true);
-
+  // Fail cancel for id 1.
+  delay.acquire();
   delay.finish();
-  assert.equal(lease?.(), false);
-  assert.deepEqual(cancelled, [42]);
-  assert.equal(failures.length, 1);
+  assert.deepEqual(cancelled, [1]);
 
-  failCancel = false;
-  delay.foreground();
-  assert.deepEqual(cancelled, [42, 42]);
-  assert.equal(failures.length, 1);
-
-  // Subsequent finish does not re-cancel an already succeeded id.
+  // Fail cancel for id 2 (acquire() retries id 1 first!).
+  delay.acquire();
+  assert.deepEqual(cancelled, [1, 1]);
   delay.finish();
-  assert.deepEqual(cancelled, [42, 42]);
+  assert.ok(cancelled.includes(2));
+
+  // Now simulate reportFailure throwing on id 1 during retryPendingCancels(): id 2 MUST NOT be lost!
+  cancelled.length = 0;
+  throwInReport = true;
+  assert.throws(() => delay.finish(), /observer threw/);
+
+  // Clear failure and retry via acquire(): BOTH id 1 and id 2 must be cancelled cleanly.
+  cancelled.length = 0;
+  failCancels = false;
+  throwInReport = false;
+  delay.acquire();
+  assert.ok(cancelled.includes(1), `expected id 1 to be retried, got ${JSON.stringify(cancelled)}`);
+  assert.ok(cancelled.includes(2), `expected id 2 to be retried, got ${JSON.stringify(cancelled)}`);
+  delay.finish();
 });
 
 test('D2-7.7b: ReaderBackgroundTaskCoordinator.runSingleFlight registers before calling work() and handles sync throw', async () => {
@@ -524,23 +798,46 @@ test('D2-7.7b: ReaderBackgroundTaskCoordinator.runSingleFlight registers before 
   assert.equal(coordinator.activeCount(), 0);
 });
 
-test('D2-7.7c: ReaderBackgroundTasks.drainLegacyReadingProgress is tracked by scheduler.drain()', async () => {
+test('D2-7.7c: startup no-arg drainLegacyReadingProgress tracks real drain.completion until delayed read/write settles', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-2e4-77c-'));
+  const pendingPath = path.join(tmpDir, 'reader-progress-pending-v1.json');
+  const readStarted = Promise.withResolvers<void>();
+  const releaseRead = Promise.withResolvers<void>();
+  const doc = {
+    version: 1,
+    records: [
+      {
+        sourceId: 'src-1',
+        bookId: 'book-1',
+        sequence: 1,
+        active: {
+          sequence: 1,
+          anchor: { chapterIndex: 0, chapterOffset: 10, chapterProgress: 0.25 },
+          layout: { contentMode: 'text', layoutVersion: 1 },
+          writeDispatched: false,
+        },
+      },
+    ],
+  };
+  fs.writeFileSync(pendingPath, JSON.stringify(doc), 'utf8');
+  fsHooksState.beforeReadText = async (filePath: string) => {
+    if (filePath.endsWith('reader-progress-pending-v1.json')) {
+      readStarted.resolve();
+      await releaseRead.promise;
+    }
+  };
+
   const scheduler = new ReaderBackgroundTaskCoordinator();
-  const deferred = Promise.withResolvers<void>();
-  let settled = false;
   const tasks = new ReaderBackgroundTasks({
     scheduler,
     runtime: {
       supportsCoreCapability: () => true,
-      getUIAbilityContext: () => ({ filesDir: '/nonexistent-2e4-test' }),
-      request: async () => {
-        await deferred.promise;
-        return { type: 'ok' };
-      },
+      getUIAbilityContext: () => ({ filesDir: tmpDir }),
+      request: async () => ({ type: 'ok' }),
     } as never,
     host: {
       localBooks: { setCoreStageReconciler() {} },
-      getContext: () => ({ filesDir: '/nonexistent-2e4-test' }),
+      getContext: () => ({ filesDir: tmpDir }),
       readBundledRawFileText: async () => '',
     } as never,
     requestBundledSource: async () => ({ type: 'ok' } as never),
@@ -550,21 +847,29 @@ test('D2-7.7c: ReaderBackgroundTasks.drainLegacyReadingProgress is tracked by sc
     activation: { isCurrent: () => true, generation: () => 1 },
     ready: () => true,
     current: () => true,
-    trackLibraryTask: async (t: Promise<void>) => { await deferred.promise; await t; settled = true; },
+    trackLibraryTask: async (t: Promise<void>) => { await t; },
     bundledSourceSha256: 'abc',
   });
   (tasks as unknown as { state: string }).state = 'running';
 
-  const drainPromise = tasks.drainLegacyReadingProgress('src-1', 'book-1');
-  assert.ok(scheduler.activeCount() >= 1, 'drainLegacyReadingProgress must register with scheduler.track()');
+  try {
+    // No-arg startup call: recover() itself returns Promise.resolve(undefined), so ONLY tracking drain.completion works!
+    const returned = tasks.drainLegacyReadingProgress();
+    await returned; // returns immediately!
+    await readStarted.promise;
 
-  let schedulerDrained = false;
-  const waitingDrain = scheduler.drain().then(() => { schedulerDrained = true; });
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  // Even if legacy recovery checks disk and returns quickly or waits on trackLibraryTask:
-  deferred.resolve();
-  await Promise.all([drainPromise, waitingDrain]);
-  assert.equal(schedulerDrained, true);
-  assert.equal(scheduler.activeCount(), 0);
-  void settled;
+    let schedulerDrained = false;
+    const draining = scheduler.drain().then(() => { schedulerDrained = true; });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(schedulerDrained, false, 'scheduler.drain() must wait for real drain.completion while in flight');
+
+    releaseRead.resolve();
+    await draining;
+    assert.equal(schedulerDrained, true);
+    assert.equal(scheduler.activeCount(), 0);
+  } finally {
+    releaseRead.resolve();
+    fsHooksState.beforeReadText = undefined;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

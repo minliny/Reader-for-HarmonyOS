@@ -210,7 +210,7 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
     HarmonyTtsBackgroundSession.retiring.delete(this);
   }
 
-  private async reconcileFailedStartCensus(before: number[] | undefined): Promise<void> {
+  private async reconcileFailedStartCensus(before: number[] | undefined, stopIfFound: boolean = true): Promise<void> {
     if (!this.unverifiedTask) return;
     if (!canIUse('SystemCapability.ResourceSchedule.BackgroundTaskManager.Core') ||
       !canIUse('SystemCapability.ResourceSchedule.BackgroundTaskManager.ContinuousTask')) {
@@ -233,7 +233,9 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
       } else if (candidates.length === 1) {
         this.taskId = candidates[0].continuousTaskId;
         this.unverifiedTask = false;
-        await this.stopOwnedTask();
+        if (stopIfFound) {
+          await this.stopOwnedTask();
+        }
       }
     } catch (_) {
       // Census failed; keep unverifiedTask = true so close() can retry census.
@@ -242,7 +244,7 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
 
   private async settleOwnedTask(): Promise<void> {
     if (this.unverifiedTask) {
-      await this.reconcileFailedStartCensus(this.lastBeforeTaskIds);
+      await this.reconcileFailedStartCensus(this.lastBeforeTaskIds, false);
     }
     await this.stopOwnedTask();
   }

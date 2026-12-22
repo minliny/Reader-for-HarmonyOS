@@ -20,6 +20,7 @@ import {
   type ReaderHttpTtsRuntime,
   type ReaderHttpTtsRequestDescriptor,
 } from './ReaderHttpTtsGateway';
+import { AsyncSerialLane } from '../../common/AsyncSerialLane.ts';
 import { isReaderTtsCredentialAliasForConfig } from '../contracts/ReaderOnlineTtsProfile';
 import { ReaderTtsCredentialStore } from './ReaderTtsCredentialStore';
 import { HttpExecuteHost } from '../network/HttpExecuteHost';
@@ -48,6 +49,7 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
   private audioListeners: HarmonyTtsAudioListenerRegistry | undefined = undefined;
   private readonly audioCallbacks: HarmonyTtsAudioSessionCallbacks;
   private readonly events: HarmonyTtsEventChannel = new HarmonyTtsEventChannel();
+  private readonly playerLane: AsyncSerialLane = new AsyncSerialLane();
   private player: media.AVPlayer | undefined = undefined;
   private speakNetworkGeneration: number = 0;
   private prefetchGeneration: number = 0;
@@ -162,20 +164,24 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
       bytes = await this.fetchAudio(descriptor, configId,
         (): boolean => this.closed || generation !== this.speakGeneration || speakNetGen !== this.speakNetworkGeneration);
     }
-    if (this.closed || generation !== this.speakGeneration) return;
-    await this.releasePlayer();
-    for (const retired of HarmonyHttpTtsHost.retiringPlayers) {
-      if (!await this.retirePlayer(retired)) throw new Error('Reader HTTP TTS could not release its previous player');
-    }
-    if (this.closed || generation !== this.speakGeneration) return;
-    const player = await media.createAVPlayer();
-    if (this.closed || generation !== this.speakGeneration) {
-      await this.retirePlayer(player);
-      return;
-    }
-    this.player = player;
-    this.currentRequestId = request.requestId;
-    this.startReported = false;
+    const player = await this.playerLane.enqueue(async (): Promise<media.AVPlayer | undefined> => {
+      if (this.closed || generation !== this.speakGeneration) return undefined;
+      await this.releasePlayerSerialized();
+      for (const retired of HarmonyHttpTtsHost.retiringPlayers) {
+        if (!await this.retirePlayer(retired)) throw new Error('Reader HTTP TTS could not release its previous player');
+      }
+      if (this.closed || generation !== this.speakGeneration) return undefined;
+      const created = await media.createAVPlayer();
+      if (this.closed || generation !== this.speakGeneration) {
+        await this.retirePlayer(created);
+        return undefined;
+      }
+      this.player = created;
+      this.currentRequestId = request.requestId;
+      this.startReported = false;
+      return created;
+    });
+    if (player === undefined) return;
     try {
       const isActive = (): boolean =>
         !this.closed &&
@@ -310,7 +316,11 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
     }
   }
 
-  private async releasePlayer(reportStopFailure: boolean = false): Promise<void> {
+  private releasePlayer(reportStopFailure: boolean = false): Promise<void> {
+    return this.playerLane.enqueue((): Promise<void> => this.releasePlayerSerialized(reportStopFailure));
+  }
+
+  private async releasePlayerSerialized(reportStopFailure: boolean = false): Promise<void> {
     const player = this.player;
     const generation = this.speakGeneration;
     this.player = undefined;
