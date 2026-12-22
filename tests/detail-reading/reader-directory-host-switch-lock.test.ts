@@ -509,6 +509,7 @@ test('A2-D6 (2c): load(B) failing in readBookmarkAdmission preserves currentBook
 
 test('A2-D6 (2d): direct write() after library reset with currentBook undefined fails closed on unknown outcome', async () => {
   const scope = {};
+  let allowB = true;
   const host = new ReaderDirectoryHost({
     activationScope: scope,
     ownsRuntime: () => true,
@@ -520,6 +521,7 @@ test('A2-D6 (2d): direct write() after library reset with currentBook undefined 
       },
       async createPositionBookmark(_input: unknown, _current: () => boolean, evidence: { dispatched: () => void }) {
         evidence.dispatched();
+        allowB = false;
         throw new ReadingOperationPendingError('lost ack without load', false, false);
       },
     } as never,
@@ -533,7 +535,7 @@ test('A2-D6 (2d): direct write() after library reset with currentBook undefined 
       chapterIndex: 0,
       chapterOffset: 12,
       chapterTitle: 'Ch 1',
-    }, makeBinding(BOOK_B) as never);
+    }, makeBinding(BOOK_B, { current: () => allowB }) as never);
 
     assert.equal(host.snapshot()?.projection.receipt.confirmation, 'unknown');
     assert.equal(host.bookmarkWriteEnabled(), false, 'currentBook === undefined with unknown op must fail closed');
