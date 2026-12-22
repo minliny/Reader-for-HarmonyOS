@@ -166,6 +166,7 @@ test('A2-D6 (1b): late library A withBookmarkLock (discardBlockedBookmark) canno
   const scope = {};
   let libACurrent = true;
   const gateDiscardA = deferred<boolean>();
+  const gateDiscardB = deferred<boolean>();
   const gateWriteB = deferred<void>();
   let currentLibrary: 'A' | 'B' = 'A';
 
@@ -196,7 +197,7 @@ test('A2-D6 (1b): late library A withBookmarkLock (discardBlockedBookmark) canno
         throw Object.assign(new Error('pending unconfirmed'), { confirmed: false, blocked: true });
       },
       async discardBlockedBookmarkOperation() {
-        return gateDiscardA.promise;
+        return currentLibrary === 'A' ? gateDiscardA.promise : gateDiscardB.promise;
       },
       async loadBookmarkProjection(_t: string, _a: string, entries: Array<Record<string, unknown>>) {
         return entries.map((e) => ({ ...e, bookmarks: [] }));
@@ -229,22 +230,30 @@ test('A2-D6 (1b): late library A withBookmarkLock (discardBlockedBookmark) canno
     flushRegisteredLibraryCaches(undefined, scope);
     assert.equal(host.busy(), false);
 
-    // Load Library B (sets pendingBookmarkBook to Book B) — wait, load B returns with pending B blocked.
+    // Load Library B (sets pendingBookmarkBook to Book B and creates opB).
     await host.load(bindingB as never);
     assert.equal(host.blockingBookmarkBook()?.bookId, 'book-b');
+    const opB = host.snapshot();
+    assert.ok(opB !== undefined);
+    assert.equal(opB.book.bookId, 'book-b');
+    assert.equal(opB.canDiscardOriginal, true);
 
-    // Also acquire a lock on B using discardBlockedBookmark on B? Let's hold lock with discardBlockedBookmark on B?
-    // Actually use reconcileOriginalBookmark or createPosition after clearing? Better: use load pendingB then discard or another pending test.
-    // Let's release A while B is blocked by pendingB and verify A does not overwrite blockingBookmarkBook or clear B's operation.
-    const opBBefore = host.snapshot();
-    assert.equal(opBBefore?.book.bookId, 'book-b');
+    // Start an active lock on Library B (discardBlockedBookmark) so B holds busy() === true.
+    const discardB = host.discardBlockedBookmark(opB.generation, bindingB as never);
+    assert.equal(host.busy(), true);
 
-    // Release A's discardBlockedBookmark late.
+    // Release A's discardBlockedBookmark late WHILE B actively holds the lock.
     gateDiscardA.resolve(true);
     await discardA;
 
+    assert.equal(host.busy(), true, 'Library A late finally must not release Library B active write lock');
     assert.equal(host.blockingBookmarkBook()?.bookId, 'book-b', 'Library A late finally must not overwrite B pendingBookmarkBook');
     assert.equal(host.snapshot()?.book.bookId, 'book-b', 'Library A late clear() must not wipe B operation');
+
+    // Finish B cleanly.
+    gateDiscardB.resolve(true);
+    await discardB;
+    assert.equal(host.busy(), false);
   } finally {
     clearLibraryActivationCacheResets(scope);
   }
@@ -408,6 +417,129 @@ test('A2-D6 (2): load(B) denied, expired, or queued behind active A does not ove
   await queuedB;
 
   assert.equal(host2.bookmarkWriteEnabled(), false, 'expired queued load(B) must not overwrite currentBook A');
+});
+
+test('A2-D6 (2b): load(B) superseded during pendingBookmarkOperation does not overwrite currentBook A', async () => {
+  const gatePendingB = deferred<Record<string, unknown> | undefined>();
+  let phase: 'A' | 'B' = 'A';
+  let allowB = true;
+  const pendingA = {
+    version: 1,
+    method: 'bookmark.create',
+    params: { operationId: 'op-a-superseded', sequence: 1 },
+    context: { sourceId: 'src-a', bookId: 'book-a', title: 'Book A', author: 'Author A' },
+    phase: 'pending',
+  };
+
+  const host = new ReaderDirectoryHost({
+    ownsRuntime: () => true,
+    gateway: {
+      bookmarkAuthorityAvailable: () => true,
+      async pendingBookmarkOperation() {
+        if (phase === 'A') return pendingA;
+        return gatePendingB.promise;
+      },
+      async reconcileBookmarkOperation() {
+        throw new ReadingOperationPendingError('pending unconfirmed', false, false);
+      },
+      async loadBookmarkProjection(_t: string, _a: string, entries: Array<Record<string, unknown>>) {
+        return entries.map((e) => ({ ...e, bookmarks: [] }));
+      },
+    } as never,
+  });
+
+  // Load A with pending bookmark so currentBook is A and bookmarkWriteEnabled() === false.
+  await host.load(makeBinding(BOOK_A) as never);
+  assert.equal(host.bookmarkWriteEnabled(), false);
+
+  // Start load(B) which hangs in pendingBookmarkOperation, then preempt bindingB.
+  phase = 'B';
+  const loadB = host.load(makeBinding(BOOK_B, { current: () => allowB }) as never);
+  assert.equal(host.busy(), true);
+  allowB = false;
+
+  gatePendingB.resolve(pendingA);
+  await loadB;
+
+  assert.equal(host.busy(), false);
+  assert.equal(host.blockingBookmarkBook()?.bookId, 'book-a');
+  assert.equal(host.bookmarkWriteEnabled(), false, 'superseded load(B) must keep currentBook A and write disabled');
+});
+
+test('A2-D6 (2c): load(B) failing in readBookmarkAdmission preserves currentBook A and keeps bookmarkWriteEnabled false', async () => {
+  let phase: 'A' | 'B' = 'A';
+  const failures: string[] = [];
+  const pendingA = {
+    version: 1,
+    method: 'bookmark.create',
+    params: { operationId: 'op-a-err', sequence: 1 },
+    context: { sourceId: 'src-a', bookId: 'book-a', title: 'Book A', author: 'Author A' },
+    phase: 'pending',
+  };
+
+  const host = new ReaderDirectoryHost({
+    ownsRuntime: () => true,
+    gateway: {
+      bookmarkAuthorityAvailable: () => true,
+      async pendingBookmarkOperation() {
+        if (phase === 'A') return pendingA;
+        throw new Error('intent file read failed');
+      },
+      async reconcileBookmarkOperation() {
+        throw new ReadingOperationPendingError('pending unconfirmed', false, false);
+      },
+      async loadBookmarkProjection(_t: string, _a: string, entries: Array<Record<string, unknown>>) {
+        return entries.map((e) => ({ ...e, bookmarks: [] }));
+      },
+    } as never,
+  });
+
+  // Load A with pending bookmark so currentBook is A and bookmarkWriteEnabled() === false.
+  await host.load(makeBinding(BOOK_A) as never);
+  assert.equal(host.bookmarkWriteEnabled(), false);
+
+  // load(B) throws during readBookmarkAdmission -> must keep currentBook A & pendingBookmarkBook A.
+  phase = 'B';
+  await host.load(makeBinding(BOOK_B, { failed: (err) => { failures.push(err.message); } }) as never);
+
+  assert.match(failures.at(-1) ?? '', /intent file read failed/);
+  assert.equal(host.blockingBookmarkBook()?.bookId, 'book-a', 'failed readBookmarkAdmission must not wipe A pendingBookmarkBook');
+  assert.equal(host.bookmarkWriteEnabled(), false, 'failed load(B) must keep currentBook A and write disabled');
+});
+
+test('A2-D6 (2d): direct write() after library reset with currentBook undefined fails closed on unknown outcome', async () => {
+  const scope = {};
+  const host = new ReaderDirectoryHost({
+    activationScope: scope,
+    ownsRuntime: () => true,
+    gateway: {
+      bookmarkAuthorityAvailable: () => true,
+      async pendingBookmarkOperation() { return undefined; },
+      async loadBookmarkProjection(_t: string, _a: string, entries: Array<Record<string, unknown>>) {
+        return entries.map((e) => ({ ...e, bookmarks: [] }));
+      },
+      async createPositionBookmark(_input: unknown, _current: () => boolean, evidence: { dispatched: () => void }) {
+        evidence.dispatched();
+        throw new ReadingOperationPendingError('lost ack without load', false, false);
+      },
+    } as never,
+  });
+
+  try {
+    flushRegisteredLibraryCaches(undefined, scope);
+    await host.createPosition({
+      bookName: 'Book B',
+      bookAuthor: 'Author B',
+      chapterIndex: 0,
+      chapterOffset: 12,
+      chapterTitle: 'Ch 1',
+    }, makeBinding(BOOK_B) as never);
+
+    assert.equal(host.snapshot()?.projection.receipt.confirmation, 'unknown');
+    assert.equal(host.bookmarkWriteEnabled(), false, 'currentBook === undefined with unknown op must fail closed');
+  } finally {
+    clearLibraryActivationCacheResets(scope);
+  }
 });
 
 test('A2-D6 (3): bookmark write evidence settlement, empty receipt, rejection, and catalog-growth reread feedback', async () => {
