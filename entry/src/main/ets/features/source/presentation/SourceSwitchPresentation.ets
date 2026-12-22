@@ -118,7 +118,9 @@ export class SourceSwitchPresentation {
   namedCandidate: SourceSwitchCandidate | undefined;
   mangaRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
   mangaRecoveryActionLabel: string = '';
+  mangaRecoverySecondaryActionLabel: string = '';
   mangaRecoveryBusy: boolean = false;
+  mangaRecoverySecondaryBusy: boolean = false;
   private activeHost: SourceSwitchHost | undefined;
   private mangaRecoveryBinding: MangaRecoveryBinding | undefined;
   private mangaRecoveryItems: MangaSwitchRecoveryItem[] = [];
@@ -355,26 +357,39 @@ export class SourceSwitchPresentation {
     this.mangaRecoveryReadFailed = false;
     this.mangaRecoveryCompleted = false;
     this.mangaRecoveryBusy = false;
+    this.mangaRecoverySecondaryBusy = false;
     this.publishMangaRecovery();
   }
 
   retryMangaRecovery(generation: number): void {
     const binding = this.mangaRecoveryBinding;
     if (binding === undefined || !binding.current() || generation !== this.mangaRecovery.generation ||
-      !this.mangaRecovery.canRetry || this.mangaRecoveryBusy) return;
+      !this.mangaRecovery.canRetry || this.mangaRecoveryBusy || this.mangaRecoverySecondaryBusy) return;
     const item = this.nextMangaRecoveryItem();
     if (item !== undefined || this.mangaRecoveryReadFailed) {
-      void this.readMangaRecovery(binding, item);
+      void this.readMangaRecovery(binding, item, false);
     } else if (this.mangaRecoveryCompleted) {
       this.mangaRecoveryCompleted = false;
       this.publishMangaRecovery();
     }
   }
 
-  private async readMangaRecovery(binding: MangaRecoveryBinding, item?: MangaSwitchRecoveryItem): Promise<void> {
+  replayMangaRecovery(generation: number): void {
+    const binding = this.mangaRecoveryBinding;
+    if (binding === undefined || !binding.current() || generation !== this.mangaRecovery.generation ||
+      this.mangaRecoveryBusy || this.mangaRecoverySecondaryBusy) return;
+    const item = this.nextMangaRecoveryItem();
+    if (item !== undefined && item.fact === 'unknown' && item.canReplay === true) {
+      void this.readMangaRecovery(binding, item, true);
+    }
+  }
+
+  private async readMangaRecovery(binding: MangaRecoveryBinding, item?: MangaSwitchRecoveryItem,
+    explicitReplay: boolean = false): Promise<void> {
     const current = (): boolean => this.mangaRecoveryBinding === binding && binding.current();
-    if (!current() || this.mangaRecoveryBusy) return;
-    this.mangaRecoveryBusy = true;
+    if (!current() || this.mangaRecoveryBusy || this.mangaRecoverySecondaryBusy) return;
+    if (explicitReplay) this.mangaRecoverySecondaryBusy = true;
+    else this.mangaRecoveryBusy = true;
     let refreshShelf = false;
     try {
       let results: MangaSwitchRecoveryItem[];
@@ -382,7 +397,9 @@ export class SourceSwitchPresentation {
       if (item === undefined) {
         results = await binding.host.inspectMangaRecovery();
       } else {
-        const result = await binding.host.retryMangaRecovery(item.operationId);
+        const result = explicitReplay
+          ? await binding.host.replayMangaRecovery(item.operationId)
+          : await binding.host.reconcileMangaRecovery(item.operationId);
         results = this.mangaRecoveryItems.filter(row => row.operationId !== item.operationId);
         if (result !== undefined) {
           // Once proved, a temporary read failure cannot turn a saved switch into an unknown write.
@@ -404,7 +421,10 @@ export class SourceSwitchPresentation {
       this.publishMangaRecovery();
       binding.failed(error as Error);
     } finally {
-      if (current()) this.mangaRecoveryBusy = false;
+      if (current()) {
+        this.mangaRecoveryBusy = false;
+        this.mangaRecoverySecondaryBusy = false;
+      }
     }
     // The shelf read is a separate projection. Its failure cannot downgrade the receipt.
     if (refreshShelf && current()) {
@@ -420,9 +440,13 @@ export class SourceSwitchPresentation {
     const item = this.nextMangaRecoveryItem();
     let message = '';
     let action = '';
+    let secondaryAction = '';
     if (item !== undefined) {
       message = item.fact === 'cleanupPending' ? '漫画换源已确认，原操作记录尚未清理。' : '漫画换源结果尚未确认，原操作已保留。';
       action = '核对原操作';
+      if (item.fact === 'unknown' && item.canReplay === true) {
+        secondaryAction = '重新执行换源';
+      }
     } else if (this.mangaRecoveryReadFailed) {
       message = '漫画换源记录暂无法读取。';
       action = '重新读取';
@@ -437,6 +461,7 @@ export class SourceSwitchPresentation {
       action = '知道了';
     }
     this.mangaRecoveryActionLabel = action;
+    this.mangaRecoverySecondaryActionLabel = secondaryAction;
     this.mangaRecovery = { message, visible: message.length > 0, canRetry: action.length > 0,
       generation: this.mangaRecovery.generation + 1 };
   }

@@ -48,8 +48,8 @@ export class SourceRecoveryPresentation {
     this.importRecovery = target;
   }
 
-  clearImportRecovery(): void {
-    this.importRecovery = undefined;
+  clearImportRecovery(target: SourceImportRecoveryTarget): void {
+    if (this.importRecovery === target) this.importRecovery = undefined;
   }
 
   retire(): void {
@@ -71,7 +71,7 @@ export class SourceRecoveryPresentation {
       await ports.run(async (host: SourceOrchestrator): Promise<void> => {
         const receipt = await host.loadOriginal(ref.identity, retry, ref.operationId, generation, visible, current);
         if (receipt !== undefined && current()) {
-          this.importRecovery = undefined;
+          if (target !== undefined) this.clearImportRecovery(target);
           target?.present(receipt);
         }
       });

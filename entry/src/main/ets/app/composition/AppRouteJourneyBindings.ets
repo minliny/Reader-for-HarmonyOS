@@ -497,8 +497,8 @@ export class AppRouteJourneyBindings {
       settingsNavigation: this.settingsNavigation,
       advanceNavigation: (publish: boolean = true): number => this.nextNavigationGeneration(publish),
       publishNavigation: (snapshot: ReaderNavigationSnapshot): void => this.publishNavigation(snapshot),
-      openFullDirectory: (): void => this.directoryJourney.open('detail'),
-      openReaderControlDirectory: (): void => this.directoryJourney.open('readerControl'),
+      openFullDirectory: (): void => { this.directoryJourney.open('detail'); },
+      openReaderControlDirectory: (): void => { this.directoryJourney.open('readerControl'); },
       showOfflineDownloadFeedback: (message: string): void => this.showOfflineDownloadFeedback(message),
     }));
 
@@ -546,7 +546,7 @@ export class AppRouteJourneyBindings {
       shelfRead: this.shelfRead,
       downloadNavigation: this.downloadNavigation,
       openReading: (chapterIndex?: number): void => { this.readingEntryActions.openReading(chapterIndex); },
-      openFullDirectory: (): void => this.directoryJourney.open('detail'),
+      openFullDirectory: (): void => { this.directoryJourney.open('detail'); },
       openDetailSourceSwitch: (focusId?: string): void => this.openDetailSourceSwitch(focusId),
       openCurrentDetailGroup: (identity: string, focusId?: string): Promise<void> =>
         openAppCurrentDetailGroup(this.overlayHost, identity, focusId),
@@ -646,7 +646,7 @@ export class AppRouteJourneyBindings {
       registerDirectoryBackBridge: (target: DirectoryReturnTarget, opening: number,
         handler: (() => boolean) | undefined, identity: string): void =>
         this.directoryJourney.registerBack(target, opening, handler, identity),
-      openReaderControlDirectory: (): void => this.directoryJourney.open('readerControl'),
+      openReaderControlDirectory: (): void => { this.directoryJourney.open('readerControl'); },
       closeDirectory: (): void => this.directoryJourney.close(),
       openSourceSwitch: (focusId?: string): void => this.openSourceSwitch(focusId),
       directoryNavigationPorts: () => this.directoryJourney.navigationPorts(),
@@ -1180,8 +1180,9 @@ export class AppRouteJourneyBindings {
     const owner = this.currentReadingRuntime();
     if (owner === undefined) return;
     const book = this.readingEntry.book;
+    const sourceHost = this.sourceSwitchJourney.host();
     const pendingPreview = this.readingEntry.requestedChapterIndex === undefined && book !== undefined
-      ? this.sourceSwitchJourney.host()?.consumePendingPreviewTarget(book.sourceId, book.bookId)
+      ? sourceHost?.peekPendingPreviewTarget(book.sourceId, book.bookId)
       : undefined;
     // ReadingEntryLifecycle.openRemote clears toc synchronously while awaiting
     // validatedSession; SourceSwitchHost already matched chapterIndex against
@@ -1191,7 +1192,8 @@ export class AppRouteJourneyBindings {
       Number.isSafeInteger(pendingPreview.chapterIndex) && pendingPreview.chapterIndex >= 0
       ? pendingPreview.chapterIndex
       : undefined;
-    if (matchedChapterIndex !== undefined) {
+    if (matchedChapterIndex !== undefined && book !== undefined) {
+      sourceHost?.consumePendingPreviewTarget(book.sourceId, book.bookId);
       if (this.readingEntry.contentKind === 'manga') {
         this.readingEntry.requestMangaChapterBeginning(matchedChapterIndex);
       } else {
@@ -1205,8 +1207,10 @@ export class AppRouteJourneyBindings {
       this.transientFeedback.show((): Object => this.getUIContext(),
         { message: '已从目标书源的本章开头继续', key: 'preview-switch-chapter' },
         (): boolean => this.searchAppForeground && this.readingEntry.readerPresentationIdentity() === identity);
-    } else if (pendingPreview?.kind === 'ambiguous' || pendingPreview?.kind === 'unmatched') {
+    } else if ((pendingPreview?.kind === 'ambiguous' || pendingPreview?.kind === 'unmatched') && book !== undefined) {
       const identity = this.readingEntry.readerPresentationIdentity();
+      const targetSourceId = book.sourceId;
+      const targetBookId = book.bookId;
       this.transientFeedback.show((): Object => this.getUIContext(),
         {
           message: pendingPreview.kind === 'ambiguous'
@@ -1215,7 +1219,29 @@ export class AppRouteJourneyBindings {
           key: 'preview-switch-chapter',
         },
         (): boolean => this.searchAppForeground && this.readingEntry.readerPresentationIdentity() === identity);
-      this.directoryJourney.open('readerControl');
+      const opened = this.directoryJourney.open('readerControl', {
+        sourceId: targetSourceId,
+        bookId: targetBookId,
+        settle: (): void => { sourceHost?.consumePendingPreviewTarget(targetSourceId, targetBookId); },
+      });
+      if (!opened) {
+        if (this.readingEntry.sessionActive && this.readingEntry.toc.length === 0) {
+          this.readingEntry.deferDirectoryUntilTocReady(targetSourceId, targetBookId, (): void => {
+            const retryOpened = this.directoryJourney.open('readerControl', {
+              sourceId: targetSourceId,
+              bookId: targetBookId,
+              settle: (): void => { sourceHost?.consumePendingPreviewTarget(targetSourceId, targetBookId); },
+            });
+            if (!retryOpened) {
+              sourceHost?.consumePendingPreviewTarget(targetSourceId, targetBookId);
+            }
+          }, (): void => {
+            sourceHost?.consumePendingPreviewTarget(targetSourceId, targetBookId);
+          });
+        } else {
+          sourceHost?.consumePendingPreviewTarget(targetSourceId, targetBookId);
+        }
+      }
     }
   }
 

@@ -167,9 +167,14 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
         mangaRecoveryVisible: $$.feedback.mangaVisible,
         mangaRecovery: $$.sourceSwitch.source.mangaRecovery,
         mangaRecoveryActionLabel: $$.sourceSwitch.source.mangaRecoveryActionLabel,
+        mangaRecoverySecondaryActionLabel: $$.sourceSwitch.source.mangaRecoverySecondaryActionLabel,
         mangaRecoveryBusy: $$.sourceSwitch.source.mangaRecoveryBusy,
+        mangaRecoverySecondaryBusy: $$.sourceSwitch.source.mangaRecoverySecondaryBusy,
         onMangaRecovery: (generation: number): void => {
           if ($$.feedback.canRetryManga()) $$.sourceSwitch.source.retryMangaRecovery(generation);
+        },
+        onMangaRecoverySecondary: (generation: number): void => {
+          if ($$.feedback.canRetryManga()) $$.sourceSwitch.source.replayMangaRecovery(generation);
         },
       });
       if (typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD) {
