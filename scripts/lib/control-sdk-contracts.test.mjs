@@ -2563,12 +2563,12 @@ test('R5-12/13: SharedDownloadScene unifies icon header action, pins select-all 
     'select-all onAction must invoke toggleSelectAllBooks() directly rather than a query or no-op');
 
   const toggleStmts = method(scene, 'toggleSelectAllBooks').body.statements;
-  assert.equal(toggleStmts.length, 4, 'toggleSelectAllBooks must have no extra early return before mutating selectedBooks');
+  assert.equal(toggleStmts.length, 9, 'toggleSelectAllBooks must keep exact guarded flow with no extra early return');
   assert.equal(toggleStmts[0].getText(), 'if (!this.current()) return;');
   assert.equal(toggleStmts[1].getText(), 'const keys = this.visibleSelectableBookKeys();');
   assert.equal(toggleStmts[2].getText(), 'if (keys.length === 0) return;');
-  assert.ok(ts.isExpressionStatement(toggleStmts[3]) &&
-    toggleStmts[3].expression.getText() === 'this.selectedBooks = toggleVisibleSelectAllBookKeys(keys, this.selectedBooks)');
+  assert.equal(toggleStmts[3].getText(), 'const next = toggleVisibleSelectAllBookKeys(keys, this.selectedBooks);');
+  assert.equal(toggleStmts[8].getText(), 'this.selectedBooks = next;');
 
   assert.equal(method(scene, 'dockPauseEnabled').body.statements[0].getText(),
     'return !this.primaryActionBusy && this.actionCapabilities().canPause;');

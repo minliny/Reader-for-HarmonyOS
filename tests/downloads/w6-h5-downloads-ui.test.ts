@@ -79,7 +79,7 @@ test('W6-H5 #10 + W7-H2 #11: download scene uses single-layer footer, icon editi
 
   assert.match(scene, /label: '管理', id: 'reader-download:manage', symbol: readerUiSymbol\('edit'\)/);
   assert.match(scene, /label:\s*this\.selectAllLabel\(\), id:\s*'reader-download:select-all',\s*symbol:\s*readerUiSymbol\(this\.allVisibleSelected\(\) \? 'minus' : 'check'\),\s*enabled:\s*this\.selectAllActionEnabled\(\),\s*onAction:\s*\(\): void => \{ if \(this\.current\(\) && this\.selecting\) this\.toggleSelectAllBooks\(\); \}/);
-  assert.match(scene, /private toggleSelectAllBooks\(\): void \{[\s\S]*?this\.selectedBooks = toggleVisibleSelectAllBookKeys\(keys, this\.selectedBooks\);/);
+  assert.match(scene, /private toggleSelectAllBooks\(\): void \{[\s\S]*?const next = toggleVisibleSelectAllBookKeys\(keys, this\.selectedBooks\);[\s\S]*?this\.selectedBooks = next;/);
   assert.match(scene, /ReaderSecondaryActionGroup\(\{ actions: this\.headerActions\(\), widthLimit: 44,\s*nativeTitle: false, active: this\.active && !this\.covered && this\.sheet\.length === 0 \}\)/);
   assert.doesNotMatch(scene, /focusId:\s*'reader-download:manage'/,
     'classic/wide non-selecting header must render the edit icon action instead of a text button');
@@ -139,7 +139,7 @@ test('W7-H2 #12: download list cards use a 10vp native list rhythm with a flush 
     'Download list header must not duplicate the list rhythm with its own bottom padding');
 
   const bookRow = readEts('features/downloads/ui/SharedDownloadBookRow.ets');
-  assert.match(bookRow, /\.border\(\{ width: TOK_BORDER_W, color: readerAppColor\(this\.selecting && this\.selected \? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this\.scheme\) \}\)\s*\.borderRadius\(14\)/,
+  assert.match(bookRow, /\.border\(\{ width: TOK_BORDER_W, color: readerAppColor\(this\.isSelectionRow\(\) && this\.selected \? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this\.scheme\) \}\)\s*\.borderRadius\(14\)/,
     'Download card stroke must follow the 14vp card corner radius');
 });
 

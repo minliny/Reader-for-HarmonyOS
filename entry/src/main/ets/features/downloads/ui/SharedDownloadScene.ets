@@ -28,7 +28,7 @@ import type { SharedDownloadAction, SharedDownloadJob } from '../application/Sha
 import {
   canReleaseDownloadRetention, canSelectDownloadBook, downloadChapterRowKey, downloadJobForBook, filterDownloadBookViews,
   resolveDownloadBookRowTrailingAction, resolveDownloadChapterRow, resolveEligibleBookCapabilities,
-  isSharedDownloadActionAllowed, resolveSharedDownloadSelectionDockCapabilities, resolveSharedDownloadSelectionDockPrimaryActions,
+  isSharedDownloadActionAllowed, pruneSelectedBookKeysByInstance, resolveSharedDownloadSelectionDockCapabilities, resolveSharedDownloadSelectionDockPrimaryActions,
   resolveVisibleSelectableBookKeys, resolveVisibleSelectedBookKeys, resolveVisibleSelectedDownloadBooks,
   sortDownloadBookViews, toggleVisibleSelectAllBookKeys,
   type SharedDownloadActionCapabilities, type SharedDownloadSelectionDockPrimaryAction,
@@ -119,6 +119,7 @@ export struct SharedDownloadScene {
   @State private contentWidth: number = 0;
   @State private deleteBookCount: number = 0;
   private identity: string = '';
+  private selectedBookAddedAt: Map<string, number> = new Map();
   private deleteIdentity: string = '';
   private frozenChapters: FrozenDownloadChapterSelection | undefined = undefined;
   private frozenBooks: FrozenDownloadBookSelection | undefined = undefined;
@@ -189,10 +190,17 @@ export struct SharedDownloadScene {
     this.deleteIdentity = next.deleteIdentity;
     this.deleteBookCount = next.deleteBookCount ?? 0;
     if (clearBookSelection) {
-      this.selectedBooks = actedBookKeys === undefined
+      const remaining = actedBookKeys === undefined
         ? []
         : this.selectedBooks.filter((key: string): boolean => !actedBookKeys.has(key));
-      this.selecting = keepEditing && this.visibleSelectedBookCount() > 0;
+      if (actedBookKeys !== undefined) {
+        for (const key of actedBookKeys) this.selectedBookAddedAt.delete(key);
+      }
+      const staySelecting = keepEditing && remaining.length > 0 &&
+        resolveVisibleSelectedBookKeys(this.paint.rows, this.paint.jobs, this.view, remaining).length > 0;
+      this.selecting = staySelecting;
+      this.selectedBooks = staySelecting ? remaining : [];
+      if (!staySelecting) this.selectedBookAddedAt.clear();
     }
   }
 
@@ -229,6 +237,7 @@ export struct SharedDownloadScene {
       this.restoreScroll(this.view.detailKey.length > 0 ? this.view.chapterScroll : this.view.listScroll);
     }
     this.paint = this.presentation.paint;
+    this.pruneRebuiltSelections();
     this.recovery = this.presentation.recovery;
     this.refreshRecovery = this.presentation.refreshRecovery;
     this.refreshRecoveryBusy = this.presentation.refreshRecoveryBusy;
@@ -410,8 +419,13 @@ export struct SharedDownloadScene {
     if (!this.current()) return;
     if (this.selecting) {
       if (!canSelectDownloadBook(book)) return;
-      this.selectedBooks = this.selectedBooks.includes(book.key) ? this.selectedBooks.filter(key => key !== book.key) :
-        this.selectedBooks.concat(book.key);
+      if (this.selectedBooks.includes(book.key)) {
+        this.selectedBooks = this.selectedBooks.filter(key => key !== book.key);
+        this.selectedBookAddedAt.delete(book.key);
+      } else {
+        this.selectedBookAddedAt.set(book.key, book.book.addedAt ?? 0);
+        this.selectedBooks = this.selectedBooks.concat(book.key);
+      }
       return;
     }
     this.showDetail(book.key);
@@ -623,11 +637,37 @@ export struct SharedDownloadScene {
     return keys.length > 0 && keys.every(key => this.selectedBooks.includes(key));
   }
 
+  private pruneRebuiltSelections(): void {
+    if (this.selectedBooks.length === 0) return;
+    const pruned = pruneSelectedBookKeysByInstance(this.paint.rows, this.selectedBooks, this.selectedBookAddedAt);
+    if (pruned.length !== this.selectedBooks.length) {
+      const kept = new Set<string>(pruned);
+      for (const key of this.selectedBooks) {
+        if (!kept.has(key)) this.selectedBookAddedAt.delete(key);
+      }
+      this.selectedBooks = pruned;
+    }
+  }
+
   private toggleSelectAllBooks(): void {
     if (!this.current()) return;
     const keys = this.visibleSelectableBookKeys();
     if (keys.length === 0) return;
-    this.selectedBooks = toggleVisibleSelectAllBookKeys(keys, this.selectedBooks);
+    const next = toggleVisibleSelectAllBookKeys(keys, this.selectedBooks);
+    const nextSet = new Set<string>(next);
+    const rowByKey = new Map<string, DownloadBookView>(
+      this.paint.rows.map((row: DownloadBookView): [string, DownloadBookView] => [row.key, row]),
+    );
+    for (const key of next) {
+      if (!this.selectedBookAddedAt.has(key)) {
+        const live = rowByKey.get(key);
+        if (live !== undefined) this.selectedBookAddedAt.set(key, live.book.addedAt ?? 0);
+      }
+    }
+    for (const key of this.selectedBooks) {
+      if (!nextSet.has(key)) this.selectedBookAddedAt.delete(key);
+    }
+    this.selectedBooks = next;
   }
 
   private detailSavedSummary(book: DownloadBookView | undefined): string {

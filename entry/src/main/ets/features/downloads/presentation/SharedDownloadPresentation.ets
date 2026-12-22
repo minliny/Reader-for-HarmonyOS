@@ -5,6 +5,7 @@ import { BookshelfFlowGateway } from '../../bookshelf/application/BookshelfFlowG
 import { readingDownloadServicesOf } from '../../../common/reading/ReadingDownloadServices';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { registerLibraryActivationCacheReset } from '../../../common/ReaderLibraryActivationRegistry';
+import { readableBookshelfSourceName } from '../../../common/BookshelfSourceNameProjection';
 import { readingOfflineFailureHint } from '../../../common/reading/ReadingOfflineFailure';
 import { DownloadCore, DownloadBookView, DownloadChapter, downloadBookWithoutShelfEntry, downloadKey } from '../application/DownloadCore';
 import type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
@@ -378,6 +379,9 @@ export class SharedDownloadPresentation {
     if (opening === undefined || !this.isCurrent(identity)) return;
     this.clearTailFlush();
     const revision = ++this.reloadRevision;
+    // Allocate the batch's qualification order BEFORE reading the snapshot so a
+    // single-book refresh dispatched after this reload started always wins.
+    const batchSeq = ++this.qualificationSeq;
     const baseCurrent = this.openingCurrent(opening, identity);
     const current = (): boolean => baseCurrent() && this.reloadRevision === revision;
     if (!current()) return;
@@ -448,23 +452,48 @@ export class SharedDownloadPresentation {
       for (const row of this.paint.rows) {
         if (row.ready) priorByKey.set(row.key, row);
       }
+      const liveByKey = new Map<string, DownloadBookView>();
+      for (const row of this.paint.rows) liveByKey.set(row.key, row);
+      const preservedKeys = new Set<string>();
+      const seenKeys = new Set<string>();
       const rows = qualified.map((freshBook: ShelfBook): DownloadBookView => {
+        const key = downloadKey(freshBook.sourceId, freshBook.bookId);
+        seenKeys.add(key);
+        const live = liveByKey.get(key);
+        const applied = this.appliedQualificationSeq.get(key) ?? 0;
+        if (live !== undefined && applied > batchSeq) {
+          // A single-book refresh resolved after this reload started; always keep
+          // the newer authoritative row even when addedAt/contentKind changed (e.g.
+          // removed or rebuilt while loadAll was in flight).
+          preservedKeys.add(key);
+          return live;
+        }
         const view = new DownloadBookView(freshBook);
         const prior = priorByKey.get(view.key);
         if (prior !== undefined && prior.ready) copyUnconfirmedVisualState(view, prior);
         return view;
       });
-      const detailKey = this.view.detailKey;
-      const queue = rows.slice().sort((left: DownloadBookView, right: DownloadBookView): number => {
-        if (detailKey.length > 0) {
-          if (left.key === detailKey && right.key !== detailKey) return -1;
-          if (right.key === detailKey && left.key !== detailKey) return 1;
+      // Keep rows newly inserted by a concurrent refreshBook() after reload started.
+      for (const live of this.paint.rows) {
+        if (seenKeys.has(live.key)) continue;
+        const applied = this.appliedQualificationSeq.get(live.key) ?? 0;
+        if (applied > batchSeq) {
+          preservedKeys.add(live.key);
+          rows.push(live);
         }
-        return compareDownloadBookViews(left, right, false);
-      });
+      }
+      const detailKey = this.view.detailKey;
+      const queue = rows.filter((row: DownloadBookView): boolean => !preservedKeys.has(row.key))
+        .sort((left: DownloadBookView, right: DownloadBookView): number => {
+          if (detailKey.length > 0) {
+            if (left.key === detailKey && right.key !== detailKey) return -1;
+            if (right.key === detailKey && left.key !== detailKey) return 1;
+          }
+          return compareDownloadBookViews(left, right, false);
+        });
       this.reloadHydrating.clear();
       for (const row of queue) this.reloadHydrating.add(row.key);
-      this.setRows(rows, true, '');
+      this.setRows(rows, queue.length > 0, '');
 
       let cursor = 0;
       const pendingBatch = new Map<string, PendingQualificationEntry>();
@@ -474,7 +503,7 @@ export class SharedDownloadPresentation {
         let nextRows = this.paint.rows;
         pendingBatch.forEach((entry: PendingQualificationEntry, key: string): void => {
           const applied = this.appliedQualificationSeq.get(key) ?? 0;
-          if (entry.seq >= applied) {
+          if (entry.seq > applied) {
             this.appliedQualificationSeq.set(key, entry.seq);
             nextRows = this.mergeRowByKey(nextRows, entry.row);
           }
@@ -505,7 +534,7 @@ export class SharedDownloadPresentation {
           if (index >= queue.length) return;
           cursor += 1;
           const target = queue[index];
-          const seq = ++this.qualificationSeq;
+          const seq = batchSeq;
           const foreground = index < foregroundLimit;
           const hydrated = await this.qualifiedRow(opening.core, target.book, current, priorByKey.get(target.key),
             target.key === detailKey && target.book.addedAt !== 0, undefined, !foreground);
@@ -593,9 +622,9 @@ export class SharedDownloadPresentation {
       // A reload may already have replaced the book while this lookup was in flight,
       // before its asynchronous chapter qualification has even started.
       const live = this.paint.rows.find(item => item.key === key);
-      if (seq >= applied && live?.book.addedAt === prior?.book.addedAt &&
+      if (seq > applied && live?.book.addedAt === prior?.book.addedAt &&
         live?.book.contentKind === prior?.book.contentKind) {
-        this.appliedQualificationSeq.set(key, seq);
+        if (row.confirmed) this.appliedQualificationSeq.set(key, seq);
         const rows = this.mergeRowByKey(this.paint.rows, row);
         this.setRows(rows, this.paint.loading, this.paint.error);
       } else {
@@ -953,7 +982,8 @@ export class SharedDownloadPresentation {
       if (!current()) return;
       const owner = this.paint.rows.find(row => row.key === book.key)?.book;
       if (owner === undefined) return;
-      const sourceLabel = owner.sourceName ?? '';
+      const rawSource = (owner.sourceName ?? '').trim();
+      const sourceLabel = readableBookshelfSourceName(owner.sourceId, rawSource) ? rawSource : '';
       const admitted: ShelfBook = { sourceId: owner.sourceId, bookId: owner.bookId, title: owner.title, author: owner.author,
         sourceName: owner.sourceName, coverUrl: owner.coverUrl, kind: owner.kind, addedAt: owner.addedAt,
         lastReadAt: owner.lastReadAt, readingPosition: owner.readingPosition, currentChapterIndex: owner.currentChapterIndex,

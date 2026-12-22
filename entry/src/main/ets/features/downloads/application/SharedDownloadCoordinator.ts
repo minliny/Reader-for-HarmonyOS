@@ -2210,8 +2210,11 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     );
     if (!current()) throw new BookRequestNotDispatchedError('书籍请求已取消');
     this.assertDispatchAdmitted(admitBeforeDispatch);
-    if (book.addedAt !== 0 && exact.addedAt !== 0 && exact.addedAt !== book.addedAt) {
+    if (book.addedAt > 0 && exact.addedAt > 0 && exact.addedAt !== book.addedAt) {
       throw new SharedDownloadAdmissionError('书籍已重建，请重新选择');
+    }
+    if (newDownload && book.addedAt > 0 && exact.addedAt === 0) {
+      throw new SharedDownloadAdmissionError('书籍已从书架移除，请重新选择');
     }
     this.assertSyncTargetAdmission(exact, exact.addedAt, admitBeforeDispatch);
     if (newDownload && book.contentKind !== undefined && exact.contentKind !== book.contentKind) {
@@ -2224,13 +2227,35 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     admitBeforeDispatch?: () => boolean, newDownload: boolean = false,
     current: () => boolean = (): boolean => this.current()): Promise<void> {
     this.assertSyncTargetAdmission(book, expectedAddedAt, admitBeforeDispatch);
-    if (expectedAddedAt === undefined || !this.hasShelfProvider) return;
-    const shelfBooks = await this.shelf(current, false);
-    if (!current()) throw new Error('下载运行环境已关闭');
+    if (expectedAddedAt === undefined) return;
+    let liveShelf: ShelfBook | undefined;
+    if (newDownload && this.runtime.supportsCoreCapability?.('bookshelf.v1') === true && book.sourceId !== 'local') {
+      const data = (await this.runtime.request('bookshelf.get', { sourceId: book.sourceId, bookId: book.bookId },
+        { canDispatch: current, shouldCancel: (): boolean => !current() })).data;
+      if (!current()) throw new Error('下载运行环境已关闭');
+      const raw = data['book'];
+      if (raw !== null && raw !== undefined && typeof raw === 'object' && !Array.isArray(raw)) {
+        const record = raw as JsonObject;
+        const addedAt = typeof record['addedAt'] === 'number' ? record['addedAt'] : 0;
+        const kind = record['contentKind'];
+        const contentKind = kind === 'text' || kind === 'manga' || kind === 'audio' ? kind : undefined;
+        liveShelf = addedAt > 0 ? { ...book, addedAt, contentKind } : undefined;
+      } else {
+        liveShelf = undefined;
+      }
+    } else if (this.hasShelfProvider) {
+      const shelfBooks = await this.shelf(current, false);
+      if (!current()) throw new Error('下载运行环境已关闭');
+      liveShelf = shelfBooks.find((row: ShelfBook): boolean => row.sourceId === book.sourceId && row.bookId === book.bookId);
+    } else {
+      return;
+    }
     this.assertDispatchAdmitted(admitBeforeDispatch);
-    const liveShelf = shelfBooks.find((row: ShelfBook): boolean => row.sourceId === book.sourceId && row.bookId === book.bookId);
     if (liveShelf !== undefined && liveShelf.addedAt !== expectedAddedAt) {
       throw new SharedDownloadAdmissionError('书籍已重建，请重新选择');
+    }
+    if (newDownload && expectedAddedAt > 0 && liveShelf === undefined) {
+      throw new SharedDownloadAdmissionError('书籍已从书架移除，请重新选择');
     }
     if (newDownload && book.contentKind !== undefined && liveShelf !== undefined && liveShelf.contentKind !== book.contentKind)
       throw new SharedDownloadAdmissionError('书源内容类型已变化');

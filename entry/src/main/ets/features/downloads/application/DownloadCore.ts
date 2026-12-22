@@ -1,4 +1,5 @@
 import { readerForegroundWork } from '../../../common/ReaderForegroundWork';
+import { bookshelfSourceNameNeedsLookup, readableBookshelfSourceName } from '../../../common/BookshelfSourceNameProjection';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../common/BookRequestTypes';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
@@ -66,7 +67,15 @@ export function downloadKey(sourceId: string, bookId: string): string {
 // A task or reader seed for a former shelf instance may preserve the title
 // and withdrawal identity, but cannot re-admit that instance for reading.
 export function downloadBookWithoutShelfEntry(book: ShelfBook): ShelfBook {
-  return book.addedAt === 0 || book.sourceId === 'local' ? book : { ...book, contentKind: undefined };
+  return book.addedAt === 0 || book.sourceId === 'local'
+    ? book
+    : { ...book, contentKind: undefined, sourceName: undefined };
+}
+
+function resolveReadableSourceName(sourceId: string, raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return readableBookshelfSourceName(sourceId, trimmed) ? trimmed : undefined;
 }
 
 function record(value: unknown): JsonObject | undefined {
@@ -78,6 +87,7 @@ function record(value: unknown): JsonObject | undefined {
 // source is legacy text. A missing source provides no authority at all.
 function unlistedMedia(book: ShelfBook, source?: JsonObject): ShelfBook {
   let contentKind: 'text' | 'manga' | 'audio' | undefined;
+  let sourceName: string | undefined;
   if (source !== undefined && typeof source['sourceVersion'] === 'string' && source['sourceVersion'].length > 0) {
     let type = source['bookSourceType'] ?? 0;
     if (typeof type === 'string') {
@@ -90,8 +100,9 @@ function unlistedMedia(book: ShelfBook, source?: JsonObject): ShelfBook {
     // A manga source alone cannot admit a new manga book. A previously
     // admitted book still needs the matching manifest and disk proof below.
     if (type === 2 && book.contentKind === 'manga') contentKind = 'manga';
+    sourceName = resolveReadableSourceName(book.sourceId, source['name']);
   }
-  return { ...book, contentKind };
+  return { ...book, contentKind, sourceName };
 }
 
 function binding(value: unknown): ReceiptBinding | undefined {
@@ -610,7 +621,9 @@ export class DownloadCore {
 
   /** One source snapshot per reload. A one-source refresh stays targeted. */
   private async qualifyUnlisted(books: ShelfBook[], current: () => boolean, background: boolean): Promise<ShelfBook[]> {
-    const ids = new Set(books.filter(book => book.addedAt === 0 && book.sourceId !== 'local').map(book => book.sourceId));
+    const needsSource = (book: ShelfBook): boolean =>
+      book.sourceId !== 'local' && (book.addedAt === 0 || bookshelfSourceNameNeedsLookup(book.sourceId, book.sourceName ?? ''));
+    const ids = new Set(books.filter(needsSource).map(book => book.sourceId));
     if (ids.size === 0) return books;
     if (!current()) throw new BookRequestNotDispatchedError('书籍请求已取消');
     const params: JsonObject = { includeBookSource: false };
@@ -626,7 +639,14 @@ export class DownloadCore {
         if (typeof id === 'string' && ids.has(id)) registry.set(id, registry.has(id) ? undefined : source);
       }
     }
-    return books.map(book => book.addedAt === 0 && ids.has(book.sourceId) ? unlistedMedia(book, registry.get(book.sourceId)) : book);
+    return books.map((book: ShelfBook): ShelfBook => {
+      if (!ids.has(book.sourceId)) return book;
+      const source = registry.get(book.sourceId);
+      if (book.addedAt === 0) return unlistedMedia(book, source);
+      if (resolveReadableSourceName(book.sourceId, book.sourceName) !== undefined) return book;
+      const sourceName = source !== undefined ? resolveReadableSourceName(book.sourceId, source['name']) : undefined;
+      return sourceName !== undefined ? { ...book, sourceName } : book;
+    });
   }
 
   /** Re-read only a targeted lightweight book. The full shelf projection already includes all known media. */
@@ -648,7 +668,10 @@ export class DownloadCore {
       throw new Error('书籍已重建，请重新选择');
     const kind = exact['contentKind'];
     const contentKind = kind === 'text' || kind === 'manga' || kind === 'audio' ? kind : undefined;
-    return { ...book, addedAt: exact['addedAt'], contentKind };
+    const sourceName = exact['sourceName'] === undefined
+      ? resolveReadableSourceName(book.sourceId, book.sourceName)
+      : resolveReadableSourceName(book.sourceId, exact['sourceName']);
+    return { ...book, addedAt: exact['addedAt'], contentKind, sourceName };
   }
 
   async rows(input: ShelfBook, current: () => boolean, background: boolean = true,
