@@ -3216,7 +3216,7 @@ test('P1-D #14 & #15: ReaderStandardPage scales classic fallback header height a
     selectHandler.expression.expression.kind === ts.SyntaxKind.ThisKeyword);
   assert.match(selectClick.body.getText(), /this\.current\(\) && this\.selecting/);
   const selectHandlerBody = method(downloadFile, selectHandler.expression.name.text, 'SharedDownloadScene');
-  assert.match(selectHandlerBody.getText(), /this\.selectedBooks\s*=\s*toggleVisibleSelectAllBookKeys\(/);
+  assert.match(selectHandlerBody.getText(), /const next = toggleVisibleSelectAllBookKeys\([\s\S]*?this\.selectedBooks = next;/);
   assert.equal(
     actionObjects.some(o => o.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText() === 'id' && p.initializer.getText() === "'reader-download:manage-cancel'")),
     false,
