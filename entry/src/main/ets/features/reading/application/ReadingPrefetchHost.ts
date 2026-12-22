@@ -153,7 +153,10 @@ export class ReadingPrefetchHost {
     for (const [key, refresh] of this.catalogRefresh) {
       if (refresh.sessionToken === token) {
         refresh.current = undefined;
-        this.catalogRefresh.delete(key);
+        refresh.sessionToken = undefined;
+        if (refresh.confirmedAt === undefined) {
+          this.catalogRefresh.delete(key);
+        }
       }
     }
     if (this.deep?.sessionToken === token) this.retireDeepReading();
@@ -188,7 +191,8 @@ export class ReadingPrefetchHost {
       session.acquisitionMode !== 'online' || !lease.isCurrent() ||
       (sessionToken !== undefined && !sessionToken.isActive())) return;
     const now = Date.now(), prior = this.deep;
-    if (prior === undefined || !prior.current() || !sameRemoteSessionEvidence(prior.session, session)) {
+    if (prior === undefined || !prior.current() || !sameRemoteSessionEvidence(prior.session, session) ||
+      prior.sessionToken !== sessionToken) {
       if (!activity.active) return;
       this.interruptDeep();
       const contentCurrent = this.runtime.readingEntryPreparations?.().captureContentValidity(

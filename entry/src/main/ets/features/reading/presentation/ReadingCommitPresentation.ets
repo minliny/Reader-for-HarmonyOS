@@ -44,6 +44,12 @@ export class ReadingCommitPresentation {
 
   private activePrefetchToken(host: ReadingPrefetchHost): ReadingPrefetchSessionToken {
     if (this.prefetchSessionHost !== host || this.prefetchSessionToken === undefined || !this.prefetchSessionToken.isActive()) {
+      const previousHost = this.prefetchSessionHost;
+      const previousToken = this.prefetchSessionToken;
+      if (previousToken !== undefined && previousHost !== host) {
+        if (previousHost !== undefined) previousHost.retireSession(previousToken);
+        else previousToken.cancel();
+      }
       this.prefetchSessionHost = host;
       this.prefetchSessionToken = host.createSessionToken();
     }
@@ -83,12 +89,13 @@ export class ReadingCommitPresentation {
 
   retire(): void {
     this.completion = undefined;
-    const owner = this.ports.scene().owner;
+    const host = this.prefetchSessionHost;
     const token = this.prefetchSessionToken;
     this.prefetchSessionHost = undefined;
     this.prefetchSessionToken = undefined;
-    if (token !== undefined && owner !== undefined && this.ports.ownsRuntime(owner)) {
-      ReadingPrefetchHost.forRuntime(owner).retireSession(token);
+    if (token !== undefined) {
+      if (host !== undefined) host.retireSession(token);
+      else token.cancel();
     }
   }
 

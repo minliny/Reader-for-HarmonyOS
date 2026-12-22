@@ -919,6 +919,25 @@ export function readerDirectorySaveViewportAnchor(anchor: ReaderDirectoryViewpor
   if (state !== undefined) state.anchor = retained;
 }
 
+function clearAnchorsForBookScope(bookScope: string, runtime?: ReadingGatewayRuntime): void {
+  const targetRuntimeScope = runtime === undefined ? undefined : runtimeScopeToken(runtime);
+  for (const [key, anchor] of directorySession.anchors) {
+    if (anchor.bookId !== bookScope) continue;
+    if (targetRuntimeScope !== undefined && anchor.runtimeScope !== targetRuntimeScope) continue;
+    directorySession.anchors.delete(key);
+  }
+}
+
+export function readerDirectoryDeleteViewportAnchor(bookId: string,
+  surfaceScope?: ReaderDirectorySurfaceScope): void {
+  if (surfaceScope !== undefined) {
+    directorySession.anchors.delete(readerDirectorySurfaceKey(bookId, surfaceScope));
+    return;
+  }
+  const state = readerDirectoryBookState(bookId);
+  if (state !== undefined) state.anchor = undefined;
+}
+
 /** Toolbar Top/Bottom is user navigation even though List does not report a
  * native drag. Notify the mounted tree before Scroller moves its viewport. */
 export function readerDirectoryObserveScrollIntent(bookId: string, onIntent: () => void,
@@ -932,7 +951,9 @@ export function readerDirectoryObserveScrollIntent(bookId: string, onIntent: () 
   observers.add(onIntent);
   return (): void => {
     observers?.delete(onIntent);
-    if (observers?.size === 0) scrollIntentObservers.delete(key);
+    if (observers !== undefined && scrollIntentObservers.get(key) === observers && observers.size === 0) {
+      scrollIntentObservers.delete(key);
+    }
   };
 }
 
@@ -955,7 +976,9 @@ export function readerDirectoryObserveScrollCommand(bookId: string, onCommand: (
   observers.add(onCommand);
   return (): void => {
     observers?.delete(onCommand);
-    if (observers?.size === 0) scrollCommandObservers.delete(key);
+    if (observers !== undefined && scrollCommandObservers.get(key) === observers && observers.size === 0) {
+      scrollCommandObservers.delete(key);
+    }
   };
 }
 
@@ -974,7 +997,11 @@ export function readerDirectoryAdmitRevision(bookId: string, revision: string, r
   const existing = readerDirectoryBookState(bookId, true, runtime);
   if (existing === undefined) return false;
   const accepted = existing.revision === undefined || existing.revision === revision;
-  if (!accepted) { existing.ids.clear(); existing.anchor = undefined; }
+  if (!accepted) {
+    existing.ids.clear();
+    existing.anchor = undefined;
+    clearAnchorsForBookScope(bookId, runtime);
+  }
   existing.revision = revision;
   return accepted;
 }
@@ -993,23 +1020,25 @@ export function readerDirectoryToggleCollapsed(bookId: string, revision: string,
 
 export async function openReaderDirectoryNavigation(gateway: ReaderDirectoryNavigationPort,
   query: ReaderDirectoryNavigationQuery, isCurrent: () => boolean,
-  onUnavailable?: (reason: string) => void): Promise<ReaderDirectoryNavigationReady | undefined> {
+  onUnavailable?: (reason: string) => void,
+  runtime?: ReadingGatewayRuntime): Promise<ReaderDirectoryNavigationReady | undefined> {
   if (!isCurrent()) return undefined;
   const stateKey = readerDirectoryScopeKey(query.sourceId ?? 'local', query.bookId);
   if (query.locateCurrent) {
-    const state = readerDirectoryBookState(stateKey);
+    const state = readerDirectoryBookState(stateKey, false, runtime);
     if (state !== undefined && query.collapsedNodeIds === undefined) state.anchor = undefined;
+    if (query.collapsedNodeIds === undefined) clearAnchorsForBookScope(stateKey, runtime);
     query = { ...query, anchorNodeId: undefined };
   }
   // An explicit display override belongs to this view; Full keeps its folds.
-  const collapsedNodeIds = query.collapsedNodeIds ?? readerDirectoryCollapsedIds(stateKey);
+  const collapsedNodeIds = query.collapsedNodeIds ?? readerDirectoryCollapsedIds(stateKey, runtime);
   let activeCollapsedIds: string[] = collapsedNodeIds;
   let opened = await gateway.open({ ...query, collapsedNodeIds }, isCurrent);
   if (opened.status !== 'ready' || !isCurrent()) {
     if (isCurrent() && opened.status === 'unavailable') onUnavailable?.(opened.reason);
     return undefined;
   }
-  if (!readerDirectoryAdmitRevision(stateKey, opened.navigationRevision)) {
+  if (!readerDirectoryAdmitRevision(stateKey, opened.navigationRevision, runtime)) {
     // A new source revision invalidates stored node ids. Reopen with the
     // documented default-expanded state before publishing a visible view.
     activeCollapsedIds = [];
@@ -1018,13 +1047,13 @@ export async function openReaderDirectoryNavigation(gateway: ReaderDirectoryNavi
       if (isCurrent() && opened.status === 'unavailable') onUnavailable?.(opened.reason);
       return undefined;
     }
-    readerDirectoryAdmitRevision(stateKey, opened.navigationRevision);
+    readerDirectoryAdmitRevision(stateKey, opened.navigationRevision, runtime);
   }
   if (query.locateCurrent) {
     // Core supplies the nearest visible ancestor of a collapsed target.
     // Stage ancestor expansion in a cloned set and publish only after the final
     // target view is admitted, so a failed or cancelled reopen never mutates shared folds.
-    const sharedState = query.collapsedNodeIds === undefined ? readerDirectoryBookState(stateKey) : undefined;
+    const sharedState = query.collapsedNodeIds === undefined ? readerDirectoryBookState(stateKey, false, runtime) : undefined;
     const expandedIds = new Set<string>(activeCollapsedIds);
     let expandedAny = false;
     for (let depth = 0; depth < 33 && opened.currentAncestorNodeId !== undefined; depth += 1) {

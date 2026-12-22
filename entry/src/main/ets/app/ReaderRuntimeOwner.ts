@@ -1031,7 +1031,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       }
     } finally {
       clearLibraryActivationCacheResets(this);
-      if (ReaderRuntimeOwner.isCurrent(this)) clearReaderDirectoryBookStatesForRuntime(this);
+      clearReaderDirectoryBookStatesForRuntime(this);
       MangaBookPresentation.resetForOwner(this);
       MangaRetainedTileCache.trimUnprotectedAll(this);
       HttpExecuteHost.instance.clearRuntimeState();

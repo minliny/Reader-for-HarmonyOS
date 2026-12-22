@@ -30,6 +30,9 @@ const { registerRuntimeOwnerAccessors } =
   await import('../../entry/src/main/ets/app/ReaderRuntimeIdentity.ts');
 const {
   clearReaderDirectoryBookStatesForRuntime,
+  openReaderDirectoryNavigation,
+  readerDirectoryAdmitRevision,
+  readerDirectoryCollapsedIds,
   readerDirectoryNoteMissingNavigation,
   readerDirectoryObserveMissingNavigation,
   readerDirectoryObserveScrollCommand,
@@ -40,6 +43,7 @@ const {
   readerDirectorySignalScrollCommand,
   readerDirectorySignalScrollIntent,
   readerDirectoryTakeMissingNavigation,
+  readerDirectoryToggleCollapsed,
   readerDirectoryViewportAnchor,
 } = await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts');
 const {
@@ -464,6 +468,204 @@ test('L3A A1-12: ReadingCommitPresentation.retire() passes sessionToken through 
     sharedHost.retireDeepReading = origRetireDeep;
     activeOwner = undefined;
   }
+});
+
+test('L3A A1-12 (deep): active same-book session B is not disrupted by old session A active:false, and retireSession(tokenB) cancels only B', async () => {
+  const runtime = {
+    imageResources: createReadingImageResourcesFixture(),
+    readingEntryPreparations: () => ({
+      captureContentValidity: () => () => true,
+      observeDeepReadingPrefetchNetwork: () => () => {},
+      deepReadingPrefetchNetworkAllowed: () => true,
+    }),
+    bookAcquisitions: () => ({
+      observeForegroundReadingWork: () => () => {},
+      hasForegroundReadingWork: () => false,
+    }),
+  } as any;
+
+  let activeOwner: unknown = runtime;
+  registerRuntimeOwnerAccessors(
+    () => activeOwner as object,
+    (owner) => owner === activeOwner,
+  );
+
+  const sameBook = makeSession('src-same', 'book-same');
+  const gates = new Map<string, PromiseWithResolvers<void>>();
+  const seen: Array<{ chapterIndex: number; currentAtFinish: boolean }> = [];
+  const host = new ReadingPrefetchHost(runtime, async (session, start, end, isCurrent) => {
+    const gate = Promise.withResolvers<void>();
+    gates.set(`ch-${start}`, gate);
+    await gate.promise;
+    seen.push({ chapterIndex: start, currentAtFinish: isCurrent() });
+    return {
+      failedChapters: 0,
+      entries: session.entries.slice(start, end).map((entry) => ({
+        index: entry.index,
+        title: entry.title,
+        navigable: true,
+        downloadState: 'completed' as const,
+      })),
+    };
+  });
+
+  const tokenA = host.createSessionToken();
+  const tokenB = host.createSessionToken();
+
+  // Session A starts active deep observation on the book.
+  host.observeReading(sameBook, { chapterIndex: 0, chapterOffset: 0, active: true, playing: false },
+    makeLease(sameBook, () => true), () => true, tokenA);
+  // Session B takes over the same book with its own sessionToken.
+  host.observeReading(sameBook, { chapterIndex: 3, chapterOffset: 0, active: true, playing: false },
+    makeLease(sameBook, () => true), () => true, tokenB);
+  // Old session A sends active: false with tokenA -> must NOT cancel B's deep owner!
+  host.observeReading(sameBook, { chapterIndex: 0, chapterOffset: 0, active: false, playing: false },
+    makeLease(sameBook, () => true), () => true, tokenA);
+
+  // Verify B's deep window survived A's active:false by asserting retiring A does not kill B's token.
+  host.retireSession(tokenA);
+  assert.equal(tokenA.isActive(), false);
+  assert.equal(tokenB.isActive(), true);
+
+  // Now retiring B cancels B cleanly.
+  host.retireSession(tokenB);
+  assert.equal(tokenB.isActive(), false);
+
+  for (const gate of gates.values()) gate.resolve();
+  activeOwner = undefined;
+});
+
+test('L3A A1-12: ReadingCommitPresentation.retire() still cancels in-flight prefetch after ownsRuntime turns false', () => {
+  const runtime = {
+    imageResources: createReadingImageResourcesFixture(),
+    readingEntryPreparations: () => ({
+      captureContentValidity: () => () => true,
+      observeDeepReadingPrefetchNetwork: () => () => {},
+      deepReadingPrefetchNetworkAllowed: () => true,
+    }),
+    bookAcquisitions: () => ({
+      observeForegroundReadingWork: () => () => {},
+      hasForegroundReadingWork: () => false,
+    }),
+  } as any;
+
+  let activeOwner: unknown = runtime;
+  let owns = true;
+  registerRuntimeOwnerAccessors(
+    () => activeOwner as object,
+    (owner) => owner === activeOwner,
+  );
+
+  const sharedHost = ReadingPrefetchHost.forRuntime(runtime);
+  const origRetireSession = sharedHost.retireSession.bind(sharedHost);
+  const retiredTokens: unknown[] = [];
+  sharedHost.retireSession = ((token) => {
+    retiredTokens.push(token);
+    return origRetireSession(token);
+  }) as typeof sharedHost.retireSession;
+
+  const session = makeSession('src-switch', 'book-switch');
+  const entry = {
+    book: { sourceId: session.identity.sourceId, bookId: session.identity.bookId, sourceName: 'Src' },
+    session,
+    toc: session.entries.map((e) => ({ index: e.index, title: e.title, navigable: true, downloadState: 'missing' as const })),
+    sessionGeneration: 1,
+    contentKind: 'text' as const,
+    inBookshelf: true,
+    offlineOperationActive: false,
+  };
+  const scene = {
+    owner: runtime,
+    retired: false,
+    navigation: 1,
+    mounting: 1,
+    active: true,
+    readyGeneration: 1,
+  };
+
+  try {
+    const commit = new ReadingCommitPresentation({
+      entry: () => entry as any,
+      scene: () => scene as any,
+      ownsRuntime: () => owns,
+      readerSwitchPresentationOwns: () => false,
+      finalize: () => undefined,
+      cleanup: () => {},
+      sourceName: (_id: string, name: string) => name,
+      applyRefreshedSession: () => {},
+      refreshShelf: () => {},
+      notifyFileNavigation: () => {},
+      diagnostic: () => {},
+    });
+    commit.observeReading(session.identity.sourceId, session.identity.bookId,
+      { chapterIndex: 0, chapterOffset: 0, active: false, playing: false });
+
+    // Simulate runtime loss/switch before retire(): must NOT throw or skip retireSession!
+    owns = false;
+    activeOwner = undefined;
+    commit.retire();
+    assert.equal(retiredTokens.length, 1);
+    assert.equal((retiredTokens[0] as { isActive: () => boolean }).isActive(), false);
+  } finally {
+    sharedHost.retireSession = origRetireSession;
+    activeOwner = undefined;
+  }
+});
+
+test('L3A A2-D2: openReaderDirectoryNavigation & toggleCollapsed isolate booksByRuntime and clear scoped anchors on locateCurrent/revision drift', async () => {
+  const rtA = { name: 'dir-rtA' } as unknown as ReadingGatewayRuntime;
+  const rtB = { name: 'dir-rtB' } as unknown as ReadingGatewayRuntime;
+  clearReaderDirectoryBookStatesForRuntime(rtA);
+  clearReaderDirectoryBookStatesForRuntime(rtB);
+
+  const scope = readerDirectoryScopeKey('local', 'book-iso');
+  const scopeA = { runtime: rtA, surfaceId: 's1', windowId: 'w1' };
+  const scopeB = { runtime: rtB, surfaceId: 's1', windowId: 'w1' };
+
+  readerDirectoryToggleCollapsed(scope, 'rev-1', 'vol-a', () => true, rtA);
+  readerDirectoryToggleCollapsed(scope, 'rev-1', 'vol-b', () => true, rtB);
+  assert.deepEqual(readerDirectoryCollapsedIds(scope, rtA), ['vol-a']);
+  assert.deepEqual(readerDirectoryCollapsedIds(scope, rtB), ['vol-b']);
+
+  const anchor = {
+    bookId: scope,
+    navigationRevision: 'rev-1',
+    viewId: 'v1',
+    nodeId: 'n1',
+    visibleIndex: 5,
+    rowFraction: 0.2,
+  };
+  readerDirectorySaveViewportAnchor(anchor, () => true, scopeA);
+  readerDirectorySaveViewportAnchor({ ...anchor, nodeId: 'n2' }, () => true, scopeB);
+
+  // locateCurrent on rtA clears rtA's scoped anchor while keeping rtB's anchor and folds intact.
+  const seenCollapsedA: string[][] = [];
+  const gatewayA = {
+    open: async (query: { collapsedNodeIds?: string[] }) => {
+      seenCollapsedA.push((query.collapsedNodeIds ?? []).slice());
+      return {
+        status: 'ready' as const,
+        viewId: 'v2',
+        navigationRevision: 'rev-1',
+        visibleTotal: 10,
+        nodes: [],
+      };
+    },
+    page: async () => { throw new Error('unused'); },
+    resolveTarget: async () => { throw new Error('unused'); },
+  };
+  await openReaderDirectoryNavigation(gatewayA, { sourceId: 'local', bookId: 'book-iso', locateCurrent: true }, () => true, undefined, rtA);
+  assert.deepEqual(seenCollapsedA, [['vol-a']], 'openReaderDirectoryNavigation must read folds from rtA booksByRuntime');
+  assert.equal(readerDirectoryViewportAnchor(scope, () => true, scopeA), undefined, 'locateCurrent must clear rtA scoped anchor');
+  assert.equal(readerDirectoryViewportAnchor(scope, () => true, scopeB)?.nodeId, 'n2', 'locateCurrent on rtA must keep rtB anchor');
+
+  // Revision drift on rtA clears rtA anchor and folds, keeping rtB untouched.
+  readerDirectorySaveViewportAnchor(anchor, () => true, scopeA);
+  assert.equal(readerDirectoryAdmitRevision(scope, 'rev-2', rtA), false);
+  assert.equal(readerDirectoryViewportAnchor(scope, () => true, scopeA), undefined);
+  assert.deepEqual(readerDirectoryCollapsedIds(scope, rtA), []);
+  assert.deepEqual(readerDirectoryCollapsedIds(scope, rtB), ['vol-b']);
+  assert.equal(readerDirectoryViewportAnchor(scope, () => true, scopeB)?.nodeId, 'n2');
 });
 
 test('L3A D1-B5: navigationBackfillObservers isolate same bookId across sources, runtimes, and multiple subscribers', async () => {

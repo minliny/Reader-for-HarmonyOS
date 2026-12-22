@@ -26,6 +26,7 @@ import {
   isReaderDirectoryViewStale,
   withReaderDirectoryViewId,
   openReaderDirectoryNavigation,
+  readerDirectoryDeleteViewportAnchor,
   readerDirectoryNoteMissingNavigation,
   readerDirectoryObserveScrollCommand,
   readerDirectoryObserveScrollIntent,
@@ -261,7 +262,9 @@ export struct ReaderDirectoryNavigationSurface {
   }
 
   aboutToDisappear(): void {
-    this.resetTree();
+    const anchorBookScope = this.treeScope.length > 0 ? this.treeScope : this.scope();
+    this.resetTree(false);
+    readerDirectoryDeleteViewportAnchor(anchorBookScope, this.anchorScope());
     this.mounted = false;
     this.invalidateRead();
     this.removeScrollObserver?.();
@@ -439,7 +442,7 @@ export struct ReaderDirectoryNavigationSurface {
     if (!this.rowInput() || this.view === undefined || !node.hasChildren) return;
     if (this.hasPendingLocate()) this.consumeLocate();
     this.captureViewportAnchor();
-    readerDirectoryToggleCollapsed(this.scope(), this.view.navigationRevision, node.nodeId, this.directoryStateCurrent);
+    readerDirectoryToggleCollapsed(this.scope(), this.view.navigationRevision, node.nodeId, this.directoryStateCurrent, this.runtime);
     this.retriedStale = false;
     this.open();
   }
@@ -459,7 +462,7 @@ export struct ReaderDirectoryNavigationSurface {
       collapsedNodeIds: this.mangaDisplay && this.mangaQuickDisplay && query.trim().length === 0 ? [] : undefined };
     let reason: string = '';
     const unavailable = (failure: string): void => { reason = failure; };
-    let opened = await openReaderDirectoryNavigation(gateway, inputs, current, unavailable);
+    let opened = await openReaderDirectoryNavigation(gateway, inputs, current, unavailable, this.runtime);
     if (opened === undefined && current() && sourceId === 'local' && reason === 'navigationMissingOrStale') {
       const runtime = this.runtime, revision = this.openRevision;
       const result: ReaderDirectoryBackfillResult | undefined = this.prepareLocalTxt && runtime !== undefined ?
@@ -602,9 +605,9 @@ export struct ReaderDirectoryNavigationSurface {
       .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
   }
 
-  private resetTree(): void {
+  private resetTree(captureAnchor: boolean = true): void {
     if (this.view === undefined) return;
-    this.captureViewportAnchor();
+    if (captureAnchor) this.captureViewportAnchor();
     this.clearChapterPress();
     this.view = undefined;
     this.treeGeneration += 1;

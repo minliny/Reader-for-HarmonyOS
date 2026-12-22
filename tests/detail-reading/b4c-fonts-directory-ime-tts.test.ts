@@ -135,6 +135,7 @@ registerStrictHarmonyHooks({
       export function retainReaderDirectoryPagePrefix() {}
       export function releaseReaderDirectoryPagePrefix() { return 0; }
       export function readerDirectorySaveViewportAnchor() {}
+      export function readerDirectoryDeleteViewportAnchor() {}
       export function readerDirectoryScopeKey(s, b) { return s + ':' + b; }
       export function readerDirectoryToggleCollapsed() {}
       export function readerDirectoryViewportAnchor() { return undefined; }
