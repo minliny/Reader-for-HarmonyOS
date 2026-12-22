@@ -151,6 +151,7 @@ export class ReadingEntryPresentation {
   sessionActive: boolean = false;
   readyGeneration: number = 0;
   directoryCurrentChapterIndex: number = -1;
+  directoryCurrentChapterOffsetScalar: number = 0;
   directoryReadProgress: number = -1;
   directoryChapterProgress: number = -1;
   directoryChapterTitle: string = '';
@@ -339,11 +340,15 @@ export class ReadingEntryPresentation {
     chapterTitle: string,
     readProgress: number = -1,
     chapterProgress: number = -1,
+    chapterOffsetScalar: number = 0,
   ): void {
     this.directoryCurrentChapterIndex = chapterIndex;
     this.directoryChapterTitle = chapterTitle;
     this.directoryReadProgress = readProgress;
     this.directoryChapterProgress = chapterProgress;
+    this.directoryCurrentChapterOffsetScalar = Number.isFinite(chapterOffsetScalar)
+      ? Math.max(0, Math.floor(chapterOffsetScalar))
+      : 0;
   }
 
   resetDirectoryPosition(): void {
@@ -551,6 +556,7 @@ export class ReadingEntryPresentation {
       chapterTitle,
       sameChapter ? this.directoryReadProgress : -1,
       sameChapter ? this.directoryChapterProgress : -1,
+      sameChapter ? this.directoryCurrentChapterOffsetScalar : 0,
     );
     this.protectReadingChapter(owner, chapterIndex);
     if (this.contentKind === 'manga') this.mangaCommittedRequestGeneration = this.mangaChapterRequestGeneration;
@@ -691,9 +697,14 @@ export class ReadingEntryPresentation {
     const current = (): boolean => visible() && !this.sessionActive && this.detailDirectoryPresentationGeneration === opening &&
       this.book?.sourceId === sourceId && this.book?.bookId === bookId &&
       this.book.contentKind !== 'manga';
-    const publishChapter = (index: number, readProgress: number, chapterProgress: number): void => {
+    const publishChapter = (
+      index: number,
+      readProgress: number,
+      chapterProgress: number,
+      chapterOffsetScalar: number = 0,
+    ): void => {
       const entry = this.toc.find((chapter: LocalReadingTocEntry): boolean => chapter.index === index);
-      this.setDirectoryPosition(index, entry?.title ?? '', readProgress, chapterProgress);
+      this.setDirectoryPosition(index, entry?.title ?? '', readProgress, chapterProgress, chapterOffsetScalar);
     };
     const saved = books?.find((item: ShelfBook): boolean => item.sourceId === sourceId && item.bookId === bookId);
     const savedChapterIndex = saved?.readingPosition?.chapterIndex ?? saved?.currentChapterIndex;
@@ -719,7 +730,8 @@ export class ReadingEntryPresentation {
         if (current() && restored !== undefined && (restored.chapterIndex >= 0 || this.directoryCurrentChapterIndex < 0)) {
           publishChapter(restored.chapterIndex,
             retainedSavedReadProgress(restored.chapterIndex, restored.chapterProgress),
-            restored.chapterIndex >= 0 ? restored.chapterProgress : -1);
+            restored.chapterIndex >= 0 ? restored.chapterProgress : -1,
+            restored.chapterIndex >= 0 ? (restored.chapterOffset ?? 0) : 0);
         }
       }).catch((): void => { /* Keep the exact shelf projection when the display read is unavailable. */ });
   }

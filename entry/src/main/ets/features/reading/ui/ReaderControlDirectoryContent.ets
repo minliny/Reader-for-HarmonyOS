@@ -46,6 +46,7 @@ export struct ReaderControlDirectoryContent {
   @Prop catalogReadablePosition: number = -1;
   onRequireCompleteCatalog: () => void = (): void => {};
   @Prop currentChapterIndex: number = -1;
+  @Prop currentChapterOffsetScalar: number = 0;
   @Prop @Watch('openList') tab: string = 'directory';
   @Prop @Watch('openList') sessionKey: string = '';
   @Prop bookmarkIdentity: ReaderBookIdentity | undefined = undefined;
@@ -233,6 +234,7 @@ export struct ReaderControlDirectoryContent {
         tab: this.tab,
         opening: this.sessionKey,
         currentChapterIndex: this.currentChapterIndex,
+        currentChapterOffsetScalar: this.currentChapterOffsetScalar,
         compact: true,
         compactViewportHeight: readerControlDirectoryCatalogViewportHeight(this.availableHeight, this.tabHeight()),
         editingHost: this.editingHost,

@@ -63,6 +63,7 @@ export struct ReaderFullDirectory {
   @Prop bookKind: string = '';
   @Prop chapterTitle: string = '';
   @Prop currentChapterIndex: number = -1;
+  @Prop currentChapterOffsetScalar: number = 0;
   @Prop currentPageOrdinal: number = -1;
   @Prop currentPageTotal: number = -1;
   @Prop entries: LocalReadingTocEntry[] = [];
@@ -587,7 +588,9 @@ export struct ReaderFullDirectory {
         bookmarkLoadMessage: this.directoryRecovery.bookmarks.message,
         navigationRevision: this.rulesRevision, navigationPortFactory: this.navigationPortFactory,
         prepareLocalTxt: this.catalogContext === 'detail' && this.sourceId === 'local' && isReaderLocalTxtFormat(this.bookKind),
-        currentChapterIndex: this.currentChapterIndex, availableWidth: this.geometry.content.frame.width,
+        currentChapterIndex: this.currentChapterIndex,
+        currentChapterOffsetScalar: this.currentChapterOffsetScalar,
+        availableWidth: this.geometry.content.frame.width,
         interactionEnabled: this.current() && !this.selectionBusy && !this.rules,
         inputCurrent: (): boolean => this.catalogCurrent(opening), downloadEnabled: this.manga ? this.mangaDownloadEnabled : this.sourceId !== 'local',
         bookmarkWriteEnabled: this.directoryRecovery.bookmarkWriteEnabled === true, bookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
