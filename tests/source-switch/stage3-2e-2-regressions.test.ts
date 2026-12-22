@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { chmodSync, existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -498,17 +499,11 @@ test('2E-2 ② D2-1.3 (P1-1): pre-dispatch cancel with cleanup save failure does
     await chmod(dir, 0o755).catch(() => {});
     await rm(dir, { recursive: true, force: true });
   });
+  const intentPath = join(dir, INTENT_FILE);
   const commits: JsonObject[] = [];
-  let checks = 0;
   let admitted = true;
   const runtime = makeMangaRuntime(dir, async (method, params) => {
     if (method === 'manga.sourceSwitch.operation.query.v1') {
-      // Flip admitted to false AND make dir read-only after readHead returns,
-      // so initial save succeeds, pre-dispatch check cancels, and cleanup save fails!
-      checks += 1;
-      if (checks === 1) {
-        return { data: { head: null, receipt: null } };
-      }
       return { data: { head: null, receipt: null } };
     }
     if (method === 'manga.sourceSwitch.commit.v2') {
@@ -517,13 +512,12 @@ test('2E-2 ② D2-1.3 (P1-1): pre-dispatch cancel with cleanup save failure does
     }
     throw new Error(`unexpected ${method}`);
   });
-  // Use a Proxy on admitted check: first calls true (so save succeeds), call right before commitSaved flips false + chmod 0o555.
+  // Flip admitted to false and lock the directory synchronously ONLY AFTER the intent file
+  // has actually been persisted on disk, guaranteeing we hit the pre-dispatch cancel cleanup path.
   const origAdmitted = () => {
-    checks += 1;
-    // After initial save completes, commit() checks current() before calling commitSaved.
-    if (checks >= 5 && admitted) {
+    if (admitted && existsSync(intentPath)) {
       admitted = false;
-      void chmod(dir, 0o555);
+      chmodSync(dir, 0o555);
       return false;
     }
     return admitted;
@@ -539,13 +533,11 @@ test('2E-2 ② D2-1.3 (P1-1): pre-dispatch cancel with cleanup save failure does
   // Restore dir permissions so cleanup works cleanly.
   await chmod(dir, 0o755);
   assert.ok(
-    caught instanceof MangaSwitchRecoveryError || caught instanceof BookRequestNotDispatchedError,
-    `expected MangaSwitchRecoveryError or BookRequestNotDispatchedError, got ${String(caught)}`,
+    caught instanceof MangaSwitchRecoveryError,
+    `expected MangaSwitchRecoveryError, got ${String(caught)}`,
   );
-  if (caught instanceof MangaSwitchRecoveryError) {
-    assert.equal(typeof caught.reconcile, 'function');
-    assert.equal(await caught.reconcile!(), true);
-  }
+  assert.equal(typeof caught.reconcile, 'function');
+  assert.equal(await caught.reconcile!(), true);
 });
 
 test('2E-2 ② D2-1.3 (P1-2): in-page reconcile terminates when head.sequence >= op.sequence with null receipt and preserves concurrent record', async t => {

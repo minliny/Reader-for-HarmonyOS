@@ -305,6 +305,7 @@ export class MangaSwitchOperations {
           try {
             await this.removeIntentById(operation.operationId);
           } catch (_) {
+            await this.markIntentRejected(operation.operationId);
             throw new MangaSwitchRecoveryError('漫画换源已取消，原请求尚未清理', false,
               (): Promise<boolean> => this.legacyWrites.enqueue((): Promise<boolean> => this.removeIntentById(operation.operationId)));
           }
@@ -391,7 +392,7 @@ export class MangaSwitchOperations {
         const remaining = records.filter(item => item !== record);
         const result = await this.recovery(record, remaining);
         outcomes.push(result);
-        if (result.fact === 'confirmed') records = remaining;
+        if (result.fact === 'confirmed' || result.fact === 'rejected') records = remaining;
       }
       return outcomes;
     });
