@@ -20,11 +20,13 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   ReaderDirectoryLocalPreparation,
   ReaderDirectoryNavigationGateway,
+  allocateReaderDirectorySurfaceId,
   backfillRetainedReaderDirectoryNavigation,
   isReaderDirectoryTargetRetryable,
   isReaderDirectoryViewStale,
   withReaderDirectoryViewId,
   openReaderDirectoryNavigation,
+  readerDirectoryDeleteViewportAnchor,
   readerDirectoryNoteMissingNavigation,
   readerDirectoryObserveScrollCommand,
   readerDirectoryObserveScrollIntent,
@@ -38,6 +40,7 @@ import {
   type ReaderDirectoryNavigationPortFactory,
   type ReaderDirectoryNavigationQuery,
   type ReaderDirectoryNavigationReady,
+  type ReaderDirectorySurfaceScope,
   type ReaderDirectoryViewportAnchor,
 } from '../application/ReaderDirectoryNavigation';
 import { readerDirectoryNavigationRowKey, resolveReaderDirectoryNavigationRowMetrics, type ReaderDirectoryNavigationRowMetrics } from '../presentation/ReaderDirectoryProjection';
@@ -197,6 +200,8 @@ export struct ReaderDirectoryNavigationSurface {
   private readonly feedback = new ReaderTransientFeedback();
   private gateway: ReaderDirectoryNavigationPort | undefined = undefined;
   private runtime: ReaderRuntimeOwner | undefined = undefined;
+  private surfaceInstanceId: string = allocateReaderDirectorySurfaceId();
+  private windowId: string = '';
   private mounted: boolean = false;
   private generation: number = 0;
   private timer: number = -1;
@@ -251,12 +256,15 @@ export struct ReaderDirectoryNavigationSurface {
 
   aboutToAppear(): void {
     this.runtime = this.navigationPortFactory === undefined ? ReaderRuntimeOwner.current() : ReaderRuntimeOwner.directoryStateOwner();
+    this.windowId = this.resolveWindowId();
     this.mounted = true;
     this.onIdentityChanged();
   }
 
   aboutToDisappear(): void {
-    this.resetTree();
+    const anchorBookScope = this.treeScope.length > 0 ? this.treeScope : this.scope();
+    this.resetTree(false);
+    readerDirectoryDeleteViewportAnchor(anchorBookScope, this.anchorScope());
     this.mounted = false;
     this.invalidateRead();
     this.removeScrollObserver?.();
@@ -269,6 +277,26 @@ export struct ReaderDirectoryNavigationSurface {
   }
 
   private scope(): string { return readerDirectoryScopeKey(this.sourceId, this.bookId); }
+
+  private resolveWindowId(): string {
+    try {
+      const id = this.getUIContext().getWindowId();
+      return Number.isFinite(id) ? String(id) : '';
+    } catch (_error) {
+      return '';
+    }
+  }
+
+  private anchorScope(): ReaderDirectorySurfaceScope {
+    const surfaceId = this.openRevision.length > 0
+      ? `${this.openRevision}:${this.surfaceInstanceId}`
+      : this.surfaceInstanceId;
+    return { runtime: this.runtime, surfaceId, windowId: this.windowId };
+  }
+
+  private scrollScope(): ReaderDirectorySurfaceScope {
+    return { runtime: this.runtime, surfaceId: this.openRevision, windowId: this.windowId };
+  }
 
   private readonly directoryStateCurrent = (): boolean =>
     this.mounted && (this.runtime === undefined ? this.navigationPortFactory !== undefined : this.runtime.admitsDirectoryState());
@@ -292,7 +320,8 @@ export struct ReaderDirectoryNavigationSurface {
     if (!this.directoryStateCurrent()) return;
     this.invalidateRead();
     this.removeScrollObserver?.();
-    this.removeScrollObserver = readerDirectoryObserveScrollIntent(this.scope(), (): void => this.userScroll());
+    const scrollScope = this.scrollScope();
+    this.removeScrollObserver = readerDirectoryObserveScrollIntent(this.scope(), (): void => this.userScroll(), scrollScope);
     this.removeScrollCommand?.();
     const scope = this.scope();
     this.removeScrollCommand = readerDirectoryObserveScrollCommand(scope, (): void => {
@@ -302,7 +331,7 @@ export struct ReaderDirectoryNavigationSurface {
           this.onScrollSettled();
         }
       }, 0);
-    });
+    }, scrollScope);
     this.resetTree();
     this.onTreeStateChange(false);
     this.failed = false;
@@ -413,7 +442,7 @@ export struct ReaderDirectoryNavigationSurface {
     if (!this.rowInput() || this.view === undefined || !node.hasChildren) return;
     if (this.hasPendingLocate()) this.consumeLocate();
     this.captureViewportAnchor();
-    readerDirectoryToggleCollapsed(this.scope(), this.view.navigationRevision, node.nodeId, this.directoryStateCurrent);
+    readerDirectoryToggleCollapsed(this.scope(), this.view.navigationRevision, node.nodeId, this.directoryStateCurrent, this.runtime);
     this.retriedStale = false;
     this.open();
   }
@@ -425,7 +454,7 @@ export struct ReaderDirectoryNavigationSurface {
     const filter = JSON.stringify([query.trim(), this.ascending]);
     const startAtCatalogTop = shouldStartDirectoryFilterAtTop(this.mangaFullCatalog, locateActive, query, this.consumedFilter, filter);
     const locate = locateActive || this.mangaQuickDisplay && this.view === undefined && this.currentChapterIndex >= 0 && query.trim() === '';
-    const anchor = locate || startAtCatalogTop ? undefined : readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent);
+    const anchor = locate || startAtCatalogTop ? undefined : readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent, this.anchorScope());
     const inputs: ReaderDirectoryNavigationQuery = { sourceId, bookId, query, descending: !this.ascending,
       chapterIndex: this.currentChapterIndex < 0 ? undefined : this.currentChapterIndex,
       chapterOffsetScalar: this.currentChapterIndex < 0 ? undefined : Math.max(0, Math.floor(this.currentChapterOffsetScalar)),
@@ -433,7 +462,7 @@ export struct ReaderDirectoryNavigationSurface {
       collapsedNodeIds: this.mangaDisplay && this.mangaQuickDisplay && query.trim().length === 0 ? [] : undefined };
     let reason: string = '';
     const unavailable = (failure: string): void => { reason = failure; };
-    let opened = await openReaderDirectoryNavigation(gateway, inputs, current, unavailable);
+    let opened = await openReaderDirectoryNavigation(gateway, inputs, current, unavailable, this.runtime);
     if (opened === undefined && current() && sourceId === 'local' && reason === 'navigationMissingOrStale') {
       const runtime = this.runtime, revision = this.openRevision;
       const result: ReaderDirectoryBackfillResult | undefined = this.prepareLocalTxt && runtime !== undefined ?
@@ -441,9 +470,9 @@ export struct ReaderDirectoryNavigationSurface {
           backfillRetainedReaderDirectoryNavigation(runtime, bookId, (): boolean =>
             this.mounted && this.bookId === bookId && this.sourceId === sourceId && this.openRevision === revision &&
             ReaderRuntimeOwner.isCurrent(runtime), 'txt')) :
-        await readerDirectoryNoteMissingNavigation(bookId, reason, retry);
+        await readerDirectoryNoteMissingNavigation(bookId, reason, retry, sourceId, runtime);
       if (!current()) return undefined;
-      if (result?.status === 'ready') opened = await openReaderDirectoryNavigation(gateway, inputs, current, unavailable);
+      if (result?.status === 'ready') opened = await openReaderDirectoryNavigation(gateway, inputs, current, unavailable, runtime);
       else if (result?.reason === 'NoStructure') reason = 'NoStructure';
     }
     if (!current()) return undefined;
@@ -576,9 +605,9 @@ export struct ReaderDirectoryNavigationSurface {
       .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
   }
 
-  private resetTree(): void {
+  private resetTree(captureAnchor: boolean = true): void {
     if (this.view === undefined) return;
-    this.captureViewportAnchor();
+    if (captureAnchor) this.captureViewportAnchor();
     this.clearChapterPress();
     this.view = undefined;
     this.treeGeneration += 1;
@@ -863,14 +892,14 @@ export struct ReaderDirectoryNavigationSurface {
         // clamped row fraction would move that row under the fixed header.
         if (inset > 0) anchor.leadingInsetProgress = Math.max(0, 1 - rect.y / inset);
       }
-      readerDirectorySaveViewportAnchor(anchor, this.directoryStateCurrent);
+      readerDirectorySaveViewportAnchor(anchor, this.directoryStateCurrent, this.anchorScope());
     } catch (_error) { /* The native List may be between layout frames. */ }
   }
 
   private planPosition(adoptingView: boolean = false): DirectoryPositionPlanSpec | undefined {
     const view = this.view;
     if (view === undefined) return undefined;
-    const anchor = readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent);
+    const anchor = readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent, this.anchorScope());
     return resolveDirectoryPositionPlan(adoptingView, this.mangaDisplay, this.mangaQuickDisplay, this.nativeHeaderCount(), view, anchor);
   }
 
@@ -1123,7 +1152,7 @@ export struct ReaderDirectoryNavigationSurface {
     const index = this.firstVisibleIndex;
     const hadNode = this.dataSource.loadedNode(index) !== undefined;
     if (hadNode) this.captureViewportAnchor();
-    const anchor = hadNode ? readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent) : undefined;
+    const anchor = hadNode ? readerDirectoryViewportAnchor(this.scope(), this.directoryStateCurrent, this.anchorScope()) : undefined;
     for (const item of currentPages) this.dataSource.admit(item.offset, item.page);
     this.rowPresentationRevision += 1;
     if (this.initialPositionPending) {

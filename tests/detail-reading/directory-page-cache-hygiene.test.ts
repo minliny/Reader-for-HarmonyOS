@@ -7,8 +7,34 @@ import type {
 import { STRICT_ARKTS_UTIL_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const hooks = registerStrictHarmonyHooks({ specifiers: { '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB } });
-const { clearReaderDirectoryBookStates, readerDirectoryScopeKey, readerDirectoryQuerySignature } =
-  await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts');
+const {
+  ReaderDirectoryNavigationGateway,
+  clearReaderDirectoryBookStatesForRuntime,
+  readerDirectoryScopeKey,
+  readerDirectoryQuerySignature,
+} = await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts');
+const testRuntime = {
+  request: async () => ({
+    data: {
+      status: 'ready',
+      viewId: 'rev-1:1',
+      navigationRevision: 'rev-1',
+      visibleTotal: 300,
+      nodes: [],
+    },
+  }),
+} as never;
+const otherRuntime = {
+  request: async () => ({
+    data: {
+      status: 'ready',
+      viewId: 'rev-1:1',
+      navigationRevision: 'rev-1',
+      visibleTotal: 300,
+      nodes: [],
+    },
+  }),
+} as never;
 const { DIRECTORY_PAGE_SIZE, ReaderDirectoryPageWindow, cacheReaderDirectoryNavigationPage, cachedDirectoryPage,
   directoryPagePrefix, sameDirectoryView } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryPageCache.ts');
@@ -29,7 +55,7 @@ function rows(prefix: string, offset: number, size: number): ReaderDirectoryNavi
 }
 
 test('Host windows with equal view IDs isolate owner, book, query, sort, fold and v2 identity', () => {
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime(testRuntime);
   assert.equal(DIRECTORY_PAGE_SIZE, 256);
   const a = view('book-alpha');
   const page0 = cacheReaderDirectoryNavigationPage(a, 0, { ...a, nodes: rows('alpha', 0, 256), nextOffset: 256 });
@@ -58,13 +84,19 @@ test('Host windows with equal view IDs isolate owner, book, query, sort, fold an
   }
 });
 
-test('Rebuilt runtime reusing viewId cannot read old pages or lose new pages when the old window clears', () => {
-  clearReaderDirectoryBookStates();
-  const first = view('book-alpha');
+test('Rebuilt runtime reusing viewId cannot read old pages or lose new pages when the old window clears', async () => {
+  clearReaderDirectoryBookStatesForRuntime(testRuntime);
+  clearReaderDirectoryBookStatesForRuntime(otherRuntime);
+  const firstOpened = await new ReaderDirectoryNavigationGateway(testRuntime).open({ bookId: 'book-alpha' });
+  const nextOpened = await new ReaderDirectoryNavigationGateway(otherRuntime).open({ bookId: 'book-alpha' });
+  assert.equal(firstOpened.status, 'ready');
+  assert.equal(nextOpened.status, 'ready');
+  if (firstOpened.status !== 'ready' || nextOpened.status !== 'ready') return;
+  const first = firstOpened;
+  const next = nextOpened;
   const window = new ReaderDirectoryPageWindow();
   window.bind(first);
   window.put(256, rows('old', 256, 44));
-  const next = view('book-alpha', 2);
   // Matching the full scope (including the owner) is still a hit.
   assert.equal(cachedDirectoryPage({ ...next, runtimeScope: first.runtimeScope }, 256)?.nodes[0].nodeId, 'old:256');
   assert.equal(cachedDirectoryPage(next, 256), undefined);
@@ -72,14 +104,19 @@ test('Rebuilt runtime reusing viewId cannot read old pages or lose new pages whe
   assert.equal(window.get(256)?.[0].nodeId, 'old:256');
   window.clear();
   assert.equal(cachedDirectoryPage(next, 256)?.nodes[0].nodeId, 'fresh:256');
-  clearReaderDirectoryBookStates();
+  // Clearing testRuntime must not evict otherRuntime; clearing otherRuntime must evict otherRuntime.
+  cacheReaderDirectoryNavigationPage(first, 256, { ...first, nodes: rows('rt1', 256, 44) });
+  clearReaderDirectoryBookStatesForRuntime(testRuntime);
+  assert.equal(cachedDirectoryPage(first, 256), undefined);
+  assert.equal(cachedDirectoryPage(next, 256)?.nodes[0].nodeId, 'fresh:256');
+  clearReaderDirectoryBookStatesForRuntime(otherRuntime);
   assert.equal(cachedDirectoryPage(next, 256), undefined);
   cacheReaderDirectoryNavigationPage(next, 256, { ...next, nodes: rows('new', 256, 44) });
   assert.equal(cachedDirectoryPage(next, 256)?.nodes[0].nodeId, 'new:256');
 });
 
 test('The 12-page budget is shared and clearing a window leaves other books intact', () => {
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime(testRuntime);
   const a = new ReaderDirectoryPageWindow();
   const b = new ReaderDirectoryPageWindow();
   a.bind({ ...view('book-a'), visibleTotal: 12 * DIRECTORY_PAGE_SIZE });

@@ -33,7 +33,7 @@ const hooks = registerStrictHarmonyHooks({
 const { registerRuntimeRequestPort } = await import('../../entry/src/main/ets/app/ReaderRuntimePort.ts');
 const { ReaderDirectoryRulesGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryRulesGateway.ts');
-const { ReaderDirectoryNavigationGateway, clearReaderDirectoryBookStates, openReaderDirectoryNavigation } =
+const { ReaderDirectoryNavigationGateway, clearReaderDirectoryBookStatesForRuntime, openReaderDirectoryNavigation } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts');
 const { ReaderDirectoryPageWindow, cacheReaderDirectoryNavigationPage, cachedDirectoryPage, sameDirectoryView } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryPageCache.ts');
@@ -137,7 +137,9 @@ test('Real Core directory pages survive same-owner handoff and isolate restarted
     assert.ok(view && view.status === 'ready');
     return view;
   };
-  clearReaderDirectoryBookStates();
+  const rtInitial = {} as never;
+  clearReaderDirectoryBookStatesForRuntime(rtInitial);
+  let second;
   try {
     const first = await createRealCoreCliRuntime({ dataDirectory });
     const window = new ReaderDirectoryPageWindow();
@@ -179,8 +181,8 @@ test('Real Core directory pages survive same-owner handoff and isolate restarted
     } finally { await first.close(); }
 
     let resetDuringPage = false;
-    const second = await createRealCoreCliRuntime({ dataDirectory, beforeDispatch: (method) => {
-      if (resetDuringPage && method === 'reading.directory.view.page.v2') clearReaderDirectoryBookStates();
+    second = await createRealCoreCliRuntime({ dataDirectory, beforeDispatch: (method) => {
+      if (resetDuringPage && method === 'reading.directory.view.page.v2') clearReaderDirectoryBookStatesForRuntime(second as never);
     } });
     try {
       const newEpub = await open(new ReaderDirectoryNavigationGateway({ request: second.request } as never), epub);
@@ -201,7 +203,8 @@ test('Real Core directory pages survive same-owner handoff and isolate restarted
       assert.equal(cachedDirectoryPage(reopened, 256), undefined);
     } finally { await second.close(); }
   } finally {
-    clearReaderDirectoryBookStates();
+    if (second !== undefined) clearReaderDirectoryBookStatesForRuntime(second as never);
+    clearReaderDirectoryBookStatesForRuntime(rtInitial);
     await rm(dataDirectory, { recursive: true, force: true });
   }
 });

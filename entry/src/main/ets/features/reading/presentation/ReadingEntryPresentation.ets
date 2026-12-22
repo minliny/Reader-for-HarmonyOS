@@ -211,7 +211,7 @@ export class ReadingEntryPresentation {
     const current = (): boolean => ready.current() && this.matchesReady(ready.sourceId, ready.bookId, ready.generation);
     if (ready.sourceId !== LOCAL_SOURCE_ID || !['epub', 'txt', 'local', 'mobi', 'azw', 'azw3', 'kf8'].includes(format) || !current()) return;
     this.directoryBackfill.arm({ key: JSON.stringify([ready.sourceId, ready.bookId, ready.generation, ready.navigation]),
-      bookId: ready.bookId, format, runtime: ready.owner, current, postFrame: ready.postFrame });
+      sourceId: ready.sourceId, bookId: ready.bookId, format, runtime: ready.owner, current, postFrame: ready.postFrame });
   }
 
   startReading(owner: ReaderRuntimeOwner | undefined): void {

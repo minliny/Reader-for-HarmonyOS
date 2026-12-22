@@ -24,11 +24,13 @@ import { MangaDirectoryEntryRow } from '../../../ui/patterns/MangaDirectoryEntry
 import { mangaDirectoryContextEntries } from '../../../ui/patterns/MangaDirectoryState';
 import { mangaDirectoryEntryRows, type MangaDirectoryLayoutRow } from '../../../ui/patterns/MangaDirectoryLayout';
 import { mangaDirectoryPresentation, mangaDirectoryVisibleEntries, type MangaDirectoryRowPresentation } from '../../../common/MangaDirectoryPresentation';
+import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   readerDirectoryScopeKey,
   readerDirectorySignalScrollCommand,
   readerDirectorySignalScrollIntent,
   type ReaderDirectoryNavigationPortFactory,
+  type ReaderDirectorySurfaceScope,
 } from '../application/ReaderDirectoryNavigation';
 import {
   projectReaderDirectoryEntries,
@@ -381,15 +383,29 @@ export struct ReaderCatalogContent {
     this.updateRows('');
   }
 
+  private resolveWindowId(): string {
+    try {
+      const id = this.getUIContext().getWindowId();
+      return Number.isFinite(id) ? String(id) : '';
+    } catch (_error) {
+      return '';
+    }
+  }
+
+  private directoryScrollScope(): ReaderDirectorySurfaceScope {
+    return { runtime: ReaderRuntimeOwner.directoryStateOwner(), surfaceId: this.opening, windowId: this.resolveWindowId() };
+  }
+
   private executeScrollEdge(edge: Edge): void {
     const scope = readerDirectoryScopeKey(this.sourceId, this.bookId);
-    readerDirectorySignalScrollIntent(scope);
+    const surfaceScope = this.directoryScrollScope();
+    readerDirectorySignalScrollIntent(scope, surfaceScope);
     try {
       this.chapters.scrollEdge(edge);
     } catch (_error) {
       // List scroller can detach during rapid tab/sheet transitions.
     }
-    readerDirectorySignalScrollCommand(scope);
+    readerDirectorySignalScrollCommand(scope, surfaceScope);
   }
 
   private flushDeferredEdge(): boolean {

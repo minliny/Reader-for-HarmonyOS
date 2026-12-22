@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
-  clearReaderDirectoryBookStates,
+  clearReaderDirectoryBookStatesForRuntime,
   openReaderDirectoryNavigation,
   readerDirectoryCollapsedIds,
   readerDirectoryScopeKey,
@@ -17,8 +17,9 @@ import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 test('M4-5 (A2-D4): failed locateCurrent reopen does not mutate shared collapsedNodeIds', async () => {
   const sourceId = 'src-m45-fail';
   const bookId = 'book-m45-fail';
+  const runtime = {} as never;
   const scopeKey = readerDirectoryScopeKey(sourceId, bookId);
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime(runtime);
   // Admit revision and fold 'vol-1'.
   let callCount = 0;
   const gateway: ReaderDirectoryNavigationPort = {
@@ -41,17 +42,19 @@ test('M4-5 (A2-D4): failed locateCurrent reopen does not mutate shared collapsed
     page: async () => { throw new Error('unused'); },
     resolveTarget: async () => { throw new Error('unused'); },
   };
-  readerDirectoryToggleCollapsed(scopeKey, 'rev-1', 'vol-1');
-  assert.deepEqual(readerDirectoryCollapsedIds(scopeKey), ['vol-1']);
+  readerDirectoryToggleCollapsed(scopeKey, 'rev-1', 'vol-1', undefined, runtime);
+  assert.deepEqual(readerDirectoryCollapsedIds(scopeKey, runtime), ['vol-1']);
 
   const opened = await openReaderDirectoryNavigation(
     gateway,
     { sourceId, bookId, locateCurrent: true, limit: 256 },
     () => true,
+    undefined,
+    runtime,
   );
   assert.equal(opened, undefined);
   assert.deepEqual(
-    readerDirectoryCollapsedIds(scopeKey),
+    readerDirectoryCollapsedIds(scopeKey, runtime),
     ['vol-1'],
     'failed reopen must leave shared collapsedNodeIds untouched',
   );
@@ -60,8 +63,9 @@ test('M4-5 (A2-D4): failed locateCurrent reopen does not mutate shared collapsed
 test('M4-5 (A2-D4): successful locateCurrent reopen publishes expanded ancestor only after target view is admitted', async () => {
   const sourceId = 'src-m45-ok';
   const bookId = 'book-m45-ok';
+  const runtime = {} as never;
   const scopeKey = readerDirectoryScopeKey(sourceId, bookId);
-  clearReaderDirectoryBookStates();
+  clearReaderDirectoryBookStatesForRuntime(runtime);
   const seenCollapsed: string[][] = [];
   const gateway: ReaderDirectoryNavigationPort = {
     open: async (query: ReaderDirectoryNavigationQuery) => {
@@ -90,17 +94,19 @@ test('M4-5 (A2-D4): successful locateCurrent reopen publishes expanded ancestor 
     page: async () => { throw new Error('unused'); },
     resolveTarget: async () => { throw new Error('unused'); },
   };
-  readerDirectoryToggleCollapsed(scopeKey, 'rev-1', 'vol-1');
-  readerDirectoryToggleCollapsed(scopeKey, 'rev-1', 'vol-2');
+  readerDirectoryToggleCollapsed(scopeKey, 'rev-1', 'vol-1', undefined, runtime);
+  readerDirectoryToggleCollapsed(scopeKey, 'rev-1', 'vol-2', undefined, runtime);
 
   const opened = await openReaderDirectoryNavigation(
     gateway,
     { sourceId, bookId, locateCurrent: true, limit: 256 },
     () => true,
+    undefined,
+    runtime,
   );
   assert.ok(opened !== undefined && opened.locateCurrent === true);
   assert.deepEqual(
-    readerDirectoryCollapsedIds(scopeKey),
+    readerDirectoryCollapsedIds(scopeKey, runtime),
     ['vol-2'],
     'only the ancestor of the admitted current target should be expanded',
   );

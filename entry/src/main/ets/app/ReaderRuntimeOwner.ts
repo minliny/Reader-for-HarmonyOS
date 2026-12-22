@@ -1,4 +1,4 @@
-import { clearReaderDirectoryBookStates } from '../features/reading/application/ReaderDirectoryNavigation';
+import { clearReaderDirectoryBookStatesForRuntime } from '../features/reading/application/ReaderDirectoryNavigation';
 import { readerForegroundWork, type ReaderSuspendDelayPort } from '../common/ReaderForegroundWork';
 import { ReaderAutoBackupLifecycle, type ReaderAutoBackupRun } from '../common/ReaderAutoBackupLifecycle';
 import type { ShelfBook } from './ReaderCoreGatewayTypes';
@@ -226,7 +226,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.predecessorClose = predecessorClose;
     registerLibraryActivationCacheReset((): void => {
       if (ReaderRuntimeOwner.isCurrent(this)) {
-        clearReaderDirectoryBookStates();
+        clearReaderDirectoryBookStatesForRuntime(this);
         MangaBookPresentation.resetForOwner(this);
       }
     }, this);
@@ -321,7 +321,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     const current = ReaderRuntimeOwner.instance;
     if (current === undefined || current.closeTask !== undefined || current.state === 'closed') {
       const predecessorClose = current?.closeTask ?? Promise.resolve();
-      clearReaderDirectoryBookStates();
+      if (current !== undefined) clearReaderDirectoryBookStatesForRuntime(current);
       ReaderRuntimeOwner.instance = new ReaderRuntimeOwner(context, predecessorClose, disableOptionalEntryMemory,
         mangaOfflineScope, mangaReadingScope, mangaSelectionMode, publicFixture);
       ReaderRuntimeOwner.instance.recordAbilityContext(abilityLease, context);
@@ -1031,7 +1031,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       }
     } finally {
       clearLibraryActivationCacheResets(this);
-      if (ReaderRuntimeOwner.isCurrent(this)) clearReaderDirectoryBookStates();
+      clearReaderDirectoryBookStatesForRuntime(this);
       MangaBookPresentation.resetForOwner(this);
       MangaRetainedTileCache.trimUnprotectedAll(this);
       HttpExecuteHost.instance.clearRuntimeState();
