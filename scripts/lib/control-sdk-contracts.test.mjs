@@ -827,7 +827,13 @@ test('the playback host assigns different native curves to card flight and dock 
   const host = source('features/reading/ui/ReaderAuxiliarySessionHost');
   const declarations = findNodes(host, node => ts.isVariableDeclaration(node) && ts.isIdentifier(node.name));
   const recipe = declarations.find(node => node.name.text === 'READER_SESSION_LAUNCH_CURVES').initializer;
-  const expected = new Map([['flight', [0.3, 0, 0.45, 1]], ['controlsExit', [0.2, 0, 0, 1]]]);
+  const expected = new Map([
+    ['flight', [0.4, 0, 0.2, 1]],
+    ['controlsExit', [0.42, 0, 1, 1]],
+    ['expand', [0.2, 0, 0, 1]],
+    ['easeOut', [0, 0, 0.58, 1]],
+    ['easeInOut', [0.42, 0, 0.58, 1]],
+  ]);
   for (const [role, controlPoints] of expected) {
     const binding = recipe.properties.find(node => ts.isPropertyAssignment(node) && node.name.getText() === role);
     assert.ok(binding && ts.isArrowFunction(binding.initializer));
@@ -967,8 +973,9 @@ test('Batch 6: grabber stays 36x4 with sub-module tap-to-More, auto-brightness p
 
   const nav = source('features/reading/ui/ReaderControlModuleNavigation');
   const [navRow] = componentAttributes(method(nav, 'build'), 'Row');
-  assert.equal(navRow.attributes.get('attributeModifier'), undefined,
-    'ReaderControlModuleNavigation must not wrap the four entries in a separate ReaderPanelFrame');
+  const navFrame = callArgs(navRow.attributes.get('attributeModifier'), 'ReaderPanelFrame');
+  assert.equal(navFrame[0].text, 'reader-card');
+  assert.equal(navFrame[5]?.getText(), 'this.frosted');
 
   const refined = source('features/reading/ui/ReaderIslandRefinedControls');
   const playbackBtns = componentAttributes(refined, 'Button')
@@ -2320,6 +2327,31 @@ test('R5-01 (ETS SDK AST): launch stage consumes capsule material, removes dead 
 
   const launchStageTree = source('features/reading/ui/ReaderSessionLaunchStage');
   assert.equal(launchStageTree.getText().includes('voiceOptions'), false);
+
+  const launchStageButtons = componentAttributes(method(launchStageTree, 'launchToggle'), 'Button');
+  assert.equal(launchStageButtons.length, 1);
+  assert.equal(launchStageButtons[0].attributes.has('enabled'), false,
+    'ReaderSessionLaunchStage outer Button must not dim the flying capsule with enabled(false)');
+  assert.equal(launchStageButtons[0].attributes.has('hitTestBehavior'), true);
+  assert.equal(launchStageButtons[0].attributes.has('accessibilityLevel'), true);
+
+  const sessionCapsuleTree = source('features/reading/ui/ReaderSessionCapsule');
+  const sessionCapsuleButtons = componentAttributes(method(
+    findNodes(sessionCapsuleTree, node =>
+      node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderSessionCapsule')[0],
+    'build'), 'Button');
+  assert.equal(sessionCapsuleButtons.length, 1);
+  assert.equal(sessionCapsuleButtons[0].attributes.has('enabled'), false,
+    'ReaderSessionCapsule outer Button must not dim during page turns with enabled(false)');
+  assert.equal(sessionCapsuleButtons[0].attributes.has('hitTestBehavior'), true);
+  assert.equal(sessionCapsuleButtons[0].attributes.has('accessibilityLevel'), true);
+
+  const returnTtsButtons = componentAttributes(method(surfaceHostTree, 'ttsReturnToPositionButton'), 'Button');
+  assert.equal(returnTtsButtons.length, 1);
+  assert.equal(returnTtsButtons[0].attributes.has('enabled'), false,
+    'ttsReturnToPositionButton must not dim during page turns with enabled(false)');
+  assert.equal(returnTtsButtons[0].attributes.has('hitTestBehavior'), true);
+  assert.equal(returnTtsButtons[0].attributes.has('accessibilityLevel'), true);
 
   const panelSurfaceTree = source('features/reading/ui/ReaderControlPanelSurface');
   const panelClass = findNodes(panelSurfaceTree, node =>

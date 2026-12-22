@@ -17,6 +17,7 @@ import type { ReaderPageGesturePhase } from './ReaderPageGestureState';
 import type { ReaderBookKeyRoute } from './ReaderPageGeometryHost';
 import type { ReaderBookmarkRoute, ReaderInputRoute, ReaderPageBookmarkRoute, ReaderRetainedChapterFrame } from './ReadingSessionContext';
 import type { ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
+import type { ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import type { ReadingEntryNavigation, ReadingEntryNavigationItem } from '../application/ReadingEntrySnapshot';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
@@ -195,6 +196,12 @@ export class ReadingOverlayState {
     const launch = this.sessionLaunch;
     return (launch !== undefined && !launch.sample.finished) || this.sessionLaunchFooterExiting;
   }
+}
+
+export interface ReaderActiveSessionCapsuleFootprint {
+  readonly visible: boolean;
+  readonly width: number;
+  readonly height: number;
 }
 
 /** Mounted route, body readiness and playback facts. */
@@ -414,6 +421,57 @@ export class ReadingRenderState {
   sessionLaunchAllowsControlInput(): boolean {
     const ownership = this.overlay.sessionLaunch?.ownership;
     return ownership !== 'stage' && ownership !== 'handoffPending';
+  }
+
+  /** Single precedence rule shared by the launch host and page chrome footer. */
+  activePlaybackCapsuleKind(): ReaderSessionCapsuleType | undefined {
+    const autoStatus = this.session.autoPageStatus;
+    if (autoStatus === 'running' || autoStatus === 'paused') {
+      return 'autoPage';
+    }
+    const ttsStatus = this.session.ttsState.status;
+    if (ttsStatus === 'playing' || ttsStatus === 'paused' ||
+      ttsStatus === 'preparing' || ttsStatus === 'resuming' || ttsStatus === 'interrupted') {
+      return 'tts';
+    }
+    const launch = this.overlay.sessionLaunch;
+    if (launch !== undefined && launch.ownership === 'stage') {
+      return launch.geometry.type;
+    }
+    return undefined;
+  }
+
+  /** Resolves the footer reservation owned by whichever capsule is currently displayed. */
+  activeSessionCapsuleFootprint(): ReaderActiveSessionCapsuleFootprint {
+    const launch = this.overlay.sessionLaunch;
+    if (launch !== undefined && (launch.ownership === 'stage' || launch.ownership === 'handoffPending' ||
+      (launch.ownership === 'exitPending' && !launch.sample.finished))) {
+      const width = launch.geometry.capsuleWidth > 0
+        ? launch.geometry.capsuleWidth
+        : this.overlay.sessionLaunchFooterCapsuleWidth;
+      const height = launch.geometry.capsuleHeight > 0
+        ? launch.geometry.capsuleHeight
+        : this.overlay.sessionLaunchFooterCapsuleHeight;
+      if (width > 0 && height > 0) {
+        return { visible: true, width, height };
+      }
+    }
+    if (this.overlay.sessionLaunchFooterExiting) {
+      const width = this.overlay.sessionLaunchFooterCapsuleWidth;
+      const height = this.overlay.sessionLaunchFooterCapsuleHeight;
+      if (width > 0 && height > 0) {
+        return { visible: true, width, height };
+      }
+    }
+    if (this.session.playbackCapsuleActive()) {
+      const activeKind = this.activePlaybackCapsuleKind();
+      const measured = this.chrome.sessionCapsuleMeasurement;
+      if (measured !== undefined && activeKind !== undefined && measured.kind === activeKind &&
+        measured.width > 0 && measured.height > 0) {
+        return { visible: true, width: measured.width, height: measured.height };
+      }
+    }
+    return { visible: false, width: 0, height: 0 };
   }
 
   recoveryRequestCurrent(): boolean {

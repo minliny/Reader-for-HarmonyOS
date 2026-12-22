@@ -60,16 +60,19 @@ import {
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderAuxiliaryInputs } from './ReadingSessionContext';
 
-// Let the dock exit ahead of the source during the initial flight.
-const LAUNCH_FLIGHT = curves.cubicBezierCurve(0.3, 0, 0.45, 1);
-const LAUNCH_STANDARD = curves.cubicBezierCurve(0.2, 0, 0, 1);
+// Exact Figma Plan B curves: exit accelerates out ahead of card flight.
+const LAUNCH_FLIGHT = curves.cubicBezierCurve(0.4, 0, 0.2, 1);
+const LAUNCH_CONTROLS_EXIT = curves.cubicBezierCurve(0.42, 0, 1, 1);
+const LAUNCH_EXPAND = curves.cubicBezierCurve(0.2, 0, 0, 1);
 const LAUNCH_EASE_OUT = curves.cubicBezierCurve(0, 0, 0.58, 1);
+const LAUNCH_EASE_IN_OUT = curves.cubicBezierCurve(0.42, 0, 0.58, 1);
 
 const READER_SESSION_LAUNCH_CURVES: ReaderSessionLaunchCurves = {
   flight: (progress: number): number => LAUNCH_FLIGHT.interpolate(progress),
-  controlsExit: (progress: number): number => LAUNCH_STANDARD.interpolate(progress),
-  expand: (progress: number): number => LAUNCH_STANDARD.interpolate(progress),
+  controlsExit: (progress: number): number => LAUNCH_CONTROLS_EXIT.interpolate(progress),
+  expand: (progress: number): number => LAUNCH_EXPAND.interpolate(progress),
   easeOut: (progress: number): number => LAUNCH_EASE_OUT.interpolate(progress),
+  easeInOut: (progress: number): number => LAUNCH_EASE_IN_OUT.interpolate(progress),
 };
 
 /** Launch-state check returned before opening reader controls. */
@@ -195,20 +198,7 @@ export class ReaderAuxiliarySessionHost {
   }
 
   sessionCapsuleType(): ReaderSessionCapsuleType | undefined {
-    const autoStatus = this.ctx.renderState.session.autoPageStatus;
-    if (autoStatus === 'running' || autoStatus === 'paused') {
-      return 'autoPage';
-    }
-    const ttsStatus = this.ctx.renderState.session.ttsState.status;
-    if (ttsStatus === 'playing' || ttsStatus === 'paused' ||
-      ttsStatus === 'preparing' || ttsStatus === 'resuming' || ttsStatus === 'interrupted') {
-      return 'tts';
-    }
-    const launch = this.ctx.renderState.overlay.sessionLaunch;
-    if (launch !== undefined && launch.ownership === 'stage') {
-      return launch.geometry.type;
-    }
-    return undefined;
+    return this.ctx.renderState.activePlaybackCapsuleKind();
   }
 
   sessionLaunchBusinessStatus(): ReaderSessionCapsuleState {
@@ -320,6 +310,7 @@ export class ReaderAuxiliarySessionHost {
     );
     if (accepted !== undefined) {
       this.ctx.renderState.chrome.sessionCapsuleMeasurement = accepted;
+      this.onLaunchChromeStateChanged();
     }
   }
 
@@ -333,6 +324,7 @@ export class ReaderAuxiliarySessionHost {
     );
     if (accepted !== undefined) {
       this.ctx.renderState.chrome.sessionCapsuleMeasurement = accepted;
+      this.onLaunchChromeStateChanged();
     }
   }
 

@@ -322,7 +322,7 @@ test('page settlement finishes at its destination within its movement duration',
   assert.equal(new ReaderPageSettlementTimeline(0, 1000, 1, 0, 0).durationMs, 320);
 });
 
-test('the reading session launch releases its controls and source before settling in 380ms', () => {
+test('the reading session launch releases its controls and source before settling in 500ms', () => {
   const geometry = buildReaderSessionLaunchGeometry({
     source: {
       kind: 'quickAutoPage', left: 20, top: 300, width: 286, height: 196, revision: 1,
@@ -345,38 +345,54 @@ test('the reading session launch releases its controls and source before settlin
   assert.equal(start.flight, 0);
   assert.equal(start.expansion, 0);
   assert.equal(start.leadingOpacity, 0);
+  assert.equal(start.pauseOpacity, 0);
   assert.deepEqual([start.proxyLeft, start.proxyTop, start.proxyWidth, start.proxyHeight], [20, 300, 286, 196]);
   assert.equal(start.sharpOpacity, 1);
   assert.equal(start.canonicalSurfaceOpacity, 0);
   expectFiniteFrame(start, 'launch.start');
 
-  const midFlight = sample(160);
-  assert.equal(midFlight.phase, 'flight');
-  assert.equal(midFlight.expansion, 0);
-  assert.equal(midFlight.controlsPresented, true);
-  assert.equal(midFlight.sourceNeeded, true);
-  const preHandoff = sample(219);
+  const controlsTail = sample(199);
+  assert.equal(controlsTail.phase, 'flight');
+  assert.equal(controlsTail.controlsPresented, true);
+  assert.equal(controlsTail.sourceNeeded, true);
+
+  const controlsReleased = sample(200);
+  assert.equal(controlsReleased.phase, 'flight');
+  assert.equal(controlsReleased.controlsPresented, false);
+  assert.equal(controlsReleased.sourceNeeded, true);
+
+  const preHandoff = sample(279);
   assert.equal(preHandoff.phase, 'flight');
   assert.equal(preHandoff.expansion, 0);
-  assert.equal(preHandoff.controlsPresented, true);
+  assert.equal(preHandoff.controlsPresented, false);
   assert.equal(preHandoff.sourceNeeded, true);
+  assert.equal(preHandoff.pauseOpacity, 0);
 
-  const expansion = sample(220);
-  assert.equal(expansion.phase, 'expand');
-  assert.equal(expansion.controlsPresented, false);
-  assert.equal(expansion.sourceNeeded, false);
-  assert.equal(expansion.flight, 1);
-  assert.equal(expansion.expansion, 0);
-  assert.deepEqual([expansion.proxyLeft, expansion.proxyTop, expansion.proxyWidth, expansion.proxyHeight], [82, 20, 24, 24]);
-  assert.equal(expansion.finished, false);
-  const midExpand = sample(300);
+  const dot = sample(280);
+  assert.equal(dot.phase, 'dot');
+  assert.equal(dot.controlsPresented, false);
+  assert.equal(dot.sourceNeeded, false);
+  assert.equal(dot.flight, 1);
+  assert.equal(dot.expansion, 0);
+  assert.equal(dot.pauseOpacity, 0);
+  assert.deepEqual([dot.proxyLeft, dot.proxyTop, dot.proxyWidth, dot.proxyHeight], [82, 20, 24, 24]);
+  assert.equal(dot.finished, false);
+
+  const expandStart = sample(340);
+  assert.equal(expandStart.phase, 'expand');
+  assert.equal(expandStart.leadingOpacity, 1);
+  assert.equal(expandStart.pauseOpacity, 1);
+  assert.equal(expandStart.expansion, 0);
+  assert.deepEqual([expandStart.proxyLeft, expandStart.proxyTop, expandStart.proxyWidth, expandStart.proxyHeight], [82, 20, 24, 24]);
+
+  const midExpand = sample(420);
   assert.equal(midExpand.phase, 'expand');
   assert.equal(midExpand.flight, 1);
   assert.ok(midExpand.expansion > 0 && midExpand.expansion < 1);
   assert.ok(Math.abs((midExpand.proxyLeft + midExpand.proxyWidth) - (10 + 96)) < 1e-6);
-  assert.equal(sample(379).settled, false);
+  assert.equal(sample(499).settled, false);
 
-  const end = sample(380);
+  const end = sample(500);
   assert.equal(end.phase, 'settled');
   assert.equal(end.finished, true);
   assert.equal(end.settled, true);
@@ -389,7 +405,7 @@ test('the reading session launch releases its controls and source before settlin
   assert.equal(end.footerTranslateX, 0);
   expectFiniteFrame(end, 'launch.end');
 
-  assert.deepEqual(sample(400), end, 'once settled, the sample stays at the final pose');
+  assert.deepEqual(sample(600), end, 'once settled, the sample stays at the final pose');
   assert.deepEqual(sample(0, true), end, 'reduced motion uses the same final pose immediately');
 });
 
