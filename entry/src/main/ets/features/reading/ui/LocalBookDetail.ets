@@ -571,9 +571,8 @@ export struct LocalBookDetail {
       headerHeight = Math.max(minimum, measuredHeader);
     } else {
       headerHeight = measuredHeader;
-      headerTop = APP_FLOATING_HEADER_TOP_GAP;
+      headerTop = APP_FLOATING_HEADER_TOP_GAP + routeTop;
     }
-    headerTop += routeTop;
     const startInset = Math.max(0, headerTop) + Math.max(0, headerHeight) + READER_STANDARD_PAGE_CONTENT_GAP;
     const confirmed = this.detailKindConfirmed();
     const endInset = confirmed

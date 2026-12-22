@@ -38,6 +38,8 @@ export interface RoutePublication {
   readonly toReader: boolean;
   readonly incomingDetail: boolean;
   readonly returningFromDetail: boolean;
+  readonly incomingOverlay: boolean;
+  readonly returningFromOverlay: boolean;
   readonly previousLane: ReaderRoute;
   readonly paintMotion: ReaderRouteMotionKind | 'none' | undefined;
 }
@@ -113,6 +115,8 @@ export class AppRouteCoordinator {
       toReader: plan.toReader,
       incomingDetail: plan.incomingDetail,
       returningFromDetail: plan.returningFromDetail,
+      incomingOverlay: plan.incomingOverlay,
+      returningFromOverlay: plan.returningFromOverlay,
       previousLane: plan.previousLane,
       paintMotion: changed ? (plan.animator === 'readerCover' ? 'none' : plan.motion) : undefined,
     };
@@ -120,7 +124,8 @@ export class AppRouteCoordinator {
 
   recordReaderParentLane(transition: RoutePublication, lane: ReaderRoute): boolean {
     if (transition.toReader) this.readerOriginLane = lane;
-    return transition.previousLane === lane && !transition.incomingDetail && !transition.returningFromDetail;
+    return transition.previousLane === lane && !transition.incomingDetail && !transition.returningFromDetail &&
+      !transition.incomingOverlay && !transition.returningFromOverlay;
   }
 
   appLane(route: ReaderRoute, directoryTarget: DirectoryReturnTarget, detailPopping: boolean,

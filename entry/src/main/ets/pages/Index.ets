@@ -208,6 +208,8 @@ struct Index {
       toReader: plan.toReader,
       incomingDetail: plan.incomingDetail,
       returningFromDetail: plan.returningFromDetail,
+      incomingOverlay: plan.incomingOverlay,
+      returningFromOverlay: plan.returningFromOverlay,
       previousLane: plan.previousLane,
       paintMotion: plan.motion,
     };

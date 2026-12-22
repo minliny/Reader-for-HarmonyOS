@@ -446,10 +446,11 @@ export struct ReaderBottomSheet {
     } else if (this.fillSurfaceHeight) {
       Column() { this.content(); }.width('100%').layoutWeight(1)
         .onAreaChange((_old: Area, next: Area): void => { this.reportContentBounds(next); });
-    } else if ((this.hasHeader || this.hasFooter) && this.scrollableMaxHeight() > 0) {
-      Column() { this.content(); }.width('100%').constraintSize({ maxHeight: this.scrollableMaxHeight() }).clip(true);
     } else {
-      this.content();
+      Column() { this.content(); }.width('100%')
+        .constraintSize((this.hasHeader || this.hasFooter) && this.scrollableMaxHeight() > 0
+          ? { maxHeight: this.scrollableMaxHeight() } : {})
+        .clip((this.hasHeader || this.hasFooter) && this.scrollableMaxHeight() > 0);
     }
     if (this.hasFooter) {
       Column() { this.footer(); }.width('100%')

@@ -2423,9 +2423,9 @@ test('R5-04/05 (ETS SDK AST): native direct sheet watches scheme/prefs and reset
     assert.ok(prop.getText().includes("@Watch('syncNativeDirectSheetMount')"),
       `${key} must watch syncNativeDirectSheetMount`);
   }
-  const syncMountText = method(panelHostStruct, 'syncNativeDirectSheetMount').getText();
-  assert.ok(syncMountText.includes('this.nativeDirectSheetBodyWidth = 0'), 'must reset cached native sheet width');
-  assert.ok(syncMountText.includes('this.nativeDirectSheetBodyHeight = 0'), 'must reset cached native sheet height');
+  const nativeSheetText = method(panelHostStruct, 'NativeDirectSheet').getText();
+  assert.ok(nativeSheetText.includes('this.nativeDirectSheetBodyWidth = 0'), 'must reset cached native sheet width on close complete');
+  assert.ok(nativeSheetText.includes('this.nativeDirectSheetBodyHeight = 0'), 'must reset cached native sheet height on close complete');
   assert.ok(method(panelHostStruct, 'usesNativeDirectSheet').getText().includes('return true;'),
     'direct sheets must route exclusively through shared ReaderBottomSheet');
   assert.ok(method(panelHostStruct, 'NativeDirectSheet').getText().includes('this.moreSheetBudget().surfaceWidth'),
