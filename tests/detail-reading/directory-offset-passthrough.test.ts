@@ -167,16 +167,6 @@ const hooks = registerStrictHarmonyHooks({
       }
       export class ReaderControlPanel {}
     `,
-    '/ReadingPositionGateway': `
-      export function readingProgressWriteDidNotExecute() { return false; }
-      export function readingProgressWriteFailure(e) { return e; }
-      export class ReadingPositionGateway {
-        constructor(_runtime) {}
-        async read(identity, _current) {
-          return globalThis.__testReadDirectoryPosition(identity);
-        }
-      }
-    `,
   },
   load(url) {
     const parsed = new URL(url);
@@ -199,12 +189,6 @@ const hooks = registerStrictHarmonyHooks({
     return undefined;
   },
 });
-
-let mockRestoredPosition: { kind: 'restored'; progress: { chapterIndex: number; chapterProgress: number; chapterOffset: number } } | { kind: 'none' } = {
-  kind: 'none',
-};
-
-(globalThis as Record<string, unknown>)['__testReadDirectoryPosition'] = () => mockRestoredPosition;
 
 const { createRealCoreCliRuntime } = await import('../helpers/real-core-cli-runtime.ts');
 const { readerControlFrame } = await import('../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryHost.ets');
@@ -426,11 +410,19 @@ test('real Core EPUB same-chapter 3-section floor-locate across control bar, ful
     );
   }
 
-  // 3. Full directory entry: detail position projection + ReadingCommit via real ReadingEntryHost.forRuntime
-  mockRestoredPosition = {
-    kind: 'restored',
-    progress: { chapterIndex: 0, chapterProgress: 0.72, chapterOffset: off3 + 1 },
-  };
+  // 3. Full directory entry: persist real progress in real Core and read it back via real ReadingPositionGateway
+  const currentProgress = await cliRuntime.request('reading.progress.get', { sourceId: 'local', bookId });
+  await cliRuntime.request('reading.progress.update', {
+    sourceId: 'local',
+    bookId,
+    chapterIndex: 0,
+    chapterOffset: off3 + 1,
+    chapterProgress: 0.72,
+    operationId: 'epub-r2-locate-save/1',
+    ...(typeof currentProgress.data['progressRevision'] === 'string'
+      ? { expectedProgressRevision: currentProgress.data['progressRevision'] }
+      : {}),
+  });
   const entry = new ReadingEntryPresentation();
   const book = { sourceId: 'local', sourceName: '本地书籍', bookId, title: '同章三节测试书', author: '' };
   entry.book = book;
@@ -441,6 +433,8 @@ test('real Core EPUB same-chapter 3-section floor-locate across control bar, ful
   const runtime = Object.assign(ReaderRuntimeOwner.install(), {
     currentLibraryActivationChecker: () => () => true,
     admitsDirectoryState: () => true,
+    supportsCoreCapability: (capability: string) => cliRuntime.supportsCoreCapability(capability),
+    request: (method: string, params?: Record<string, unknown>) => cliRuntime.request(method, params),
   });
   const host = entry.currentHost(runtime);
   (host as unknown as { lease: unknown; state: { scopeId: number; book: unknown } }).lease = {
@@ -465,8 +459,9 @@ test('real Core EPUB same-chapter 3-section floor-locate across control bar, ful
   assert.equal(projected?.chapterOffset, off3 + 1);
 
   entry.projectDetailDirectoryPosition(runtime as never, [], () => true);
-  await new Promise((resolve) => setImmediate(resolve));
-  await new Promise((resolve) => setImmediate(resolve));
+  for (let i = 0; i < 100 && entry.directoryCurrentChapterIndex !== 0; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   assert.equal(entry.directoryCurrentChapterIndex, 0);
   assert.equal(entry.directoryCurrentChapterOffsetScalar, off3 + 1);
 

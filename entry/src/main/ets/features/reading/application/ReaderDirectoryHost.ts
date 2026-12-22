@@ -606,7 +606,6 @@ export class ReaderDirectoryHost {
         commit: (entries): void => this.deliver(binding, (): void => binding.emitEntries(entries)) });
       if (current()) {
         this.bookmarkProjectionStale = false;
-      this.bookmarkAdmissionUnknown = false;
         this.updateReadback(binding, 'succeeded');
         this.publishWriteAdmission(binding);
       }

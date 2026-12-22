@@ -28,28 +28,28 @@ interface ReaderTransientHostRegistration { id: number; priority: number; window
 interface ReaderTransientFeedbackRegistryState {
   nextHostId: number;
   hosts: ReaderTransientHostRegistration[];
-  announcedGeneration: number;
+  announcedGenerations: Map<string, number>;
   nextToastGeneration: number;
   toastRevision: number;
   windowToastStates: Map<string, ReaderTransientToastState>;
   windowTextRegistrations: Map<string, ReaderTransientTextRegistration>;
   windowActionRegistrations: Map<string, ReaderTransientActionRegistration>;
-  hostPublishedKey: string;
-  hostPublishedAt: number;
+  hostPublishedKeys: Map<string, string>;
+  hostPublishedAts: Map<string, number>;
   sourceActionHandlers: Set<ReaderSourceActionHandler>;
 }
 type ReaderSourceActionHandler = (action: string, sourceId: string | undefined) => boolean;
 const feedbackRegistry: ReaderTransientFeedbackRegistryState = {
   nextHostId: 0,
   hosts: [],
-  announcedGeneration: -1,
+  announcedGenerations: new Map<string, number>(),
   nextToastGeneration: 0,
   toastRevision: 0,
   windowToastStates: new Map<string, ReaderTransientToastState>(),
   windowTextRegistrations: new Map<string, ReaderTransientTextRegistration>(),
   windowActionRegistrations: new Map<string, ReaderTransientActionRegistration>(),
-  hostPublishedKey: '',
-  hostPublishedAt: -1,
+  hostPublishedKeys: new Map<string, string>(),
+  hostPublishedAts: new Map<string, number>(),
   sourceActionHandlers: new Set<ReaderSourceActionHandler>(),
 };
 
@@ -167,11 +167,13 @@ export function claimReaderTransientAnnouncement(hostId: number, generation: num
   const host = resolveHostById(hostId);
   if (host === undefined) return undefined;
   const current = readReaderTransientToastForWindow(host.windowId);
+  const bucketKey = toastBucketKey(host.windowId);
+  const announcedGeneration = feedbackRegistry.announcedGenerations.get(bucketKey) ?? -1;
   if (!isReaderTransientHostAuthorized(hostId, current) ||
     AppStorage.get<boolean>('readerAppForeground') === false || current.visible !== true ||
-    !Number.isSafeInteger(generation) || generation <= feedbackRegistry.announcedGeneration || current.generation !== generation ||
+    !Number.isSafeInteger(generation) || generation <= announcedGeneration || current.generation !== generation ||
     current.message.trim().length === 0) return undefined;
-  feedbackRegistry.announcedGeneration = generation;
+  feedbackRegistry.announcedGenerations.set(bucketKey, generation);
   const title = current.title.trim();
   return title.length > 0 ? `${title}。${current.message.trim()}` : current.message.trim();
 }
@@ -334,8 +336,10 @@ export function publishReaderTransientFeedbackFromHost(message: string, duration
     if (normalized.length === 0 || normalized.length > 4096) return false;
     const now = Date.now();
     if (isProtectedActionToastActive(now, windowId)) return false;
-    if (feedbackRegistry.hostPublishedKey === key && now >= feedbackRegistry.hostPublishedAt && now - feedbackRegistry.hostPublishedAt < READER_FEEDBACK_DEDUPE_MS) return false;
     const bucketKey = toastBucketKey(windowId);
+    const lastHostKey = feedbackRegistry.hostPublishedKeys.get(bucketKey) ?? '';
+    const lastHostAt = feedbackRegistry.hostPublishedAts.get(bucketKey) ?? -1;
+    if (lastHostKey === key && now >= lastHostAt && now - lastHostAt < READER_FEEDBACK_DEDUPE_MS) return false;
     const generation = allocateToastGeneration();
     const previousText = feedbackRegistry.windowTextRegistrations.get(bucketKey);
     const previousAction = feedbackRegistry.windowActionRegistrations.get(bucketKey);
@@ -356,8 +360,8 @@ export function publishReaderTransientFeedbackFromHost(message: string, duration
       else feedbackRegistry.windowToastStates.delete(bucketKey);
       throw error;
     }
-    feedbackRegistry.hostPublishedKey = key;
-    feedbackRegistry.hostPublishedAt = now;
+    feedbackRegistry.hostPublishedKeys.set(bucketKey, key);
+    feedbackRegistry.hostPublishedAts.set(bucketKey, now);
     syncPublishedActiveHost(windowId);
     bumpToastRevision();
     if (previousText !== undefined) {
