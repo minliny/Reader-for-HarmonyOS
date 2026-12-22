@@ -99,7 +99,10 @@ export class ReaderDirectoryJourney {
         this.settlePendingPreview();
         this.ports.openReading(chapter, proof, bookmark);
       },
-      revealReading: showReader,
+      revealReading: (): void => {
+        this.settlePendingPreview();
+        showReader();
+      },
       changeChapter: (keepDirectoryUntilReady: boolean, beforePresent?: () => void, afterPresent?: () => void): void => {
         this.settlePendingPreview();
         this.ports.advance();

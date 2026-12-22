@@ -241,6 +241,7 @@ export class ReadingEntryPresentation {
 
   endReading(owner?: ReaderRuntimeOwner): void {
     this.sessionActive = false;
+    this.cancelDeferredDirectory();
     this.directoryBackfill.retire();
     this.releaseReaderExit(owner);
   }
@@ -521,6 +522,7 @@ export class ReadingEntryPresentation {
       return false;
     const opening = prepare();
     this.bookmarkWriteEnabled = false;
+    this.cancelDeferredDirectory();
     this.clearExitRequest();
     this.beginReaderPresentation();
     this.groupReadGeneration += 1;
@@ -754,6 +756,7 @@ export class ReadingEntryPresentation {
 
   retire(retireShelfPreparation: boolean = true): void {
     this.bookmarkWriteEnabled = false;
+    this.cancelDeferredDirectory();
     this.directoryBackfill.retire();
     this.clearRecoveryNotice();
     const host = this.host;
@@ -832,6 +835,7 @@ export class ReadingEntryPresentation {
 
   projectReaderFailure(sourceId: string, bookId: string, message: string, kind?: RemoteReadingFailureKind): void {
     if (!this.sessionActive || this.book?.sourceId !== sourceId || this.book?.bookId !== bookId) return;
+    this.cancelDeferredDirectory();
     this.loadingMessage = message;
     this.catalogBusy = false;
     hilog.warn(DOMAIN, 'Reader', 'Reading error retained in reader: %{private}s %{private}s',
@@ -1101,7 +1105,7 @@ export class ReadingEntryPresentation {
       } else if (snapshot.toc.length > 0 && this.sessionActive) {
         this.deferredPreviewDirectory = undefined;
         deferred.open();
-      } else if (!this.catalogBusy && snapshot.toc.length === 0 && !this.sessionActive) {
+      } else if (!this.catalogBusy && snapshot.toc.length === 0) {
         this.cancelDeferredDirectory();
       }
     }

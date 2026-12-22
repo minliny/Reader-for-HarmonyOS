@@ -537,7 +537,16 @@ test('2E-2 ② D2-1.3 (P1-1): pre-dispatch cancel with cleanup save failure does
     `expected MangaSwitchRecoveryError, got ${String(caught)}`,
   );
   assert.equal(typeof caught.reconcile, 'function');
-  assert.equal(await caught.reconcile!(), true);
+  // Before calling cleanup-only reconcile, retryMangaRecovery must NOT replay the cancelled switch.
+  const intentOnDisk = JSON.parse(await readFile(intentPath, 'utf8')) as Array<{ operationId: string }>;
+  assert.equal(intentOnDisk.length, 1);
+  const cancelledOpId = intentOnDisk[0].operationId;
+  const retryResult = await ops.retryMangaRecovery(cancelledOpId);
+  assert.deepEqual(retryResult, { operationId: cancelledOpId, fact: 'rejected' });
+  assert.equal(commits.length, 0, 'cancelled intent must NEVER be replayed by retryMangaRecovery');
+  // Cleanup-only reconcile returns false (never falsely reports confirmed).
+  assert.equal(await caught.reconcile!(), false);
+  assert.deepEqual(JSON.parse(await readFile(intentPath, 'utf8')), []);
 });
 
 test('2E-2 ② D2-1.3 (P1-2): in-page reconcile terminates when head.sequence >= op.sequence with null receipt and preserves concurrent record', async t => {
@@ -623,7 +632,7 @@ test('2E-2 ② D2-1.3 (P1-3): deterministic rejection with cleanup failure marks
   }
   assert.ok(caught?.reconcile);
   await chmod(dir, 0o755);
-  assert.equal(await caught!.reconcile!(), true);
+  assert.equal(await caught!.reconcile!(), false, 'cleanup-only reconcile for rejected intent must return false');
   assert.equal(commits, 1, 'cleanup-only reconcile must NOT replay commit.v2');
   assert.deepEqual(JSON.parse(await readFile(intentPath, 'utf8')), []);
 });
@@ -673,8 +682,11 @@ test('2E-2 ② D2-1.3 (2/6): intent is persisted BEFORE handing commit.v2 to tra
   const ops2 = new MangaSwitchOperations(runtime2 as never);
   const items = await ops2.inspectMangaRecovery();
   assert.deepEqual(items, [{ operationId: capturedOperationId, fact: 'unknown' }]);
-  assert.equal(queried.length, 1);
+  // settle() re-queries once when head.sequence >= binding.sequence && receipt === null
+  // to guard against a racing commit between Core's receipt read and head read.
+  assert.equal(queried.length, 2);
   assert.equal(queried[0]['operationId'], capturedOperationId);
+  assert.equal(queried[1]['operationId'], capturedOperationId);
 });
 
 test('2E-2 ② D2-1.3 (3/6): executed with dropped response retains intent and does NOT treat empty receipt as undispatched', async t => {
@@ -997,4 +1009,75 @@ test('2E-2 ④ NEW-NAV-2: unshelved ambiguous/unmatched preview intent survives 
   );
   assert.equal(hostAny.peekPendingPreviewTarget?.('target', 'https://target.test/book/1'), undefined,
     'detail-origin preview must immediately clear activePreviewTarget');
+
+  // Verify revealReading() settles pendingPreviewSelection.
+  navigation.show('reading');
+  let revealSettled = 0;
+  assert.equal(dirJourney.open('readerControl', {
+    sourceId: 'target',
+    bookId: 'https://target.test/book/1',
+    settle: () => { revealSettled += 1; },
+  }), true);
+  dirJourney.navigationPorts().revealReading();
+  assert.equal(revealSettled, 1, 'revealReading must settle pendingPreviewSelection');
+
+  // Verify projectReaderFailure() and endReading() cancel deferred directory and settle activePreviewTarget.
+  readingEntry.sessionActive = true;
+  readingEntry.book = targetBook as never;
+  readingEntry.toc = [];
+  let failureCancelled = 0;
+  readingEntry.deferDirectoryUntilTocReady('target', 'https://target.test/book/1', () => {}, () => { failureCancelled += 1; });
+  readingEntry.projectReaderFailure('target', 'https://target.test/book/1', 'load failed');
+  assert.equal(failureCancelled, 1, 'projectReaderFailure must cancel deferred directory and settle target');
+
+  let emptyCatalogCancelled = 0;
+  readingEntry.deferDirectoryUntilTocReady('target', 'https://target.test/book/1', () => {}, () => { emptyCatalogCancelled += 1; });
+  (readingEntry as unknown as { publish: (s: unknown) => void }).publish({
+    scopeId: readingEntry.scopeId,
+    book: targetBook,
+    session: { identity: { sourceId: 'target', bookId: 'https://target.test/book/1' }, contentKind: 'text', entries: [] },
+    sessionGeneration: 2,
+    toc: [],
+    inBookshelf: false,
+    loadingMessage: '',
+    catalogLoading: false,
+    verdict: 'readable',
+  });
+  assert.equal(emptyCatalogCancelled, 1, 'empty settled catalog while sessionActive must cancel deferred directory');
+
+  // Verify resumeImmediately === true with openRemoteDetail() returning false clears activePreviewTarget.
+  assert.equal(detailSourceHost.open(originCtx, lease), true);
+  await detailSourceHost.pick(candidate, detailSourceHost.current().scopeId);
+  assert.deepEqual(hostAny.peekPendingPreviewTarget?.('target', 'https://target.test/book/1'), { kind: 'ambiguous' });
+  const failedOpenJourney = new ReaderSourceSwitchJourney(navigation, {
+    scope: () => ({ owner: runtime as never, retired: false, mount: 1 }),
+    runtime: () => runtime as never,
+    entry: () => ({ sessionActive: true }) as never,
+    entryActions: () => ({ openRemoteDetail: () => false }) as never,
+    entryPorts: () => ({}) as never,
+    source: () => ({ host: () => detailSourceHost }) as never,
+    manga: () => ({}) as never,
+    search: () => ({}) as never,
+    shelfBooks: () => [],
+    removalPending: () => false,
+    captureReturn: () => undefined,
+    restoreReturn: () => true,
+    advance: () => {},
+    showReading: () => {},
+    leaveReader: () => {},
+    bindReader: () => {},
+    sourceName: (id: string) => id,
+    invalidateDownloads: () => {},
+    refreshShelf: () => {},
+    navigationSettled: () => {},
+    detailFeedback: () => {},
+  });
+  failedOpenJourney.preview(
+    { sourceId: 'target', bookId: 'https://target.test/book/1', detailUrl: 'https://target.test/book/1', title: 'Preview Novel', author: 'Alice' },
+    'Target',
+    { identity: { sourceId: 'target', bookId: 'https://target.test/book/1' }, contentKind: 'text', entries: targetEntries } as never,
+    undefined,
+  );
+  assert.equal(hostAny.peekPendingPreviewTarget?.('target', 'https://target.test/book/1'), undefined,
+    'resumeImmediately with failed openRemoteDetail must clear activePreviewTarget');
 });
