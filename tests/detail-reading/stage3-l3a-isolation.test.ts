@@ -689,6 +689,126 @@ test('L3A A2-D2: openReaderDirectoryNavigation & toggleCollapsed isolate booksBy
   assert.equal(readerDirectoryViewportAnchor(scope, () => true, scopeB)?.nodeId, 'n2');
 });
 
+test('L3A B-3 (#08): shared same-book same-chapter prefetch keeps alive for B when A retires, fans out to B, and cancels only when both retire', async () => {
+  const runtime = {
+    imageResources: createReadingImageResourcesFixture(),
+    readingEntryPreparations: () => ({
+      captureContentValidity: () => () => true,
+      observeDeepReadingPrefetchNetwork: () => () => {},
+      deepReadingPrefetchNetworkAllowed: () => true,
+    }),
+    bookAcquisitions: () => ({
+      observeForegroundReadingWork: () => () => {},
+      hasForegroundReadingWork: () => false,
+    }),
+  } as any;
+
+  let activeOwner: unknown = runtime;
+  registerRuntimeOwnerAccessors(
+    () => activeOwner as object,
+    (owner) => owner === activeOwner,
+  );
+
+  const sharedSession = makeSession('src-shared', 'book-shared-ch');
+  let loadCount = 0;
+  let capturedIsCurrent: (() => boolean) | undefined;
+  const gate = Promise.withResolvers<void>();
+
+  const host = new ReadingPrefetchHost(runtime, async (session, start, end, isCurrent) => {
+    loadCount += 1;
+    capturedIsCurrent = isCurrent;
+    await gate.promise;
+    return {
+      failedChapters: 0,
+      entries: session.entries.slice(start, end).map((entry) => ({
+        index: entry.index,
+        title: entry.title,
+        navigable: true,
+        downloadState: 'completed' as const,
+      })),
+    };
+  });
+
+  const tokenA = host.createSessionToken();
+  const tokenB = host.createSessionToken();
+  let projectedA = 0;
+  let projectedB = 0;
+
+  const baseLeaseA = makeLease(sharedSession, () => true);
+  const leaseA = {
+    ...baseLeaseA,
+    projected: (next: Parameters<typeof baseLeaseA.projected>[0]) => {
+      projectedA += 1;
+      baseLeaseA.projected(next);
+    },
+  };
+  const baseLeaseB = makeLease(sharedSession, () => true);
+  const leaseB = {
+    ...baseLeaseB,
+    projected: (next: Parameters<typeof baseLeaseB.projected>[0]) => {
+      projectedB += 1;
+      baseLeaseB.projected(next);
+    },
+  };
+
+  // Concurrent same-book same-chapter reader prefetches must coalesce to one loadWindow.
+  const promiseA = host.prefetch(sharedSession, 0, leaseA, 'reader', undefined, tokenA);
+  const promiseB = host.prefetch(sharedSession, 0, leaseB, 'reader', undefined, tokenB);
+
+  for (let i = 0; i < 200 && capturedIsCurrent === undefined; i += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  assert.equal(loadCount, 1, 'same-book same-chapter prefetch must coalesce into 1 loadWindow call');
+  assert.ok(capturedIsCurrent, 'loadWindow must have received isCurrent');
+  assert.equal(capturedIsCurrent(), true);
+
+  // Retiring A while in flight MUST keep the shared request alive for B.
+  host.retireSession(tokenA);
+  assert.equal(capturedIsCurrent(), true, 'shared loadWindow isCurrent() must stay true while consumer B is alive');
+
+  gate.resolve();
+  await Promise.all([promiseA, promiseB]);
+  assert.equal(loadCount, 1, 'only 1 download must have executed');
+  assert.equal(projectedA, 0, 'retired consumer A must not receive projection');
+  assert.equal(projectedB, 1, 'surviving consumer B must receive complete prefetch projection');
+
+  // Now verify that when BOTH consumers retire while in flight, isCurrent() turns false immediately.
+  const tokenC = host.createSessionToken();
+  const tokenD = host.createSessionToken();
+  const gate2 = Promise.withResolvers<void>();
+  let loadCount2 = 0;
+  let capturedIsCurrent2: (() => boolean) | undefined;
+  const host2 = new ReadingPrefetchHost(runtime, async (session, start, end, isCurrent) => {
+    loadCount2 += 1;
+    capturedIsCurrent2 = isCurrent;
+    await gate2.promise;
+    return {
+      failedChapters: 0,
+      entries: session.entries.slice(start, end).map((entry) => ({
+        index: entry.index,
+        title: entry.title,
+        navigable: true,
+        downloadState: 'completed' as const,
+      })),
+    };
+  });
+  const pC = host2.prefetch(sharedSession, 0, makeLease(sharedSession, () => true), 'reader', undefined, tokenC);
+  const pD = host2.prefetch(sharedSession, 0, makeLease(sharedSession, () => true), 'reader', undefined, tokenD);
+  for (let i = 0; i < 200 && capturedIsCurrent2 === undefined; i += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  assert.equal(loadCount2, 1);
+  assert.ok(capturedIsCurrent2);
+  host2.retireSession(tokenC);
+  assert.equal(capturedIsCurrent2(), true, 'still alive while D is active');
+  host2.retireSession(tokenD);
+  assert.equal(capturedIsCurrent2(), false, 'must become false immediately once both C and D retire');
+  gate2.resolve();
+  await Promise.all([pC, pD]);
+
+  activeOwner = undefined;
+});
+
 test('L3A D1-B5: navigationBackfillObservers isolate same bookId across sources, runtimes, and multiple subscribers', async () => {
   const rtA = { name: 'rtA' } as unknown as ReadingGatewayRuntime;
   const rtB = { name: 'rtB' } as unknown as ReadingGatewayRuntime;
