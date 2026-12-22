@@ -2,7 +2,7 @@
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
 //   protocol/reader-command.schema.json  e65c1a9bd6613979d427178b7a81c2a0c71abe2c3dcec6fd30196abe918fbc35
-//   protocol/reader-event.schema.json  b777743e431970658075d3c9ab0ffffb68b2a7ea086757cba41c05465f12a7a6
+//   protocol/reader-event.schema.json  773098c8d6677651f673a14ae51adfd38b964abb08aad3620a614247a9a46602
 //   protocol/reader-runtime-config.schema.json  574a0741b16c8803b28a24c91f28e60084d99a6f8a052c66c9627391da22871e
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
 //   protocol/reader-m2-host.schema.json  f74615cd4fa59a1d5b284f36cc958fa05c55432e9d9d773a1540c2114de4ea98

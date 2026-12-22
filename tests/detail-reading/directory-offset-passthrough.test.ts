@@ -9,6 +9,7 @@ import {
   STRICT_ARKUI_FRAME_CALLBACK_STUB,
   STRICT_ARKUI_WINDOW_METRICS_STUB,
   STRICT_BASIC_SERVICES_DEVICE_STUB,
+  STRICT_HILOG_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
@@ -32,7 +33,7 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.curves':
       'export default { cubicBezierCurve: () => ({ interpolate: (p) => p }), initCurve: () => ({ interpolate: (p) => p }), springMotion: () => ({}) };',
     '@ohos.vibrator': 'export default { startVibration: async () => undefined };',
-    '@ohos.hilog': 'export default { info() {}, warn() {}, error() {}, debug() {} };',
+    '@ohos.hilog': STRICT_HILOG_STUB,
     '../../../app/ReaderWindowCoordinator':
       'export class ReaderWindowCoordinator { static metrics() { return { systemFontScale: 1 }; } }',
   },
@@ -103,6 +104,7 @@ const {
 } = await import('../../entry/src/main/ets/features/reading/presentation/ReaderControlState.ts');
 const { createReaderTtsState } = await import('../../entry/src/main/ets/features/reading/application/ReaderTtsState.ts');
 const { ReadingEntryHost } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+const { ReaderRuntimeOwner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
 const { ReadingEntryPresentation } = await import('../../entry/src/main/ets/features/reading/presentation/ReadingEntryPresentation.ets');
 const { ReadingCommit } = await import('../../entry/src/main/ets/features/reading/application/ReadingCommit.ts');
 const { ReadingCommitPresentation } = await import('../../entry/src/main/ets/features/reading/presentation/ReadingCommitPresentation.ets');
@@ -328,11 +330,10 @@ test('full directory entry forwards chapterOffsetScalar from detail position pro
     { index: 0, title: '第一章', navigable: true },
     { index: 1, title: '第二章', navigable: true },
   ];
-  const fakeRuntime = {
+  const fakeRuntime = Object.assign(ReaderRuntimeOwner.install(), {
     currentLibraryActivationChecker: () => () => true,
     admitsDirectoryState: () => true,
-    isCurrent: () => true,
-  };
+  });
   const host = new ReadingEntryHost(fakeRuntime as never);
   (host as unknown as { lease: unknown; state: { scopeId: number; book: unknown } }).lease = {
     isCurrent: () => true,
@@ -353,7 +354,6 @@ test('full directory entry forwards chapterOffsetScalar from detail position pro
   };
   entry.host = host;
   entry.currentHost = () => host;
-  (host as unknown as { isCurrent: () => boolean }).isCurrent = () => true;
 
   // 1. Detail directory position projection must retain chapterOffset from ReadingPositionGateway.read
   const projected = await host.loadDirectoryPosition('local', 'epub-three-sec', () => true);

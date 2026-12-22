@@ -158,7 +158,10 @@ interface MetadataCommit { committed: boolean; currentOwner: boolean; dispatched
 type ResourceStatusResult =
   | { owner: 'current'; receipt: JsonObject }
   | { owner: 'historical'; finalized: boolean };
-type ResourceRestoreOutcome = 'alreadyFinalized' | 'restored' | 'retiredOwner';
+type ResourceRestoreOutcome =
+  | { kind: 'alreadyFinalized'; writeGeneration?: string }
+  | { kind: 'restored' }
+  | { kind: 'retiredOwner' };
 const ALWAYS_CURRENT = (): boolean => true;
 
 const SUPPORTED_PHYSICAL_BACKUP_FORMATS: ReadonlyMap<string, number> = new Map<string, number>([
@@ -900,7 +903,7 @@ export class LocalRecoveryGateway {
           let result: ResourceRestoreOutcome;
           try { result = await this.restoreOriginal(path, row.bookId, original, parent, identity, authorize); }
           finally { await this.unlink(path).catch((): void => {}); }
-          if (result === 'retiredOwner') {
+          if (result.kind === 'retiredOwner') {
             superseded = true;
             break;
           }
@@ -941,21 +944,28 @@ export class LocalRecoveryGateway {
       if (row.included && row.original !== null) {
         const path = this.originalPath(work, index, row.original);
         const result = await this.restoreOriginal(path, row.bookId, row.original, journal.operationId, journal, authorize, current);
-        if (result === 'retiredOwner') {
+        if (result.kind === 'retiredOwner') {
           await authorize?.();
           await this.finishJournal(current);
           return { state: 'restoredHistorical' };
         }
-        if (result === 'restored' && journal.rollbackKind === 'physical') {
+        if (result.kind === 'restored' && journal.rollbackKind === 'physical') {
           this.checkCurrent(current);
           journal.postApplyLiveDb = await this.observeLiveDatabaseProof();
           this.checkCurrent(current);
           await this.saveJournal(journal);
+        } else if (result.kind === 'alreadyFinalized' && journal.rollbackKind === 'physical' &&
+          result.writeGeneration !== undefined) {
+          this.checkCurrent(current);
+          const live = await this.observeLiveDatabaseProof();
+          this.checkCurrent(current);
+          if (this.validLiveDatabaseProof(live) && live.writeGeneration === result.writeGeneration) {
+            journal.postApplyLiveDb = live;
+            await this.saveJournal(journal);
+          }
+          // If live.writeGeneration does not match the child receipt's writeGeneration,
+          // do NOT overwrite journal.postApplyLiveDb; physical rollback stays fail-closed.
         }
-        // When result === 'alreadyFinalized' and journal.postApplyLiveDb is already saved,
-        // SPEC_2 §5 forbids blindly overwriting it with a newly observed snapshot because
-        // library.resource.restore.status does not expose writeGeneration to exclude unrelated
-        // user writes; physical rollback instead fails closed via physicalRestoreLiveProofStale.
       }
     }
     await authorize?.();
@@ -1061,9 +1071,15 @@ export class LocalRecoveryGateway {
       packageSha256: identity.packageSha256, bundleSha256: identity.bundleSha256, childOperationId, bookId,
       originalSha256: original.sha256, originalBytes: original.byteLength, sourceFormat: original.sourceFormat };
     let statusResult = await this.resourceStatus(binding, parent, identity.packageSha256, current);
-    if (statusResult.owner === 'historical') return 'retiredOwner';
+    if (statusResult.owner === 'historical') return { kind: 'retiredOwner' };
     let receipt = statusResult.receipt;
-    if (receipt['status'] === 'finalized') return 'alreadyFinalized';
+    if (receipt['status'] === 'finalized') {
+      const writeGeneration = typeof receipt['writeGeneration'] === 'string' &&
+        receipt['writeGeneration'].length > 0 && WRITE_GENERATION.test(receipt['writeGeneration'])
+        ? receipt['writeGeneration']
+        : undefined;
+      return { kind: 'alreadyFinalized', writeGeneration };
+    }
     // Retain and verify original bytes before Core makes the book readable.
     const runtime = this.requireRuntime();
     this.checkCurrent(current);
@@ -1096,26 +1112,26 @@ export class LocalRecoveryGateway {
         try {
           await this.request('library.resource.restore.persist', { binding, parsed }, PACKAGE_REQUEST_TIMEOUT_MS, current);
         } catch (error) {
-          if (await this.isParentRetired(parent, identity.packageSha256, current)) return 'retiredOwner';
+          if (await this.isParentRetired(parent, identity.packageSha256, current)) return { kind: 'retiredOwner' };
           throw error;
         }
         statusResult = await this.resourceStatus(binding, parent, identity.packageSha256, current);
-        if (statusResult.owner === 'historical') return 'retiredOwner';
+        if (statusResult.owner === 'historical') return { kind: 'retiredOwner' };
         receipt = statusResult.receipt;
       }
       if (receipt['status'] === 'persisted') {
         try {
           await this.request('import.finalize', { rollbackToken: this.object(receipt['rollbackToken']) }, undefined, current);
         } catch (error) {
-          if (await this.isParentRetired(parent, identity.packageSha256, current)) return 'retiredOwner';
+          if (await this.isParentRetired(parent, identity.packageSha256, current)) return { kind: 'retiredOwner' };
           throw error;
         }
         statusResult = await this.resourceStatus(binding, parent, identity.packageSha256, current);
-        if (statusResult.owner === 'historical') return 'retiredOwner';
+        if (statusResult.owner === 'historical') return { kind: 'retiredOwner' };
         receipt = statusResult.receipt;
       }
       if (receipt['status'] !== 'finalized') throw new Error('Original publication is unconfirmed');
-      return 'restored';
+      return { kind: 'restored' };
     } finally {
       if (keepStageForRecovery) {
         if (!committed) {

@@ -1,8 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { registerHooks } from 'node:module';
 import { stripTypeScriptTypes } from 'node:module';
+import { readFileSync } from 'node:fs';
+import {
+  STRICT_ARKUI_WINDOW_METRICS_STUB,
+  STRICT_BASIC_SERVICES_DEVICE_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import { fileURLToPath } from 'node:url';
 import {
   ReaderEditingVisibility,
@@ -37,16 +43,10 @@ import {
   SystemFileOpenRecoveryPendingError,
 } from '../../entry/src/main/ets/app/composition/system-open/ReaderSystemFileOpenQueue.ts';
 
-function registerShareStub(): ReturnType<typeof registerHooks> {
-  return registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier.endsWith('/ReaderKnockShareHost')) {
-        return {
-          url: 'data:text/javascript,export class ReaderKnockShareHost { static setPayload() {} static clear() {} static setForeground() {} }',
-          shortCircuit: true,
-        };
-      }
-      return next(specifier, context);
+function registerShareStub(): ReturnType<typeof registerStrictHarmonyHooks> {
+  return registerStrictHarmonyHooks({
+    suffixes: {
+      '/ReaderKnockShareHost': 'export class ReaderKnockShareHost { static setPayload() {} static clear() {} static setForeground() {} }',
     },
   });
 }
@@ -173,51 +173,44 @@ test('Batch 3B / D1-A3: AppStorage topInfo and sessionOverlay owners prevent sta
 
 // ③ D1-A4: Stale WebDavConfigurationForm disappearing must not call onBusy(false, false) and unlock new page save.
 test('Batch 3B / D1-A4: retiring stale WebDavConfigurationForm does not emit unguarded onBusy(false, false)', async () => {
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier.startsWith('@kit.') || specifier.startsWith('@ohos.')) {
-        return { url: `data:text/javascript,export default {};`, shortCircuit: true };
-      }
-      if (specifier.endsWith('/SyncGateway')) {
-        return {
-          url: 'data:text/javascript,' + encodeURIComponent(`
-            export class SyncGateway {
-              constructor() {
-                this.library = {
-                  libraryBackupConfiguration: () => globalThis.__b3bLoadConfig(),
-                };
-              }
-              testConnection() { return Promise.resolve({ ok: true, note: 'ok' }); }
-              saveConfig() { return Promise.resolve({ ok: true }); }
-              resumeLibraryConfiguration() { return Promise.resolve(true); }
-            }
-          `),
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('/ReaderTransientFeedback')) {
-        return {
-          url: 'data:text/javascript,export class ReaderTransientFeedback { show() { return true; } reset() {} }',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('/SyncWebDavCodec')) {
-        return {
-          url: 'data:text/javascript,export function canReuseSavedWebDavBackupPassword() { return false; }',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.startsWith('../../../ui/') || specifier.endsWith('/ReaderPageShell')) {
+  const hooks = registerStrictHarmonyHooks({
+    loadEts: true,
+    stripEtsDecorators: true,
+    specifiers: {
+      '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+      '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
+      '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
+      '../../../ui/foundation/ReaderTokens': 'export const TOK_BORDER_W=0;export const TOK_SPACE_MD=0;export const TOK_SPACE_SM=0;',
+    },
+    suffixes: {
+      '/SyncGateway': `
+        export class SyncGateway {
+          constructor() {
+            this.library = {
+              libraryBackupConfiguration: () => globalThis.__b3bLoadConfig(),
+            };
+          }
+          testConnection() { return Promise.resolve({ ok: true, note: 'ok' }); }
+          saveConfig() { return Promise.resolve({ ok: true }); }
+          resumeLibraryConfiguration() { return Promise.resolve(true); }
+        }
+      `,
+      '/ReaderTransientFeedback': 'export class ReaderTransientFeedback { show() { return true; } reset() {} }',
+      '/SyncWebDavCodec': 'export function canReuseSavedWebDavBackupPassword() { return false; }',
+      '/ReaderPageShell': 'export const CategorySection={};export const PageBackBar={};export const ReaderSecondaryChrome={};export const ReaderButton={};export const ReaderFormField={};export const ReaderFormRow={};export const ReaderToggle={};export const ReaderPageState={};export const readerAppColor=()=>"";export const readerLineHeightFp=()=>0;export const TYPE_SYNC_ROW_LABEL={};export const TOK_BORDER_W=0;export const TOK_SPACE_MD=0;export const TOK_SPACE_SM=0;export const ReaderStandardPage={};export const readerPageAreaLength=()=>0;',
+    },
+    resolve(specifier) {
+      if (specifier.startsWith('../../../ui/') && !specifier.endsWith('/ReaderTransientFeedback')) {
         return {
           url: 'data:text/javascript,export const CategorySection={};export const PageBackBar={};export const ReaderSecondaryChrome={};export const ReaderButton={};export const ReaderFormField={};export const ReaderFormRow={};export const ReaderToggle={};export const ReaderPageState={};export const readerAppColor=()=>"";export const readerLineHeightFp=()=>0;export const TYPE_SYNC_ROW_LABEL={};export const TOK_BORDER_W=0;export const TOK_SPACE_MD=0;export const TOK_SPACE_SM=0;export const ReaderStandardPage={};export const readerPageAreaLength=()=>0;',
           shortCircuit: true,
         };
       }
-      return next(specifier, context);
+      return undefined;
     },
-    load(url, context, next) {
-      if (!url.endsWith('.ets')) return next(url, context);
-      const raw = fs.readFileSync(fileURLToPath(url), 'utf8');
+    load(url) {
+      if (!url.endsWith('.ets')) return undefined;
+      const raw = readFileSync(fileURLToPath(url), 'utf8');
       const stripped = raw
         .replace(/^  (?:@\w+\r?\n  (?:private )?\w+\([^\r\n)]*\)|build\(\)) \{(?:[^\r\n]*\}|\r?\n[\s\S]*?^  \})\r?$/gm, '')
         .replace(/@Component\s+(export\s+)?struct\s+(\w+)/g, '$1class $2')
@@ -374,118 +367,53 @@ test('Batch 3B / D1-A5: SourceCheckSession.detachView keeps surviving subscriber
 
 // ⑤ D1-B4 / D1-B6: Wide/narrow switch new attach -> old detach must preserve live scroller/sampler/renderStageAttached.
 test('Batch 3B / D1-B4 & D1-B6: mount-token-guarded continuous scroller, programmatic scroll, and anchor sampler ignore stale detach', async () => {
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier === '@kit.PerformanceAnalysisKit') {
-        return {
-          url: 'data:text/javascript,export const hilog = { info() {}, warn() {}, error() {}, debug() {} }; export default { hilog };',
-          shortCircuit: true,
-        };
-      }
-      if (specifier === '@kit.BasicServicesKit') {
-        return {
-          url: 'data:text/javascript,export const deviceInfo = {}; export default { deviceInfo };',
-          shortCircuit: true,
-        };
-      }
-      if (specifier === '@kit.ArkUI') {
-        return {
-          url: 'data:text/javascript,export const display = {}; export const window = {}; export const KeyboardAvoidMode = { OFFSET: 0, RESIZE: 1, NONE: 2 }; export default {};',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.startsWith('@kit.') || specifier.startsWith('@ohos.') || specifier.endsWith('/BuildProfile')) {
-        return {
-          url: 'data:text/javascript,export default { DEBUG: false, BUILD_MODE_NAME: "release" }; export const DEBUG = false; export const BUILD_MODE_NAME = "release";',
-          shortCircuit: true,
-        };
-      }
-      if (specifier === '@kit.InputKit') {
-        return {
-          url: 'data:text/javascript,export const inputConsumer = {}; export const KeyCode = {}; export default {};',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('/ReaderAppearanceGateway')) {
-        return {
-          url: 'data:text/javascript,export class ReaderAppearanceGateway {}',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('/ReaderCustomFontHost')) {
-        return {
-          url: 'data:text/javascript,export class ReaderCustomFontHost {}',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('/ReaderRuntimeStartup')) {
-        return {
-          url: 'data:text/javascript,export function createReaderCoreRuntimeAsync() { return Promise.resolve({}); } export function readReaderCoreRuntimeStatus() { return {}; }',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('/ReaderRuntimeOwner')) {
-        return {
-          url: 'data:text/javascript,export class ReaderRuntimeOwner { static current() { return undefined; } static isCurrent() { return false; } }',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('/ReaderRuntimeImageResources')) {
-        return {
-          url: 'data:text/javascript,export class ReaderRuntimeImageResources {} export function readingImageResourcesOf() { return undefined; }',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('/ReaderReadingSystemEventHost')) {
-        return {
-          url: 'data:text/javascript,export class ReaderReadingSystemEventHost {}',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('/ReaderWindowCoordinator')) {
-        return {
-          url: 'data:text/javascript,export class ReaderWindowCoordinator { static metrics() { return {}; } static setReaderChromeAllowed() {} static requestAppWindowPolicy() { return Promise.resolve(); } } export class ReaderWindowChromeStyle {} export class ReaderWindowPolicy {} export class ReaderWindowPolicyOwner {}',
-          shortCircuit: true,
-        };
-      }
+  const hooks = registerStrictHarmonyHooks({
+    loadEts: true,
+    specifiers: {
+      '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+      '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
+      '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
+      '@kit.InputKit': 'export const inputConsumer = {}; export const KeyCode = {}; export default {};',
+    },
+    suffixes: {
+      '/ReaderAppearanceGateway': 'export class ReaderAppearanceGateway {}',
+      '/ReaderCustomFontHost': 'export class ReaderCustomFontHost {}',
+      '/ReaderRuntimeStartup': 'export function createReaderCoreRuntimeAsync() { return Promise.resolve({}); } export function readReaderCoreRuntimeStatus() { return {}; }',
+      '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static current() { return undefined; } static isCurrent() { return false; } }',
+      '/ReaderRuntimeImageResources': 'export class ReaderRuntimeImageResources {} export function readingImageResourcesOf() { return undefined; }',
+      '/ReaderReadingSystemEventHost': 'export class ReaderReadingSystemEventHost {}',
+      '/ReaderWindowCoordinator': 'export class ReaderWindowCoordinator { static metrics() { return {}; } static setReaderChromeAllowed() {} static requestAppWindowPolicy() { return Promise.resolve(); } } export class ReaderWindowChromeStyle {} export class ReaderWindowPolicy {} export class ReaderWindowPolicyOwner {}',
+      '/ReaderSystemShareHost': 'export class ReaderSystemShareHost {} export class HarmonyReaderGrip {}',
+      '/HarmonyReaderGrip': 'export class ReaderSystemShareHost {} export class HarmonyReaderGrip {}',
+    },
+    resolve(specifier, context) {
       if (specifier.includes('/platform/')) {
-        const base = new URL(specifier, context.parentURL);
-        for (const ext of ['.ts', '.ets']) {
-          const candidate = `${fileURLToPath(base)}${ext}`;
-          if (fs.existsSync(candidate)) {
-            const raw = fs.readFileSync(candidate, 'utf8');
-            const names = new Set<string>();
-            for (const m of raw.matchAll(/\bexport\s+(?:async\s+)?(?:function|class|const|let|var|enum|struct)\s+([A-Za-z_]\w*)/g)) {
-              names.add(m[1]);
+        const parentURL = (context as { parentURL?: string })?.parentURL;
+        if (parentURL) {
+          const base = new URL(specifier, parentURL);
+          for (const ext of ['.ts', '.ets']) {
+            const candidate = `${fileURLToPath(base)}${ext}`;
+            if (fs.existsSync(candidate)) {
+              const raw = readFileSync(candidate, 'utf8');
+              const names = new Set<string>();
+              for (const m of raw.matchAll(/\bexport\s+(?:async\s+)?(?:function|class|const|let|var|enum|struct)\s+([A-Za-z_]\w*)/g)) {
+                names.add(m[1]);
+              }
+              const lines = Array.from(names, (name: string): string => `export const ${name} = class {};`);
+              lines.push('export default {};');
+              return {
+                url: `data:text/javascript,${encodeURIComponent(lines.join('\n'))}`,
+                shortCircuit: true,
+              };
             }
-            const lines = Array.from(names, (name: string): string => `export const ${name} = class {};`);
-            lines.push('export default {};');
-            return {
-              url: `data:text/javascript,${encodeURIComponent(lines.join('\n'))}`,
-              shortCircuit: true,
-            };
           }
         }
       }
-      if (specifier.endsWith('/ReaderSystemShareHost') || specifier.endsWith('/HarmonyReaderGrip')) {
-        return {
-          url: 'data:text/javascript,export class ReaderSystemShareHost {} export class HarmonyReaderGrip {}',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('.ets') || specifier.endsWith('.ts')) return next(specifier, context);
-      const base = new URL(specifier, context.parentURL);
-      for (const ext of ['.ts', '.ets']) {
-        const candidate = `${fileURLToPath(base)}${ext}`;
-        if (fs.existsSync(candidate)) {
-          return { url: new URL(`${specifier}${ext}`, context.parentURL).href, shortCircuit: true };
-        }
-      }
-      return next(specifier, context);
+      return undefined;
     },
-    load(url, context, next) {
-      if (!url.endsWith('.ets')) return next(url, context);
-      const raw = fs.readFileSync(fileURLToPath(url), 'utf8')
+    load(url) {
+      if (!url.endsWith('.ets')) return undefined;
+      const raw = readFileSync(fileURLToPath(url), 'utf8')
         .replace(/\bimport\s+lazy\s+/g, 'import ');
       if (!url.endsWith('/ReaderPageChromeAndContinuousController.ets') &&
         !url.endsWith('/ReaderViewportAndPrefsController.ets')) {
@@ -509,11 +437,7 @@ test('Batch 3B / D1-B4 & D1-B6: mount-token-guarded continuous scroller, program
           shortCircuit: true,
         };
       }
-      return {
-        format: 'module',
-        source: stripTypeScriptTypes(raw, { mode: 'strip', sourceUrl: url }),
-        shortCircuit: true,
-      };
+      return undefined;
     },
   });
   let ReaderPageChromeAndContinuousController: new (ctx: object, effects: object) => {
@@ -748,54 +672,16 @@ test('Batch 3B / D4-3: shortcut retries after rejection, continuation keeps mang
 
 // ⑧ D1-B3: Dual-window ownedModals isolation & bridge dispose isolation.
 test('Batch 3B / D1-B3: ownedModals filters by windowId and launch bridge dispose keeps surviving window continuation', async () => {
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (specifier === '@kit.PerformanceAnalysisKit') {
-        return {
-          url: 'data:text/javascript,export const hilog = { info() {}, warn() {}, error() {}, debug() {} }; export default { hilog };',
-          shortCircuit: true,
-        };
-      }
-      if (specifier === '@kit.BasicServicesKit') {
-        return {
-          url: 'data:text/javascript,export const deviceInfo = {}; export default { deviceInfo };',
-          shortCircuit: true,
-        };
-      }
-      if (specifier === '@kit.ArkUI') {
-        return {
-          url: 'data:text/javascript,export const display = {}; export const window = {}; export const KeyboardAvoidMode = { OFFSET: 0, RESIZE: 1, NONE: 2 }; export default {};',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.startsWith('@kit.') || specifier.startsWith('@ohos.') || specifier.endsWith('/BuildProfile')) {
-        return {
-          url: 'data:text/javascript,export default { DEBUG: false, BUILD_MODE_NAME: "release" }; export const DEBUG = false; export const BUILD_MODE_NAME = "release";',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('/BuildProfileFacade')) {
-        return {
-          url: 'data:text/javascript,export const DEBUG=true;export const BUILD_MODE_NAME="debug";',
-          shortCircuit: true,
-        };
-      }
-      if (specifier.endsWith('/ReaderLayoutOverlayRoots')) {
-        return {
-          url: 'data:text/javascript,export class ReaderLayoutOverlayRoots { mount() { return () => false; } active() { return []; } }',
-          shortCircuit: true,
-        };
-      }
-      return next(specifier, context);
+  const hooks = registerStrictHarmonyHooks({
+    loadEts: true,
+    specifiers: {
+      '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+      '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
+      '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
     },
-    load(url, context, next) {
-      if (!url.endsWith('.ets')) return next(url, context);
-      const raw = fs.readFileSync(fileURLToPath(url), 'utf8');
-      return {
-        format: 'module',
-        source: stripTypeScriptTypes(raw, { mode: 'strip', sourceUrl: url }),
-        shortCircuit: true,
-      };
+    suffixes: {
+      '/BuildProfileFacade': 'export const DEBUG=true;export const BUILD_MODE_NAME="debug";',
+      '/ReaderLayoutOverlayRoots': 'export class ReaderLayoutOverlayRoots { mount() { return () => false; } active() { return []; } }',
     },
   });
   let newReaderLayoutModalId: () => number;
