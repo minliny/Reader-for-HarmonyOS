@@ -148,6 +148,7 @@ interface Journal extends Preview {
   rollbackCompleted?: true;
   rollbackStatus?: 'current' | 'historical';
   postApplyLiveDb?: LocalRecoveryLiveDatabaseProof;
+  liveProofContinuityBroken?: true;
   origin?: 'system';
   unprotected?: true;
 }
@@ -160,7 +161,7 @@ type ResourceStatusResult =
   | { owner: 'historical'; finalized: boolean };
 type ResourceRestoreOutcome =
   | { kind: 'alreadyFinalized'; writeGeneration?: string }
-  | { kind: 'restored' }
+  | { kind: 'restored'; writeGeneration?: string }
   | { kind: 'retiredOwner' };
 const ALWAYS_CURRENT = (): boolean => true;
 
@@ -933,16 +934,27 @@ export class LocalRecoveryGateway {
       this.checkCurrent(current);
       await this.runtime?.reconcileLibraryActivationFence?.(true);
     }
-    if (journal.rollbackKind === 'physical' && (applied.dispatched || journal.postApplyLiveDb === undefined)) {
-      this.checkCurrent(current);
-      journal.postApplyLiveDb = await this.observeLiveDatabaseProof();
-      this.checkCurrent(current);
-      await this.saveJournal(journal);
+    if (journal.rollbackKind === 'physical') {
+      if (applied.dispatched) {
+        this.checkCurrent(current);
+        journal.postApplyLiveDb = await this.observeLiveDatabaseProof();
+        this.checkCurrent(current);
+        await this.saveJournal(journal);
+      } else if (journal.postApplyLiveDb === undefined && journal.liveProofContinuityBroken !== true) {
+        // Metadata was already committed before this re-entry without a saved postApplyLiveDb snapshot;
+        // do not snapshot a potentially drifted live DB into rollback scope.
+        journal.liveProofContinuityBroken = true;
+        this.checkCurrent(current);
+        await this.saveJournal(journal);
+      }
     }
     for (let index = 0; index < archive.rows.length; index++) {
       const row = archive.rows[index];
       if (row.included && row.original !== null) {
         const path = this.originalPath(work, index, row.original);
+        const preChildLiveDb = journal.rollbackKind === 'physical' && journal.liveProofContinuityBroken !== true
+          ? await this.observeLiveDatabaseProof()
+          : undefined;
         const result = await this.restoreOriginal(path, row.bookId, row.original, journal.operationId, journal, authorize, current);
         if (result.kind === 'retiredOwner') {
           await authorize?.();
@@ -951,20 +963,42 @@ export class LocalRecoveryGateway {
         }
         if (result.kind === 'restored' && journal.rollbackKind === 'physical') {
           this.checkCurrent(current);
-          journal.postApplyLiveDb = await this.observeLiveDatabaseProof();
-          this.checkCurrent(current);
-          await this.saveJournal(journal);
-        } else if (result.kind === 'alreadyFinalized' && journal.rollbackKind === 'physical' &&
-          result.writeGeneration !== undefined) {
-          this.checkCurrent(current);
-          const live = await this.observeLiveDatabaseProof();
-          this.checkCurrent(current);
-          if (this.validLiveDatabaseProof(live) && live.writeGeneration === result.writeGeneration) {
-            journal.postApplyLiveDb = live;
+          if (journal.liveProofContinuityBroken !== true) {
+            const preMatches = this.sameLiveDatabaseProof(preChildLiveDb, journal.postApplyLiveDb);
+            const postLive = preMatches && result.writeGeneration !== undefined
+              ? await this.observeLiveDatabaseProof()
+              : undefined;
+            this.checkCurrent(current);
+            if (preMatches && result.writeGeneration !== undefined &&
+              this.validLiveDatabaseProof(postLive) &&
+              postLive.writeGeneration === result.writeGeneration &&
+              postLive.databaseIdentity === journal.postApplyLiveDb!.databaseIdentity) {
+              journal.postApplyLiveDb = postLive;
+            } else {
+              // Continuity broken (prior drift or concurrent write around restoreOriginal);
+              // permanently lock and never launder unrelated writes into postApplyLiveDb.
+              journal.liveProofContinuityBroken = true;
+            }
             await this.saveJournal(journal);
           }
-          // If live.writeGeneration does not match the child receipt's writeGeneration,
-          // do NOT overwrite journal.postApplyLiveDb; physical rollback stays fail-closed.
+        } else if (result.kind === 'alreadyFinalized' && journal.rollbackKind === 'physical') {
+          this.checkCurrent(current);
+          if (journal.liveProofContinuityBroken !== true) {
+            const live = result.writeGeneration !== undefined
+              ? await this.observeLiveDatabaseProof()
+              : undefined;
+            this.checkCurrent(current);
+            if (result.writeGeneration !== undefined &&
+              this.validLiveDatabaseProof(live) &&
+              live.writeGeneration === result.writeGeneration &&
+              (journal.postApplyLiveDb === undefined ||
+                live.databaseIdentity === journal.postApplyLiveDb.databaseIdentity)) {
+              journal.postApplyLiveDb = live;
+            } else {
+              journal.liveProofContinuityBroken = true;
+            }
+            await this.saveJournal(journal);
+          }
         }
       }
     }
@@ -1131,7 +1165,11 @@ export class LocalRecoveryGateway {
         receipt = statusResult.receipt;
       }
       if (receipt['status'] !== 'finalized') throw new Error('Original publication is unconfirmed');
-      return { kind: 'restored' };
+      const writeGeneration = typeof receipt['writeGeneration'] === 'string' &&
+        receipt['writeGeneration'].length > 0 && WRITE_GENERATION.test(receipt['writeGeneration'])
+        ? receipt['writeGeneration']
+        : undefined;
+      return { kind: 'restored', writeGeneration };
     } finally {
       if (keepStageForRecovery) {
         if (!committed) {
@@ -1394,6 +1432,7 @@ export class LocalRecoveryGateway {
       (journal.unprotected === undefined || journal.unprotected === true) &&
       (journal.rollbackLiveDb === undefined || this.validLiveDatabaseProof(journal.rollbackLiveDb)) &&
       (journal.postApplyLiveDb === undefined || this.validLiveDatabaseProof(journal.postApplyLiveDb)) &&
+      (journal.liveProofContinuityBroken === undefined || journal.liveProofContinuityBroken === true) &&
       (journal.rollbackKind === 'portable' || journal.rollbackKind === 'physical' &&
         typeof journal.rollbackId === 'string' && LIBRARY_ID.test(journal.rollbackId));
   }
@@ -1403,6 +1442,17 @@ export class LocalRecoveryGateway {
     const observer = this.requireRuntime().observeLiveDatabaseProof;
     if (typeof observer !== 'function') return undefined;
     return this.requireRuntime().observeLiveDatabaseProof();
+  }
+
+  private sameLiveDatabaseProof(
+    a: LocalRecoveryLiveDatabaseProof | undefined,
+    b: LocalRecoveryLiveDatabaseProof | undefined,
+  ): boolean {
+    if (!this.validLiveDatabaseProof(a) || !this.validLiveDatabaseProof(b)) return false;
+    return a.databaseIdentity === b.databaseIdentity &&
+      a.libraryId === b.libraryId &&
+      a.writerInstanceId === b.writerInstanceId &&
+      a.writeGeneration === b.writeGeneration;
   }
 
   private validLiveDatabaseProof(proof: unknown): proof is LocalRecoveryLiveDatabaseProof {
@@ -1448,6 +1498,11 @@ export class LocalRecoveryGateway {
     | { kind: 'needsConfirmation'; reobservedProof: LocalRecoveryLiveDatabaseProof }
     | { kind: 'interrupted' }
   > {
+    if (journal.liveProofContinuityBroken === true) {
+      const currentProof = await this.observeLiveDatabaseProof();
+      if (!this.validLiveDatabaseProof(currentProof)) return { kind: 'interrupted' };
+      return { kind: 'needsConfirmation', reobservedProof: currentProof };
+    }
     const status = await this.parentStatus(journal.operationId, journal.packageSha256);
     if (status === 'committedCurrent' && this.validLiveDatabaseProof(journal.postApplyLiveDb)) {
       // Cross-library apply legitimately transitions libraryId while preserving databaseIdentity;

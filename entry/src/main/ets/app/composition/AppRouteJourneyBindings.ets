@@ -495,10 +495,21 @@ export class AppRouteJourneyBindings {
       shelfRead: this.shelfRead,
       libraryJourney: this.libraryJourney,
       settingsNavigation: this.settingsNavigation,
-      advanceNavigation: (publish: boolean = true): number => this.nextNavigationGeneration(publish),
+      advanceNavigation: (publish: boolean = true, preserveActiveReading: boolean = false): number =>
+        this.nextNavigationGeneration(publish, preserveActiveReading),
       publishNavigation: (snapshot: ReaderNavigationSnapshot): void => this.publishNavigation(snapshot),
       openFullDirectory: (): void => { this.directoryJourney.open('detail'); },
-      openReaderControlDirectory: (): void => { this.directoryJourney.open('readerControl'); },
+      openReaderControlDirectory: (): void => {
+        const opened = this.directoryJourney.open('readerControl');
+        if (!opened && this.readingEntry.sessionActive && this.readingEntry.toc.length === 0 &&
+          this.readingEntry.book !== undefined) {
+          const targetSourceId = this.readingEntry.book.sourceId;
+          const targetBookId = this.readingEntry.book.bookId;
+          this.readingEntry.deferDirectoryUntilTocReady(targetSourceId, targetBookId, (): void => {
+            this.directoryJourney.open('readerControl');
+          }, (): void => {});
+        }
+      },
       showOfflineDownloadFeedback: (message: string): void => this.showOfflineDownloadFeedback(message),
     }));
 
@@ -1414,14 +1425,18 @@ export class AppRouteJourneyBindings {
     }
   }
 
-  private nextNavigationGeneration(publish: boolean = true): number {
+  private nextNavigationGeneration(publish: boolean = true, preserveActiveReading: boolean = false): number {
     this.transientFeedback.reset();
     this.downloadPresentation.retire();
-    this.readingCommits.retire();
+    if (!preserveActiveReading) {
+      this.readingCommits.retire();
+    }
     this.settingsPresentation.retire();
     this.sourceJourney.retire();
     this.sourceSwitchJourney.retire();
-    this.readingEntry.retire();
+    if (!preserveActiveReading) {
+      this.readingEntry.retire();
+    }
     this.retireShelfCatalog();
     this.shelfMutations.retireSelection();
     this.shelfManagement.retire();

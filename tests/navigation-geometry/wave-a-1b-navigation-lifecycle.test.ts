@@ -1048,3 +1048,102 @@ test('pendingDownloadParentRestore lives on routeTrail reading visit and is auto
   assert.equal(flushed, false);
   assert.equal(restored, false);
 });
+
+test('R1 P1-4a: ReaderDownloadJourney.open passes preserveActiveReading=true for active reader overlay without retiring bookmarkWriteEnabled', async () => {
+  const bookA = makeBook('local', 'book-a');
+  const h = makeHarness();
+  await h.openBookFromShelf(bookA);
+  h.entry.bookmarkWriteEnabled = true;
+
+  const advanceFlags: Array<boolean | undefined> = [];
+  let entryRetireCount = 0;
+  let commitsRetireCount = 0;
+  const origAdvance = h.downloadJourney['ports'].advance;
+  const journeyWithFlag = new ReaderDownloadJourney(h.navigation, {
+    ...h.downloadJourney['ports'],
+    advance: (preserveActiveReading?: boolean) => {
+      advanceFlags.push(preserveActiveReading);
+      if (!preserveActiveReading) {
+        entryRetireCount += 1;
+        commitsRetireCount += 1;
+        h.entry.retire();
+      }
+      origAdvance();
+    },
+  });
+
+  // Active reader -> downloads overlay must preserve active reading session and bookmarkWriteEnabled.
+  journeyWithFlag.open({ kind: 'readerRequest', detailKey: '' });
+  assert.equal(h.navigation.snapshot().route, 'downloads');
+  assert.deepEqual(advanceFlags, [true], 'active reader download overlay must call advance(true)');
+  assert.equal(entryRetireCount, 0, 'overlay must NOT retire readingEntry');
+  assert.equal(commitsRetireCount, 0, 'overlay must NOT retire readingCommits');
+  assert.equal(h.entry.bookmarkWriteEnabled, true, 'bookmarkWriteEnabled must stay true across overlay');
+
+  // Return to reading: bookmarkWriteEnabled remains true.
+  journeyWithFlag.returnFromDownloads();
+  assert.equal(h.navigation.snapshot().route, 'reading');
+  assert.equal(h.entry.bookmarkWriteEnabled, true);
+
+  // If bookmarkWriteEnabled is genuinely false (e.g. pending bookmark operation), return must NOT blindly flip it true.
+  h.entry.bookmarkWriteEnabled = false;
+  journeyWithFlag.open({ kind: 'readerRequest', detailKey: '' });
+  journeyWithFlag.returnFromDownloads();
+  assert.equal(h.entry.bookmarkWriteEnabled, false, 'false bookmarkWriteEnabled must not be blindly overwritten to true');
+});
+
+test('R1 P1-4b: deferred readerControl directory rebuild opens control directory once TOC arrives', async () => {
+  const bookA = makeBook('local', 'book-a');
+  const h = makeHarness();
+  await h.openBookFromShelf(bookA);
+  const opened = h.navigation.openDirectory('readerControl', () => h.entry.prepareDirectory(true));
+  assert.ok(opened);
+  h.downloadJourney.requestFromReader('');
+  assert.equal(h.navigation.snapshot().route, 'downloads');
+
+  // Force session-ended rebuild AND empty TOC to simulate slow TOC arrival during rebuild.
+  h.entry.endReading(h.owner);
+  h.entry.toc = [];
+  let retryCount = 0;
+  let tocReady = false;
+  const deferredJourney = new ReaderDownloadJourney(h.navigation, {
+    ...h.downloadJourney['ports'],
+    openReaderControlDirectory: () => {
+      if (!tocReady) h.entry.toc = [];
+      const tryOpen = (): boolean => {
+        if (!tocReady) return false;
+        const ok = h.navigation.openDirectory('readerControl', () => h.entry.prepareDirectory(true));
+        if (ok) h.downloadJourney['ports'].publish(h.navigation.snapshot());
+        return ok;
+      };
+      const firstOpen = tryOpen();
+      if (!firstOpen && h.entry.sessionActive && h.entry.toc.length === 0 && h.entry.book !== undefined) {
+        h.entry.deferDirectoryUntilTocReady(h.entry.book.sourceId, h.entry.book.bookId, () => {
+          retryCount += 1;
+          tryOpen();
+        }, () => {});
+      }
+    },
+  });
+
+  deferredJourney.returnFromDownloads();
+  await Promise.resolve();
+  // Still rebuilding with empty TOC: must stay on reading until TOC arrives.
+  assert.notEqual(h.navigation.snapshot().route, 'directory');
+
+  // Simulate TOC arriving via ReadingEntryPresentation.deferDirectoryUntilTocReady flush path.
+  const entryInternals = h.entry as unknown as {
+    deferredPreviewDirectory?: { open: () => void };
+  };
+  assert.ok(entryInternals.deferredPreviewDirectory !== undefined,
+    'openReaderControlDirectory must register deferredPreviewDirectory when TOC is empty');
+  tocReady = true;
+  h.entry.toc = [{ index: 0, title: 'Ch 1', bookmarks: [] } as never];
+  const pending = entryInternals.deferredPreviewDirectory!;
+  entryInternals.deferredPreviewDirectory = undefined;
+  pending.open();
+
+  assert.equal(retryCount, 1, 'deferred directory callback must fire once TOC is ready');
+  assert.equal(h.navigation.snapshot().route, 'directory', 'must land on readerControl directory after TOC arrives');
+  assert.equal(h.navigation.snapshot().directoryReturnTarget, 'readerControl');
+});

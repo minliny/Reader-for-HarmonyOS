@@ -25,7 +25,7 @@ export interface ReaderDownloadJourneyPorts {
   readingActions: () => ReaderReadingEntryActions;
   exitActions: () => ReaderExitActions;
   shelfBooks: () => ShelfBook[];
-  advance: () => void;
+  advance: (preserveActiveReading?: boolean) => void;
   publish: (snapshot: ReaderNavigationSnapshot) => void;
   showBookshelf: () => void;
   showSettings: () => void;
@@ -48,12 +48,13 @@ export class ReaderDownloadJourney {
     if (owner === undefined) return;
     const reading = this.ports.reading();
     const activeReaderRequest = reading.sessionActive && intent.kind === 'readerRequest';
+    const preserveActiveReading = activeReaderRequest && afterRoutePublish === undefined;
     const launchMeta: DownloadReadingLaunchMeta | undefined = activeReaderRequest ? {
       chapterIndex: reading.requestedChapterIndex ?? (reading.directoryCurrentChapterIndex >= 0 ? reading.directoryCurrentChapterIndex : undefined),
       mangaOfflineChapterId: reading.requestedMangaOfflineChapterId,
     } : undefined;
     const next = this.navigation.openDownloads(intent, (): ShelfBook | undefined => this.currentBook(),
-      this.ports.advance, reading.seed,
+      (): void => { this.ports.advance(preserveActiveReading); }, reading.seed,
       afterRoutePublish === undefined && activeReaderRequest
         ? (): ReaderReturnContext | undefined => this.captureReaderReturn()
         : undefined,

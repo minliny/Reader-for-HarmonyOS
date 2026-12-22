@@ -161,7 +161,7 @@ export interface DownloadNavigationPortHost {
   readonly shelfRead: BookshelfReadPresentation;
   readonly libraryJourney: ReaderLibraryJourney;
   readonly settingsNavigation: ReaderSettingsJourney;
-  readonly advanceNavigation: (publish?: boolean) => number;
+  readonly advanceNavigation: (publish?: boolean, preserveActiveReading?: boolean) => number;
   readonly publishNavigation: (snapshot: ReaderNavigationSnapshot) => void;
   readonly openFullDirectory: () => void;
   readonly openReaderControlDirectory?: () => void;
@@ -423,7 +423,7 @@ export function buildDownloadNavigationPorts(host: DownloadNavigationPortHost): 
     readingActions: (): ReaderReadingEntryActions => host.readingEntryActions,
     exitActions: (): ReaderExitActions => host.readingExitActions(),
     shelfBooks: (): ShelfBook[] => host.shelfRead.snapshot.books,
-    advance: (): void => { host.advanceNavigation(); },
+    advance: (preserveActiveReading?: boolean): void => { host.advanceNavigation(true, preserveActiveReading); },
     publish: (snapshot: ReaderNavigationSnapshot): void => host.publishNavigation(snapshot),
     showBookshelf: (): void => host.libraryJourney.returnToBookshelf(),
     showSettings: (): void => host.settingsNavigation.returnToSettings(),

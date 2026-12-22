@@ -472,3 +472,149 @@ test('NEW-A1-16: runtime registers a single activation reset callback across ope
   assert.equal((o1 as unknown as { retired: boolean }).retired, true);
   assert.equal((o3 as unknown as { retired: boolean }).retired, true);
 });
+
+test('R1 P1-1: cross-session progress isolation prevents A from overwriting B; same-session rewind and cancelled B still succeed', async () => {
+  const layout = { viewportWidth: 400, viewportHeight: 800, fontScale: 1, lineHeight: 24 } as never;
+  let liveRevision = 'rev-0';
+  let saveCalls = 0;
+  let stored = {
+    bookId: 'b-r1-p11',
+    chapterIndex: 0,
+    chapterOffset: 0,
+    chapterProgress: 0,
+    updatedAt: 1,
+    bodyVersion: 'b1',
+    processingVersion: 'p1',
+  };
+  const runtime = {
+    supportsCoreCapability: (cap: string) => cap === 'reading.progress.compareAndSet.v1',
+    async request(command: string, params: Record<string, unknown>) {
+      if (command === 'reading.progress.get') {
+        return {
+          type: 'result',
+          protocolVersion: 1,
+          requestId: 'get',
+          data: {
+            found: true,
+            progressRevision: liveRevision,
+            progress: { sourceId: 'local', ...stored, progressRevision: liveRevision },
+          },
+        };
+      }
+      if (command === 'reading.progress.update') {
+        saveCalls += 1;
+        liveRevision = `rev-saved-${saveCalls}`;
+        stored = {
+          bookId: 'b-r1-p11',
+          chapterIndex: params['chapterIndex'] as number,
+          chapterOffset: params['chapterOffset'] as number,
+          chapterProgress: params['chapterProgress'] as number,
+          updatedAt: 1 + saveCalls,
+          bodyVersion: 'b1',
+          processingVersion: 'p1',
+        };
+        return {
+          type: 'result',
+          protocolVersion: 1,
+          requestId: `save-${saveCalls}`,
+          data: {
+            stored: true,
+            sourceId: 'local',
+            ...stored,
+            progressRevision: liveRevision,
+            locationRevision: `loc-${saveCalls}`,
+            operationId: params['operationId'],
+          },
+        };
+      }
+      throw new Error(`unexpected command ${command}`);
+    },
+  };
+
+  const gwA = new ReadingSessionGateway('local', 'b-r1-p11', { kind: 'local' }, runtime as never);
+  const gwB = new ReadingSessionGateway('local', 'b-r1-p11', { kind: 'local' }, runtime as never);
+  gwA.attachLiveSession();
+  gwB.attachLiveSession();
+
+  const captureSample = (offset: number) => () => ({
+    identity: { sourceId: 'local', bookId: 'b-r1-p11' },
+    chapter: {
+      sourceId: 'local',
+      bookId: 'b-r1-p11',
+      chapterIndex: 0,
+      chapterTitle: 'Ch 1',
+      content: 'x'.repeat(100),
+      contentVersion: 'v1',
+      bodyVersion: 'b1',
+      processingVersion: 'p1',
+      images: [],
+    } as never,
+    continuous: false,
+    ttsOwnsPosition: () => false,
+    visibleCurrent: () => true,
+    visibleScalar: () => offset,
+    continuousScalar: () => offset,
+    scalarCount: () => 100,
+    layout: () => layout,
+  });
+
+  // 1) A writes offset 10 (rev-0 -> rev-saved-1).
+  await gwA.persistPresentedProgress(
+    'b-r1-p11',
+    'Ch 1',
+    { chapterIndex: 0, chapterOffset: 10, chapterProgress: 0.1, bodyVersion: 'b1', processingVersion: 'p1' },
+    layout,
+  );
+  assert.equal(liveRevision, 'rev-saved-1');
+  assert.equal(stored.chapterOffset, 10);
+
+  // 2) B writes offset 80 (rev-saved-1 -> rev-saved-2).
+  await gwB.persistPresentedProgress(
+    'b-r1-p11',
+    'Ch 1',
+    { chapterIndex: 0, chapterOffset: 80, chapterProgress: 0.8, bodyVersion: 'b1', processingVersion: 'p1' },
+    layout,
+  );
+  assert.equal(liveRevision, 'rev-saved-2');
+  assert.equal(stored.chapterOffset, 80);
+
+  // 3) A holds stale baseline rev-saved-1 and exits/handoffs offset 40 -> MUST reject with conflict & preserve 80!
+  const exitA = new ReadingExitProgressCoordinator(new ReaderProgressProducerHost());
+  exitA.admitCommitted(
+    { sourceId: 'local', bookId: 'b-r1-p11' },
+    { ...stored, chapterOffset: 10, chapterProgress: 0.1, progressRevision: 'rev-saved-1' },
+    () => {},
+    () => {},
+  );
+  let conflictA: Error | undefined;
+  exitA.handoff(gwA, undefined, captureSample(40), (err: Error) => {
+    conflictA = err;
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(conflictA?.message, 'READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT',
+    'session A must NOT inherit session B transition to overwrite offset 80');
+  assert.equal(stored.chapterOffset, 80, 'Core must keep session B latest offset 80');
+  assert.equal(saveCalls, 2);
+
+  // 4) Same session B voluntarily rewinds from 80 to 40 -> MUST succeed normally.
+  await gwB.persistPresentedProgress(
+    'b-r1-p11',
+    'Ch 1',
+    { chapterIndex: 0, chapterOffset: 40, chapterProgress: 0.4, bodyVersion: 'b1', processingVersion: 'p1' },
+    layout,
+  );
+  assert.equal(stored.chapterOffset, 40, 'same session rewind 80 -> 40 must save');
+  assert.equal(saveCalls, 3);
+
+  // 5) B pre-open cancelled/released -> A can still save normally.
+  gwB.releaseProgressOwnerIfIdle();
+  await gwA.persistPresentedProgress(
+    'b-r1-p11',
+    'Ch 1',
+    { chapterIndex: 0, chapterOffset: 55, chapterProgress: 0.55, bodyVersion: 'b1', processingVersion: 'p1' },
+    layout,
+  );
+  assert.equal(stored.chapterOffset, 55, 'after B releases, A must still save normally');
+  assert.equal(saveCalls, 4);
+  gwA.releaseProgressOwnerIfIdle();
+});

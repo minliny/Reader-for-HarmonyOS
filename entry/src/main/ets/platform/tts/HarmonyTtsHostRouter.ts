@@ -119,6 +119,10 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
     return this.listenerOwner === owner;
   }
 
+  canMutateHost(owner: string): boolean {
+    return this.ownsHostEffect(owner);
+  }
+
   private ownsHostEffect(owner?: string): boolean {
     if (owner === undefined) return true;
     if (this.transportOwner !== undefined && this.transportOwner !== owner) return false;

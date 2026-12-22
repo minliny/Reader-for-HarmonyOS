@@ -3,6 +3,7 @@ import { readingPlaybackChapterDisposition, type ReadingPlaybackChapterRequest, 
   type ReadingPlaybackOwner } from '../application/ReadingAuxiliaryFlowBridge';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { diagnosticCodeOf, errorMessageOf } from '../../../common/ErrorMessage';
+import { publishReaderTransientFeedbackFromHost } from '../../../ui/feedback/ReaderTransientFeedback';
 import type {
   LocalReadingContentMetrics,
   LocalReadingBookmark,
@@ -1616,7 +1617,17 @@ export class ReaderChapterSessionController {
   }
 
   private reportExitFailure(phase: 'duration' | 'progress' | 'speech' | 'retention', error: Error): void {
-    hilog.warn(0x5244, 'Reader', 'Exit phase=%{public}s warning: %{private}s', phase, errorMessageOf(error));
+    const message = errorMessageOf(error);
+    hilog.warn(0x5244, 'Reader', 'Exit phase=%{public}s warning: %{private}s', phase, message);
+    if (phase === 'progress' &&
+      !message.includes('READING_PRESENTED_PROGRESS_SUPERSEDED') &&
+      !message.includes('READING_RETAINED_RECENCY_NOT_DISPATCHED')) {
+      publishReaderTransientFeedbackFromHost(
+        '阅读进度未能保存（存在更新记录或同步失败）',
+        2200,
+        'reader-exit-progress-failure',
+      );
+    }
   }
 
   onMeasurementFailed(error: Error): void {
