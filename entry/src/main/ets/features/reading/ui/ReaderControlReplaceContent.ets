@@ -149,6 +149,7 @@ export struct ReaderControlReplaceContent {
   };
   onImport: () => Promise<void> = async (): Promise<void> => {};
   onExport: () => Promise<void> = async (): Promise<void> => {};
+  onOpenRulesManagement?: () => void = undefined;
   onTemporaryLayerChange: (active: boolean) => void = (_active: boolean): void => {};
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressTarget: ReaderPressTarget | undefined = undefined;
@@ -403,6 +404,17 @@ export struct ReaderControlReplaceContent {
           actionEnabled: this.readyBusinessState(),
           onAction: (): void => { if (this.readyInput()) void this.perform(this.onExport); },
         }).hitTestBehavior(this.readyInput() ? HitTestMode.Default : HitTestMode.None);
+        if (this.onOpenRulesManagement !== undefined) {
+          ReaderButton({
+            label: '规则管理',
+            variant: 'tonal',
+            visualSize: 'small',
+            scheme: this.appThemeScheme,
+            actionEnabled: this.readyBusinessState(),
+            focusId: `${this.state.sessionKey}:replace-editor:rules-management`,
+            onAction: (): void => { if (this.readyInput()) this.onOpenRulesManagement?.(); },
+          }).hitTestBehavior(this.readyInput() ? HitTestMode.Default : HitTestMode.None);
+        }
       }.width('100%');
     }
   }
